@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "HyphaComparisonNotices.h"
+#include "HyphaUnavailableReason.h"
 
 // What each command does: the same request a click makes, never a click on a hidden button and never
 // the processor directly, so a key cannot do what the button would have refused.
@@ -17,6 +18,7 @@ void KirinHyphaEditor::performShortcut (Command command)
         case Command::showTime:       requestObservatoryDomain (Domain::time); return;
         case Command::showFrequency:  requestObservatoryDomain (Domain::frequency); return;
         case Command::showSpace:      requestObservatoryDomain (Domain::space); return;
+        case Command::showMeasure:    requestObservatoryDomain (Domain::measure); return;
         case Command::showReference:  requestObservatoryDomain (Domain::reference); return;
         case Command::showAbsolute:
         case Command::showDelta:
@@ -24,7 +26,7 @@ void KirinHyphaEditor::performShortcut (Command command)
             else requestObservationTarget (command == Command::showDelta ? ObservationTarget::delta : ObservationTarget::absolute);
             return;
         case Command::toggleHybridVu:
-            if (processorRef.surroundMeasurementOnly()) showActionNotice ("Mono / stereo only");
+            if (processorRef.surroundMeasurementOnly()) showActionNotice ("This view uses mono or stereo. In the DAW, insert Hypha on a track with the same mono or stereo input and output.");
             else observatoryView.requestHybridVuToggle();
             return;
         case Command::clearPeakClip:      requestPeakClipClear(); return;
@@ -43,8 +45,8 @@ void KirinHyphaEditor::performComparisonShortcut (Command command)
     {
         case Command::startListen:
             if (shortcutContext().listen) showActionNotice ("LISTEN is on");
-            else if (! observatoryView.liveCompareFooter().entryEnabled)
-                showActionNotice (*liveCompareEntryRefusal (false) != 0 ? liveCompareEntryRefusal (false) : "LISTEN could not start");
+            else if (const auto* reason = liveCompareEntryRefusal (false); *reason != 0)
+                showActionNotice (reason);
             else requestListenStart();
             break;
         case Command::listenPre:     requestListenSelect (true); break;
@@ -52,7 +54,15 @@ void KirinHyphaEditor::performComparisonShortcut (Command command)
         case Command::matchListen:   requestListenMatch(); break;
         case Command::chooseFollow:  requestListenAutoMenu(); break;
         case Command::endListen:     requestListenEnd(); break;
-        case Command::startBlind:     requestBlindStart(); break;
+        case Command::startBlind:
+            // E is global. A covered REF page must not receive it, even with DETAILS already open.
+            if (observatoryDomain == Domain::reference && ! referenceView.referenceInputPresented())
+            {
+                const auto reason = hypha::unavailable::reasonAt (&referenceView.footerStatusStrip());
+                showActionNotice (reason.isNotEmpty() ? reason : juce::String ("Choose a Version in V"));
+            }
+            else requestBlindStart();
+            break;
         case Command::blindSourceOne: requestBlindSource (1); break;
         case Command::blindSourceTwo: requestBlindSource (2); break;
         case Command::revealBlind:    requestBlindReveal(); break;
@@ -91,8 +101,8 @@ void KirinHyphaEditor::performComparisonShortcut (Command command)
             const auto context = shortcutContext();
             if (context.candidateCompareActive) showActionNotice ("A/B is on");
             else if (context.listen) showActionNotice (hypha::comparison_ui::endThenRetry);
-            else if (! observatoryView.liveCompareFooter().entryEnabled)
-                showActionNotice (*liveCompareEntryRefusal (false) != 0 ? liveCompareEntryRefusal (false) : "A/B could not start");
+            else if (const auto* reason = liveCompareEntryRefusal (false); *reason != 0)
+                showActionNotice (reason);
             else showCandidateCompareMenu();
             break;
         }

@@ -3,7 +3,7 @@
 // 2026-10-06：段階の表（INV-S48）。
 //  - 全部の段階 × 全部の役（B・C・V）で、状態の行は同じ種類になり、準備中・できないの文は「理由 / 直し方」を 1 つずつ
 //    持つ（日英とも）。待ちの上限は自動で進む段階にだけ効き、利用者の操作を待つ段階はどれだけ待っても上限にならない。
-//  - B・C の広い並びは 300% だけ。V は全サイズで専用の並びを使う。
+//  - C の広い選択欄と B の曲一覧は 300% だけ。B は 200% から図が主役。V は全サイズで専用の並びを使う。
 //  - 切れた状態の文は、どの大きさでも指せば全文を読める（300% は足元の説明の行、ほかは吹き出し）。
 #include "ReferenceADirectionTest.h"
 #include "ReferenceGuideContractTest.h"
@@ -25,8 +25,30 @@ inline reference_ui::State stageState (int slot, reference_ui::SourceStep step)
     return state;
 }
 
+inline void verifyReferenceLevelGuide()
+{
+    using namespace reference_guide_contract;
+    using reference_ui::SourceStep;
+    auto state = reference_review::playing (reference_review::library());
+    state.versionStep = SourceStep::registerVersion;
+    state.checkStep = SourceStep::levelCalibrationUnavailable;
+    const auto pending = reference_ui::guide (state);
+    require (pending.shown && pending.heading == "LEVEL NOT MATCHED" && pending.detail == "Play another passage",
+             "an unmatched passage gives a reason separately from the next action");
+    require (i18n::translate (pending.heading, i18n::Language::japanese) == juce::String::fromUTF8 (u8"音量未調整")
+                 && i18n::translate (pending.detail, i18n::Language::japanese) == juce::String::fromUTF8 (u8"別の箇所を再生"),
+             "the same Japanese guide does not repeat its action as the reason");
+    state.checkStep = SourceStep::sourceLevelUnavailable;
+    require (reference_ui::guide (state).heading == "Prepare the source again in Kirin OS",
+             "missing source measurements still have a different recovery");
+    state.aAvailable = state.transportPlaying = false;
+    require (reference_ui::guide (state).heading == "Play the song in your DAW",
+             "a stopped host needs playback before a different passage can be chosen");
+}
+
 inline void verifyReferenceStageTable()
 {
+    verifyReferenceLevelGuide();
     using namespace reference_guide_contract;
     using reference_ui::SourceStep;
     using reference_ui::StatusKind;
@@ -70,6 +92,9 @@ inline void verifyReferenceStageTable()
         }
     }
 
+    require (!reference_ui::automaticStage (SourceStep::openHyphaReference),
+             "first Reference presentation is not an automatic audio preparation wait");
+
     // 押した役の自動の待ちは、段階が入れ替わって段階ごとの上限が数え直されても、押してから 10 秒で何が鳴っていて
     // 何をすればよいかを言う（押しは捨てない）。押していない見ている役の数え直しは今までどおり。
     {
@@ -110,11 +135,21 @@ inline void verifyReferenceStageTable()
             auto* choice = panel.findChildWithID ("reference-check-choice");
             auto* list = panel.findChildWithID ("reference-song-list");
             require (tabs != nullptr && choice != nullptr && list != nullptr, "the page parts exist");
+            const auto where = juce::String (width) + ", " + reference_ui::roleLetter (slot);
             require (! tabs->isVisible() && choice->isVisible() == (large && slot == 2)
-                         && list->isVisible() == (large && slot == 3)
-                         && texts.contains ("REFERENCE") == (! large && ! (slot == 1 && width >= 600)),
-                     juce::String ("the 300% page layout is used at 300% only (") + juce::String (width) + ", "
-                         + reference_ui::roleLetter (slot) + ")");
+                         && list->isVisible() == (large && slot == 3),
+                     "only the 300% roles expose their larger-only controls (" + where + ")");
+            if (slot == 3)
+            {
+                const auto window = panel.observationWindowBounds();
+                require (texts.contains ("BALANCE") && ! texts.contains ("REFERENCE")
+                             && ! window.isEmpty() && panel.getLocalBounds().contains (window)
+                             && (large ? list->getRight() < window.getX() : window.getWidth() == panel.panelArea().getWidth()),
+                         "chart-first B uses its Balance heading; 200% is full width and 300% leaves room for the list (" + where + ")");
+            }
+            else
+                require (texts.contains ("REFERENCE") == (! large && ! (slot == 1 && width >= 600) && ! (slot == 2 && (width == 450 || width == 600))),
+                         "C and V keep their existing title layouts (" + where + ")");
         }
 
     // 2026-10-06：C の Cue の値がまだ無いときの代わり（曲全体のスペクトル）は、同じ測定の区切りが 100 ms の曲だけ。
@@ -158,7 +193,7 @@ inline void verifyReferenceStageTable()
     for (const auto& size : observatory::sizePresets)
     {
         auto state = stageState (3, SourceStep::ready);
-        state.bSelected = true;
+        state.bSelected = state.audibleHeard = true;
         state.audibleComparisonSlot = 3;
         state.tracking = reference_audition::TrackingState::following;
         state.peakShortfallDb = 0.4;

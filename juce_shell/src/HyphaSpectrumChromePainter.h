@@ -51,13 +51,13 @@ namespace hypha::spectrum_chrome
         bool signalActive = true;
         presentation::Context presentation = presentation::defaultContext();
         live_compare::LoopPairingBlock pairingLoopBlock = live_compare::LoopPairingBlock::none;
-        bool postSnapshotValid = false;
         bool lowScope = false;
         spectrum_average::Choice average = spectrum_average::Choice::live;
         display_settings::Values settings;
         const spectrum_peaks::Peaks* peaks = nullptr;
         spectrum_display::Backdrop* backdrop = nullptr;
         spectrum_painter::PathWorkspace* paths = nullptr;
+        bool waitingForResume = false;
     };
 
     void paint (juce::Graphics& graphics,

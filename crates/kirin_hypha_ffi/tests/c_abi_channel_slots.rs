@@ -90,7 +90,8 @@ fn the_declared_offsets_are_where_the_fields_actually_are() {
     assert_eq!(contract.meter_session_sample_peak_offset, 112);
     assert_eq!(contract.max_channels, 16);
     // 1_840 までに measurement_epoch、ABI 8 で末尾に song_psr（double）を足して 1_848。
-    assert_eq!(contract.meter_session_size, 1_848);
+    // ABI 9 で停止中の端（u64 x16 x2、u64、double）を足して 2_456。
+    assert_eq!(contract.meter_session_size, 2_456);
 }
 
 #[test]

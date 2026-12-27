@@ -1,44 +1,21 @@
+#include <memory>
+#include "CurveRunsContract.h"
 #include "PriorFreqFixture.h"
 #include "TestTemporaryDirectory.h"
+#include "../src/HyphaMeasureLocalFile.h"
 #include "SpectrumBenchmarkDispatch.h"
+#include "SpectrumLineContinuityContract.h"
 #include "../src/HyphaWidgets.h"
 #include "../src/HyphaAnalysisNavigation.h"
 #include "../src/HyphaAnalysisUiText.h"
 #include "../src/HyphaHoverHelpPreference.h"
 #include "../src/HyphaSpectrumComponent.h"
 #include "../src/HyphaSpectrumGeometry.h"
+#include "../src/HyphaSpectrumTerrain.h"
+#include "../src/HyphaMetricReferenceState.h"
 #include "../src/HyphaSurfaceMaterial.h"
 #include "../src/HyphaTooltipLookAndFeel.h"
-#include "PerceptualHistoryContractTest.h"
-#include "AbsoluteTimelineContractTest.h"
-#include "AbsoluteSpectrumContractTest.h"
-#include "SpectrumTerrainShowcase.h"
-#include "CompactReviewShowcase.h"
-#include "ReferenceGuidanceReview.h"
-#include "LargePageReview.h"
-#include "FreqHistoryReview.h"
-#include "PageLightReview.h"
-#include "ReadmeMediaReview.h"
-#include "MaterialLightContract.h"
-#include "PsbLightContract.h"
-#include "SurfaceLayerOrderContract.h"
-#include "SpectrumControlLightContract.h"
-#include "KeyLightCoordinateContract.h"
-#include "SpectrumControlsContract.h"
-#include "LanguageContract.h"
-#include "MagnifiedInspectionContract.h"
-#include "SpectrumFocusTrailContractTest.h"
-#include "SpectrumInteractionContractTest.h"
-#include "SpectrumShapeContractTest.h"
-#include "SpectrumPresentationContractTest.h"
-#include "GuideFrequencyOverlayContractTest.h"
-#include "ObservatoryViewContractTest.h"
-#include "ObservatoryCompositeContractTest.h"
-#include "ObservationPageContractTest.h"
-#include "SpectrumRenderTest.h"
-#include "CaptureHistoryContractTest.h"
-#include "TimeHistoryContractTest.h"
-#include "TimePageNavigationContractTest.h"
+#include "UiRenderVisualContractDependencies.h"
 #include "RunSummaryContractTest.h"
 #include "SpaceFieldContractTest.h"
 #include "ReferenceAuditionComponentContractTest.h"
@@ -58,8 +35,8 @@ static_assert (alignof (KirinMidSideSpectrumView) == 8);
 static_assert (offsetof (KirinMidSideSpectrumView, mid_dbfs) == 16);
 static_assert (offsetof (KirinMidSideSpectrumView, side_dbfs) == 1'040);
 static_assert (offsetof (KirinMidSideSpectrumView, presentation_end_samples) == 2'064);
-static_assert (sizeof (KirinMeterSession) == 1'848u, "Meter Session ABI size must remain exact");
-static_assert (sizeof (KirinObservatoryFrame) == 2'112u, "Observatory frame ABI size must remain exact");
+static_assert (sizeof (KirinMeterSession) == 2'456u, "Meter Session ABI size must remain exact");
+static_assert (sizeof (KirinObservatoryFrame) == 2'720u, "Observatory frame ABI size must remain exact");
 static_assert (sizeof (KirinMeterHistoryEntry) == 248u, "Meter history ABI size must remain exact");
 namespace
 {
@@ -82,74 +59,104 @@ namespace
                     ++count;
         return count;
     }
-#include "../src/AtomicFile.h"
-    int countExactPixels (const juce::Image& image, juce::Colour colour)
-    {
-        int count = 0;
-        for (int y = 0; y < image.getHeight(); ++y)
-            for (int x = 0; x < image.getWidth(); ++x)
-                if (image.getPixelAt (x, y).getARGB() == colour.getARGB())
-                    ++count;
-        return count;
-    }
-#include "TestPathBudget.h"
-    bool nearRgb (juce::Colour pixel, juce::Colour target)
-    {
-        return hypha::tests::isReferenceCurveInk (pixel, target);
-    }
-    int countColourRunsAcross (const juce::Image& image,
-                               juce::Rectangle<int> requested,
-                               juce::Colour target)
-    {
-        const auto area = requested.getIntersection (image.getBounds());
-        int runs = 0;
-        bool previousColumn = false;
-        for (int x = area.getX(); x < area.getRight(); ++x)
-        {
-            bool currentColumn = false;
-            for (int y = area.getY(); y < area.getBottom(); ++y)
-                currentColumn = currentColumn || nearRgb (image.getPixelAt (x, y), target);
-            if (currentColumn && ! previousColumn)
-                ++runs;
-            previousColumn = currentColumn;
-        }
-        return runs;
-    }
-    int countColourColumnsAcross (const juce::Image& image,
-                                  juce::Rectangle<int> requested,
-                                  juce::Colour target)
-    {
-        const auto area = requested.getIntersection (image.getBounds());
-        int columns = 0;
-        for (int x = area.getX(); x < area.getRight(); ++x)
-        {
-            bool currentColumn = false;
-            for (int y = area.getY(); y < area.getBottom(); ++y)
-                currentColumn = currentColumn || nearRgb (image.getPixelAt (x, y), target);
-            columns += currentColumn ? 1 : 0;
-        }
-        return columns;
-    }
-    int countDifferentPixels (const juce::Image& a, const juce::Image& b)
-    {
-        KIRIN_REQUIRE (a.getBounds() == b.getBounds());
-        int count = 0;
-        for (int y = 0; y < a.getHeight(); ++y)
-            for (int x = 0; x < a.getWidth(); ++x)
-                if (a.getPixelAt (x, y).getARGB() != b.getPixelAt (x, y).getARGB())
-                    ++count;
-        return count;
-    }
+    #include "UiRenderInspectionCases.h"
 }
 namespace hypha::tests { void verifyMetricFaceContract(); } using hypha::tests::renderSpectrumAtSize;
 using hypha::tests::renderMidSideSpectrumAtSize;
+#include "MeasureSignalDoneLabelContract.h"
+#include "MeasurePanelCheck.h"
+#include "StereoTailMarkCases.h"
+#include "MeasureSignalSaveContract.h"
+#include "FooterButtonWidthContract.h"
+#include "MeasureButtonStatesContract.h"
+#include "MeasureBusySwitchCases.h"
+#include "SignalFooterLayoutContract.h"
+#include "MeasureTwoPressContract.h"
+#include "CandidateV2NoticeRender.h"
+#include "AllSurfaceTextMatrixV3.h"
+#include "Jobs14MeasureRenderArgv.h"
+#include "StopWordsContract.h"
 int main (int argc, char** argv)
 {
     if (const auto child = hypha::tests::shell_repairs::preferenceWriter (argc, argv); child >= 0) return child;
-    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+    const hypha::tests::JuceThenNoKeptArt juceInitialiser;
+    #include "EarlyUiRenderDispatch.h"
+    if (argc == 2 && std::string_view (argv[1]) == "--stop-words-only") return hypha::tests::stop_words::verify() ? 0 : 1;
+    namespace sv3 = hypha::tests::all_surface_text_v3;
+    if (argc == 2 && (std::string_view (argv[1]) == "--other-surface-text-v3-only" || std::string_view (argv[1]) == "--measure-app-text-only"))
+    {
+        KIRIN_REQUIRE (sv3::verify (std::string_view (argv[1]) == "--measure-app-text-only" ? sv3::Scope::measureApp : sv3::Scope::otherSurfaces));
+        return 0; }
+    if (argc == 3 && std::string_view (argv[1]) == "--auto-response-hero") return hypha::tests::response_hero_cases::run (juce::File (argv[2]));
+    if (argc == 2 && std::string_view (argv[1]) == "--stereo-tail-marks-only") return hypha::tests::stereo_tail_marks::run();
+    if (argc == 2 && std::string_view (argv[1]) == "--save-words-only") return hypha::tests::verifySaveWords(), 0;
+    if (argc == 2 && std::string_view (argv[1]) == "--level-split-only") return hypha::tests::verifyLevelSplit (require), 0;
+    if (argc == 2 && std::string_view (argv[1]) == "--curve-runs-only") return hypha::tests::verifyCurveRuns (require), 0;
+    if (argc == 1 || (argc == 2 && std::string_view (argv[1]) == "--measure-only"))
+    {
+        hypha::tests::verifyMeasurePanel(); hypha::tests::verifyAutoFileLabels (require); if (argc == 1) hypha::tests::verifyLevelSplit (require), hypha::tests::verifyCurveRuns (require); KIRIN_REQUIRE (hypha::tests::measure_stop_reason::verify() && hypha::tests::measure_auto_heading::verify() && hypha::measure_face::compact_action_test::signalDoneKeepsRealLabels() && hypha::tests::verifyAutoFaceStates() && hypha::tests::verifyFooterButtonWidths() && hypha::tests::verifyMeasureButtonStates() && hypha::tests::verifyTwoPressFaces() && hypha::tests::verifyMeasureBusySwitch() && hypha::tests::verifyHyphaDialogs() && hypha::tests::signalSaveStaysOnPlanAndResult() && hypha::tests::verifyMeasureResultsSheet() && hypha::tests::verifySignalFooterLayout());
+        using namespace hypha;
+        const std::unique_ptr<observatory::View> autoViewHeap (new observatory::View(observatory::Role::post));
+        auto& autoView = *autoViewHeap;
+        autoView.setVisible (true);
+        autoView.setDomain (observatory::Domain::measure);
+        measure_face::AutoSnapshot a;
+        a.run = 81; a.measured = 1; a.revision = 3; a.stage = measure_face::SessionStage::complete;
+        autoView.setAutoSnapshot (a);
+        autoView.setMeasureFilePresentation (100);
+        KIRIN_REQUIRE (! autoView.acceptsMeasureFilePresentation (100));
+        for (int i = 0; i < 6; ++i) a.rows.push_back ({ measure_face::MeasureLayout::inventoryTitle (i), {}, {}, {}, {} });
+        a.fileToken = 71;
+        autoView.setAutoSnapshot (a);
+        autoView.setMeasureFilePresentation (71);
+        std::uint64_t offered {};
+        autoView.onMeasureSaveFile = [&] (auto token) { offered = token; };
+        for (int w : { 300, 375, 450, 600, 750, 900 })
+        {
+            autoView.setSize (w, w * 2 / 3);
+            auto* save = dynamic_cast<juce::Button*> (autoView.findChildWithID ("measure-save-result"));
+            KIRIN_REQUIRE (autoView.acceptsMeasureFilePresentation (71) && save);
+            KIRIN_REQUIRE (save->isVisible() != (autoView.measureFileOverflowToken() == 71));
+            if (w == 300 || w == 900) KIRIN_REQUIRE (save->isVisible() && save->isEnabled());
+            if (save->isVisible()) {
+                KIRIN_REQUIRE (autoView.getComponentAt (save->getBounds().getCentre()) == save);
+                save->onClick(); KIRIN_REQUIRE (offered == 71); offered = 0;
+            }
+            if (save->isVisible())
+                for (auto* other : autoView.getChildren())
+                    // The inventory surface is the keyboard / accessibility overlay over the whole content (v17, B-11568):
+                    // it never takes a click (the getComponentAt check above) and is meant to lie under Save result.
+                    if (other != save && other->isVisible() && other->getComponentID().startsWith ("measure-")
+                        && other->getComponentID() != "measure-auto-inventory")
+                    {
+                        if (save->getBounds().intersects (other->getBounds()))
+                            std::cerr << "save overlaps at width " << w << ": " << save->getBounds().toString() << " vs "
+                                      << other->getComponentID() << ' ' << other->getBounds().toString() << '\n';
+                        KIRIN_REQUIRE (! save->getBounds().intersects (other->getBounds()));
+                    }
+        }
+        a.run++; a.revision++; a.fileToken = 72; a.stage = measure_face::SessionStage::stopped;
+        autoView.setAutoSnapshot (a);
+        KIRIN_REQUIRE (! autoView.acceptsMeasureFilePresentation (71));
+        autoView.setMeasureFilePresentation (72);
+        KIRIN_REQUIRE (autoView.acceptsMeasureFilePresentation (72));
+        autoView.setMeasureDisclosureBlocked (true);
+        KIRIN_REQUIRE (! autoView.acceptsMeasureFilePresentation (72));
+        if (argc == 2) return 0;
+    }
+    if (argc == 2 && std::string_view (argv[1]) == "--reference-preparation-only")
+    {
+        verifyReferencePreparationStates();
+        return 0;
+    }
+    if (argc == 2 && std::string_view (argv[1]) == "--freq-aperture-row-only")
+    {
+        verifySpectrumApertureRow();
+        return 0;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "--prior-freq") return hypha::tests::prior_freq::run(juce::File(argv[2]));
     if (const auto result=hypha::tests::dispatchSpectrumBenchmark(argc,argv); result>=0) return result;
-    hypha::tests::verifyMetricFaceContract(); if (std::getenv ("HYPHA_METRIC_FACE_ONLY") != nullptr) return 0;
+    hypha::tests::verifyMetricFaceContract();
     hypha::tests::verifyChainClockPolicy();
     if (std::getenv ("HYPHA_SHAPE_ONLY") != nullptr)
     { hypha::tests::verifySpectrumShapeContract (KirinSpectrumView {}); return 0; }
@@ -169,7 +176,7 @@ int main (int argc, char** argv)
         return 0;
     }
     if (hypha::tests::verifyUiFeatureContracts (argc, argv)) return 0;
-    KIRIN_REQUIRE (hypha::tests::verifyMaterialLight());
+    KIRIN_REQUIRE (hypha::tests::verifyModuleLifetime() && hypha::tests::verifyMaterialLight());
     hypha::tests::verifyKeyLightCoordinateContract();
     hypha::tests::verifyPsbLightContract();
     hypha::tests::verifySurfaceLayerOrderContract();
@@ -188,7 +195,6 @@ int main (int argc, char** argv)
         KIRIN_REQUIRE (second.setEnabled (true));
         first.refreshNowForTest();
         KIRIN_REQUIRE (first.isEnabled());
-
         const auto blockedParent = preferenceDirectory.getChildFile ("not-a-directory");
         KIRIN_REQUIRE (hypha::storage::writeText (blockedParent, "blocker"));
         hypha::HoverHelpPreference fallback (blockedParent.getChildFile ("ui-preferences.txt"));
@@ -198,7 +204,6 @@ int main (int argc, char** argv)
     }
     KIRIN_REQUIRE (hypha::tests::removeFixtureDirectory (preferenceDirectory));
     hypha::tests::verifyLanguageContract();
-
     KIRIN_REQUIRE (std::abs (ui::spectrumStrokeScale (1.0f) - 1.0f) < 1.0e-6f);
     KIRIN_REQUIRE (std::abs (ui::spectrumStrokeScale (1.25f) - 1.12f) < 1.0e-6f);
     KIRIN_REQUIRE (std::abs (ui::spectrumStrokeScale (1.5f) - 1.22f) < 1.0e-6f);
@@ -217,7 +222,6 @@ int main (int argc, char** argv)
     }
     KIRIN_REQUIRE (! hypha::analysis_navigation::releasesSlot (
         AnalysisPage::meters, AnalysisPage::spectrum));
-
     hypha::PairDropdownButton pairDropdown;
     pairDropdown.setSize (ui::pairDropdownWidth, ui::nameFieldHeight);
     pairDropdown.setColour (juce::TextButton::buttonColourId, hypha::kFieldFill);
@@ -231,7 +235,6 @@ int main (int argc, char** argv)
     }
     const int arrowPixels = countExactPixels (dropdownImage, hypha::COL_FLORA);
     KIRIN_REQUIRE (arrowPixels >= 8);
-
     hypha::SpectrumComponent spectrum;
     spectrum.setPresentationContext (hypha::presentation::forEditor (
         ui::editorWidth, ui::editorHeight));
@@ -388,32 +391,31 @@ int main (int argc, char** argv)
         lineEncodingSpectrum.paintEntireComponent (graphics, true);
     }
     const auto referencePlot = hypha::spectrum_geometry::dataPlotBoundsFor (
-        lineEncodingSpectrum.getLocalBounds().toFloat());
+        lineEncodingSpectrum.getLocalBounds().toFloat(), false, 96.0f, false); // Δ の図の枠
+    const auto noLines = hypha::tests::spectrumWithoutLines (lineEncodingSpectrum, lineEncodingSnapshot,
+        hypha::presentation::forEditor (ui::editorWidth, ui::editorHeight));
     const int innerPlotWidth = juce::roundToInt (referencePlot.getWidth());
     const int preCurveY = juce::roundToInt (
         referencePlot.getY() + (32.0f / 96.0f) * referencePlot.getHeight());
     const int postCurveY = juce::roundToInt (
         referencePlot.getY() + (72.0f / 96.0f) * referencePlot.getHeight());
     const juce::Rectangle<int> curveProbe (
-        ui::spectrumPlotLeftInset, preCurveY - 2, innerPlotWidth, 5);
+        juce::roundToInt (referencePlot.getX()), preCurveY - 2, innerPlotWidth, 5);
     const juce::Rectangle<int> postCurveProbe (
-        ui::spectrumPlotLeftInset, postCurveY - 2, innerPlotWidth, 5);
-    const int preCurveRuns = countColourRunsAcross (
-        lineEncodingImage, curveProbe, hypha::COL_SPECTRUM_PRE);
-    const int postCurveRuns = countColourRunsAcross (
-        lineEncodingImage, postCurveProbe, hypha::COL_SPECTRUM_POST);
-    const int preCurveColumns = countColourColumnsAcross (
-        lineEncodingImage, curveProbe, hypha::COL_SPECTRUM_PRE);
-    const int postCurveColumns = countColourColumnsAcross (
-        lineEncodingImage, postCurveProbe, hypha::COL_SPECTRUM_POST);
+        juce::roundToInt (referencePlot.getX()), postCurveY - 2, innerPlotWidth, 5);
+    const int preCurveRuns = hypha::tests::drawnRuns (
+        lineEncodingImage, noLines, curveProbe);
+    const int postCurveRuns = hypha::tests::drawnRuns (
+        lineEncodingImage, noLines, postCurveProbe);
+    const int preCurveColumns = hypha::tests::drawnColumns (
+        lineEncodingImage, noLines, curveProbe);
+    const int postCurveColumns = hypha::tests::drawnColumns (
+        lineEncodingImage, noLines, postCurveProbe);
     std::cout << "Spectrum reference continuity: PRE-runs=" << preCurveRuns
               << ", PRE-columns=" << preCurveColumns << '/' << innerPlotWidth
               << ", POST-runs=" << postCurveRuns
               << ", POST-columns=" << postCurveColumns << '/' << innerPlotWidth << '\n';
-    // Software rasterizers can leave a handful of one-pixel colour-probe gaps where a
-    // translucent antialiased hairline crosses a pixel centre. Require near-full coverage
-    // and only a few runs, which rejects a dashed encoding without assuming identical
-    // subpixel rasterization on CoreGraphics and Windows.
+    // A few one-pixel gaps are rasterizer noise; near-full coverage in few runs rejects a dashed line.
     constexpr float minimumContinuousCoverage = 0.90f;
     KIRIN_REQUIRE (preCurveRuns >= 1 && preCurveRuns <= 5);
     KIRIN_REQUIRE (postCurveRuns >= 1 && postCurveRuns <= 5);
@@ -421,7 +423,6 @@ int main (int argc, char** argv)
                        >= (float) innerPlotWidth * minimumContinuousCoverage);
     KIRIN_REQUIRE ((float) postCurveColumns
                        >= (float) innerPlotWidth * minimumContinuousCoverage);
-
     // An open editor holds the material cache (HyphaMaterialCache.h), so its steady repaint draws
     // the static panels and wells from images. The gate measures that repaint.
     const hypha::material_cache::Lifetime editorMaterial;
@@ -487,7 +488,6 @@ int main (int argc, char** argv)
     std::cout << " ms/frame\n";
     // Last: its magnified paints must not warm or load the machine for the budgets above.
     hypha::tests::verifyMagnifiedInspectionBudget();
-
     std::cout << "UI render contract passed: vector-arrow=" << arrowPixels << " pixels"
               << ", PRE-runs=" << preCurveRuns
               << ", POST-runs=" << postCurveRuns

@@ -1,3 +1,5 @@
+#include "../HyphaJsonText.h"
+#include "../HyphaThreadName.h"
 #include "ReferenceRuntimeV2Controller.h"
 #include "ReferenceLibraryOpenOutcome.h"
 #include "ReferenceRuntimeRepositoryParsing.h"
@@ -113,6 +115,8 @@ void LibraryReceivedWriter::observe (const RuntimeIdentity& identity, const Runt
         latestText = receivedJson (identity, revision, latestSkipped, nowMs, setsRevision, setsHash);
         writePending = latestText.isNotEmpty();
         latestStored = false;
+        retryUsed = false;
+        retryAt = {};
     }
     service (nowMs);
 }
@@ -126,14 +130,25 @@ void LibraryReceivedWriter::service (std::int64_t nowMs)
         try { written = running.get(); } catch (...) {} // 通知の失敗を C の作業スレッドへ伝えない
         running = {};
         latestStored = written && ! writePending;
+        if (!written && !writePending) retryOnce();
     }
     if (running.valid()) return;
     if (latestStored && ! folder.getChildFile (latestId + ".json").existsAsFile())
     {
         writePending = true;
         latestStored = false;
+        retryUsed = false;
+        retryAt = {};
     }
-    if (writePending) startWrite (nowMs);
+    if (writePending && std::chrono::steady_clock::now() >= retryAt) startWrite (nowMs);
+}
+
+void LibraryReceivedWriter::retryOnce() noexcept
+{
+    if (retryUsed || latestText.isEmpty()) return;
+    retryUsed = true;
+    writePending = true;
+    retryAt = std::chrono::steady_clock::now() + std::chrono::seconds (1);
 }
 
 void LibraryReceivedWriter::startWrite (std::int64_t nowMs)
@@ -154,9 +169,9 @@ void LibraryReceivedWriter::startWrite (std::int64_t nowMs)
             return written;
         });
         running = job.get_future().share();
-        std::thread (std::move (job)).detach();
+        std::thread ([job = std::move (job)] () mutable { ::hypha::nameThisThread ("hypha-ref-recv"); job(); }).detach();
     }
-    catch (const std::system_error&) { running = {}; } // thread を作れないときは書けないときと同じ
+    catch (const std::system_error&) { running = {}; retryOnce(); } // thread を作れないときも一度だけ再試行
 }
 
 bool RuntimeV2Controller::requestLibraryRecovery()
@@ -195,7 +210,7 @@ bool RuntimeV2Controller::requestLibraryRecovery()
     object->setProperty ("check_id", currentSnapshot.checkId);
     const auto file = root.getChildFile ("library/open").getChildFile (id + ".json");
     if (! file.getParentDirectory().createDirectory()) return false;
-    if (! hypha::storage::writeText (file, juce::JSON::toString (juce::var (object)))) return false;
+    if (! hypha::storage::writeText (file, hypha::json_text::toString (juce::var (object)))) return false;
     pendingLibraryOpen = file;
     libraryOpenRequestedAt = requestedAt;
     currentSnapshot.recoveryStatus = "pending";

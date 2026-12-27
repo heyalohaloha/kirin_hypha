@@ -1,6 +1,9 @@
 #pragma once
+#include "HyphaDisplayNumber.h"
 
+#include "HyphaDisplayDecimal.h"
 #include <cmath>
+#include "HyphaDisplayDecimal.h"
 #include <juce_core/juce_core.h>
 
 #include "kirin_hypha_chain_observation.h"
@@ -16,8 +19,9 @@ inline juce::String tpThreshold (std::uint8_t severity)
 inline juce::String summaryText (const KirinChainSnapshot& snapshot,
                                  const KirinChainPoint& point, bool compact)
 {
-    const auto relation = std::isfinite (point.relation)
-        ? juce::String (point.relation >= 0.0 ? "+" : "") + juce::String (point.relation, 1)
+    const auto rounded = display_decimal::rounded (point.relation, 1);
+    const auto relation = std::isfinite (rounded)
+        ? juce::String (rounded >= 0.0 ? "+" : "") + hypha::display_number::fixedAscii (rounded, 1)
         : juce::String ("?");
     const auto prefix = juce::String (snapshot.status == KIRIN_CHAIN_HOLD ? "HOLD " : "")
         + (compact ? "REL" : "REL ") + relation;

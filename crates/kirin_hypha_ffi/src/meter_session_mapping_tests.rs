@@ -19,6 +19,8 @@ fn snapshot_layout_and_mapping_are_stable() {
         measurement_epoch: 7,
         sample_rate: 48_000,
         active_frames: 96_123,
+        run_max_lufs_s: None,
+        continuous_observed_frames: 0,
         observed_frames: 96_000,
         current,
         max_lufs_m: Some(-10.6),
@@ -31,6 +33,7 @@ fn snapshot_layout_and_mapping_are_stable() {
         },
         plr: Some(14.2),
         song_psr: Some(6.4),
+        stop_tail: Default::default(),
         stereo: kirin_measure::StereoMeterSnapshot {
             channels: 2,
             sample_peak_dbfs: std::array::from_fn(|slot| {
@@ -42,6 +45,7 @@ fn snapshot_layout_and_mapping_are_stable() {
             true_peak_dbtp: std::array::from_fn(|slot| {
                 [Some(-0.8), Some(-1.8)].get(slot).copied().flatten()
             }),
+            true_peak_full_400ms: false,
             instant_true_peak_dbtp: std::array::from_fn(|slot| {
                 [Some(-0.9), Some(-1.9)].get(slot).copied().flatten()
             }),
@@ -76,7 +80,12 @@ fn snapshot_layout_and_mapping_are_stable() {
     assert_eq!(mapped.max_lufs_m, -10.6);
     assert_eq!(mapped.lufs_s, -14.8);
     assert_eq!(mapped.lufs_i, -15.0);
-    assert_eq!(mapped.lra, 4.2);
+    assert!(mapped.lra.is_nan()); // the 2-second snapshot is WARMING
+    let mut mature = snapshot.clone();
+    mature.active_frames = 48_000 * 601 / 10;
+    assert_eq!(to_c_meter_session(&mature).lra, 4.2);
+    mature.summary.lra = None;
+    assert!(to_c_meter_session(&mature).lra.is_nan());
     assert_eq!(mapped.true_peak, -1.1);
     assert_eq!(mapped.max_true_peak, -0.8);
     assert_eq!(mapped.plr, 14.2);

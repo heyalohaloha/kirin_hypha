@@ -8,7 +8,7 @@ use crate::pairing_scope::LatchedPre;
 use crate::record::RecordStateMachine;
 use crate::storage::StoragePaths;
 
-use super::{TriggerPairResolutionFn, TriggerStopResolutionFn};
+use super::TriggerStopResolutionFn;
 
 #[path = "io_thread_post_wav_binding.rs"]
 mod wav_binding;
@@ -49,7 +49,6 @@ pub(super) struct PostControlPolls {
     broadcasts: PollDeadline,
     wav_binding: PollDeadline,
     wav_binding_observer: wav_binding::WavBindingObserver,
-    processed_keep: crate::broadcast_edge::BroadcastEdgeMemory,
     processed_stop: crate::broadcast_edge::BroadcastEdgeMemory,
 }
 
@@ -64,7 +63,6 @@ impl PostControlPolls {
             broadcasts: PollDeadline::new(now, IO_TICK),
             wav_binding: PollDeadline::new(now, ONE_SECOND),
             wav_binding_observer: wav_binding::WavBindingObserver::default(),
-            processed_keep: crate::broadcast_edge::BroadcastEdgeMemory::default(),
             processed_stop: crate::broadcast_edge::BroadcastEdgeMemory::default(),
         }
     }
@@ -82,7 +80,6 @@ impl PostControlPolls {
         record_ingress: &Arc<crate::RecordIngress>,
         latched_pre: &Arc<Mutex<Option<LatchedPre>>>,
         daw_session_id: &Arc<RwLock<String>>,
-        trigger_pair_resolution: &TriggerPairResolutionFn,
         trigger_stop_resolution: &TriggerStopResolutionFn,
     ) {
         if self.wav_binding.is_due(Instant::now()) {
@@ -142,13 +139,11 @@ impl PostControlPolls {
                     post_instance_id,
                     daw_session_id,
                     record_sm,
-                    &mut self.processed_keep,
                     &mut self.processed_stop,
-                    trigger_pair_resolution,
                     trigger_stop_resolution,
                 );
             } else {
-                log::warn!("[all_keep] StoragePaths::default_platform() failed; skipping tick");
+                log::warn!("[all_stop] StoragePaths::default_platform() failed; skipping tick");
             }
             self.broadcasts.complete(Instant::now());
         }

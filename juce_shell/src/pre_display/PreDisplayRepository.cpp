@@ -6,6 +6,7 @@
 #include <juce_cryptography/juce_cryptography.h>
 
 #include "PreDisplayProtocol.h"
+#include "PreDisplaySharedRead.h"
 
 namespace hypha::pre_display
 {
@@ -26,8 +27,8 @@ namespace hypha::pre_display
             return true;
         }
 
-        bool readBoundedFile (const juce::File& file, std::int64_t maximumBytes,
-                              juce::MemoryBlock& bytes)
+        bool readBoundedFileDirect (const juce::File& file, std::int64_t maximumBytes,
+                                    juce::MemoryBlock& bytes)
         {
             if (! file.existsAsFile() || file.isSymbolicLink())
                 return false;
@@ -44,6 +45,14 @@ namespace hypha::pre_display
                 return false;
             bytes = std::move (candidate);
             return true;
+        }
+
+        bool readBoundedFile (const juce::File& file, std::int64_t maximumBytes,
+                              juce::MemoryBlock& bytes)
+        {
+            if (maximumBytes > maxPointerBytes) return readBoundedFileDirect (file, maximumBytes, bytes);  // 案内の本体は覚えない
+            return sharedRead (file, bytes, [maximumBytes] (const juce::File& target, juce::MemoryBlock& out)
+                               { return readBoundedFileDirect (target, maximumBytes, out); });
         }
 
         juce::var parseJson (const juce::MemoryBlock& bytes)

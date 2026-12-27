@@ -1,5 +1,7 @@
 #pragma once
 #include "../src/live_compare/CallbackWallClock.h"
+#include <atomic>
+#include "../src/signal/ProductStageMailbox.h" // here: the N1870 cases are included inside a namespace
 #include <cmath>
 #include <stdexcept>
 
@@ -18,10 +20,16 @@ public:
     ProductTestClock()
     {
         std::uint64_t expected = 0;
-        if (! live_compare::testCallbackNanos.compare_exchange_strong (expected, initial))
+        if (! live_compare::testCallbackNanos.compare_exchange_strong (expected, start.load()))
             throw std::logic_error ("only one synthetic host may own the callback clock");
     }
-    ~ProductTestClock() { live_compare::testCallbackNanos.store (0); }
+    ~ProductTestClock()
+    {
+        // A process has one steady clock: what is process-wide in the product (the
+        // POST hold) must never see it go back because the next host was made.
+        start.store (live_compare::testCallbackNanos.load() + minute);
+        live_compare::testCallbackNanos.store (0);
+    }
     ProductTestClock (const ProductTestClock&) = delete;
     ProductTestClock& operator= (const ProductTestClock&) = delete;
 
@@ -43,7 +51,8 @@ public:
     { return std::chrono::steady_clock::time_point (std::chrono::nanoseconds (nanos())); }
 
 private:
-    static constexpr std::uint64_t initial = 1'000'000'000;
+    static constexpr std::uint64_t minute = 60'000'000'000;
+    static inline std::atomic<std::uint64_t> start { 1'000'000'000 };
     long double remainder = 0;
 };
 }

@@ -93,6 +93,7 @@ fn late_pair() -> (Side, Side, TimeComparisonState) {
 #[test]
 fn late_post_compares_from_the_next_common_transport_start() {
     let (mut pre, mut post, mut state) = late_pair();
+    assert_eq!(state.reason, TimeComparisonReason::ClockUnverified);
     pre.session.pause();
     post.session.pause();
     state.fail(TimeComparisonReason::Stopped);
@@ -222,4 +223,26 @@ fn a_peer_without_the_optional_start_field_keeps_the_older_clock_gate() {
     let old: TimeWirePoint = serde_json::from_value(old).unwrap();
     assert_eq!(old.playback_start, None);
     assert!(!pre.comparison_clock_proven(old));
+}
+
+/// A cycle wrap is a transport start both sides see: no stop is needed.
+#[test]
+fn late_post_compares_from_the_next_wrap_of_a_playing_cycle() {
+    let (mut pre, mut post, mut state) = late_pair();
+    assert_eq!(state.reason, TimeComparisonReason::ClockUnverified);
+    pre.start(0);
+    post.start(0);
+    for cell in 0..31 {
+        pre.cell(cell * 4_800, false);
+        post.cell(cell * 4_800, false);
+        join(&pre, &post, &mut state);
+    }
+    assert_eq!(state.reason, TimeComparisonReason::Active);
+    for metric in [0, 1] {
+        assert!(state
+            .point
+            .as_ref()
+            .and_then(|p| p.wire.values[metric])
+            .is_some_and(|v| v.abs() < 1e-6));
+    }
 }

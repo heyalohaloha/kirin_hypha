@@ -48,3 +48,8 @@ vst3-com = { path = "vendor/vst3-com-expression" }
 # Opt-in bounded M/S readout cache; upstream scalar queries remain the numeric oracle.
 [patch.crates-io]
 ebur128 = { path = "vendor/ebur128" }
+
+# The loudness filters (the BS.1770-6 low-pass has up to 601 taps) are too slow to test
+# unoptimised; only this dependency is optimised in dev and test builds.
+[profile.dev.package.ebur128]
+opt-level = 3

@@ -118,6 +118,24 @@ where
     result
 }
 
+/// Nonblocking read-side serialization. Never create a lock/marker or wait with a host lock.
+pub(crate) fn try_with_existing_generation_lifecycle<T>(
+    base_dir: &Path,
+    capture_generation_id: &str,
+    action: impl FnOnce() -> T,
+) -> io::Result<Option<T>> {
+    use std::fs::TryLockError;
+    let lock = fs::File::open(generation_lifecycle_lock_path(
+        base_dir,
+        capture_generation_id,
+    ))?;
+    match lock.try_lock_shared() {
+        Ok(()) => Ok(Some(action())),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error),
+    }
+}
+
 pub fn mark_generation_terminal(
     base_dir: &Path,
     generation: &CaptureGeneration,

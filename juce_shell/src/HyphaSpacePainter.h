@@ -18,6 +18,7 @@ void paint (juce::Graphics&,
             const KirinMeterSession&,
             const mono_sum_history::History&,
             bool available,
+            bool haveFormat,
             bool compactMeter,
             presentation::Context, space_live::Display* live = nullptr);
 }

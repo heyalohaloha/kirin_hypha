@@ -8,6 +8,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 type Link = Option<Box<Node>>;
 // Shared I/LRA budget for the additional index only; canonical histories remain exact.
 const SUMMARY_CACHE_MAX_NODES: usize = 65_536;
+// One hour of LRA energies: how much the sorted list grows at a time.
+const SORTED_RANGE_STEP: usize = 36_000;
+
+fn in_order(node: &Link, energies: &mut Vec<f64>) {
+    if let Some(node) = node {
+        in_order(&node.left, energies);
+        energies.extend((0..node.copies).map(|_| node.energy));
+        in_order(&node.right, energies);
+    }
+}
 
 struct Node {
     energy: f64,
@@ -261,6 +271,11 @@ pub(super) struct SummaryCache {
     nodes: usize,
     node_limit: usize,
     capped: bool,
+    /// Past the node budget (about 55 minutes of one song) the LRA energies stay here in ascending
+    /// order, 8 bytes each. They are the same values that the canonical query sorts, so its
+    /// arithmetic gives the same bits, and a growing song is not copied and sorted every 100 ms.
+    sorted_range: Vec<f64>,
+    range_invalid: bool,
 }
 
 impl Default for SummaryCache {
@@ -271,6 +286,8 @@ impl Default for SummaryCache {
             nodes: 0,
             node_limit: SUMMARY_CACHE_MAX_NODES,
             capped: false,
+            sorted_range: Vec::new(),
+            range_invalid: false,
         }
     }
 }
@@ -284,9 +301,31 @@ impl SummaryCache {
         self.add(energy, false);
     }
 
+    fn add_sorted_range(&mut self, energy: f64) {
+        if energy.is_nan() {
+            self.range_invalid = true;
+        } else if energy >= crate::histogram_bins::BOUNDARIES[0] {
+            if self.sorted_range.len() == self.sorted_range.capacity() {
+                self.sorted_range.reserve_exact(SORTED_RANGE_STEP);
+            }
+            let at = self.sorted_range.partition_point(|&other| other <= energy);
+            self.sorted_range.insert(at, energy);
+        }
+    }
+
+    fn sorted_loudness_range(&self) -> f64 {
+        if self.range_invalid {
+            return f64::NAN;
+        }
+        crate::history::Queue::loudness_range(&self.sorted_range)
+    }
+
     fn add(&mut self, energy: f64, integrated: bool) {
         if self.capped {
-            // Canonical I changes only with accepted 100 ms energy; LRA at its 1 s cadence.
+            if !integrated {
+                self.add_sorted_range(energy);
+            }
+            // Canonical I changes only with accepted 100 ms energy; LRA at its 100 ms cadence after a full 3 s window.
             // Keep repeated 32-sample pushes from rescanning an unchanged canonical history.
             if energy >= crate::histogram_bins::BOUNDARIES[0] || energy.is_nan() {
                 let energies = if integrated {
@@ -305,7 +344,14 @@ impl SummaryCache {
         };
         if new_node && self.nodes == self.node_limit {
             // Never approximate/drop canonical energies. Release only the auxiliary trees;
-            // later queries use the original algorithms until explicit RESET starts fresh.
+            // later queries use the original arithmetic until explicit RESET starts fresh.
+            self.range_invalid = self.range.invalid;
+            self.sorted_range
+                .reserve_exact(count(&self.range.root) as usize + SORTED_RANGE_STEP);
+            in_order(&self.range.root, &mut self.sorted_range);
+            if !integrated {
+                self.add_sorted_range(energy);
+            }
             self.integrated = Energies::default();
             self.range = Energies::default();
             self.nodes = 0;
@@ -367,7 +413,9 @@ impl EbuR128 {
             || self.loudness_range(),
             |cache| {
                 if cache.capped {
-                    return cache.range.canonical_query(|| self.loudness_range());
+                    return cache
+                        .range
+                        .canonical_query(|| Ok(cache.sorted_loudness_range()));
                 }
                 Ok(cache
                     .range

@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaTextStyle.h"
 #include "../src/HyphaLanguage.h"
@@ -20,7 +21,8 @@ inline void verify()
             for (const auto preset : observatory::sizePresets)
                 for (const bool vu : { false, true })
                 {
-                    observatory::View view (role);
+                    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+                    auto& view = *viewHeap;
                     view.setSize (preset.width, preset.height);
                     view.setManualHybridVuVisible (vu);
                     const auto text = juce::String (role == observatory::Role::post ? "POST" : "PRE");

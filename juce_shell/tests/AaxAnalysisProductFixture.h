@@ -269,6 +269,19 @@ struct Fixture
                      : post->pollAbsoluteBatch (absolute)
                         && absolute.latest.status == KIRIN_SPECTRUM_WARMING_UP && absolute.latest.has_data == 0;
     }
+    // A range this host cannot prove: no SHARP and no PSB difference, ever. Both say "preparing"
+    // for the product's 2 s display budget of a POST with no clock (WARMUP_LIMIT, wall time) and
+    // may say "unavailable" only after it, so a slow machine passes without accepting it early.
+    bool waitingOnUnprovableLoop (std::chrono::steady_clock::time_point entered)
+    {
+        const auto waiting = [&] (int status) { return status == KIRIN_SPECTRUM_WARMING_UP
+            || (status == KIRIN_SPECTRUM_UNAVAILABLE
+                && std::chrono::steady_clock::now() - entered >= std::chrono::seconds (2)); };
+        KirinPerceptualBatch batch {};
+        KirinPsbView psb {};
+        return post->pollPerceptualBatch (batch) && batch.latest.has_data == 0 && waiting (batch.latest.status)
+            && post->pollPsb (psb) && psb.has_data == 0 && waiting (psb.status);
+    }
     bool psbPreparing()
     {
         KirinPsbView psb {};

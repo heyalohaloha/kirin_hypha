@@ -44,17 +44,6 @@ if (![string]::IsNullOrWhiteSpace($PreviousInstallerDir)) {
 } elseif ($Signing -eq "signed") {
   throw "Signed release verification requires -PreviousInstallerDir with the pinned previous public installers"
 }
-$vst3Root = if ($withAax) {
-  Join-Path $env:CommonProgramFiles "VST3"
-} else {
-  Join-Path $env:LOCALAPPDATA "Programs\Common\VST3"
-}
-$uninstallRoot = if ($withAax) {
-  Join-Path $env:ProgramFiles "Kirin Mastering\Kirin Hypha"
-} else {
-  Join-Path $env:LOCALAPPDATA "Programs\Kirin Mastering\Kirin Hypha"
-}
-$cleanScope = if ($withAax) { "all-users" } else { "current-user" }
 function Verify-InstalledLegalDelivery {
   if ($null -eq $manifestData.legalDelivery) {
     if ($Signing -eq 'signed') { throw 'Signed installer legal delivery evidence is missing' }
@@ -74,8 +63,6 @@ function Verify-InstalledLegalDelivery {
   }
 }
 $aaxRoot = Join-Path $env:CommonProgramFiles "Avid\Audio\Plug-Ins"
-$preBundle = Join-Path $vst3Root "Kirin Hypha PRE.vst3"
-$postBundle = Join-Path $vst3Root "Kirin Hypha POST.vst3"
 $preAaxBundle = Join-Path $aaxRoot "Kirin Hypha PRE.aaxplugin"
 $postAaxBundle = Join-Path $aaxRoot "Kirin Hypha POST.aaxplugin"
 $paceVerified = if ($withAax -and ![string]::IsNullOrWhiteSpace($AaxPaceRecord)) {
@@ -84,85 +71,86 @@ $paceVerified = if ($withAax -and ![string]::IsNullOrWhiteSpace($AaxPaceRecord))
 $resolvedWraptool = if ($withAax -and $null -eq $paceVerified) { Resolve-AaxWraptool $AaxWraptool } else { "" }
 $payloadHashes = Get-HyphaPayloadHashes $payloadPath $withAax
 
-Assert-HyphaInstallerEnvironment | Out-Null
-
-# Phase 1: fresh install on a clean machine, same-version reinstall and uninstall.
-New-Item -ItemType Directory -Force -Path $vst3Root | Out-Null
-$sentinel = Join-Path $vst3Root ("kirin-hypha-preserve-" + [Guid]::NewGuid().ToString("N") + ".txt")
-Set-Content -LiteralPath $sentinel -Value "unrelated VST3 sentinel" -Encoding utf8
-$aaxSentinel = $null
-if ($withAax) {
-  New-Item -ItemType Directory -Force -Path $aaxRoot | Out-Null
-  $aaxSentinel = Join-Path $aaxRoot ("kirin-hypha-preserve-" + [Guid]::NewGuid().ToString("N") + ".txt")
-  Set-Content -LiteralPath $aaxSentinel -Value "unrelated AAX sentinel" -Encoding utf8
-}
+# Phase 1: each applicable scope starts clean and finishes install, reinstall and uninstall.
+$expectedFreshScopes = if ($withAax) { @("all-users") } else { @("current-user", "all-users") }
+$freshScopes = @()
 $records = @()
-$uninstallerPath = $null
+foreach ($cleanScope in $expectedFreshScopes) {
+  Assert-HyphaInstallerEnvironment | Out-Null
+  $vst3Root = if ($cleanScope -eq "all-users") {
+    Join-Path $env:CommonProgramFiles "VST3"
+  } else {
+    Join-Path $env:LOCALAPPDATA "Programs\Common\VST3"
+  }
+  $uninstallRoot = if ($cleanScope -eq "all-users") {
+    Join-Path $env:ProgramFiles "Kirin Mastering\Kirin Hypha"
+  } else {
+    Join-Path $env:LOCALAPPDATA "Programs\Kirin Mastering\Kirin Hypha"
+  }
+  $preBundle = Join-Path $vst3Root "Kirin Hypha PRE.vst3"
+  $postBundle = Join-Path $vst3Root "Kirin Hypha POST.vst3"
+  $preserved = @()
+  $scopeRecords = @()
+  $uninstallerPath = $null
+  $freshLifecycleVerified = $false
 
-try {
-  $records += Get-SignatureRecord "installer" $installerPath $Signing
-  $installScope = if ($withAax) { "/ALLUSERS" } else { "/CURRENTUSER" }
-  foreach ($installPass in 1..2) {
-    $process = Start-Process -FilePath $installerPath -ArgumentList @(
-      "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", $installScope
-    ) -Wait -PassThru
-    if ($process.ExitCode -ne 0) {
-      throw "Installer pass $installPass failed with exit code $($process.ExitCode)"
+  try {
+    $preserved = @(New-HyphaPreservedSet -PluginScope $cleanScope -IncludeAax:$withAax)
+    $scopeRecords += Get-SignatureRecord "installer" $installerPath $Signing
+    $installScope = if ($cleanScope -eq "all-users") { "/ALLUSERS" } else { "/CURRENTUSER" }
+    foreach ($installPass in 1..2) {
+      $process = Start-Process -FilePath $installerPath -ArgumentList @(
+        "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", $installScope
+      ) -Wait -PassThru
+      Write-Host "[hypha-installer] setup pass=$installPass exit=$($process.ExitCode) scope=$cleanScope"
+      if ($process.ExitCode -ne 0) {
+        throw "Installer pass $installPass failed with exit code $($process.ExitCode)"
+      }
+      Wait-PathState $preBundle $true "installed PRE bundle"
+      Wait-PathState $postBundle $true "installed POST bundle"
+      $passRecords = @(Assert-Payload $vst3Root $payloadPath $Signing)
+      if ($withAax) {
+        Wait-PathState $preAaxBundle $true "installed PRE AAX bundle"
+        Wait-PathState $postAaxBundle $true "installed POST AAX bundle"
+        $passRecords += @(Assert-AaxPayload $aaxRoot $payloadPath $resolvedWraptool $paceVerified)
+      }
+      Assert-HyphaResolvedPayload $payloadHashes $cleanScope "Fresh install pass $installPass" | Out-Null
+      Assert-HyphaRegistration $cleanScope $version "Fresh install pass $installPass" | Out-Null
+      $uninstallerPath = Resolve-HyphaUninstaller $uninstallRoot
+      Verify-InstalledLegalDelivery
+      Assert-HyphaPreservedSet $preserved "Fresh install pass $installPass"
+      if ($installPass -eq 2) { $scopeRecords += $passRecords }
     }
-    Wait-PathState $preBundle $true "installed PRE bundle"
-    Wait-PathState $postBundle $true "installed POST bundle"
-    $passRecords = @(Assert-Payload $vst3Root $payloadPath $Signing)
-    if ($withAax) {
-      Wait-PathState $preAaxBundle $true "installed PRE AAX bundle"
-      Wait-PathState $postAaxBundle $true "installed POST AAX bundle"
-      $passRecords += @(Assert-AaxPayload $aaxRoot $payloadPath $resolvedWraptool $paceVerified)
-    }
-    Assert-HyphaResolvedPayload $payloadHashes $cleanScope "Fresh install pass $installPass" | Out-Null
-    Assert-HyphaRegistration $cleanScope $version "Fresh install pass $installPass" | Out-Null
-    $uninstallerPath = Resolve-HyphaUninstaller $uninstallRoot
-    Verify-InstalledLegalDelivery
-    if ($installPass -eq 2) { $records += $passRecords }
-  }
 
-  $records += Get-SignatureRecord "installed uninstaller" $uninstallerPath $Signing
+    $scopeRecords += Get-SignatureRecord "installed uninstaller" $uninstallerPath $Signing
 
-  $uninstall = Start-Process -FilePath $uninstallerPath -ArgumentList @(
-    "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
-  ) -Wait -PassThru
-  if ($uninstall.ExitCode -ne 0) {
-    throw "Uninstaller failed with exit code $($uninstall.ExitCode)"
-  }
-  Wait-PathState $preBundle $false "PRE bundle removal"
-  Wait-PathState $postBundle $false "POST bundle removal"
-  if ($withAax) {
-    Wait-PathState $preAaxBundle $false "PRE AAX bundle removal"
-    Wait-PathState $postAaxBundle $false "POST AAX bundle removal"
-  }
-  if (!(Test-Path -LiteralPath $sentinel -PathType Leaf)) {
-    throw "Uninstaller removed an unrelated VST3 file"
-  }
-  if ($withAax -and !(Test-Path -LiteralPath $aaxSentinel -PathType Leaf)) {
-    throw "Uninstaller removed an unrelated AAX file"
-  }
-  if (@(Find-HyphaUninstallEntries).Count -ne 0) {
-    throw "Uninstaller left a Kirin Hypha registry entry"
-  }
-} finally {
-  if ($null -ne $uninstallerPath -and (Test-Path -LiteralPath $uninstallerPath -PathType Leaf)) {
-    Start-Process -FilePath $uninstallerPath -ArgumentList @(
+    $uninstall = Start-Process -FilePath $uninstallerPath -ArgumentList @(
       "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
-    ) -Wait -ErrorAction SilentlyContinue | Out-Null
-  }
-  $ownedPaths = @($preBundle, $postBundle, $uninstallRoot)
-  if ($withAax) { $ownedPaths += @($preAaxBundle, $postAaxBundle) }
-  foreach ($ownedPath in $ownedPaths) {
-    if (Test-Path -LiteralPath $ownedPath) {
-      Remove-Item -LiteralPath $ownedPath -Recurse -Force -ErrorAction SilentlyContinue
+    ) -Wait -PassThru
+    Write-Host "[hypha-installer] uninstall exit=$($uninstall.ExitCode) scope=$cleanScope"
+    if ($uninstall.ExitCode -ne 0) {
+      throw "Uninstaller failed with exit code $($uninstall.ExitCode)"
     }
-  }
-  Remove-Item -LiteralPath $sentinel -Force -ErrorAction SilentlyContinue
-  if ($null -ne $aaxSentinel) {
-    Remove-Item -LiteralPath $aaxSentinel -Force -ErrorAction SilentlyContinue
+    Wait-PathState $preBundle $false "PRE bundle removal"
+    Wait-PathState $postBundle $false "POST bundle removal"
+    if ($withAax) {
+      Wait-PathState $preAaxBundle $false "PRE AAX bundle removal"
+      Wait-PathState $postAaxBundle $false "POST AAX bundle removal"
+    }
+    Assert-HyphaPreservedSet $preserved "Fresh uninstall"
+    if (@(Find-HyphaUninstallEntries).Count -ne 0) {
+      throw "Uninstaller left a Kirin Hypha registry entry"
+    }
+    Assert-HyphaSignatureRecords $scopeRecords $withAax $Signing
+    $freshLifecycleVerified = $true
+    $freshScopes += $cleanScope
+    $records = $scopeRecords
+  } finally {
+    if ($freshLifecycleVerified) {
+      Remove-HyphaPreservedSet $preserved
+    } else {
+      Write-Warning "Fresh lifecycle failed; preserve the runner's sample and failed installation for review. Do not retry or delete."
+    }
   }
 }
 
@@ -177,5 +165,10 @@ $expectedInstallerHash = [string]$manifestData.installer.sha256
 if ((Get-Sha256 $installerPath) -ne $expectedInstallerHash) {
   throw "Installer no longer matches its build manifest"
 }
-Write-HyphaInstallerQualification $manifestData $manifestPath $Signing $records $withAax $upgradeMatrix
-Write-Host "[hypha-installer] fresh install, repeat install, uninstall and upgrade verification passed"
+Write-HyphaInstallerQualification $manifestData $manifestPath $Signing $records $withAax $upgradeMatrix $freshScopes
+Write-Host "[hypha-installer] fresh install, repeat install and uninstall verification passed"
+if ($null -ne $upgradeMatrix) {
+  Write-Host "[hypha-installer] upgrade verification passed"
+} else {
+  Write-Host "[hypha-installer] upgrade verification not run: previous release installer was not supplied"
+}

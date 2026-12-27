@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const read = p => readFileSync(new URL('../'+p,import.meta.url),'utf8');
+test('occupied PRE and a missing matched value explain the next action without allowing the stale selection',()=>{
+ const menu=read('juce_shell/src/PluginEditorMenu.cpp'), label=read('juce_shell/src/HyphaPairLabels.h');
+ assert.match(menu,/labelEnabled.contains \(false\).*informationBlockedByBlind\(\)/);
+ assert.match(menu,/menu.addSectionHeader \(hypha::i18n::tr \(hypha::pair_labels::occupiedNextStep\)\)/);
+ assert.ok(label.includes('stop playback and unpair the other POST first'));
+ assert.match(menu,/! pairLocked && labelEnabled\[i\]/);
+ assert.match(menu,/ticket != safeThis->processorRef.restoreOrPairTicket\(\)/);
+ assert.ok(read('juce_shell/src/HyphaJapaneseMenus.cpp').includes('使用中のPREを使用するには'));
+ const state=read('juce_shell/src/HyphaComparisonPresentation.h');
+ assert.ok(state.includes('No current matched data: play audio through PRE and POST'));
+ assert.ok(state.includes('No common PRE / POST window after 3 s. Do not promise that replay fixes it.'));
+ const notice=read('juce_shell/src/PluginEditorObservatoryComparisonNotice.h');
+ assert.ok(notice.includes('frame.comparison_generation >= comparisonObservedGeneration'));
+ assert.ok(notice.includes('toastText.clear(); toastUntil = 0.0;'));
+ assert.ok(read('docs/manual/screen_and_keys.md').includes('一定時間待てば必ず比較できるわけではありません'));
+});

@@ -1,4 +1,5 @@
 #include "PreDisplayProjection.h"
+#include "../HyphaDisplayNumber.h"
 
 #include <algorithm>
 #include <cmath>
@@ -25,9 +26,9 @@ namespace hypha::pre_display
             if (value >= 1'000.0)
             {
                 const auto kHz = value / 1'000.0;
-                return juce::String (kHz, std::abs (kHz - std::round (kHz)) < 0.05 ? 0 : 1);
+                return hypha::display_number::fixedAscii (kHz, std::abs (kHz - std::round (kHz)) < 0.05 ? 0 : 1);
             }
-            return juce::String (value, std::abs (value - std::round (value)) < 0.05 ? 0 : 1);
+            return hypha::display_number::fixedAscii (value, std::abs (value - std::round (value)) < 0.05 ? 0 : 1);
         }
 
         template <typename Fact>

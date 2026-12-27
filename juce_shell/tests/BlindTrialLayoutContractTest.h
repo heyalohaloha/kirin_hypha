@@ -46,6 +46,9 @@ void verifyBlindTrialLayout (Require check, ListenLayoutShard shard = {})
         blind_preference_component_test::Harness h (rounds, candidate, preferenceFile);
         h.view.setSize (width, width * 2 / 3);
         h.view.setGuessing (guess);
+        // The fixture models a live trial, not merely a stored vote counter.
+        // Active playback credit is required separately for pending REVEAL.
+        h.status.trial.active = true;
         h.heard (votePhase != 0 ? 3 : 1);
         // Walk the real state machine before the first vote, as votes lock the count,
         // and through every answer before the separate REVEAL action.
@@ -69,6 +72,31 @@ void verifyBlindTrialLayout (Require check, ListenLayoutShard shard = {})
             + " delay=" + juce::String (int (delay)) + " repeating=" + juce::String (int (repeating))
             + " prePaused=" + juce::String (int (prePaused));
         const auto must = [&] (bool ok, const juce::String& why) { require (ok, context + ": " + why); };
+        if (finalVote && width == 300 && delay == Delay::none && !lowered && !repeating && !prePaused)
+        {
+            // Keep the last answer and discard the current receipt: REVEAL must
+            // still be blocked, and a hidden choice must not draw into this row.
+            h.status.trial.active = false;
+            h.view.setState (h.status, true, 1.0f, false);
+            const auto* reveal = h.view.findChildWithID ("live-blind-reveal");
+            must (h.accepted == static_cast<unsigned> (rounds) && h.view.screen().votingComplete
+                && reveal && !reveal->isEnabled() && !h.view.screen().revealEnabled
+                && !h.view.screen().guessShown && h.view.screen().instruction.isEmpty()
+                && h.view.screen().unguidedInstruction != "Reveal the sources when ready",
+                "last vote without a current receipt cannot expose REVEAL or another vote");
+            h.status.trial.active = true;
+            h.view.setState (h.status, true, 1.0f, false);
+            must (h.view.screen().revealEnabled && !h.view.screen().guessShown
+                && h.view.screen().instruction == "All rounds answered; reveal when ready",
+                "return of current receipt restores only the legitimate REVEAL action");
+        }
+        const auto frame = h.view.frameArea();
+        for (const auto* id : { "live-blind-reveal", "live-blind-end" })
+            if (const auto* action = h.view.findChildWithID (id); action != nullptr && action->isVisible())
+                must (frame.getBottom() > (float) action->getBottom(),
+                      juce::String ("the frame's foot line does not cross ") + id);
+        must (width < 600 || frame == h.view.getLocalBounds().toFloat().reduced (10.0f),
+              "the frame stays where it was on wide screens");
         const auto explanation = label (h.view, "text-3");
         const auto note = label (h.view, "notice");
         const auto whole = [&] (const juce::Label* item, const char* name)
@@ -95,7 +123,7 @@ void verifyBlindTrialLayout (Require check, ListenLayoutShard shard = {})
             priority.add (guide);
         }
         if (delay == Delay::changed) priority.add (live_compare_ui::unappliedNotice());
-        if (repeating) priority.add ("Repeated audio: checked per block");
+        if (repeating) priority.add ("Repeated audio: position checked each time");
         if (delay == Delay::unmeasured)
             priority.add (juce::String (live_compare_ui::unmeasuredNotice()) + " / " + live_compare_ui::chainDelayNotice());
         if (delay == Delay::notRemeasured) priority.add (live_compare_ui::notRemeasuredNotice());
@@ -194,12 +222,18 @@ void verifyBlindTrialLayout (Require check, ListenLayoutShard shard = {})
             if (finalVote)
             {
                 const auto* instruction = label (h.view, "text-2");
+                const auto* reveal = h.view.findChildWithID ("live-blind-reveal");
                 must (h.accepted == static_cast<unsigned> (rounds) && h.view.screen().votingComplete
+                    && reveal && reveal->isVisible() && reveal->isEnabled()
                     && h.view.screen().revealEnabled && voteQuestion && !voteQuestion->isVisible()
                     && progress && !progress->isVisible(), "after the last vote only the pending REVEAL action remains");
-                must (instruction && instruction->isVisible() && instruction->getFont().getHeight() >= 12.0f
-                    && instruction->getText() == "All rounds answered; reveal when ready", "mandatory final instruction replaces vote");
-                if (instruction)
+                if (actual.guidanceShown)
+                    must (instruction && !instruction->isVisible() && actual.instruction.isEmpty()
+                        && guide.isNotEmpty(), "recovery guidance takes priority over the final instruction");
+                else
+                    must (instruction && instruction->isVisible() && instruction->getFont().getHeight() >= 12.0f
+                        && instruction->getText() == "All rounds answered; reveal when ready", "mandatory final instruction replaces vote");
+                if (instruction && instruction->isVisible())
                 {
                     const auto body = instruction->getBorderSize().subtractedFrom (instruction->getLocalBounds());
                     must (text_style::shownWrappedHeight (instruction->getText(), instruction->getFont(), body.getWidth())

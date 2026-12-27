@@ -15,6 +15,7 @@ inline void require (bool value)
         std::exit (EXIT_FAILURE);
     }
 }
+inline void change (KirinMeterRunExtra& value) { ++value.clip_events[KIRIN_MAX_CHANNELS - 1]; }
 template <typename T> void change (T& value)
 {
     if constexpr (std::is_array_v<T>)
@@ -68,7 +69,7 @@ inline void verify()
     b.comparison_state = KIRIN_COMPARISON_STATE_ACTIVE; require (! same (a, b)); b.comparison_state = 0;
     b.comparison_reason = KIRIN_COMPARISON_REASON_LAYOUT_MISMATCH; require (! same (a, b)); b.comparison_reason = 0;
     b.meter_stalled = 1; require (! same (a, b)); b.meter_stalled = 0;
-    b.keep_first_pass_only = 1; require (! same (a, b)); b.keep_first_pass_only = 0;
+    b.record_first_pass_only = 1; require (! same (a, b)); b.record_first_pass_only = 0;
     b.comparison_generation = 8; require (! same (a, b)); b.comparison_generation = 0;
     b.comparison_identity = 9; require (! same (a, b)); b.comparison_identity = 0;
     b.version = 1; require (! same (a, b)); b.version = 0;
@@ -79,6 +80,9 @@ inline void verify()
     ++b.meter.clip_events[0]; require (! same (a, b));
     b.meter.clip_events[0] = a.meter.clip_events[0]; require (same (a, b));
     b.meter.channel_clip_latched[1] = 1; require (! same (a, b));
+    b.meter.channel_clip_latched[1] = 0; require (same (a, b));
+    b.meter.run_extras[0].run_id = 1; require (! same (a, b)); b.meter.run_extras[0].run_id = 0;
+    b.meter.run_extras[0].true_peak_dbtp = -1.0; require (! same (a, b));
     KirinWatchDisplay w {}, x {};
     w.current.lufs_s = x.current.lufs_s = -std::numeric_limits<double>::infinity();
     require (same (w, x));

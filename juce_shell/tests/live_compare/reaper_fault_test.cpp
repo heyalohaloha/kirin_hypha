@@ -12,6 +12,75 @@ void operator delete[] (void* p, std::size_t) noexcept { ::operator delete (p); 
 using namespace reaper_fixture;
 int main()
 {
+    {
+        Host h; h.warm();
+        constexpr auto hi = std::numeric_limits<std::int64_t>::max();
+        constexpr auto lo = std::numeric_limits<std::int64_t>::min();
+        auto b = h.post;
+        b.project = hi;
+        LoopTimeline timeline;
+        timeline.observe (b, rate);
+        ReaperCallbackContinuity local;
+        local.breaks (b, false, rate);
+        b.project = lo + frames - 1;
+        b.clock += frames;
+        require (local.breaks (b, true, rate), "overflow is not continuous project movement");
+        require (timeline.observe (b, rate).cause == TimelineBreak::projectMoved, "seek cannot wrap by integer overflow");
+        b.clock = hi;
+        timeline.observe (b, rate);
+        b.clock = lo + frames - 1;
+        b.project += frames;
+        require (timeline.observe (b, rate).cause == TimelineBreak::clockMoved, "wrapped processing clock retires the run");
+        LoopContext loop { true, true, 0., 0., 8., 120. };
+        auto after = loop;
+        after.ppq = loop.advance (frames, rate);
+        require (!loopPositionMatches (loop, hi, frames, after, lo + frames - 1, rate),
+                 "matching musical coordinates cannot prove overflowing sample movement");
+        for (auto span : { 1LL, 8192LL, 8193LL })
+        {
+            TimingSnapshot p;
+            require (readTiming (h.ring->header.timing, p), "timing fixture");
+            ReaperPairContinuity pairCheck;
+            pairCheck.observe (p, h.post);
+            p.sequence += 2;
+            p.block.clock += span;
+            p.block.project += span;
+            require (pairCheck.observe (p, h.post) == (span <= 8192 ? TimelineBreak::none : TimelineBreak::callbackGap),
+                     "one publication cannot cover a larger scheduling interval");
+            pairCheck.reset();
+            p.block.project = hi;
+            pairCheck.observe (p, h.post);
+            p.sequence += 2; ++p.block.clock; p.block.project = lo;
+            require (pairCheck.observe (p, h.post) == TimelineBreak::projectMoved, "reject a wrapped seek");
+            pairCheck.reset();
+            p.block.clock = lo;
+            pairCheck.observe (p, h.post);
+            p.sequence += 2; p.block.clock = hi;
+            require (pairCheck.observe (p, h.post) == TimelineBreak::callbackGap, "reject an unrepresentable clock gap");
+        }
+    }
+    for (int channels : { 1, 2 })
+    for (unsigned demand : { 0u, 1u })
+    {
+        Host h; h.channels = channels; h.warm();
+        auto& header = h.ring->header;
+        const auto run = header.run.load(), count = header.published.load();
+        const auto generation = header.timing.generation.load();
+        header.demand.store (demand);
+        audioThread = true;
+        h.feeder.feed (*h.ring, {}, nullptr, 0); // PRE-only direct bypass
+        audioThread = false;
+        TimingSnapshot snapshot;
+        require (readTiming (header.timing, snapshot) && !snapshot.active && snapshot.generation != generation,
+                 "bypass retires PRE timing without waiting for the control thread");
+        require (header.published.load() == count, "no artificial PCM for bypass");
+        h.consume (false);
+        require (!h.report.preAudible, "no old PRE during bypass");
+        header.demand.store (1);
+        h.prePosition = h.postPosition;
+        for (int n = 0; n < 40; ++n) h.consume();
+        require (header.run.load() != run && h.report.preAudible, "return only with fresh PRE");
+    }
     for (int channels : { 1, 2 })
     for (bool missingPre : { false, true })
     {

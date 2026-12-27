@@ -1,4 +1,4 @@
-//! Measurement-owned admission floor for a Keep's displayed exact delta.
+//! Measurement-owned admission floor for a Record's displayed exact delta.
 use super::RecordStateMachine;
 use crate::meter_session::{MeterSession, TimeRawPoint, TimeSourceSpan};
 
@@ -14,7 +14,7 @@ impl RecordDeltaBoundary {
 }
 impl RecordStateMachine {
     /// Explicit control-thread reset while the caller holds the Meter Session mutex.
-    /// Only an already-admitted Keep may inherit the new span; an entering Keep still waits
+    /// Only an already-admitted Record may inherit the new span; an entering Record still waits
     /// for the Measure Thread to drain Watch and establish its own admission floor.
     pub fn reset_meter_session(&self, session: &mut MeterSession) {
         session.reset();

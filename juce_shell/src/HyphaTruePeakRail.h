@@ -33,6 +33,8 @@ inline juce::Colour colour (double dbtp, bool held = false) noexcept
 
 struct Label { juce::String text; juce::Rectangle<float> area; };
 
+inline constexpr float smallFaceWidth = 400.0f;
+
 inline juce::Font labelFontFor (presentation::Context context)
 {
     context.referenceCompact = true;
@@ -52,7 +54,11 @@ inline std::vector<Label> labels (juce::Rectangle<float> face, int channel,
         const auto width = std::ceil (tabularTextWidth (font, text)) + 2.0f;
         const auto y = value == 3 ? at.y + scaled (16.0f, face.getWidth(), 6.0f)
                                   : at.y - scaled (28.0f, face.getWidth(), font.getHeight() + 3.0f);
-        const juce::Rectangle<float> area (at.x - width * 0.5f, y, width, font.getHeight());
+        // On the small face the +3 under a rail lands on the dial's own scale (the -10 of the right
+        // dial), so it stands one label further toward the middle, between the two dials.
+        const auto inward = value == 3 && face.getWidth() < smallFaceWidth
+            ? (channel == 0 ? width : -width) * 0.8f : 0.0f;
+        const juce::Rectangle<float> area (at.x + inward - width * 0.5f, y, width, font.getHeight());
         bool free = face.contains (area);
         for (const auto& other : placed) free = free && ! other.area.expanded (2.0f, 0.0f).intersects (area);
         if (free) placed.push_back ({ text, area });
@@ -60,8 +66,9 @@ inline std::vector<Label> labels (juce::Rectangle<float> face, int channel,
     return placed;
 }
 
-inline void paint (juce::Graphics& g, juce::Rectangle<float> face, const State& state,
-                   int channel, bool compact)
+template <typename Point>
+inline void paintSegments (juce::Graphics& g, juce::Rectangle<float> face, const State& state,
+                           int channel, bool compact, Point&& position)
 {
     const auto available = state.currentAvailable && channel < state.meter.channels
         && std::isfinite (state.meter.channel_instant_true_peak_dbtp[channel]);
@@ -71,7 +78,7 @@ inline void paint (juce::Graphics& g, juce::Rectangle<float> face, const State& 
     for (int index = 0; index < segments; ++index)
     {
         const auto amount = static_cast<float> (index) / static_cast<float> (segments - 1);
-        const auto at = point (face, channel, amount);
+        const auto at = position (amount);
         const auto emphasized = available && amount <= progress && amount >= truePeakNormalized (-24.0);
         const auto height = scaled (index % (compact ? 4 : 7) == 0 ? 12.0f : 9.0f,
                                     width, compact ? 2.4f : 3.5f);
@@ -95,7 +102,7 @@ inline void paint (juce::Graphics& g, juce::Rectangle<float> face, const State& 
     // Show a small positive overshoot even between the rail's discrete segments.
     if (available && state.meter.channel_instant_true_peak_dbtp[channel] > 0.0)
     {
-        const auto at = point (face, channel, progress);
+        const auto at = position (progress);
         const auto height = scaled (9.0f, width, 2.4f);
         g.setColour (colour (state.meter.channel_instant_true_peak_dbtp[channel]));
         g.fillRect (juce::Rectangle<float> (at.x - 0.7f, at.y - height * 0.5f, 1.4f, height));
@@ -103,7 +110,7 @@ inline void paint (juce::Graphics& g, juce::Rectangle<float> face, const State& 
     // Exact unlabelled 1 and 2 dBTP ticks, independent of the decorative segment spacing.
     for (const auto value : { 1.0, 2.0 })
     {
-        const auto at = point (face, channel, truePeakNormalized (value));
+        const auto at = position (truePeakNormalized (value));
         g.setColour (COL_NORMAL);
         g.drawVerticalLine (juce::roundToInt (at.x), at.y + scaled (7.0f, width, 2.5f),
                             at.y + scaled (12.0f, width, 4.0f));
@@ -112,7 +119,7 @@ inline void paint (juce::Graphics& g, juce::Rectangle<float> face, const State& 
         && std::isfinite (state.meter.channel_max_true_peak_dbtp[channel]))
     {
         const auto value = state.meter.channel_max_true_peak_dbtp[channel];
-        const auto at = point (face, channel, truePeakNormalized (value));
+        const auto at = position (truePeakNormalized (value));
         const auto tint = colour (value, true);
         g.setColour (tint.withAlpha (0.17f));
         g.fillRoundedRectangle (at.x - scaled (5.0f, width), at.y - scaled (15.0f, width),
@@ -121,6 +128,13 @@ inline void paint (juce::Graphics& g, juce::Rectangle<float> face, const State& 
         g.fillRoundedRectangle (at.x - scaled (2.0f, width), at.y - scaled (12.0f, width),
                                 scaled (4.0f, width), scaled (24.0f, width), scaled (1.5f, width));
     }
+}
+
+inline void paint (juce::Graphics& g, juce::Rectangle<float> face, const State& state,
+                   int channel, bool compact)
+{
+    paintSegments (g, face, state, channel, compact,
+                   [=] (float amount) { return point (face, channel, amount); });
     g.setColour (COL_NORMAL);
     const auto font = labelFontFor (state.presentation);
     for (const auto& label : labels (face, channel, state.presentation))

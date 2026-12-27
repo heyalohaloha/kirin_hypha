@@ -29,7 +29,7 @@ pub(super) struct DrainRingSession<'a> {
     /// Seal-wait progress for every drained chunk; tests without a Record state pass None.
     pub(super) record_sm: Option<&'a RecordStateMachine>,
     /// The main loop's current epoch of the selected take when the Record edge arrived. The tail
-    /// continues the take from it, never from the capture ring, which a long Keep outlives.
+    /// continues the take from it, never from the capture ring, which a long Record outlives.
     pub(super) take_epoch: Option<u64>,
 }
 
@@ -103,20 +103,53 @@ pub(super) fn drain_ring_into_session(
             }
         }
         let chunk_native_frames = (ctx.chunk_f64.len() / ctx.n_channels) as u64;
-        meter_feed_gate::MeterFeed {
+        let invalid_pcm = ctx.chunk_f64.iter().any(|sample| !sample.is_finite());
+        let meter_feed = meter_feed_gate::MeterFeed {
             tracker: ctx.record_take_tracker,
             session: ctx.meter_session,
             publication: ctx.meter_session_publication,
             n_channels: ctx.n_channels,
             fallback_active: ctx.meter_active,
+        };
+        if invalid_pcm {
+            meter_feed.reject_nonfinite();
+        } else {
+            meter_feed.feed(ctx.chunk_f64, *ctx.native_frames_total, plan, 0);
         }
-        .feed(ctx.chunk_f64, *ctx.native_frames_total, plan, 0);
         *ctx.native_frames_total = (*ctx.native_frames_total).saturating_add(chunk_native_frames);
         let native_frames_after = *ctx.native_frames_total;
         let captured_frames_before = native_frames_after.saturating_sub(chunk_native_frames);
         *ctx.last_capture_position_end = plan.position_end_samples;
+        if plan.missing_before && !invalid_pcm {
+            ctx.trace_engine.cut_meter_gap();
+            ctx.trace_engine.align_trace_after_nonfinite();
+            ctx.summary_engine.cut_meter_gap();
+            ctx.trace_resampler.reset();
+            ctx.phase_d.reset();
+            *ctx.latest_pd = None;
+            ctx.phase_d_slot_pending.clear();
+            ctx.record_core_pending.clear();
+            ctx.record_phase_pending.clear();
+        }
+        if invalid_pcm {
+            ctx.trace_engine.cut_meter_gap();
+            ctx.trace_engine.align_trace_after_nonfinite();
+            ctx.summary_engine.cut_meter_gap();
+            ctx.trace_resampler.reset();
+            ctx.phase_d.reset();
+            *ctx.latest_pd = None;
+            ctx.phase_d_slot_pending.clear();
+            ctx.record_core_pending.clear();
+            ctx.record_phase_pending.clear();
+            if take {
+                if let Some(trace) = record_trace.as_mut() {
+                    push_record_timeline_markers_until(trace, ctx.sample_rate, native_frames_after);
+                }
+            }
+            continue;
+        }
         // Only the take reaches Phase D, so only the take is resampled for it.
-        if take {
+        if take && !ctx.trace_engine.trace_recovering_grid() {
             let chunk_48k = match ctx.trace_resampler.process(ctx.chunk_f64) {
                 Ok(audio) => audio,
                 Err(e) => {
@@ -145,13 +178,13 @@ pub(super) fn drain_ring_into_session(
             );
         }
         if let Some(trace) = record_trace.as_mut() {
-            let chunk = plan.keep_chunk(
+            let chunk = plan.record_chunk(
                 trace.timeline.generation,
                 chunk_native_frames,
                 route,
                 !route.live_only(),
             );
-            ctx.record_take_tracker.note_keep_chunk(chunk);
+            ctx.record_take_tracker.note_record_chunk(chunk);
             if !route.live_only() {
                 let _ = ctx.summary_engine.push(ctx.chunk_f64);
             }
@@ -160,8 +193,9 @@ pub(super) fn drain_ring_into_session(
             }
             let trace_engine_frames_before = ctx.trace_engine.total_frames();
             let trace_engine_pending_frames_before = ctx.trace_engine.pending_frames();
-            let _ = ctx.trace_engine.push_observed(
+            let _ = ctx.trace_engine.push_trace_observed_at(
                 ctx.chunk_f64,
+                plan.meter_clock_start(0),
                 |native_engine_frames, base_result, observed_chunk| {
                     let (observed_native_frames, clock_point) = observed_capture_endpoint(
                         plan,
@@ -191,12 +225,16 @@ pub(super) fn drain_ring_into_session(
                     });
                 },
             );
-            join_record_trace_slots(
-                trace,
-                ctx.sample_rate,
-                ctx.record_core_pending,
-                ctx.record_phase_pending,
-            );
+            if ctx.trace_engine.trace_recovering_grid() {
+                flush_record_core_without_phase_d(trace, ctx.sample_rate, ctx.record_core_pending);
+            } else {
+                join_record_trace_slots(
+                    trace,
+                    ctx.sample_rate,
+                    ctx.record_core_pending,
+                    ctx.record_phase_pending,
+                );
+            }
         } else {
             let _ = ctx.trace_engine.push(ctx.chunk_f64);
             let _ = ctx.summary_engine.push(ctx.chunk_f64);
@@ -221,7 +259,8 @@ pub(super) fn drain_ring_into_session(
     if let Some(trace) = record_trace.as_mut() {
         push_record_timeline_markers_until(trace, ctx.sample_rate, *ctx.native_frames_total);
     }
-    let summary = ctx.summary_engine.finalize();
+    let mut summary = ctx.summary_engine.finalize();
+    summary.lra = ctx.summary_engine.lra_for_record_display(summary.lra);
     match ctx.session_summary.lock() {
         Ok(mut g) => {
             *g = Some(summary);
@@ -237,7 +276,7 @@ pub(super) fn drain_ring_into_session(
     }
 }
 
-/// The tail keeps the main loop's routes: TRACE and Phase D only for the selected take, the Keep
+/// The tail keeps the main loop's routes: TRACE and Phase D only for the selected take, the Record
 /// summary also for its later realtime passes, and every chunk in the pass journal.
 /// The Record generation is the drain's own, as in the main loop, never the chunk's span. The
 /// take continues from the main loop's epoch through the same latency and auxiliary-only
@@ -259,8 +298,8 @@ fn tail_route(
 }
 
 #[cfg(test)]
-#[path = "measure_long_keep_tests.rs"]
-mod long_keep_tests;
+#[path = "measure_long_record_tests.rs"]
+mod long_record_tests;
 
 #[cfg(test)]
 #[path = "measure_tail_pass_end_tests.rs"]

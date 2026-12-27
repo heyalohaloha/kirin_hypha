@@ -149,7 +149,7 @@ inline constexpr const char* standardJapaneseOverrides[][2] {
     { u8"Hook", u8"聴かせたい箇所" },
     { u8"Separation and bleed", u8"分離と他の音の混入" },
     { u8"Bleed", u8"他の音の混入" },
-    { "Mastering", "Mastering" }, { "Stereo", "Stereo" }, { "MIX", "MIX" }, { "Arrangement", u8"構成" },
+    { "Mastering", "Mastering" }, { "MIX", "MIX" }, { "Arrangement", u8"構成" },
 };
 
 inline juce::String japaneseStandardName (const juce::String& english)
@@ -178,16 +178,18 @@ inline void prepareDisplayNames (State& state, i18n::Language language = i18n::c
 {
     state.presetName = shownStandardName (state.presetId, state.presetName, language);
     state.checkLabel = shownStandardName (state.checkId, state.checkLabel, language);
-    // The automatic chorus has no built-in Check ID. Its part and default name
-    // together identify it; authored Cue names remain untouched.
+    // The automatic parts (chorus, loudest 30 s) have no built-in Check ID: the part and its default name identify them.
+    // Kirin OS marks no loudest part, so a Cue the user named exactly "Loudest 30 s" is shown in Japanese as well.
     const bool automaticChorus = state.cuePart == reference_audition::CuePart::chorus
         && state.cueLabel == "Chorus candidate";
-    state.cueLabel = automaticChorus && language == i18n::Language::japanese
-        ? i18n::translate ("C CHORUS", language) : shownStandardName (state.cueId, state.cueLabel, language);
+    const bool automaticPart = automaticChorus
+        || (state.cuePart == reference_audition::CuePart::loudest && state.cueLabel == "Loudest 30 s");
+    state.cueLabel = automaticPart && language == i18n::Language::japanese
+        ? i18n::translate (automaticChorus ? "C CHORUS" : "loudest 30 s", language) : shownStandardName (state.cueId, state.cueLabel, language);
     for (auto* options : { &state.presets, &state.checks, &state.cues, &state.songSets })
         for (auto& option : *options)
         {
-            option.label = automaticChorus && option.id == state.cueId && language == i18n::Language::japanese
+            option.label = automaticPart && options == &state.cues && option.id == state.cueId && language == i18n::Language::japanese
                 ? state.cueLabel : shownStandardName (option.id, option.label, language);
             option.checkLabel = shownStandardName (option.id, option.checkLabel, language);
         }

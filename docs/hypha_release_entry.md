@@ -3,7 +3,7 @@
 全工程の入口は **`node scripts/build_hypha.mjs --release`**。
 公開用は、未署名診断buildとは異なる正規producerを使う。
 Mac PRE/POST × AU/VST3/AAX Universal、Windows PRE/POST × VST3/AAX x64を一つの候補へ結び、
-署名・公証、受入、配布物、LS確認、GitHub Release、英日HP更新、本番反映と公開物再取得までを扱う。
+署名・公証、受入、Windows installer／Mac PKG、GitHub Release、英日HP、本番反映と公開物の再取得までを扱う。1.1.60はLSを使わず、postreleaseまでを確認する。
 診断だけの場合は[build-only入口](hypha_build_entry.md)を使う。
 
 ## 開始前に確認すること
@@ -21,7 +21,7 @@ node scripts/build_hypha.mjs --release --help
 |---|---|---|
 |日常のGUI / DSP用検証プラグインをすぐ作る|`--without-aax`|toolchainと採用source。AAX SDK / 署名 / iLokは不要|
 |全formatを未署名でbuild / 既存buildを再確認|build-only|native OS、採用source、外部SDK / license、既存output / lock|
-|署名・公証・3チャネル・HP反映まで進める|`--release`|clean exact candidate、必要CI / Windows factory、private profile、受入証跡、公開権限|
+|署名・公証・GitHub Release・英日HP反映まで進める|`--release`|clean exact candidate、必要CI / Windows factory、private profile、受入証跡、公開権限|
 |所在・使い方だけ確認|どちらの`--help`も可|build / CI / 署名 / uploadを起動しない|
 
 検証専用は`node scripts/build_hypha.mjs --without-aax`。詳しくは[build-only入口](hypha_build_entry.md)。
@@ -32,22 +32,29 @@ node scripts/build_hypha.mjs --release --help
 別checkoutのscriptを絶対pathで呼ぶと、その別sourceをbuildする。古いcheckoutの代用として実行しない。
 個別機器の所在は存在する場合だけ`release_state/aax_signing_local_handoff.md`を参照し、秘密値を転載しない。
 
+
+### 版を上げた時の一覧
+
+- 直前に公開済みの Windows EXE を、固定 GitHub Release の asset 名・bytes・SHA-256 と製造の引渡し記録で照合する。前版 fixture の `installers`、`scenarios`、`required_for_release` にその行を追加し、旧行は残す。最新必須の検査は、直前版欠落、失敗、旧fixture SHAの全てを拒否する。
+- PRE/POST Cargo の版、Cargo.lock の該当2件、xtask の版検査を合わせる。release set・PKG・Windows Setup の入口は両役と Cargo.lock の版が揃わなければ組み立てない。CMake／配布 metadata は決められた Cargo 版を読む。更新サービスを有効にせず、署名鍵や公開manifestには触らない。READMEの配布・更新案内は公開済み Latest のページを指し、候補の番号を利用可能と書かない。復旧ZIPは同梱 INSTALL.txt の版と当該Releaseの証跡で照合する。
+- 統合後は同じ source で package/更新設定、macOS/Windows、前版upgradeと旧fixture SHA拒否をそれぞれ確認する。採用候補と公開物の読み戻しは別で、未実施の値を合格記録にしない。
+
 ## 完了の範囲
 
 `--until hp`が既定。HPアップはファイルのuploadだけではなく、次を含む。
 
 1. 同一候補のMac 6本とWindows署名済みinstallerを確認する。
 2. A3のsource/JUCE/SDK/toolchain/payloadと、受入matrix・期待値を固定する。
-3. 既存release-set producerでLS / HP通常導線のPKGと、公開Releaseに必須の復旧用ZIPを作る。
+3. 既存release-set producerでHPの通常導線に使うPKGと、GitHub Releaseの復旧用ZIPを作る。Windowsは同一候補の署名済みinstallerを使う。
 4. そのPKGを管理者の認証1回で入れ、exact signed candidateのA4実host受入を確認する。同じ導入をA5のmacOS clean installに使い、Windows EXEと合わせてA5を確認する。
-5. LSの全対象への配送はA5後に独立して確認でき、通常は公開後の確認の後に行う。
+5. 1.1.60はLSへのアップロードやAPI照合を行わない。
 6. exact commitへGitHub Releaseを作り、全配布物をdownloadしてhash照合後にdraftを公開する。
 7. HPの中央`updates/hypha.json`へ実PKG / Windows EXEのURL・bytes・SHAを設定し、`data/news.json`へその版の標準のお知らせを1件足す。英日templateと対応formatは書き換えずに照合し、HPの試験は中央の記録から版・日付・お知らせを読む。
 8. HPの標準手順でtest → commit/push → clean staged deploy → 検証 → production promotionを行う。
 9. 英日公開ページの版・日付・notes、通常download routeの302転送先とno-store、導線から取得した配布物の実bytes/hash、HPのdeployment-sourceを確認する。
 
 HPは現行サイトの**PKGを通常導線、ZIPを公開Releaseの復旧用**とする運用を維持する。
-LSだけ、Macだけ、Windowsだけで公開リリース完了としない。
+一方のプラットフォームだけ、またはリンク更新だけでは公開リリース完了としない。
 
 ## 使い方
 
@@ -65,7 +72,6 @@ node scripts/build_hypha.mjs --release --init \
   --windows-factory-repository REVIEWED_FACTORY_OWNER/REPOSITORY \
   --windows-factory-commit REVIEWED_FACTORY_FULL_SHA \
   --hp-root /absolute/path/to/kirin_hp \
-  --ls-state release_state/current_ls.state.json \
   --notes release_state/reviewed-release-notes.md \
   --publication-input release_state/reviewed-publication.json \
   --provenance-report release_state/distribution-provenance.json \
@@ -73,8 +79,18 @@ node scripts/build_hypha.mjs --release --init \
   --fix-rows release_state/fix-rows.json \
   --date YYYY-MM-DD
 
+# Lemon Squeezyを使わない公開（2026-12-17の利用者の決定から既定）では`--ls-state`を省く。
+# distribution（A5）はLSの状態を要らず、PKGだけをpkgutil・spctl・staplerで確かめ、
+# 候補の`release_state/<候補>/pkg-verification.json`に残す。公開後は`--until postrelease`まで。
+
 # planのみ。build / 署名 / CI / 公開 / HP変更は実行しない。
 node scripts/build_hypha.mjs --release --state release_state/hypha-release.json --dry-run
+
+# 通常（LS配送なし）：本人が候補と英日原稿を承認した後のみ、postreleaseまでを確認する。
+# --until complete は別のLS配送も含むため、この経路の終了条件にしない。
+# --until postrelease を指定する例：
+node scripts/build_hypha.mjs --release --state release_state/hypha-release.json \
+  --execute --until postrelease --publish-approved EXACT_CANDIDATE_ID --publication-approved REVIEWED_PUBLIC_DIGEST
 
 # buildからHPまでを進める／確認待ちの続きから再開する。
 node scripts/build_hypha.mjs --release --state release_state/hypha-release.json \
@@ -111,7 +127,7 @@ node scripts/build_hypha.mjs --release --state release_state/hypha-release.json 
   --windows-artifact-archive /retained/signed-full-artifact.zip
 ```
 
-Mac製造はWindows受入と同時に進められる。未結合ならwindows段の前で確認待ちとなる。
+Macの署名・公証・PACEはWindows実機検証、promotion、下記の関門3がすべて完了した後に開始する。
 Windows検証開始後と凍結後の結び直しは拒否する。bindはAPI digestを確かめ、候補専用の
 `release_state/<candidate>/windows-delivery`へ安全に展開して全treeを照合する。既存の異なるtreeへ混ぜない。
 候補署名runとpromotion runの両方を審査済みfactoryへ結び、artifactのAPI digestと実ZIP、
@@ -121,8 +137,8 @@ windowsとdistributionで両artifactを再照合し、A5待ちからの再開も
 期限の関門は[配布gate](provenance/distribution_gate.md)の4段に従う。
 順序は、公開CI → 同じ審査済みfactory commitでbuild_onlyとWindows AAX署名
 （PACE＋eSigner。最初の有料署名。2つの順は問わない）→ candidate署名（eSigner）→
-Windows実機検証 → promotionを後結び → windows → A3 freeze → packages → A4 → A5。
-Macの署名・公証・PACEはWindows実機検証と並行できる。Windows実機検証をA3と呼ばない。
+Windows実機検証 → promotionを後結び → 関門3 → Macの署名・公証・PACE → windows → A3 freeze → packages → A4 hosts → provenance → A5。
+Windows実機検証をA3と呼ばない。
 署名前には[未署名の通し](release/presign_smoke.md)を手で一度行う。
 Mac製造の並列数は同時に動く処理を考慮して`CMAKE_BUILD_PARALLEL_LEVEL`で明示する。
 既定はMacのCPU数。変更は製造入力を変えず、同じtarget archiveを同じ順でlipoへ渡す。
@@ -138,7 +154,7 @@ Mac製造の並列数は同時に動く処理を考慮して`CMAKE_BUILD_PARALLE
    groupの空き、candidateの予算も再確認する。未署名VST3だけが切れた場合はbuild_onlyを
    やり直す。signed AAXが切れた場合は自動で再署名せず資格判断を取る。
    candidateのupload直後に実run/artifact IDとexpires_atを記録する。
-3. promotionの後、Windows検証と凍結の前: 両artifactの実ID・expires_at、
+3. Windows実機検証とpromotionの後、coordinatorの実行・Mac署名・公証・PACEの前: 両artifactの実ID・expires_at、
    signed-fullの元ZIP digestと全tree、A3・A4・A5予定日を記録し、A5が早い方の期限に余裕を
    残して収まるか確かめる。provenance-inputsは入力形式だけを確認し、API・ZIP照合は後の
    windowsとdistributionで行う。この関門は担当者が閉じる。
@@ -146,7 +162,8 @@ Mac製造の並列数は同時に動く処理を考慮して`CMAKE_BUILD_PARALLE
 
 署名済みAAXと未署名VST3は各3日、同run内の未署名AAXは1日で保持する。
 candidateとsigned-fullはupload時のrepo設定を使う。build_onlyは未署名buildだけのgroup、AAX署名・candidate署名・
-requalify・promotionは署名のgroupで直列に動く。build_onlyとAAX署名は同時にdispatchしてよい（runnerが1台なら空きを待つ）。
+requalify・promotionは署名のgroupで直列に動く。
+build_onlyとAAX署名は同時にdispatchせず、前のrunが終わってから次をdispatchする。
 署名のgroupでは前のrunが終わってから次をdispatchする。A5前にartifactを削除せず、期限切れを再署名の理由にしない。
 
 Mac両producerとWindowsの全formatを同じ鍵へ揃える。ただし現在の正式なWindows経路は、
@@ -190,7 +207,7 @@ profileで指定されたreportへ実測と証跡を記録する。接続や資�
 - **性能予算**: CIの両probeは`scripts/perf_budget.tsv`の中央値比上限で検査する。上限はgreenなCIの実測最大値に10%の余裕を加えて固定し、手元のMacの実測とは混ぜない。手元のrelease-mode Mac試験は絶対CPU 18%未満で判定し、較正比は診断値として記録する（CIの比上限は適用しない）。
 - **Source / NOTICE**: `source-delivery`はcleanな採用source・承認済みJUCE bytes・依存sourceを検査し、対応source ZIPとlicense/NOTICEを準備する。Windows private factoryの未署名producerが作ったZIPを`--source-archive`で取り込み、Macでも全entryを照合して同じbytes/hashを使う。PKGの`Library/Application Support/Kirin Hypha/Legal`、ZIPの`Legal`、Windowsのインストール先`Kirin Mastering/Kirin Hypha/Legal`に同じsource配送情報を入れる。署名済みbundleは変更しない。source準備の成功はactual extraction/linkage reviewを代用しない。
 - **A4**: PKGで入れたbytesで、Intel macOSのAU / VST3 / AAX、Windows x64のVST3 / AAXの普通の通しを
-  形式ごとに1本（導入、path/hash、pair、通常音声、Keep、保存、再起動）確認する。共通の流れは代表hostへ寄せる。
+  形式ごとに1本（導入、path/hash、pair、通常音声、保存、再起動）確認する。共通の流れは代表hostへ寄せる。
   通常透明性・LISTEN・Blindの定量的安全条件は維持する。公開ノートの約束（英語の箇条）ごとに、
   DAW・形式・チェインを名指しした行（fix rows）で直した所を深く確かめる。
   OSごとのpair組合せと192 kHzの行は、前の公開版から時計・rate・pairの符号が変わった時だけ
@@ -223,7 +240,7 @@ reportで事後に期待値を変更して通すことはできない。
 既存の v2 file・署名済み／凍結済み候補は移行しない。凍結後の条件の変更は従来どおり拒否する。
 以下は受入計画の入力であり、実行や PASS の証拠ではない。
 
-- 7 DAW は各 1 行の `kind: host, scope: ordinary-pass, depth: baseline`。
+- 8 DAW は各 1 行の `kind: host, scope: ordinary-pass, depth: baseline`。
   `promise` は付けず、`expected` は `installed / launched / operated / saved / reopened / retained: true`
   と `newIssues: 0`。導入→起動→普通の操作→保存→再起動して保持を実機で確かめる。
 - 各公開ノートの約束に 1 件ずつ `impact` を置く。`promise`（原文）、`reason`（変更の影響と代表の選定理由）、
@@ -290,9 +307,9 @@ A4 の light-v1 の各 host 行は、`evidence` に対象 `hosts` の**各要素
 
 新規profileは`kirin-hypha-release-pipeline-v2`。旧schemaの凍結済みprofileは読み込まない。
 `--init --notes FILE --fix-rows FILE`で版ごとの深い検証を結ぶ。公開ノートの英語の部分（最初の`---`の前）の
-箇条が約束で、各約束をStudio One、Logic Pro、REAPER、Pro Tools、Cubase、Ableton Live、Cakewalkの全7 DAWの実host行で検証し、CI行はその補足とする。
+箇条が約束で、各約束をStudio One、Logic Pro、REAPER、Pro Tools、Cubase、Ableton Live、Cakewalk、Bitwigの全8 DAWの実host行で検証し、CI行はその補足とする。
 OSで異なる可能性のある約束は`platformSensitive`に列挙してmacOSとWindowsの両方で確かめ、それ以外はDAWごとに1 OSで確かめる。
-host行の`os`は`macos`または`windows`とし、同じ約束とDAWの重複は`platformSensitive`の異なるOS間だけ許す（Logic Proは`macos`のみ、Cakewalkは`windows`のみ）。
+host行の`os`は`macos`または`windows`とし、同じ約束とDAWの重複は`platformSensitive`の異なるOS間だけ許す（Logic Proは`macos`のみ、Cakewalkは`windows`のみ）。Bitwigの対応形式はMac／WindowsのVST3。構成ごとの実機結果は別々に記録する。
 OS差の候補：ファイル・path・保存先、PRE/POST転送（macOSはatomic file、Windowsは共有メモリ）、文字・font・表示倍率、keyboard・mouse、audio機器・driver・timing、installer・plug-in folder、format差（AUはmacOSのみ）。
 host行は`promise`に一つ、または`promises`に複数の約束の文をそのまま書ける（CI行は`promise`に一つ）。
 host行は`daw`と`chain`も名指しする。ファイルと公開ノートのhash、全行・期待値を受入条件へ凍結する。
@@ -316,6 +333,8 @@ CIの標準の期待は`{ "passed": true }`。追加の数値条件には実測o
   { "id": "cubase", "kind": "host", "promises": ["LISTEN stays on PRE through a loop.", "PRE and POST pair again after a restart."], "hosts": ["macOS/x86_64/VST3"], "daw": "Cubase", "os": "macos", "chain": "PRE -> limiter -> POST", "depth": "deep", "oracle": "host operation", "expected": { "passed": true, "newIssues": 0 } },
   { "id": "live", "kind": "host", "promises": ["LISTEN stays on PRE through a loop.", "PRE and POST pair again after a restart."], "hosts": ["macOS/x86_64/VST3"], "daw": "Ableton Live", "os": "macos", "chain": "PRE -> limiter -> POST", "depth": "deep", "oracle": "host operation", "expected": { "passed": true, "newIssues": 0 } },
   { "id": "cakewalk", "kind": "host", "promises": ["LISTEN stays on PRE through a loop.", "PRE and POST pair again after a restart."], "hosts": ["Windows/x64/VST3"], "daw": "Cakewalk", "os": "windows", "chain": "PRE -> limiter -> POST", "depth": "deep", "oracle": "host operation", "expected": { "passed": true, "newIssues": 0 } },
+  { "id": "bitwig-mac", "kind": "host", "promises": ["LISTEN stays on PRE through a loop.", "PRE and POST pair again after a restart."], "hosts": ["macOS/x86_64/VST3"], "daw": "Bitwig", "os": "macos", "chain": "PRE -> limiter -> POST", "depth": "deep", "oracle": "host operation", "expected": { "passed": true, "newIssues": 0 } },
+  { "id": "bitwig-win", "kind": "host", "promise": "PRE and POST pair again after a restart.", "hosts": ["Windows/x64/VST3"], "daw": "Bitwig", "os": "windows", "chain": "PRE -> limiter -> POST", "depth": "deep", "oracle": "host operation", "expected": { "passed": true, "newIssues": 0 } },
   { "id": "pro-tools-all", "kind": "host", "scope": "full-transitions", "hosts": ["macOS/x86_64/AAX"], "daw": "Pro Tools", "os": "macos", "chain": "every chain of the checklist", "depth": "deep", "oracle": "host operation",
     "checklist": { "path": "pro-tools-transitions.json", "sha256": "<sha256 of the checklist>" }, "evidence": ["audio", "screen", "binary"], "expected": { "itemsWithResult": 96, "newIssues": 0 } },
   { "id": "pair-recovery", "kind": "ci", "promise": "PRE and POST pair again after a restart.", "hosts": [],
@@ -391,7 +410,7 @@ CLI仕様: [gh api](https://cli.github.com/manual/gh_api)と[GitHub Releases RES
 identityはrunの始めに一回、一行一束、hashは候補／凍結／packages／最終の四点、独立reviewはhostの最後に一回。
 二分進まなければ状態と再開条件を記録して次へ進む。
 
-公開の前日に[読み取り点検とLS API確認](release/prepublication_preflight.md)を一束で行う。
+公開の前日に[読み取り点検](release/prepublication_preflight.md)を行う。1.1.60の確認先はHPとGitHub Releaseで、旧LS点検は実行しない。
 
 Macの並列化の実製造確認は、同じsource、lockfile、SDK、toolchain、公開鍵、build pathで行い、
 直列の未署名製品を別directoryへ保全してから並列製造と比較する。
@@ -460,3 +479,8 @@ PKG完成後に未生成のZIPを作り、通常の全配布物検証を行う�
 添付後は「原本全bytesがprefix」「追記がticket一件だけ」「公証logのhashが原本hashと一致」を必須にする。
 trailer の境界は [Apple の公開形式](https://github.com/apple-oss-distributions/Security/blob/main/OSX/libsecurity_codesigning/lib/notarization.cpp)に従う。
 private receipt、原本、notary logをGitHub Releaseや配布factsへ追加しない。
+
+### 読み取り専用の状況確認
+
+`node scripts/release_gate_status.mjs --commit <40文字SHA> --state <既存状態JSON>` は記録とファイルSHAの一致を確認します。正式な実行・合格判定を代替しません。Lemon Squeezyは対象外として表示されます。
+既定のLS入力省略ではcomplete時にLSをNOT_REQUIRED（不要）として記録し、LSのAPI・送信は呼びません。以前の失敗記録は残ります。他の14段はすべてPASSを必要とします。PKGのApple検証も省きません。

@@ -1,3 +1,4 @@
+#include "HyphaDisplayNumber.h"
 #include "HyphaAttackLanePainter.h"
 
 #include <cmath>
@@ -69,7 +70,8 @@ void paintAccent (juce::Graphics& g, juce::Rectangle<int> row, juce::Colour colo
 
 bool drawFitting (juce::Graphics& g, std::initializer_list<juce::String> candidates,
                   juce::Rectangle<int> area, const presentation::Context& context,
-                  TextRole role, juce::Justification justification, float tracking)
+                  TextRole role, juce::Justification justification, float tracking,
+                  text_style::LabelPolicy policy)
 {
     const auto font = attack_stage::trackedFont (context, role, tracking);
     const auto style = typography::resolve (context, role, visualization);
@@ -78,7 +80,7 @@ bool drawFitting (juce::Graphics& g, std::initializer_list<juce::String> candida
             && text_style::requiredWidth (font, text, style) <= area.getWidth())
         {
             g.setFont (monoFont (context, role, visualization).withExtraKerningFactor (tracking));
-            text_style::drawText (g, text, area, justification, false);
+            text_style::drawText (g, text, area.toFloat(), justification, false, policy);
             return true;
         }
     return false;
@@ -342,7 +344,9 @@ void paintHistoryLabel (juce::Graphics& g, juce::Rectangle<int> area,
     g.setColour (COL_TEXT_SECONDARY);
     drawFitting (g, { "HISTORY", "HIST" }, cell.removeFromTop (nameHeight), context,
                  TextRole::metricLabel, juce::Justification::centredLeft,
-                 attack_stage::labelTracking (context));
+                 attack_stage::labelTracking (context),
+                 // A lane name like TRANSIENT, not the AUTO state the catalog keys as "HISTORY".
+                 text_style::LabelPolicy::fixed);
     g.setColour (COL_TEXT_TERTIARY);
     drawFitting (g, { "-72..0 dBFS", "dBFS" }, cell, context, TextRole::legend,
                  juce::Justification::centredLeft, attack_stage::captionTracking (context));
@@ -369,7 +373,7 @@ void paintSelectedTime (juce::Graphics& g, juce::Rectangle<int> area, const Fram
                                    / static_cast<double> (frame.rate) * 10.0) / 10.0;
         if (seconds == 0.0)
             seconds = 0.0;
-        text = juce::String (seconds, 1) + " s";
+        text = hypha::display_number::fixedAscii (seconds, 1) + " s";
     }
     drawFitting (g, { text }, cell, frame.context, TextRole::secondaryValue,
                  juce::Justification::centredLeft);

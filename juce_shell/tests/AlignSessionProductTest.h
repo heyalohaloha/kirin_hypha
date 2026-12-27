@@ -12,6 +12,11 @@ template struct PrivateAccess<RefreshBlind, &KirinHyphaEditor::refreshLiveBlind>
 }
 namespace aax_analysis_product
 {
+// Bounded receipts for either source include its actual half-second, the existing
+// fade, and the service/receipt packet. Keep all existing PCM and REVEAL checks.
+inline constexpr int blindReceiptChunks = 1 +
+    (24000 + ChunkedPost::chunkFrames + ChunkedPost::fadeFrames + ChunkedPost::chunkFrames - 1)
+        / ChunkedPost::chunkFrames;
 inline void selectPreparedPair (ChunkedPost& chain, const char* why)
 {
     auto due = std::chrono::steady_clock::now();
@@ -145,7 +150,7 @@ inline void lateBlindSoundsAtItsClock (int channels)
                  && screen.cause == hypha::live_compare_ui::cause (RecoveryReason::preLate),
                  "the notice names the chain delay, not an output or ALIGN OFF");
         require (post.selectLiveBlind (2), "the second source stays selectable on the same material");
-        chain.run (12);
+        chain.run (blindReceiptChunks);
         require (post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(),
                  "both actual sources and REVEAL without OFF, another section or a restart");
         require (post.liveBlindStatus().trial.firstPre == firstPre, "REVEAL confirms the true anonymous assignment");
@@ -204,13 +209,55 @@ inline void waitingBlindResumesAtItsClock (int channels)
             require (post.liveCompareStatus().preAudible == firstPre && waited.trial.played == 1,
                      "the selected source sounds at its clock position and earns its receipt");
             require (post.selectLiveBlind (2), "the second source stays selectable on the same material");
-            chain.run (12);
+            chain.run (blindReceiptChunks);
             require (post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(),
                      "both actual sources and REVEAL without OFF, another section or a restart");
             require (post.liveBlindStatus().trial.firstPre == firstPre, "REVEAL confirms the true anonymous assignment");
             chain.clean ("the bounded wait still uses only proven clock addresses");
         }
         require (screens[0] == screens[1], "timing recovery reveals no anonymous assignment");
+    }
+}
+
+// C16: both labels earned at the old position, then the host compensates
+// a 479-frame insert added during playback. Do not reselect before trying REVEAL.
+inline void blindHostPdcStepRequiresRelistening (int channels)
+{
+    using namespace hypha::live_compare;
+    for (const auto firstPre : { false, true })
+    {
+        ChunkedPost chain (channels);
+        chain.setDelay (0); chain.contentK = 0; chain.requireContentPosition = true;
+        auto& post = *chain.post;
+        selectPreparedPair (chain, "C16 pair prepares without inserted delay");
+        require (post.beginLiveBlind() == StartResult::started, "C16 Blind starts");
+        chain.until (400, [&] { return post.liveBlindStatus().stage == BlindStage::active; }, "C16 starts both sources");
+        LiveTimingFixtureAccess::assignBlind (post, firstPre);
+        const auto hear = [&] (int source)
+        {
+            require (post.selectLiveBlind (source), "C16 select an anonymous source");
+            chain.until (180, [&] { return (post.liveBlindStatus().trial.played & (1 << (source - 1))) != 0; },
+                         "C16 requested source earns current-position credit");
+        };
+        hear (1); hear (2);
+        const auto old = post.liveBlindStatus().trial;
+        require (old.played == 3 && ! old.revealed, "C16 setup earns both labels before PDC changes");
+        const auto oldClock = LiveTimingFixtureAccess::blindHostPosition (post);
+        chain.setDelay (479); chain.contentK = 479;
+        chain.until (90, [&] { return LiveTimingFixtureAccess::blindHostPosition (post) != oldClock; },
+                     "C16 observes the new host mapping without a source press");
+        const auto changed = post.liveBlindStatus();
+        const auto screen = hypha::live_blind_ui::screenFor (changed, true, post.liveCompareStatus().postActual);
+        require (changed.trial.needsRelisten && !screen.revealEnabled && screen.trialNotice.contains (hypha::live_compare_ui::unappliedNotice())
+                 && ! post.revealLiveBlind(), "C16 both assignments share the notice and stale REVEAL is refused");
+        chain.run (140);
+        require (! post.revealLiveBlind(), "C16 settling alone does not re-earn both labels");
+        hear (1);
+        require (! post.revealLiveBlind(), "C16 only one explicitly reselected source cannot reveal");
+        hear (2);
+        require (post.liveBlindStatus().trial.epoch == old.epoch && post.revealLiveBlind(),
+                 "C16 both current-position labels can reveal the original assignment");
+        chain.clean ("C16 authorization must not change audio rendering or fades");
     }
 }
 
@@ -239,8 +286,9 @@ inline void heardSourcesCanRevealDuringRecheck (int channels)
         const auto gain = post.liveCompareStatus().gain;
         require (heard.trial.played == 3 && !heard.trial.revealed, "REVEAL is earned before timing changes");
         chain.unrelatedPost = !late;
-        chain.setDelay (late ? 1024 : 512);
-        chain.until (90, [&] { return post.liveCompareAlignPending(); }, "changed clocks start a real content recheck");
+        if (late) chain.setDelay (1024);
+        else LiveTimingFixtureAccess::prepareAlignmentForTest (post).readiness.recheck();
+        chain.until (90, [&] { return post.liveCompareAlignPending(); }, "mapping or content starts a real recheck");
         require (!post.liveBlindStatus().prolongedWait, "the recheck is short");
         auto editor = std::unique_ptr<KirinHyphaEditor> (dynamic_cast<KirinHyphaEditor*> (post.createEditorIfNeeded()));
         require (editor != nullptr, "earned REVEAL uses the shipping editor");
@@ -256,23 +304,24 @@ inline void heardSourcesCanRevealDuringRecheck (int channels)
             {
                 editor->setSize (width, width * 2 / 3);
                 (editor.get()->*privateMember (RefreshBlind {}))();
-                require (reveal->isVisible() && reveal->isEnabled() && !reveal->getBounds().intersects (end->getBounds()),
-                         "earned REVEAL stays reachable during a recheck in each language and size");
-                require (reveal->getParentComponent()->getComponentAt (reveal->getBounds().getCentre()) == reveal,
-                         "earned REVEAL receives its click during the recheck");
+                require (reveal->isVisible() && reveal->isEnabled() != late && !reveal->getBounds().intersects (end->getBounds()),
+                         "REVEAL is gated only by the changed mapping, in both languages and all sizes");
+                if (!late) require (reveal->getParentComponent()->getComponentAt (reveal->getBounds().getCentre()) == reveal,
+                                    "same-position recheck does not intercept REVEAL");
             }
         }
         reveal->onClick();
         const auto revealed = post.liveBlindStatus();
-        require (revealed.trial.revealed && revealed.trial.played == 3 && revealed.trial.epoch == heard.trial.epoch
-                 && revealed.trial.firstPre == firstPre && revealed.trial.selected == heard.trial.selected
+        require (revealed.trial.revealed != late && revealed.trial.epoch == heard.trial.epoch
+                 && (late || (revealed.trial.played == 3 && revealed.trial.firstPre == firstPre))
+                 && revealed.trial.selected == heard.trial.selected
                  && post.liveCompareStatus().gain == gain && post.liveCompareAutoAlign(),
-                 "REVEAL keeps the same assignment, choice, gains and automatic alignment setting");
+                 "a stale click reveals nothing; either path keeps the choice, gains and alignment");
         require (post.liveCompareAlignPending() && !post.liveCompareStatus().preAudible,
                  "REVEAL grants no unconfirmed PRE output");
-        if (late) chain.setDelay (512);
-        chain.until (90, [&] { return !post.liveCompareAlignPending(); }, "revealed comparison still recovers automatically");
+        if (late) chain.setDelay (-512);
         chain.unrelatedPost = false;
+        chain.until (90, [&] { return !post.liveCompareAlignPending(); }, "comparison still recovers automatically");
         chain.clean ("earned REVEAL never authorizes an unconfirmed address");
         post.editorBeingDeleted (editor.get());
         editor.reset();
@@ -326,7 +375,7 @@ inline void unconfirmableChainPlaysPreAtItsClock (int channels)
         {
             require (*hypha::live_compare_ui::blindRecovery (post.liveBlindStatus(), false).instruction == 0,
                      "BLIND shows no timing notice");
-            for (int source : { 2, 1 }) { require (post.selectLiveBlind (source), "switch the anonymous sources"); chain.run (12); }
+            for (int source : { 2, 1 }) { require (post.selectLiveBlind (source), "switch the anonymous sources"); chain.run (blindReceiptChunks); }
             require (post.liveCompareStatus().preAudible && post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(),
                      "both sources sound and REVEAL is earned");
             require (!post.liveBlindStatus().trial.usedPostFallback, "RESULT names no POST substitute for PRE");
@@ -379,7 +428,7 @@ inline void narrowBassBlindPlaysPre (int channels)
         require (post.liveBlindStatus().trial.usedPostFallback == (round == 1), "RESULT names POST only where it played");
     }
     require (narrow > 0 && votes > 0, "the section really mixes narrow and broadband windows");
-    for (int source : { 2, 1 }) { require (post.selectLiveBlind (source), "switch the anonymous sources"); chain.run (12); }
+    for (int source : { 2, 1 }) { require (post.selectLiveBlind (source), "switch the anonymous sources"); chain.run (blindReceiptChunks); }
     require (post.liveBlindStatus().trial.played == 3 && post.revealLiveBlind(), "both sources sound and REVEAL is earned");
     chain.clean ("every PRE sample is the content position");
 }
@@ -430,7 +479,7 @@ inline void repeatedAudioKeepsComparisonMoving (int channels)
             auto opposite = trial; opposite.trial.firstPre = !opposite.trial.firstPre;
             const auto a = hypha::live_blind_ui::screenFor (trial, true, post.liveCompareStatus().postActual, true);
             const auto b = hypha::live_blind_ui::screenFor (opposite, true, post.liveCompareStatus().postActual, true);
-            require (a == b && a.detail == "Repeated audio: checked per block", "the short notice never identifies an anonymous source");
+            require (a == b && a.detail == "Repeated audio: position checked each time", "the short notice never identifies an anonymous source");
             require (post.selectLiveBlind (1), "keep PRE selected before the pattern changes");
             chain.run (12);
         }

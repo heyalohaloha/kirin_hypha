@@ -1,3 +1,4 @@
+#include <memory>
 #include "LiveCompareFooterContractTest.h"
 #include "LiveCompareActionNoticeContractTest.h"
 #include "FooterNoticeContractChecks.h"
@@ -5,6 +6,7 @@
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaTextStyle.h"
 #include "../src/HyphaLiveCompareRecoveryText.h"
+#include "../src/HyphaNamedMatchToastScope.h"
 #include <cstdlib>
 #include <iostream>
 #include <vector>
@@ -22,7 +24,6 @@ void require (bool condition, const char* what)
     std::cerr << "Live compare footer contract failed: " << what << '\n';
     std::exit (EXIT_FAILURE);
 }
-
 juce::Button* control (observatory::View& view, const char* id)
 {
     auto* button = dynamic_cast<juce::Button*> (view.findChildWithID (id));
@@ -35,8 +36,8 @@ bool readable (observatory::View& view, const juce::Button& button)
     const auto font = labelFont (view.presentationContext(), typography::TextRole::action);
     return text_style::shownWidth (font, button.getButtonText()) + 6.0f <= static_cast<float> (button.getWidth());
 }
-
 #include "ReferenceLiveBlindFooterTest.h"
+#include "NamedComparisonEvidenceFixture.h"
 std::vector<juce::Rectangle<int>> boundsOf (const std::vector<juce::Component*>& controls)
 {
     std::vector<juce::Rectangle<int>> bounds;
@@ -55,13 +56,15 @@ void recoveryPreview (observatory::View& view, const juce::String& name)
         view.createComponentSnapshot (view.getLocalBounds()), *stream), "recovery preview renders");
 }
 }
-
 void verifyLiveCompareFooterContract()
 {
     verifyLiveCompareActionNotices();
     require (footer_notice::guideAndChainNotices(), "Guide and chain-on keep bounded notices and chain preference at every size/language");
-    observatory::View post (observatory::Role::post); post.setVisible (true);
-    observatory::View pre (observatory::Role::pre);
+    const std::unique_ptr<observatory::View> postHeap (new observatory::View(observatory::Role::post));
+    auto& post = *postHeap; post.setVisible (true);
+    verifyNamedComparisonEvidence (post);
+    const std::unique_ptr<observatory::View> preHeap (new observatory::View(observatory::Role::pre));
+    auto& pre = *preHeap;
     for (auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
@@ -263,10 +266,10 @@ void verifyLiveCompareFooterContract()
     require (preButton->getButtonText() == "PRE 0.0 dB", "a unity MATCH has no sign");
     state.preGainTenthsDb = -60;
     post.setLiveCompareFooter (state);
-    require (preButton->getButtonText() == "PRE -6.0 dB", "a cut keeps its sign");
+    require (preButton->getButtonText() == juce::String::fromUTF8 (u8"PRE −6.0 dB"), "a cut keeps its sign");
     state.preGainTenthsDb = -125;
     post.setLiveCompareFooter (state);
-    require (preButton->getButtonText() == "PRE -12.5 dB" && readable (post, *preButton),
+    require (preButton->getButtonText() == juce::String::fromUTF8 (u8"PRE −12.5 dB") && readable (post, *preButton),
              "a two-digit gain still reads whole");
 
     preButton->onClick();
@@ -342,12 +345,12 @@ void verifyLiveCompareFooterContract()
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
-        for (const char* notice : { "Closing returns to POST", "LISTEN could not start",
-                                    "Choose the PRE first", "Mono / stereo only", "PRE not running; choose again",
+        for (const char* notice : { "Closing returns to POST", "LISTEN not started. Press LISTEN again",
+                                    "Choose the PRE first", "Mono / stereo only", "Use mono or stereo. Retry when ready.", "Check POST setup and retry", "PRE not running; choose again",
                                     "PRE is multi-mono: insert it as stereo",
                                     "Select PRE again", "LISTEN ended; POST plays", "MATCH: PRE -12.50 dB",
                                     "MATCH waits for PRE", "MATCH needs 3 s of play", "MATCH failed; try again",
-                                    "MATCH needs more signal", "MATCH over 24 dB", "MATCH: POST -24.00 dB",
+                                    "MATCH needs more signal", "MATCH over 24 dB. Check levels", "MATCH: POST -24.00 dB",
                                     "POST back to normal", "Press RETURN first", "PRE over TP ceiling",
                                     "PRE 170.67 ms early", "PRE 170.67 ms late", "PRE 170.67 ms aligned", "PRE held: latency changed",
                                     "B plays from REF: press A there to listen",
@@ -377,12 +380,11 @@ void verifyLiveCompareFooterContract()
         require (menu->isVisible(), "small layouts never lose the menu");
         if (blind->isVisible())
             require (blind->isEnabled() && readable (post, *blind), "matched Blind is reachable and readable");
-        if (preset.width >= 600) require (blind->isVisible(), "large MATCH footer exposes BLIND");
+        if (preset.width >= 450) require (blind->isVisible(), "a settled MATCH shows BLIND beside the status");
     }
     state.blindAvailable = false;
     post.setLiveCompareFooter (state);
     require (! blind->isVisible(), "an unsettled or limited MATCH never exposes direct BLIND");
-
     // An approved POST attenuation is named on POST during a session; after window close it is held, and
     // RETURN names how much POST rises, at every size, while Blind waits for it (INV-LC14).
     auto* returnButton = control (post, "observatory-live-return");
@@ -392,7 +394,7 @@ void verifyLiveCompareFooterContract()
     state.matchLimited = false;
     state.postHeldTenthsDb = -70;
     post.setLiveCompareFooter (state);
-    require (postButton->getButtonText() == "POST -7.0 dB" && readable (post, *postButton) && ! returnButton->isVisible(),
+    require (postButton->getButtonText() == juce::String::fromUTF8 (u8"POST −7.0 dB") && readable (post, *postButton) && ! returnButton->isVisible(),
              "a session names the approved POST attenuation");
     const auto held = state;
     for (const auto preset : observatory::sizePresets)
@@ -418,7 +420,7 @@ void verifyLiveCompareFooterContract()
             require (returnButton->getButtonText() == "RETURN +7.0 dB" && entry->isVisible() && blind->isVisible()
                          && ! returnButton->getBounds().intersects (entry->getBounds()), "the large rail names the rise and keeps LISTEN");
     }
-    post.setKeepActive (true); require (! blind->isEnabled(), "Keep holds BLIND while POST is lowered"); post.setKeepActive (false);
+    post.setRecordActive (true); require (! blind->isEnabled(), "Record holds BLIND while POST is lowered"); post.setRecordActive (false);
     returnButton->onClick();
     require (returned == 1, "RETURN reaches the editor");
     for (auto language : { i18n::Language::english, i18n::Language::japanese })
@@ -483,13 +485,11 @@ void verifyLiveCompareFooterContract()
     state = held;
     state.postHeldTenthsDb = 0;
     post.setLiveCompareFooter (state);
-
     require (post.setManualHybridVuVisible (true), "Hybrid VU opens");
     require (! preButton->isVisible() && ! postButton->isVisible() && ! end->isVisible(),
              "the Hybrid VU page shows no footer controls");
     post.setManualHybridVuVisible (false);
     require (postButton->isVisible() && end->isVisible(), "leaving the Hybrid VU brings the session back");
-
     state = {};
     state.entryEnabled = true;
     post.setLiveCompareFooter (state);

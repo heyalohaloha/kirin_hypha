@@ -406,7 +406,7 @@ fn terminal_generation_never_rearms_after_cache_loss_or_io_restart() {
 }
 
 #[test]
-fn next_keep_requires_and_accepts_a_new_generation_and_session() {
+fn next_record_requires_and_accepts_a_new_generation_and_session() {
     let temp = tempfile::tempdir().unwrap();
     let first = CaptureGeneration::new_single(
         "project-a".into(),

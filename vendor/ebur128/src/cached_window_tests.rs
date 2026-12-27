@@ -179,3 +179,41 @@ fn real_wav_and_silence_preserve_canonical_integrated_lra_and_peaks_bitwise() {
         }
     }
 }
+
+/// A tile filled by many short callbacks reads the same bits as tiles summed after every callback.
+#[test]
+fn short_callbacks_leave_the_same_bits_as_fresh_tiles() {
+    for channels in [1, 2, 6] {
+        let stride = 1003;
+        let map = crate::ebur128::default_channel_map(channels as u32);
+        let mut audio = vec![0.0; stride * channels];
+        let mut cache = EnergyCache::new(&audio, channels as u32);
+        let (mut index, mut seed) = (0, 7usize);
+        for step in 0..600 {
+            let count = [1, 3, 48, 127, 128, 200][step % 6].min(stride - index);
+            for c in 0..channels {
+                for frame in &mut audio[c * stride + index..c * stride + index + count] {
+                    seed = seed * 313 % 65_521;
+                    *frame = seed as f64 / 65_521.0 * if step / 40 % 2 == 0 { 1.0 } else { 1.0e-9 };
+                }
+            }
+            cache.refresh(&audio, index, count);
+            index += count;
+            if step % 5 != 0 {
+                let fresh = EnergyCache::new(&audio, channels as u32);
+                for frames in [128, 400, 1003] {
+                    assert_eq!(
+                        cache.energy(frames, &audio, index, &map).to_bits(),
+                        fresh.energy(frames, &audio, index, &map).to_bits(),
+                    );
+                }
+            }
+            if index == stride {
+                index = 0;
+            }
+            if step == 333 {
+                index = 511; // a write that does not continue the last one
+            }
+        }
+    }
+}

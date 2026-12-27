@@ -44,6 +44,8 @@ pub struct PairOwnershipLease {
     /// Serializes the complete marker + canonical claim transaction.
     control: Mutex<()>,
     state: Mutex<LeaseState>,
+    /// v392f ④: undelivered self-check presentation handed from an exiting IO worker.
+    pending_presentation: Mutex<Option<(u64, u8)>>,
 }
 
 #[derive(Debug)]
@@ -65,7 +67,23 @@ impl PairOwnershipLease {
                 active_claim: None,
                 retired_bindings: Vec::new(),
             }),
+            pending_presentation: Mutex::new(None),
         }
+    }
+
+    /// Keep an exiting IO worker's undelivered release presentation for its successor.
+    pub(crate) fn stash_pending_presentation(&self, pending: (u64, u8)) {
+        *self
+            .pending_presentation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(pending);
+    }
+
+    pub(crate) fn take_pending_presentation(&self) -> Option<(u64, u8)> {
+        self.pending_presentation
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
     }
 
     pub fn owner_id(&self) -> &str {
@@ -98,7 +116,7 @@ impl PairOwnershipLease {
             pre_instance_id,
             pair_claimed_at,
             None,
-            || true,
+            || Some(()),
             || Ok(Some(BindingPublication::None)),
             commit,
         )
@@ -119,7 +137,35 @@ impl PairOwnershipLease {
         project_hash: &str,
         post_instance_id: &str,
         pair_claimed_at: f64,
-        validate: impl FnOnce() -> bool,
+        mut validate: impl FnMut() -> bool,
+        commit: impl FnOnce() -> Option<R>,
+    ) -> io::Result<Option<R>> {
+        self.commit_claimed_binding_guarded(
+            kirin_root,
+            instance_dir,
+            pre_instance_id,
+            project_hash,
+            post_instance_id,
+            pair_claimed_at,
+            move || validate().then_some(()),
+            commit,
+        )
+    }
+
+    /// Same transaction as [`Self::commit_claimed_binding_if`], but the guard returned by the
+    /// final `validate` stays alive until the new claim is published. A caller that returns its
+    /// selector locks therefore makes the last check and the commit one step: a reselection
+    /// cannot complete in between and leave the old tuple committed (v392g ①).
+    #[allow(clippy::too_many_arguments)]
+    pub fn commit_claimed_binding_guarded<R, G>(
+        &self,
+        kirin_root: &Path,
+        instance_dir: Option<&Path>,
+        pre_instance_id: Option<&str>,
+        project_hash: &str,
+        post_instance_id: &str,
+        pair_claimed_at: f64,
+        validate: impl FnMut() -> Option<G>,
         commit: impl FnOnce() -> Option<R>,
     ) -> io::Result<Option<R>> {
         if pre_instance_id.is_some() {
@@ -180,13 +226,13 @@ impl PairOwnershipLease {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn commit_binding_with_publication<R>(
+    fn commit_binding_with_publication<R, G>(
         &self,
         instance_dir: Option<&Path>,
         pre_instance_id: Option<&str>,
         pair_claimed_at: f64,
         desired_engine_proof: Option<PathBuf>,
-        validate: impl FnOnce() -> bool,
+        mut validate: impl FnMut() -> Option<G>,
         prepare_publication: impl FnOnce() -> io::Result<Option<BindingPublication>>,
         commit: impl FnOnce() -> Option<R>,
     ) -> io::Result<Option<R>> {
@@ -200,7 +246,7 @@ impl PairOwnershipLease {
             .control
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !validate() {
+        if validate().is_none() {
             return Ok(None);
         }
 
@@ -234,6 +280,13 @@ impl PairOwnershipLease {
         let Some(publication) = prepare_publication()? else {
             return Ok(None);
         };
+        // Preparation can block on files; a reselection meanwhile must not commit the old tuple.
+        // The returned guard is held until the claim is published, so the last check and the
+        // commit cannot be split by a reselection.
+        let Some(selection_guard) = validate() else {
+            drop(publication);
+            return Ok(None);
+        };
         let Some(result) = commit() else {
             drop(publication);
             return Ok(None);
@@ -261,6 +314,7 @@ impl PairOwnershipLease {
         };
 
         publication.commit();
+        drop(selection_guard);
         retire_previous_binding(
             self,
             old_claim,
@@ -299,7 +353,18 @@ impl Drop for PairOwnershipLease {
             .state
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let instance_dir = state
+            .marker
+            .as_ref()
+            .and_then(|marker| marker.path.parent()?.parent().map(Path::to_path_buf));
         release_claims_before_proofs(state);
+        // 印を外した後（`release_claims_before_proofs` は marker も落とす）に、自分の残りを残さない。
+        if let Some(instance_dir) = instance_dir {
+            crate::watch_snapshot_lease::instance_residue::prune_released_instance_dir(
+                &instance_dir,
+                &self.owner_id,
+            );
+        }
     }
 }
 

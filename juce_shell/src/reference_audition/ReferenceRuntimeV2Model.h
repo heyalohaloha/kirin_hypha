@@ -162,6 +162,7 @@ namespace hypha::reference_audition
         CuePart part = CuePart::unknown;
         double partStartSeconds = std::numeric_limits<double>::quiet_NaN();
         double partEndSeconds = std::numeric_limits<double>::quiet_NaN();
+        std::int64_t sampleRateHz = 0;
     };
 
     // Kirin OS の準備の状態（library/preparation.json）。Hypha に出したセットの曲ごと。値は Kirin OS の
@@ -219,6 +220,10 @@ namespace hypha::reference_audition
     {
         bool library = false;
         bool independentVersions = false;
+        // Listing evidence is collected before loading Version descriptors. A listed
+        // entry with a broken descriptor must never look like an omitted entry.
+        bool versionListingUnambiguous = false;
+        std::set<juce::String> listedVersionEntries;
         juce::String publicationHash;
         RuntimeManifest manifest;
         RuntimeGlobalPresetCatalog globalPresetCatalog;
@@ -228,6 +233,7 @@ namespace hypha::reference_audition
         std::optional<RuntimeLibrarySets> librarySets;
         juce::String librarySetsIssue; // sets.json を読めなかった・一部を飛ばした理由（B の画面が直し方を出す）
         std::vector<RuntimeSkippedItem> librarySkipped, setsSkipped; // manifest・sets.json から外した項目
+        bool songFileChecksDeferred = false;
     };
 
     enum class RuntimeWorkspaceLoadState
@@ -247,4 +253,22 @@ namespace hypha::reference_audition
 
         bool usable() const noexcept { return workspace != nullptr; }
     };
+
+    // Worker-only publication evidence. Presence in the raw list is distinct
+    // from a successfully parsed descriptor. Omission alone is not proof of
+    // unmount: it can only start a wait, never authorize playback.
+    inline bool referenceVersionOmittedByNewPublication (
+        const RuntimeWorkspace& previous, const RuntimeWorkspaceLoadResult& loaded,
+        const juce::String& entryId)
+    {
+        const auto* next = loaded.workspace.get();
+        return entryId.isNotEmpty()
+            && loaded.state == RuntimeWorkspaceLoadState::updated
+            && next != nullptr && previous.library && next->library
+            && previous.independentVersions && next->independentVersions
+            && previous.versionListingUnambiguous && next->versionListingUnambiguous
+            && previous.listedVersionEntries.count (entryId) == 1
+            && next->listedVersionEntries.count (entryId) == 0
+            && next->manifest.revision > previous.manifest.revision;
+    }
 }

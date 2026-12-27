@@ -42,6 +42,14 @@
 use hmac::Hmac;
 use serde::{Deserialize, Serialize};
 
+#[path = "plugin_data_round.rs"]
+mod round;
+use round::{round1, round2};
+#[path = "plugin_data_wall_clock.rs"]
+mod wall_clock;
+pub use wall_clock::compact_wall_clock;
+use wall_clock::now_iso8601;
+
 #[path = "plugin_data_write.rs"]
 mod write;
 use sha2::Sha256;
@@ -129,12 +137,14 @@ pub enum Status {
 // ── Schema 型 ────────────────────────────────────────────────────────────────
 
 ///
-/// n_prime は **20 Bark 帯域別** のフィルタ後 N'(t,z)（sone）。
+/// n_prime は **20 Bark 帯域別** の specific loudness N'(t,z) の平均（sone/Bark）。
+/// 合計Nとは別の量であり、20欄の単純合計で total N を再構成しない。
 /// sharpness は **スカラー**（acum）。
 ///
 /// PhaseDStream に投入されるため、本フィールドは常に `Some` で書き出される。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Frame {
+    /// TRACE 表示の開始相対 endpoint [ms]。現在の正本は native sample axis から置く。
     pub t_ms: u64,
     pub n_prime: Option<[f64; 20]>,
     /// ISO 532-1 total loudness N(t), as produced by Phase D. This is persisted separately from
@@ -142,8 +152,11 @@ pub struct Frame {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub n_prime_total: Option<f64>,
     pub sharpness: Option<f64>,
+    /// 400ms momentary loudness [LUFS] (TRACE)。
     pub lufs_m: f64,
+    /// 直近400ms inter-sample peak [dBTP]。session max ではない。
     pub true_peak: f64,
+    /// 同じ窓の sample peak − pooled RMS [dB]。
     pub crest: f64,
     /// PSR: peak_dBFS − LUFS_S（B-043）。
     /// 3 秒未満は `MeasureResult.psr = None` のためここも `None`。
@@ -195,7 +208,7 @@ pub struct BounceMarker {
 
 /// WAV と照合するための完成 take 情報。
 ///
-/// `Record` 全体は手動 Keep/Stop の都合で長くなり得るが、Kirin OS に渡す正本は
+/// `Record` 全体は手動 Record/Stop の都合で長くなり得るが、Kirin OS に渡す正本は
 /// WAV の 0 sample から `duration_samples` までに対応する take であることを明示する。
 /// `duration_frames_48k` は Hypha 内部計測時間軸（48 kHz）上の長さで、DAW の出力
 /// sample rate へ換算した値が `duration_samples`。
@@ -290,7 +303,7 @@ impl PluginDataFile {
     /// Record 開始時に既知なら Some を渡す。
     /// - PRE: `paired_post_instance_id` = record_signal の `requested_by` を Some で渡す
     ///   `paired_pre_instance_id` = None（自分が PRE なので相手 PRE は無い）
-    /// - POST: `paired_pre_instance_id` = trigger_keep の `target_id` を Some で渡す
+    /// - POST: `paired_pre_instance_id` = ペア選択 の `target_id` を Some で渡す
     ///   `paired_post_instance_id` = None（自分が POST）
     ///
     /// # pair_name / pair_pre_name（B-142）
@@ -344,6 +357,7 @@ impl PluginDataFile {
             lufs_i: None,
             lra: None,
             plr: None,
+            psr_window_ms: Some(3000),
             paired_pre_instance_id,
             paired_post_instance_id,
             pair_name: non_empty_string(pair_name),
@@ -370,7 +384,7 @@ impl PluginDataFile {
             trace_comparison_slot_positions: Vec::new(),
             trace_raw_host_slot_positions: Vec::new(),
             raw_host_clock_range: None,
-            keep_passes: Vec::new(),
+            record_passes: Vec::new(),
             trace_slot_positions: Vec::new(),
             trace_wav_reference: None,
             trace_content_alignment: None,
@@ -525,6 +539,15 @@ impl PluginDataWriter {
         pair_pre_name: Option<String>,
     ) -> Result<Self, WriterError> {
         if let Some(parent) = paths.final_path.parent() {
+            let root = plugin_data_root_from_final_path(&paths.final_path)
+                .filter(|root| !root.as_os_str().is_empty())
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "record save is missing its configured root",
+                    )
+                })?;
+            crate::atomic_file::durable::validate_record_parent(&root, parent)?;
             crate::atomic_file::durable::create_dir_all(parent)?;
         }
         let data = PluginDataFile::new(
@@ -653,8 +676,8 @@ impl PluginDataWriter {
         self.data.trace_selected_capture_epoch = epoch;
     }
 
-    pub(crate) fn set_keep_passes(&mut self, passes: Vec<crate::record_take::KeepPass>) {
-        self.data.keep_passes = passes;
+    pub(crate) fn set_record_passes(&mut self, passes: Vec<crate::record_take::RecordPass>) {
+        self.data.record_passes = passes;
     }
 
     pub(crate) fn set_trace_slot_positions(&mut self, positions: Vec<i64>) {
@@ -675,7 +698,7 @@ impl PluginDataWriter {
 
     /// WAV と対応する clean take 長へ timeline payload を切り詰める。
     ///
-    /// 手動 Keep/Stop の余白や Record TRACE marker は診断上有用だが、Kirin OS が
+    /// 手動 Record/Stop の余白や Record TRACE marker は診断上有用だが、Kirin OS が
     /// TRACE に使う `frames[]` / `psb_snapshots[]` は bounce_take と同じ時間軸に揃える。
     pub fn clip_timeline_to_duration(&mut self, end_t_ms: u64) {
         self.data.frames.retain(|frame| frame.t_ms <= end_t_ms);
@@ -740,8 +763,8 @@ impl PluginDataWriter {
     /// `SessionSummary` を渡す。PLR = max_true_peak − lufs_i を内部計算する。
     /// いずれかの集計値が `None` のときは `plr` も `None` になる。
     pub fn set_session_aggregates(&mut self, summary: crate::engine::SessionSummary) {
-        self.data.lufs_i = summary.lufs_i.map(round1);
-        self.data.lra = summary.lra.map(round1);
+        self.data.lufs_i = summary.lufs_i.filter(|v| v.is_finite()).map(round1);
+        self.data.lra = summary.lra.filter(|v| v.is_finite()).map(round1);
         self.data.plr = summary
             .lufs_i
             .and_then(|i| summary.max_true_peak.map(|tp| tp - i))
@@ -791,6 +814,9 @@ impl PluginDataWriter {
     ///
     /// ため本メソッドは無条件で push する。
     pub fn append_psb(&mut self, t_ms: u64, psb: [f64; 20], interpolatable: bool) {
+        if psb.iter().any(|v| !v.is_finite()) {
+            return;
+        }
         let snapshots = self.data.psb_snapshots.get_or_insert_with(Vec::new);
         let mut rounded = [0.0; 20];
         for (i, v) in psb.iter().enumerate() {
@@ -870,45 +896,9 @@ impl PluginDataWriter {
         self.write_atomic(self.paths.staging_path.clone())
     }
 
-    /// status=closed に変更して最終 flush。正常終了時に呼ぶ。
-    pub fn close(mut self) -> Result<(), WriterError> {
-        self.data.status = Status::Closed;
-        let integrity_reasons = self.commit_integrity_reasons();
-        if !integrity_reasons.is_empty() {
-            self.data.integrity_degraded = true;
-            for reason in integrity_reasons {
-                self.add_integrity_reason(reason);
-            }
-        }
-        let reasons = self.commit_failure_reasons();
-        if reasons.is_empty() {
-            self.data.commit_status = Some("pair_pending".to_string());
-            refresh_record_quality(&mut self.data);
-            let self_paths = self_paths_for(&self.paths, &self.data);
-            self.write_atomic_with_tmp(
-                self_paths.pair_pending_path.clone(),
-                sibling_tmp_path(&self_paths.pair_pending_path),
-            )?;
-            if let Err(e) = try_finalize_pair_session(&self.paths, &self.data) {
-                log::warn!("[pair_record_session] finalize attempt failed: {}", e);
-            }
-        } else {
-            self.data.commit_status = Some("failed".to_string());
-            self.data.validity = false;
-            self.data.integrity_degraded = true;
-            for reason in reasons {
-                self.add_integrity_reason(reason);
-            }
-            refresh_record_quality(&mut self.data);
-            let self_paths = self_paths_for(&self.paths, &self.data);
-            self.write_atomic_with_tmp(
-                self_paths.failed_path.clone(),
-                sibling_tmp_path(&self_paths.failed_path),
-            )?;
-            mark_pair_expected_metadata_consumed(&self.paths, &self.data);
-        }
-        let _ = fs::remove_file(&self.paths.staging_path);
-        Ok(())
+    /// Complete this writer without presenting a pair that has not been published.
+    pub fn close(self) -> Result<(), WriterError> {
+        self.close_with_outcome().map(|_| ())
     }
 
     fn commit_failure_reasons(&self) -> Vec<&'static str> {
@@ -1411,177 +1401,9 @@ fn dedup_reasons(mut reasons: Vec<&'static str>) -> Vec<&'static str> {
     out
 }
 
-fn try_finalize_pair_session(
-    paths: &WriterPaths,
-    data: &PluginDataFile,
-) -> Result<(), WriterError> {
-    let self_paths = self_paths_for(paths, data);
-    let Some(peer_paths) = peer_paths_for(paths, data) else {
-        return Ok(());
-    };
-    if !peer_paths.pair_pending_path.exists() {
-        return Ok(());
-    }
-    let self_pending = self_paths.pair_pending_path.clone();
-    let mut self_data = read_plugin_data_file(&self_pending)?;
-    let mut peer_data = read_plugin_data_file(&peer_paths.pair_pending_path)?;
-    let embedded_expected = match (&self_data.expected_wav, &peer_data.expected_wav) {
-        (Some(left), Some(right)) if left == right && left.is_usable() => Some(left.clone()),
-        _ => None,
-    };
-    let plugin_data_root = plugin_data_root_from_final_path(&paths.final_path);
-    let late_expected = plugin_data_root.as_ref().and_then(|root| {
-        let project = crate::path_identity::guard_path_component(
-            &self_data.project_hash,
-            "pair_record_session.expected.project_hash",
-        );
-        let project_dir = root.join(project.as_ref());
-        read_late_expected_metadata_from_project_dir(&project_dir).filter(|expected| {
-            pair_has_exact_expected_claim(root, &self_data, &peer_data, expected)
-        })
-    });
-    let pair_expected = embedded_expected.or(late_expected);
-    let needs_wav_binding = !crate::trace_alignment::has_canonical_wav_reference(&self_data)
-        || !crate::trace_alignment::has_canonical_wav_reference(&peer_data)
-        || self_data.trace_pair_wav_start_basis.is_none()
-        || peer_data.trace_pair_wav_start_basis.is_none();
-    if needs_wav_binding {
-        if let Some(expected) = pair_expected.as_ref() {
-            let mut normalized_self = self_data.clone();
-            let mut normalized_peer = peer_data.clone();
-            if normalize_late_expected_pair(&mut normalized_self, &mut normalized_peer, expected) {
-                self_data = normalized_self;
-                peer_data = normalized_peer;
-            }
-        }
-    }
-    synchronize_pair_annotations(&mut self_data, &mut peer_data);
-    let content_alignment = crate::trace_alignment::canonical_wav_alignment(&self_data, &peer_data);
-    let reasons = pair_publish_failure_reasons(&self_data, &peer_data);
-    let visibility_reasons = pair_visibility_failure_reasons(&self_data, &peer_data);
-    let timing_exact = content_alignment.is_some() && reasons.is_empty();
-    let measured_wav_fallback = !timing_exact
-        && visibility_reasons.is_empty()
-        && self_data.trace_time_axis.as_deref() == Some(crate::trace_alignment::TRACE_TIME_AXIS)
-        && peer_data.trace_time_axis.as_deref() == Some(crate::trace_alignment::TRACE_TIME_AXIS);
-    if measured_wav_fallback && prepare_late_expected_pair(&mut self_data, &mut peer_data) {
-        publish_pair_committed_files(
-            paths,
-            &self_paths,
-            &mut self_data,
-            &peer_paths,
-            &mut peer_data,
-        )?;
-        mark_pair_expected_metadata_consumed(paths, &self_data);
-        let _ = fs::remove_file(&self_pending);
-        let _ = fs::remove_file(&peer_paths.pair_pending_path);
-        log::info!(
-            "[pair_record_session] published measured fallback session={}",
-            self_data.record_session_id.as_deref().unwrap_or("")
-        );
-        return Ok(());
-    }
-    if !timing_exact {
-        let expected_metadata_was_lost = reasons.contains(&"missing_expected_wav_metadata")
-            && [&self_data, &peer_data].iter().any(|data| {
-                data.bounce_take
-                    .as_ref()
-                    .is_some_and(|take| take.source == BOUNCE_SOURCE_EXPECTED_WAV)
-            });
-        let wav_bound_nonempty_pair_is_invalid = !self_data.frames.is_empty()
-            && !peer_data.frames.is_empty()
-            && self_data.trace_time_axis.as_deref()
-                == Some(crate::trace_alignment::TRACE_TIME_AXIS)
-            && peer_data.trace_time_axis.as_deref()
-                == Some(crate::trace_alignment::TRACE_TIME_AXIS)
-            && !reasons.is_empty();
-        if !expected_metadata_was_lost && !wav_bound_nonempty_pair_is_invalid {
-            return Ok(());
-        }
-        fail_pair_pending(
-            &self_paths.failed_path,
-            &self_pending,
-            &mut self_data,
-            reasons.as_slice(),
-        )?;
-        fail_pair_pending(
-            &peer_paths.failed_path,
-            &peer_paths.pair_pending_path,
-            &mut peer_data,
-            reasons.as_slice(),
-        )?;
-        mark_pair_expected_metadata_consumed(paths, &self_data);
-        log::warn!(
-            "[pair_record_session] quarantined pair session={:?} reasons={:?}",
-            self_data.record_session_id,
-            reasons
-        );
-        return Ok(());
-    }
-    let content_alignment = content_alignment.expect("checked exact WAV alignment");
-    self_data.trace_content_alignment = Some(content_alignment.clone());
-    peer_data.trace_content_alignment = Some(content_alignment);
-    self_data.trace_pair_offset_samples = None;
-    peer_data.trace_pair_offset_samples = None;
-    self_data.trace_pair_alignment_score = None;
-    peer_data.trace_pair_alignment_score = None;
-    self_data.trace_context_frames.clear();
-    peer_data.trace_context_frames.clear();
-    self_data.trace_context_slot_positions.clear();
-    peer_data.trace_context_slot_positions.clear();
-    self_data.trace_pair_wav_start_basis = None;
-    peer_data.trace_pair_wav_start_basis = None;
-    self_data.trace_context_psb_snapshots.clear();
-    peer_data.trace_context_psb_snapshots.clear();
-    let integrity_reasons = pair_publish_integrity_reasons(&self_data, &peer_data);
-    add_integrity_reasons(&mut self_data, &integrity_reasons);
-    add_integrity_reasons(&mut peer_data, &integrity_reasons);
-    let reasons = pair_publish_failure_reasons(&self_data, &peer_data);
-    if reasons.is_empty() {
-        self_data.commit_status = Some("committed".to_string());
-        peer_data.commit_status = Some("committed".to_string());
-        refresh_record_quality(&mut self_data);
-        refresh_record_quality(&mut peer_data);
-        publish_pair_committed_files(
-            paths,
-            &self_paths,
-            &mut self_data,
-            &peer_paths,
-            &mut peer_data,
-        )?;
-        mark_pair_expected_metadata_consumed(paths, &self_data);
-        let _ = fs::remove_file(&self_pending);
-        let _ = fs::remove_file(&peer_paths.pair_pending_path);
-        let manifest = pair_commit_manifest_path(paths, &self_data)
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|_| "<unknown>".to_string());
-        log::info!(
-            "[pair_record_session] published session={} manifest={}",
-            self_data.record_session_id.as_deref().unwrap_or(""),
-            manifest
-        );
-    } else {
-        fail_pair_pending(
-            &self_paths.failed_path,
-            &self_pending,
-            &mut self_data,
-            reasons.as_slice(),
-        )?;
-        fail_pair_pending(
-            &peer_paths.failed_path,
-            &peer_paths.pair_pending_path,
-            &mut peer_data,
-            reasons.as_slice(),
-        )?;
-        mark_pair_expected_metadata_consumed(paths, &self_data);
-        log::warn!(
-            "[pair_record_session] quarantined pair session={:?} reasons={:?}",
-            self_data.record_session_id,
-            reasons
-        );
-    }
-    Ok(())
-}
+#[path = "plugin_data_writer_close.rs"]
+mod writer_close;
+use writer_close::try_finalize_pair_session;
 
 fn publish_pair_committed_files(
     paths: &WriterPaths,
@@ -3832,42 +3654,9 @@ fn latest_pair_member_for_annotation(
     Ok(best.map(|(_, path)| path))
 }
 
-/// `dir` 直下の `*.json` のうち filename 辞書順最大を返す。
-/// 不在・読込失敗は `None`。
-fn find_latest_json(dir: &Path) -> Option<PathBuf> {
-    let entries = fs::read_dir(dir).ok()?;
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        .max()
-}
+include!("plugin_data_latest_json.rs");
 
 // ── ヘルパ ────────────────────────────────────────────────────────────────────
-
-/// ISO 8601（秒精度・UTC）。
-fn now_iso8601() -> String {
-    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
-}
-
-/// ISO 8601 (`2026-04-17T14:32:08Z`) → local compact (`YYYYMMDDTHHMMSS`).
-///
-/// plugin_data の session_id は G-50-30 により local wall clock。ISO/RFC3339
-/// 入力はローカルタイムゾーンへ変換してから compact 化する。書式が想定と違えば
-/// 旧実装と同じ「非数字・非 T を除去」の安全側に倒す。
-pub fn compact_wall_clock(iso: &str) -> String {
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(iso) {
-        return dt
-            .with_timezone(&chrono::Local)
-            .format("%Y%m%dT%H%M%S")
-            .to_string();
-    }
-
-    iso.chars()
-        .take_while(|c| c.is_ascii_digit() || matches!(*c, '-' | ':' | 'T'))
-        .filter(|c| c.is_ascii_digit() || *c == 'T')
-        .collect()
-}
 
 /// 1 桁丸め。
 #[allow(clippy::too_many_arguments)]
@@ -3897,13 +3686,15 @@ pub(crate) fn make_frame_optional_with_n(
     crest: f64,
     psr: Option<f64>,
 ) -> Frame {
-    let rounded_n = n_prime.map(|arr| {
-        let mut rounded = [0.0; 20];
-        for (i, v) in arr.iter().enumerate() {
-            rounded[i] = round1(*v);
-        }
-        rounded
-    });
+    let rounded_n = n_prime
+        .filter(|arr| arr.iter().all(|v| v.is_finite()))
+        .map(|arr| {
+            let mut rounded = [0.0; 20];
+            for (i, v) in arr.iter().enumerate() {
+                rounded[i] = round1(*v);
+            }
+            rounded
+        });
     Frame {
         t_ms,
         n_prime: rounded_n,
@@ -3913,23 +3704,6 @@ pub(crate) fn make_frame_optional_with_n(
         true_peak: round1(true_peak),
         crest: round1(crest),
         psr: psr.filter(|v| v.is_finite()).map(round1),
-    }
-}
-
-fn round1(v: f64) -> f64 {
-    if v.is_finite() {
-        (v * 10.0).round() / 10.0
-    } else {
-        v
-    }
-}
-
-/// 2 桁丸め。
-fn round2(v: f64) -> f64 {
-    if v.is_finite() {
-        (v * 100.0).round() / 100.0
-    } else {
-        v
     }
 }
 
@@ -5233,7 +5007,7 @@ mod tests {
     }
 
     /// Exercise the Audio-Thread clock producer instead of manufacturing already-shifted slots.
-    /// Keep's producer barrier has already armed every PRE/POST Record lane before this current
+    /// Record's producer barrier has already armed every PRE/POST Record lane before this current
     /// render pass begins. A prior, distant pass remains in the tracker only to prove that a
     /// transport rewind creates a separate immutable epoch and cannot supply a missing slot.
     fn release_gate_clock_fixture(
@@ -6506,7 +6280,7 @@ mod tests {
     }
 
     /// Timing diagnostics may be incomplete, but an identity-complete measured pair remains a
-    /// visible fallback and still closes the Keep claim marker.
+    /// visible fallback and still closes the Record claim marker.
     #[test]
     fn closed_identity_complete_claim_remains_a_trace_candidate() {
         let base = isolated_dir();
@@ -6541,7 +6315,7 @@ mod tests {
             &fresh_expected,
         )
         .unwrap();
-        // Keep 相当: claim marker を open (closed_at_ms=None) として作る。
+        // Record 相当: claim marker を open (closed_at_ms=None) として作る。
         crate::record_expected::claim_expected_metadata_for_session(
             &base,
             "project_hash_test",
@@ -6884,7 +6658,7 @@ mod tests {
             &fresh_expected,
         )
         .unwrap();
-        // Keep 相当: claim marker を open (closed_at_ms=None) として作る。
+        // Record 相当: claim marker を open (closed_at_ms=None) として作る。
         crate::record_expected::claim_expected_metadata_for_session(
             &base,
             "project_hash_test",
@@ -6936,7 +6710,7 @@ mod tests {
             "session-pair-atomic",
         )
         .unwrap()
-        .expect("claim marker must exist after Keep");
+        .expect("claim marker must exist after Record");
         assert!(
             closed_at_ms.is_some(),
             "a failed close must stamp closed_at_ms even when expected_wav was lost by close \
@@ -8098,7 +7872,7 @@ mod tests {
     }
 
     #[test]
-    fn late_expected_normalization_rejects_previous_generation_even_one_ms_before_keep() {
+    fn late_expected_normalization_rejects_previous_generation_even_one_ms_before_record() {
         let base = isolated_dir();
         let mut expected = fresh_expected_wav_fixture(48_000);
         let start_ms = expected.created_at_ms.saturating_add(1);
@@ -8368,21 +8142,6 @@ mod tests {
         let loaded: PluginDataFile = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(loaded.frames.len(), 2);
         assert!(verify_checksum(&loaded));
-    }
-
-    #[test]
-    fn round1_handles_negative_and_special() {
-        assert_eq!(round1(-1.25), -1.3);
-        assert_eq!(round1(0.0), 0.0);
-        assert!(round1(f64::NAN).is_nan());
-        assert_eq!(round1(f64::INFINITY), f64::INFINITY);
-    }
-
-    #[test]
-    fn round2_handles_negative_and_special() {
-        assert_eq!(round2(-1.235), -1.24);
-        assert_eq!(round2(0.0), 0.0);
-        assert!(round2(f64::NAN).is_nan());
     }
 
     // ── append_annotation_to_latest（サブ2-C / Note ボタン）─────────────────
@@ -8755,7 +8514,7 @@ mod tests {
             session_id,
         )
         .unwrap()
-        .expect("claim marker must exist after Keep");
+        .expect("claim marker must exist after Record");
         assert!(
             closed_at_ms.is_some(),
             "direct .failed close must stamp closed_at_ms so Kirin OS does not treat it as \

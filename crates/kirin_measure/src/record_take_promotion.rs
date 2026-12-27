@@ -53,9 +53,9 @@ impl RecordTakeTracker {
 
     pub(crate) fn trace_replacement_reason(&self, selected: u64) -> &'static str {
         if self.take_promotion.to.load(Ordering::Acquire) == selected {
-            crate::record_take::KEEP_PASS_SHORT_TRACE_REPLACED
+            crate::record_take::RECORD_PASS_SHORT_TRACE_REPLACED
         } else {
-            crate::record_take::KEEP_PASS_REPLACED_BY_OFFLINE_TAKE
+            crate::record_take::RECORD_PASS_REPLACED_BY_OFFLINE_TAKE
         }
     }
 

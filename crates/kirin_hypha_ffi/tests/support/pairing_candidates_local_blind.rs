@@ -7,6 +7,7 @@ use kirin_hypha_ffi::{
     kirin_hypha_retire_local_blind_pre_capture, KirinLocalBlindCaptureRequest,
     KirinLocalBlindPreCaptureReceipt,
 };
+use std::time::Instant;
 
 #[test]
 #[ignore = "slow: exact PRE/POST request handshake with IO threads (sets HOME/TMPDIR)"]

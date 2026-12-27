@@ -165,16 +165,33 @@ private:
             case 2:
             {
                 post->serviceLiveCompareMatch();
-                if (!post->liveCompareStatus().matched) break;
-                // A real timing reset after application cannot erase delivery of the approved tuple.
-                if (mode == "failure-named") post->kirinHostTimelineReset (true, true);
+                const auto approved = post->liveCompareStatus();
+                if (!approved.matched) break;
                 MatchPlan completed; bool applied = false;
-                require (post->takeLiveCompareMatch (completed, applied) && applied && !completed.needsApproval,
-                         "queued MATCH completes on the processor while no editor exists");
+                if (mode == "failure-named")
+                {
+                    require (LiveTimingFixtureAccess::appliedNamedMatchReady (*post, approved.sessionGeneration),
+                             "the processor completed and applied the queued MATCH without an editor");
+                    fixedGain = approved.gain; fixedPost = approved.postTarget;
+                    post->kirinHostTimelineReset (true, true);
+                    require (post->liveCompareStatus().sessionGeneration != approved.sessionGeneration
+                             && !post->takeLiveCompareMatch (completed, applied),
+                             "a previous run's applied MATCH cannot acknowledge a new run");
+                }
+                else
+                    require (post->takeLiveCompareMatch (completed, applied) && applied && !completed.needsApproval,
+                             "queued MATCH completes on the processor while no editor exists");
                 stage = 3; break;
             }
             case 3:
                 if (! status.matchReady || ! status.preAudible) break;
+                if (mode == "failure-named")
+                {
+                    MatchPlan stale; bool applied = false;
+                    require (juce::exactlyEqual (status.gain, fixedGain) && juce::exactlyEqual (status.postTarget, fixedPost)
+                             && !post->takeLiveCompareMatch (stale, applied),
+                             "fresh timing restores the exact gains without reissuing the old completion");
+                }
                 fixedGain = status.gain; fixedPost = status.postTarget;
                 if (mode == "blind-stop" || mode == "clock-blind" || mode == "reuse")
                 { require (post->beginLiveBlind() == StartResult::started, "same MATCH enters a fresh Blind admission"); checkpoint = now; stage = 7; break; }

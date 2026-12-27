@@ -65,21 +65,40 @@ fn host_rate_layout_keeps_one_observation_time_without_resampling() {
 fn host_rate_delta_remains_exact_for_identity_and_scalar_gain() {
     const GAIN_DB: f32 = -6.0;
     const GAIN: f32 = 0.501_187_2;
-    for sample_rate in [44_100_u32, 48_000, 96_000, 192_000, 384_000] {
+    for (sample_rate, stereo) in [
+        44_100_u32, 48_000, 88_200, 96_000, 176_400, 192_000, 384_000,
+    ]
+    .into_iter()
+    .flat_map(|rate| [(rate, false), (rate, true)])
+    {
         let layout = SpectrumLayout::new(sample_rate).unwrap();
         let pre_samples = deterministic_noise(layout.aperture_samples);
         let post_samples = pre_samples
             .iter()
             .map(|sample| *sample * GAIN)
             .collect::<Vec<_>>();
+        let pre_right = stereo.then(|| pre_samples.iter().map(|s| -0.75 * s).collect::<Vec<_>>());
+        let post_right = pre_right
+            .as_ref()
+            .map(|r| r.iter().map(|s| *s * GAIN).collect::<Vec<_>>());
         let mut analyzer = SpectrumAnalyzer::new(sample_rate).unwrap();
         let pre = analyzer
-            .analyze(&pre_samples, None, layout.aperture_samples as i64, 1)
+            .analyze(
+                &pre_samples,
+                pre_right.as_deref(),
+                layout.aperture_samples as i64,
+                1,
+            )
             .unwrap();
         let identity = difference_post_minus_pre(&pre, &pre).unwrap();
         assert!(identity.raw_db.iter().all(|value| value.to_bits() == 0));
         let post = analyzer
-            .analyze(&post_samples, None, layout.aperture_samples as i64, 1)
+            .analyze(
+                &post_samples,
+                post_right.as_deref(),
+                layout.aperture_samples as i64,
+                1,
+            )
             .unwrap();
         let difference = difference_post_minus_pre(&post, &pre).unwrap();
         let visible = pre
@@ -95,8 +114,62 @@ fn host_rate_delta_remains_exact_for_identity_and_scalar_gain() {
             .fold(0.0_f32, f32::max);
         assert!(
             maximum_error < 0.001,
-            "{sample_rate} Hz scalar delta error was {maximum_error:.6} dB"
+            "{sample_rate} Hz stereo={stereo} scalar delta error was {maximum_error:.6} dB"
         );
+    }
+}
+
+#[test]
+fn noise_sine_and_silence_keep_raw_difference_separate_from_display_floor() {
+    let gain = 10.0_f32.powf(-6.0 / 20.0);
+    for rate in [44_100u32, 48_000, 96_000, 192_000] {
+        let layout = SpectrumLayout::new(rate).unwrap();
+        let noise = deterministic_noise(layout.aperture_samples);
+        let mut pink = vec![0.0_f32; layout.aperture_samples];
+        // Multi-timescale moving sums form deterministic pink-like broadband material;
+        // the known scalar ratio, not its exact spectral colour, is the reference.
+        for period in [1usize, 2, 4, 8, 16, 32, 64, 128] {
+            let mut sum = 0.0_f32;
+            for i in 0..noise.len() {
+                sum += noise[i];
+                if i >= period {
+                    sum -= noise[i - period];
+                }
+                pink[i] += sum / (period as f32).sqrt() * 0.1;
+            }
+        }
+        let quiet: Vec<f32> = (0..layout.aperture_samples)
+            .map(|i| {
+                (std::f32::consts::TAU * 997.0 * i as f32 / rate as f32).sin()
+                    * 10.0_f32.powf(-90.0 / 20.0)
+            })
+            .collect();
+        for input in [&noise, &pink, &quiet] {
+            let attenuated: Vec<_> = input.iter().map(|&s| s * gain).collect();
+            let mut analyzer = SpectrumAnalyzer::new(rate).unwrap();
+            let a = analyzer
+                .analyze(input, None, layout.aperture_samples as i64, 1)
+                .unwrap();
+            let b = analyzer
+                .analyze(&attenuated, None, layout.aperture_samples as i64, 1)
+                .unwrap();
+            let d = difference_post_minus_pre(&b, &a).unwrap();
+            let mut seen = 0;
+            for (&raw, &level) in d.raw_db.iter().zip(&a.dbfs) {
+                if level > -110.0 {
+                    assert!((raw + 6.0).abs() < 0.5, "{rate}: {raw} dB");
+                    seen += 1;
+                }
+            }
+            assert!(seen > 0);
+        }
+        let silence = vec![0.0; layout.aperture_samples];
+        let mut analyzer = SpectrumAnalyzer::new(rate).unwrap();
+        let frame = analyzer
+            .analyze(&silence, None, layout.aperture_samples as i64, 1)
+            .unwrap();
+        let result = difference_post_minus_pre(&frame, &frame).unwrap();
+        assert!(result.energy_delta_db.is_none() && result.shape_valid.iter().all(|&valid| !valid));
     }
 }
 

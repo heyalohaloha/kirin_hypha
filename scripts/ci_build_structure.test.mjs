@@ -40,8 +40,8 @@ test('CI phases exactly partition the local release gate command inventory', () 
   assert.equal(plan('--plan'), phases.map(phase => plan('--phase', phase, '--plan')).join(''));
   const all = plan('--plan');
   for (const needle of ['assert_ignored_count parity 20', 'assert_ignored_count pairing_candidates 6',
-    'assert_ignored_count record_auxiliary_cuts 1', 'assert_ignored_count keep_loop_wrap 1',
-    'assert_ignored_count keep_stop_display 1', 'assert_ignored_count pair_common_start 1', 'assert_ignored_count pair_resume_after_bypass 1', 'assert_ignored_count keep_pass_end_slots 1', 'assert_ignored_count keep_offline_after_loop 1', 'check_ffi_symbols', 'check_native_test_inventory.mjs',
+    'assert_ignored_count record_auxiliary_cuts 1', 'assert_ignored_count record_loop_wrap 1',
+    'assert_ignored_count record_stop_display 1', 'assert_ignored_count pair_common_start 1', 'assert_ignored_count pair_resume_after_bypass 1', 'assert_ignored_count record_pass_end_slots 1', 'assert_ignored_count record_offline_after_loop 1', 'check_ffi_symbols', 'check_native_test_inventory.mjs',
     'check_native_build_targets.mjs', '--repeat until-pass:2']) assert.ok(all.includes(needle), needle);
   assert.doesNotMatch(all, /: PASS/);
   assert.equal((plan('--phase', 'native', '--plan').match(/==> ctest /g) ?? []).length, 3);
@@ -55,7 +55,7 @@ test('release tooling checks every CI phase the local gate defines', async () =>
 
 test('missing, duplicate and ungated phases fail the partition contract', () => {
   const local = plan('--list-phases').trim().split('\n');
-  for (const bad of [ci.replace('          - phase: ffi\n            minutes: 30\n', ''),
+  for (const bad of [ci.replace('          - phase: ffi\n            minutes: 60\n', ''),
     ci.replace('- phase: ffi', '- phase: rust'), ci.replace('needs: [release-source]', 'needs: []'),
     ci.replace('run: test "$RELEASE_SOURCE_RESULT" = success', 'run: true')]) {
     assert.throws(() => assert.deepEqual(phaseInventory(bad), local));
@@ -100,6 +100,36 @@ test('Windows selects both registered double precision contracts exactly once', 
   const inventory = windows.split('      - name: Check Windows native build inventory\n')[1]
     .split('      - name: ')[0];
   assert.match(inventory, /\bKirinProcessorWallClockTests\b/);
+});
+
+test('Path2 full and quick are registered and mandatory on both CI paths', () => {
+  const contract = read('juce_shell/cmake/LocalBlind.cmake');
+  const fixture = read('juce_shell/tests/Path2QuickStopProductTest.h');
+  const check = read('scripts/test_release_source.sh');
+  const win = ci.split('      - name: Validate stopped-result product fixtures (Windows)\n')[1].split('      - name: ')[0];
+  const mac = ci.split('      - name: Test shipping source contract\n')[1].split('\n  test:')[0];
+  for (const name of ['full', 'quick']) {
+    assert.ok(contract.includes('add_test(NAME kirin_path2_' + name + '_post_stopped_ui'));
+    assert.ok(win.includes('kirin_path2_' + name + '_post_stopped_ui'));
+  }
+  assert.ok(win.includes('--no-tests=error') && win.includes('KIRIN_REQUIRE_PATH2_PROOF: "1"'));
+  assert.ok(mac.includes('KIRIN_REQUIRE_PATH2_PROOF: "1"'));
+  assert.match(check, /kirin_path2_\(full\|quick\)_post_stopped_ui/);
+  assert.ok(fixture.indexOf('KIRIN_REQUIRE_PATH2_PROOF') < fixture.indexOf('return 77;'));
+  assert.match(fixture, /REQUIRED Path2 proof missing[^\n]+\n\s*return EXIT_FAILURE;/);
+});
+
+test('Windows executes—not just builds—the standalone stopped-format transition clock cases', () => {
+  const windows = ci.split('  windows-vst3-preflight:\n')[1];
+  const name = 'kirin_stopped_format_transition';
+  const matching = windows.split('\n').filter(line => line.includes(" -R '^" + name + "$'"));
+  assert.equal(matching.length, 1);
+  assert.ok(matching[0].includes('--no-tests=error'));
+  assert.ok(read('juce_shell/cmake/ProductTestClock.cmake')
+    .includes('add_test(NAME ' + name + ' COMMAND KirinProcessorWallClockTests --stopped-format-transition-only)'));
+  const driver = read('juce_shell/tests/processor_wall_clock_test.cpp');
+  const only = driver.split('if (mode == "--stopped-format-transition-only")')[1].split('return 0;')[0];
+  assert.ok(only.includes('verifyStoppedAuBlockedClockStates()') && only.includes('verifyHeldVst3ContinuousClock()'));
 });
 
 const tu = (target, file, flags = '') => ({ file, command: `c++ ${flags} -o CMakeFiles/${target}.dir/unit.o -c ${file}` });
@@ -176,6 +206,7 @@ test('release checks execute each shared source gate once and include legacy GUI
   const tokens = commands.split(/\s+/);
   for (const file of ['scripts/check_typography_source.test.mjs', 'scripts/check_typography_source.mjs',
     'scripts/check_screen_text.test.mjs', 'scripts/check_screen_text.mjs',
+    'scripts/check_japanese_ui_words.test.mjs', 'scripts/check_japanese_ui_words.mjs',
     'scripts/ls_release/release_source_identity.test.mjs',
     'scripts/provenance/unsigned_qualification.test.mjs', 'scripts/provenance/runtime_guard.test.mjs',
     'scripts/provenance/native_link_evidence.test.mjs', 'scripts/provenance/factory_artifact.test.mjs']) {

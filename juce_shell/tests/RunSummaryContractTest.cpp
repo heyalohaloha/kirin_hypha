@@ -2,6 +2,10 @@
 
 #include "../src/HyphaRunSummary.h"
 #include "../src/HyphaTheme.h"
+#include "../src/HyphaLanguage.h"
+#include "../src/HyphaTextStyle.h"
+
+#include <array>
 
 #include <cmath>
 #include <cstdlib>
@@ -65,7 +69,19 @@ void verifyRunSummaryContract()
     KIRIN_RUN_REQUIRE (result.runs[0].observationCount == 4u);
     KIRIN_RUN_REQUIRE (result.runs[0].clipEvents[0] == 2u);
     KIRIN_RUN_REQUIRE (result.runs[2].clipEvents[5] == 3u);
-    KIRIN_RUN_REQUIRE (std::abs (result.runs[0].momentary.mean - -12.5) < 1.0e-12);
+    KIRIN_RUN_REQUIRE (std::isnan (result.runs[0].momentary.mean));
+    std::vector<KirinTimeHistoryEntryV2> typed;
+    for (const auto& h:history){
+        KirinTimeHistoryEntryV2 row{};row.epoch=h.measurement_epoch;row.generation=h.generation;row.run=h.run_id;
+        row.first_observed=h.first_observed_frames;row.last_observed=h.last_observed_frames;
+        row.first_endpoint=h.first_timeline_endpoint_samples;row.last_endpoint=h.last_timeline_endpoint_samples;
+        row.total_count=h.observation_count;row.resolution=h.resolution;
+        for(auto& count:row.valid_count)count=h.observation_count;
+        row.ranges[0]={h.lufs_m.min,h.lufs_m.max,h.lufs_m.mean};row.ranges[1]={h.lufs_s.min,h.lufs_s.max,h.lufs_s.mean};
+        row.ranges[2]={h.true_peak.min,h.true_peak.max,h.true_peak.mean};row.ranges[3]={h.correlation.min,h.correlation.max,h.correlation.mean};row.ranges[4]={h.psr.min,h.psr.max,h.psr.mean};typed.push_back(row);
+    }
+    const auto weighted=run_summary::summarizeTyped(typed);
+    KIRIN_RUN_REQUIRE (std::abs(weighted.runs[0].momentary.mean-10.*std::log10((.01+3*.1)/4.))<1e-12);
     KIRIN_RUN_REQUIRE (std::abs (result.runs[0].momentary.minimum - -21.0) < 1.0e-12);
     KIRIN_RUN_REQUIRE (std::abs (result.runs[0].momentary.maximum - -9.0) < 1.0e-12);
     KIRIN_RUN_REQUIRE (std::abs (result.runs[0].maximumTruePeak - -2.0) < 1.0e-12);
@@ -101,6 +117,20 @@ void verifyRunSummaryContract()
     KIRIN_RUN_REQUIRE (run_summary::visibleRowCount (300) == 1);
     KIRIN_RUN_REQUIRE (run_summary::visibleRowCount (600) == 3);
     KIRIN_RUN_REQUIRE (run_summary::visibleRowCount (900) == 6);
+    // 見出しの一文は行に言い切って入る。秒数は区切りの定数と同じ（3 秒）。
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
+        const i18n::ScopedLanguage shown (language);
+        for (const auto size : { std::array<int, 2> { 300, 200 }, std::array<int, 2> { 900, 600 } })
+        {
+            const auto font = labelFont (presentation::forEditor (size[0], size[1]), typography::TextRole::status,
+                                         typography::Composition::information);
+            const auto* sentence = size[0] >= 520 ? run_summary::runHeading : run_summary::runHeadingNarrow;
+            KIRIN_RUN_REQUIRE (i18n::hasTranslation (sentence));
+            KIRIN_RUN_REQUIRE (i18n::tr (sentence).contains ("3"));
+            KIRIN_RUN_REQUIRE (text_style::shownWidth (font, i18n::tr (sentence)) <= static_cast<float> (size[0] - 24));
+        }
+    }
 
     juce::Image image (juce::Image::ARGB, 600, 300, true);
     image.clear (image.getBounds(), BG);

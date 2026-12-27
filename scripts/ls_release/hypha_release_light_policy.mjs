@@ -13,7 +13,7 @@ export function applicableHost(daw, os, format) {
   if (daw === 'Logic Pro') return os === 'macos' && format === 'AU';
   if (daw === 'Pro Tools') return format === 'AAX';
   if (daw === 'Cakewalk') return os === 'windows' && format === 'VST3';
-  if (daw === 'Cubase') return format === 'VST3';
+  if (daw === 'Cubase' || daw === 'Bitwig') return format === 'VST3';
   return ['Studio One', 'REAPER', 'Ableton Live'].includes(daw)
     && (format === 'VST3' || (os === 'macos' && format === 'AU'));
 }

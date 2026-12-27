@@ -39,13 +39,15 @@ public:
     bool accept (const CaptureClockObservation& value) noexcept
     {
         if (! value.positionValid || ! value.timelineActive || value.bypassed || ! value.realtime
-            || value.frames < 1 || value.source != expectedSource
+            || value.frames < 0 || value.source != expectedSource
             || value.position > std::numeric_limits<std::int64_t>::max() - value.frames)
             return false;
         if (! initialized)
         {
             if (value.position < positionAtIssue || value.position > nativeStart)
                 return false;
+            // A flush before the first PCM does not establish the capture clock.
+            if (value.frames == 0) return true;
             initialized = true;
             presentationSource = value.presentationSource;
             hasInputLatency = value.hasInputLatency;

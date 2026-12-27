@@ -39,7 +39,7 @@ fn preparing_a_lane_reports_the_processed_watch_input_without_losing_its_prefix(
         2,
         48_000,
         4_800,
-        &AtomicU8::new(0),
+        &crate::SignalStateWord::new(crate::SignalState::Active),
         Some(&session),
         None,
         &mut resume,

@@ -2,13 +2,25 @@
 #include "HyphaMetricFacePainter.h"
 #include "HyphaMetricInstrumentCandidate.h"
 #include <memory>
+#include <utility>
 namespace hypha::metric_face
 {
 struct Selection
 {
     metric_needle::Face face = metric_needle::Face::vu;
     metric_needle::FrameUpdate frames;
+    using ChassisProvider = std::shared_ptr<const MetricChassisPair> (*)();
     std::shared_ptr<const MetricChassisPair> candidateChassis;
+    ChassisProvider chassisProvider = nullptr;
+
+    // Message-thread render path only. A failed decode also consumes the provider;
+    // ordinary VU painting retains the existing non-candidate fallback.
+    const MetricChassisPair* candidateArtwork()
+    {
+        if (const auto get = std::exchange (chassisProvider, nullptr); ! candidateChassis && get)
+            candidateChassis = get();
+        return candidateChassis.get();
+    }
     MeterBackdrop candidateBackdrop;
     // PRE local SHARP exceeds the optional CPU gate; production keeps it absent.
     // Test fixtures may enable it only to exercise shared geometry.

@@ -190,3 +190,13 @@ fn a_promotion_between_span_read_and_candidate_check_preserves_the_prefix() {
     assert_eq!(binding.prefix.unwrap().samples.len(), 32);
     assert_eq!(tracker.selected_capture_epoch(1), Some(epoch));
 }
+
+#[test]
+fn n1762_nonfinite_raw_prefix_cannot_be_reused_as_finite_audio() {
+    let mut history = RawPreRollHistory::new(16, 2);
+    assert!(history.append_f64(Some(7), 100, &[0.25, 0.5]));
+    assert!(!history.append_f64(Some(7), 101, &[f64::NAN, 0.5]));
+    assert!(history.take_positioned_prefix(100, 102, 11).is_none());
+    assert!(history.append_f64(Some(7), 102, &[0.25, 0.5]));
+    assert!(history.take_positioned_prefix(102, 103, 11).is_some());
+}

@@ -104,21 +104,26 @@ fn scan_post_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> V
         .and_then(|n| n.to_str())
         .unwrap_or("")
         .to_string();
-    let entries = match fs::read_dir(project_dir) {
+    let entries = match crate::pair_commit_budget::read_dir(project_dir) {
         Ok(e) => e,
         Err(_) => return Vec::new(),
     };
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if !crate::pair_commit_budget::entry_is_dir(&entry) {
             continue;
         }
         if path.file_name().and_then(|n| n.to_str()) == Some(RECORD_SIGNAL_RESERVED_DIR) {
             continue;
         }
         let post_file = path.join("post.json");
-        let Ok(bytes) = fs::read(&post_file) else {
+        let body = if include_bypassed {
+            crate::pair_commit_budget::read_candidate_with_modified(&post_file)
+        } else {
+            crate::pair_commit_budget::read_candidate(&post_file).map(|bytes| (None, bytes))
+        };
+        let Ok((modified, bytes)) = body else {
             continue;
         };
         let parsed: PostTmpJson = match serde_json::from_slice(&bytes) {
@@ -132,57 +137,75 @@ fn scan_post_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> V
                 continue;
             }
         };
-        if !crate::watch_snapshot_lease::snapshot_owner_is_live(&path, &parsed.watch_owner_id) {
+        let owner_is_live = if include_bypassed {
+            crate::watch_snapshot_lease::snapshot_parsed_owner_is_live_pair_choice(
+                &path,
+                &parsed.watch_owner_id,
+                modified,
+                Duration::from_secs(crate::pre_discovery::DISCOVERY_STALE_SECS),
+            )
+        } else {
+            crate::watch_snapshot_lease::snapshot_owner_is_live(&path, &parsed.watch_owner_id)
+        };
+        if !owner_is_live {
             continue;
         }
         if !include_bypassed && parsed.signal_state == "bypassed" {
             continue;
         }
-        let pair_pre_name = if parsed.pair_pre_name.is_empty() {
-            None
-        } else {
-            Some(parsed.pair_pre_name)
-        };
-        let paired_pre_instance_id = if parsed.paired_pre_instance_id.is_empty() {
-            None
-        } else {
-            Some(parsed.paired_pre_instance_id)
-        };
-        let daw_session_id = if parsed.daw_session_id.is_empty() {
-            None
-        } else {
-            Some(parsed.daw_session_id)
-        };
-        let host_process_id = if parsed.host_process_id == 0 {
-            None
-        } else {
-            Some(parsed.host_process_id)
-        };
-        out.push(PostCandidate {
-            instance_id: parsed.instance_id,
-            project_uuid: project_uuid.clone(),
-            daw_session_id,
-            host_process_id,
-            pair_pre_name,
-            paired_pre_instance_id,
-            pair_claimed_at: parsed.pair_claimed_at,
-            path: post_file,
-        });
+        out.push(post_candidate_from_parsed(
+            parsed,
+            project_uuid.clone(),
+            post_file,
+        ));
     }
     out.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
     out
 }
 
+fn post_candidate_from_parsed(
+    parsed: PostTmpJson,
+    project_uuid: String,
+    post_file: PathBuf,
+) -> PostCandidate {
+    let pair_pre_name = if parsed.pair_pre_name.is_empty() {
+        None
+    } else {
+        Some(parsed.pair_pre_name)
+    };
+    let paired_pre_instance_id = if parsed.paired_pre_instance_id.is_empty() {
+        None
+    } else {
+        Some(parsed.paired_pre_instance_id)
+    };
+    let daw_session_id = if parsed.daw_session_id.is_empty() {
+        None
+    } else {
+        Some(parsed.daw_session_id)
+    };
+    let host_process_id = if parsed.host_process_id == 0 {
+        None
+    } else {
+        Some(parsed.host_process_id)
+    };
+    PostCandidate {
+        instance_id: parsed.instance_id,
+        project_uuid,
+        daw_session_id,
+        host_process_id,
+        pair_pre_name,
+        paired_pre_instance_id,
+        pair_claimed_at: parsed.pair_claimed_at,
+        path: post_file,
+    }
+}
+
+#[path = "post_pair_inventory.rs"]
+mod pair_inventory;
+pub(crate) use pair_inventory::{enumerate_post_pair_inventory, PostPairInventory};
+
 fn scan_live_post_pair_candidates_in(project_dir: &Path) -> Vec<PostCandidate> {
     scan_post_pair_claims_in(project_dir)
-        .into_iter()
-        .filter(|candidate| {
-            crate::watch_snapshot_lease::snapshot_file_is_live_pair_choice(
-                &candidate.path,
-                Duration::from_secs(DISCOVERY_STALE_SECS),
-            )
-        })
-        .collect()
 }
 
 /// POST runtimes visible for pair-status discovery.
@@ -190,14 +213,14 @@ fn scan_live_post_pair_candidates_in(project_dir: &Path) -> Vec<PostCandidate> {
 /// A current owner lease is stronger evidence of plugin presence than snapshot mtime. Legacy
 /// snapshots retain the bounded freshness rule because they cannot prove a live producer.
 pub fn enumerate_live_post_pair_candidates(kirin_root: &Path) -> Vec<PostCandidate> {
-    let project_entries = match fs::read_dir(kirin_root) {
+    let project_entries = match crate::pair_commit_budget::read_dir(kirin_root) {
         Ok(entries) => entries,
         Err(_) => return Vec::new(),
     };
     let mut candidates = Vec::new();
     for entry in project_entries.flatten() {
         let project_dir = entry.path();
-        if !project_dir.is_dir() {
+        if !crate::pair_commit_budget::entry_is_dir(&entry) {
             continue;
         }
         candidates.extend(scan_live_post_pair_candidates_in(&project_dir));
@@ -211,7 +234,7 @@ pub(crate) fn discover_active_post_dirs(kirin_root: &Path) -> Vec<PathBuf> {
     let now = SystemTime::now();
     let stale_threshold = Duration::from_secs(DISCOVERY_STALE_SECS);
 
-    let project_entries = match fs::read_dir(kirin_root) {
+    let project_entries = match crate::pair_commit_budget::read_dir(kirin_root) {
         Ok(e) => e,
         Err(_) => return Vec::new(),
     };
@@ -224,7 +247,7 @@ pub(crate) fn discover_active_post_dirs(kirin_root: &Path) -> Vec<PathBuf> {
             continue;
         }
 
-        let instance_entries = match fs::read_dir(&project_dir) {
+        let instance_entries = match crate::pair_commit_budget::read_dir(&project_dir) {
             Ok(e) => e,
             Err(_) => continue,
         };
@@ -387,149 +410,15 @@ pub fn host_scope_has_other_active_post_project_outside_daw(
         })
 }
 
-fn daw_session_matches(candidate: &PostCandidate, daw_session_id: &str) -> bool {
-    !daw_session_id.is_empty()
-        && candidate
-            .daw_session_id
-            .as_deref()
-            .is_some_and(|candidate_daw| candidate_daw == daw_session_id)
-}
-
-pub fn current_host_process_id() -> u32 {
-    std::process::id()
-}
-
-pub fn broadcast_scope_ids_match(
-    local_daw_session_id: &str,
-    local_host_process_id: u32,
-    remote_daw_session_id: &str,
-    remote_host_process_id: u32,
-) -> bool {
-    if !local_daw_session_id.is_empty() && !remote_daw_session_id.is_empty() {
-        return local_daw_session_id == remote_daw_session_id;
-    }
-    if !local_daw_session_id.is_empty() || !remote_daw_session_id.is_empty() {
-        return false;
-    }
-
-    local_host_process_id != 0
-        && remote_host_process_id != 0
-        && local_host_process_id == remote_host_process_id
-}
-
-fn host_process_matches(candidate: &PostCandidate, host_process_id: u32) -> bool {
-    host_process_id != 0 && candidate.host_process_id == Some(host_process_id)
-}
-
-fn broadcast_scope_matches(
-    candidate: &PostCandidate,
-    daw_session_id: &str,
-    host_process_id: u32,
-) -> bool {
-    if daw_session_matches(candidate, daw_session_id) {
-        return true;
-    }
-
-    let candidate_has_daw = candidate
-        .daw_session_id
-        .as_deref()
-        .is_some_and(|daw| !daw.is_empty());
-    if !daw_session_id.is_empty() || candidate_has_daw {
-        return false;
-    }
-
-    host_process_matches(candidate, host_process_id)
-}
-
-/// Active POST candidates in the same DAW session, spanning AU/VST3 project UUID shelves.
-///
-/// Missing `daw_session_id` is not treated as a DAW-session match. Callers that need tolerance for
-/// hosts that restore instance-scoped DAW IDs should use the broadcast-scope helper, which keeps a
-/// same-host single POST shelf together and fails closed when another shelf makes the host
-/// ambiguous.
-pub fn enumerate_active_post_pair_candidates_for_daw_session(
-    kirin_root: &Path,
-    daw_session_id: &str,
-) -> Vec<PostCandidate> {
-    enumerate_active_post_pair_candidates(kirin_root)
-        .into_iter()
-        .filter(|c| daw_session_matches(c, daw_session_id))
-        .collect()
-}
-
-/// Active POST candidates in the same broadcast scope.
-///
-/// `daw_session_id` is preferred when the host gives a coherent document identity. Some DAW/plugin
-/// wrapper combinations restore this value per instance instead. In that shape, all POSTs from the
-/// currently visible document still share one POST project shelf, so same-host candidates from a
-/// single POST shelf are kept together. If the same host exposes multiple POST shelves, fallback
-/// closes and only exact DAW-session matches are returned.
-pub fn enumerate_active_post_pair_candidates_for_broadcast_scope(
-    kirin_root: &Path,
-    daw_session_id: &str,
-    host_process_id: u32,
-) -> Vec<PostCandidate> {
-    let candidates = enumerate_active_post_pair_candidates(kirin_root);
-    if !daw_session_id.is_empty() {
-        let same_host_single_project =
-            same_host_single_project_candidates(&candidates, host_process_id);
-        if !same_host_single_project.is_empty() {
-            return same_host_single_project;
-        }
-    }
-
-    candidates
-        .into_iter()
-        .filter(|c| broadcast_scope_matches(c, daw_session_id, host_process_id))
-        .collect()
-}
-
-/// Live POST pair claims in the same DAW/broadcast scope.
-///
-/// This is deliberately independent of signal bypass. A bypassed POST cannot measure, but its
-/// explicit PRE ownership and PAIR indicator must not silently move to another POST.
-pub fn enumerate_live_post_pair_candidates_for_broadcast_scope(
-    kirin_root: &Path,
-    daw_session_id: &str,
-    host_process_id: u32,
-) -> Vec<PostCandidate> {
-    let candidates = enumerate_live_post_pair_candidates(kirin_root);
-    if !daw_session_id.is_empty() {
-        let same_host_single_project =
-            same_host_single_project_candidates(&candidates, host_process_id);
-        if !same_host_single_project.is_empty() {
-            return same_host_single_project;
-        }
-    }
-
-    candidates
-        .into_iter()
-        .filter(|candidate| broadcast_scope_matches(candidate, daw_session_id, host_process_id))
-        .collect()
-}
-
-fn same_host_single_project_candidates(
-    candidates: &[PostCandidate],
-    host_process_id: u32,
-) -> Vec<PostCandidate> {
-    if host_process_id == 0 {
-        return Vec::new();
-    }
-    let same_host: Vec<PostCandidate> = candidates
-        .iter()
-        .filter(|c| c.host_process_id == Some(host_process_id))
-        .cloned()
-        .collect();
-    let projects = same_host
-        .iter()
-        .map(|c| c.project_uuid.as_str())
-        .collect::<BTreeSet<_>>();
-    if projects.len() == 1 {
-        same_host
-    } else {
-        Vec::new()
-    }
-}
+#[path = "post_candidate_scope.rs"]
+mod scope;
+pub(crate) use scope::broadcast_scope_from_candidates;
+pub use scope::{
+    broadcast_scope_ids_match, current_host_process_id,
+    enumerate_active_post_pair_candidates_for_broadcast_scope,
+    enumerate_active_post_pair_candidates_for_daw_session,
+    enumerate_live_post_pair_candidates_for_broadcast_scope,
+};
 
 /// Project UUID shelves containing active POSTs in the same DAW session.
 pub fn active_post_project_uuids_for_daw_session(

@@ -1,9 +1,13 @@
 #pragma once
+#include "../HyphaRestoreInteger.h"
+#include "../HyphaStateDecimal.h"
 #include "ReferenceKirinSpectrum.h"
 #include <juce_core/juce_core.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <locale>
+#include <iomanip>
 #include <sstream>
 
 namespace hypha::reference_audition
@@ -17,7 +21,8 @@ struct MeasuredTarget
     double integrated = std::numeric_limits<double>::quiet_NaN(), maximumTruePeak = -300.0, duration = 0.0;
     bool valid() const
     {
-        if (! id.startsWith ("target-") || id.length() > 80 || ! id.containsOnly ("target-0123456789abcdef")
+        if (! id.startsWith ("target-") || id.length() <= 7 || id.length() > 80
+            || ! id.substring (7).containsOnly ("0123456789abcdef")
             || (channels != 1 && channels != 2) || name.isEmpty() || name.length() > 120 || ! std::isfinite (duration) || duration <= 0.0
             || ! std::isfinite (maximumTruePeak) || maximumTruePeak < -300.0 || maximumTruePeak > 100.0
             || (! std::isnan (integrated) && (! std::isfinite (integrated) || integrated < -300.0 || integrated > 100.0))) return false;
@@ -36,10 +41,18 @@ struct MeasuredTarget
         spectrum.centersHz.resize (64);
         for (size_t i = 0; i < 64; ++i) spectrum.centersHz[i] = 20.0 * std::pow (1000.0, double (i) / 63.0);
     }
+    static juce::String numberText (double value, bool fixed = false)
+    {
+        std::ostringstream output;
+        output.imbue (std::locale::classic());
+        if (fixed) output << std::fixed;
+        output << std::setprecision (std::numeric_limits<double>::max_digits10) << value;
+        return juce::String (output.str());
+    }
     template <typename Values> static juce::String numbers (const Values& values)
     {
         juce::StringArray text;
-        for (const auto value : values) text.add (juce::String (double (value), 17));
+        for (const auto value : values) text.add (numberText (double (value), true));
         return text.joinIntoString (" ");
     }
     template <typename Values> static bool readNumbers (const juce::String& text, Values& values, size_t count)
@@ -49,11 +62,13 @@ struct MeasuredTarget
         if (parts.size() != static_cast<int> (count)) return false;
         for (size_t i = 0; i < count; ++i)
         {
-            std::istringstream parser (parts[static_cast<int> (i)].toStdString());
-            parser.imbue (std::locale::classic());
-            double value = 0.0;
-            if (! (parser >> value) || ! parser.eof() || ! std::isfinite (value)) return false;
-            values[i] = static_cast<typename Values::value_type> (value);
+            const auto value = hypha::state_decimal::parse (parts[static_cast<int> (i)]);
+            using Number = typename Values::value_type;
+            if (! value || *value < std::numeric_limits<Number>::lowest()
+                || *value > std::numeric_limits<Number>::max()) return false;
+            const auto narrowed = static_cast<Number> (*value);
+            if (narrowed == Number {} && *value != 0.0) return false;
+            values[i] = narrowed;
         }
         return true;
     }
@@ -63,8 +78,8 @@ struct MeasuredTarget
         auto* xml = parent.createNewChildElement ("Target");
         xml->setAttribute ("id", id); xml->setAttribute ("name", name);
         xml->setAttribute ("channels", channels);
-        xml->setAttribute ("duration", duration); xml->setAttribute ("tp", maximumTruePeak);
-        if (std::isfinite (integrated)) xml->setAttribute ("integrated", integrated);
+        xml->setAttribute ("duration", numberText (duration)); xml->setAttribute ("tp", numberText (maximumTruePeak));
+        if (std::isfinite (integrated)) xml->setAttribute ("integrated", numberText (integrated));
         xml->setAttribute ("p10", numbers (spectrum.p10Db)); xml->setAttribute ("median", numbers (spectrum.medianDb));
         xml->setAttribute ("p90", numbers (spectrum.p90Db)); xml->setAttribute ("balance", numbers (spectrum.balanceDb));
     }
@@ -118,7 +133,7 @@ struct TargetCollection
     {
         TargetCollection result;
         const auto* xml = parent.getChildByName ("MeasuredTargets");
-        if (! xml || xml->getIntAttribute ("version") != 1) return result;
+        if (! xml || hypha::state_restore::savedInteger (xml->getStringAttribute ("version").toStdString()).value_or (0) != 1) return result;
         for (const auto* child : xml->getChildIterator())
         {
             if (result.items.size() == capacity) break;

@@ -19,6 +19,9 @@ JUCE_DIR="${KIRIN_JUCE_DIR:-juce_shell/JUCE}"
 EXPECTED_HEAD="4f43011b96eb0636104cb3e433894cda98243626"
 
 EXPECTED_FILES=(
+  "modules/juce_audio_formats/codecs/juce_CoreAudioFormat.cpp"
+  "modules/juce_audio_formats/codecs/juce_WindowsMediaAudioFormat.cpp"
+  "modules/juce_audio_formats/codecs/juce_FlacAudioFormat.cpp"
   "modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h"
   "modules/juce_audio_plugin_client/juce_audio_plugin_client_AAX.cpp"
   "modules/juce_audio_plugin_client/juce_audio_plugin_client_AU_1.mm"
@@ -26,6 +29,7 @@ EXPECTED_FILES=(
   "modules/juce_audio_processors/processors/juce_AudioProcessor.h"
   "modules/juce_audio_processors/processors/juce_AudioProcessorEditor.h"
   "modules/juce_gui_basics/native/juce_Windowing_mac.mm"
+  "modules/juce_gui_basics/native/juce_Windowing_windows.cpp"
   "modules/juce_gui_extra/juce_gui_extra.h"
 )
 
@@ -45,6 +49,13 @@ PATCHES=(
   "0013-vst3-custom-editor-size-constraint.patch::--ignore-whitespace"
   "0014-au-reset-transport-evidence.patch::--ignore-whitespace"
   "0015-vst3-host-offered-escape.patch::--ignore-whitespace"
+  "0016-au-transport-report-presence.patch::--ignore-whitespace"
+  "0017-au-host-identifier-observation.patch::--unidiff-zero --ignore-whitespace"
+  "0018-windows-dxgi-enumeration-failure.patch::--ignore-whitespace"
+  "0019-aax-stopped-selection-proof.patch::--ignore-whitespace"
+  "0020-vst3-native-stop-context.patch::--ignore-whitespace"
+  "0021-flac-refuse-declared-short-decode.patch::--ignore-whitespace"
+  "0022-platform-decoder-real-eof-length.patch::--ignore-whitespace"
 )
 
 die() {
@@ -106,7 +117,7 @@ trap cleanup EXIT
 expected_tree="$tmp_dir/expected"
 mkdir -p "$expected_tree"
 # The full tracked tree is checked above for staged, untracked or unexpected dirty files.
-# Reconstruct only the eight allowed patch targets; copying all JUCE files adds I/O without
+# Reconstruct only the allowed patch targets; copying all JUCE files adds I/O without
 # strengthening the byte comparison below.
 git -C "$JUCE_DIR" checkout-index --prefix="$expected_tree/" -- "${EXPECTED_FILES[@]}"
 

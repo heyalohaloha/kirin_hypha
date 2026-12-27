@@ -26,7 +26,7 @@ namespace hypha::spectrum_terrain
 {
 constexpr double sliceSeconds = 0.25;      // one ridge a quarter second, on the running clock
 constexpr int columnCount = 96;            // across the frequency axis
-constexpr float minimumPlotWidth = 360.0f; // narrower plots keep the flat six-second field
+constexpr float minimumPlotWidth = 420.0f; // narrower plots keep the flat six-second field (150% and below)
 constexpr float levelFloorDbfs = -96.0f;
 
 struct Source
@@ -53,6 +53,7 @@ struct Scale
 double sliceAge (double frameSeconds, double newestSeconds) noexcept;
 juce::Point<float> project (juce::Rectangle<float> plot, const Scale&, float depth,
                             float normalisedX, float value) noexcept;
+juce::String analysisFacts (const KirinSpectrumView&, bool delta, bool shape); // 指の説明に出す式と窓
 Scale levelScale (juce::Rectangle<float> plot) noexcept; // mountains from the -96 dBFS floor
 
 void paint (juce::Graphics&, juce::Rectangle<float> plot, const Source&, const Scale&,
@@ -72,5 +73,6 @@ bool renderLevelLandscape (juce::Image&, float dpi, juce::Rectangle<float> plot,
 // Instrument notes on the plot: corner marks, the definition of what is drawn, and the exact
 // analysis the plot shows (aperture, FFT, bands, presentation rate), all from the snapshot.
 juce::Rectangle<int> paintInstrumentNotes (juce::Graphics&, juce::Rectangle<float> plot, const KirinSpectrumView&,
-                           bool delta, presentation::Context, bool shape = false, bool backgroundOnly = false);
+                           bool delta, presentation::Context, bool shape = false, bool backgroundOnly = false,
+                           juce::Rectangle<float> noteRow = {}); // outside the plot, so it hides no curve
 }

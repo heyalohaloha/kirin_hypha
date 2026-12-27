@@ -134,10 +134,11 @@ fn reference_metrics_absolute_origin_rejects_unaligned_and_overflow() {
     assert!(ReferenceMetrics::new_at(48000, 2, u64::MAX).is_err());
     let mut at = ReferenceMetrics::new_at(48000, 2, 9600).unwrap();
     let mut zero = ReferenceMetrics::new(48000, 2).unwrap();
-    // Exceed the bounded eight-aperture SHARP delay, then include the real EOF tail.
+    // Exceed the 3 s PSR window (N1825) and the bounded eight-aperture SHARP delay,
+    // then include the real EOF tail.
     let mut absolute = Vec::new();
     let mut relative = Vec::new();
-    for slot in 0..16 {
+    for slot in 0..40 {
         let samples = input(48000, 2, 9600 + slot * 4800, 0);
         let a = at.push_aperture(&samples).unwrap();
         let b = zero.push_aperture(&samples).unwrap();
@@ -161,8 +162,8 @@ fn reference_metrics_absolute_origin_rejects_unaligned_and_overflow() {
     assert_eq!(absolute_tail.len(), relative_tail.len());
     absolute.extend(absolute_tail);
     relative.extend(relative_tail);
-    assert_eq!(absolute.len(), 16);
-    assert_eq!(relative.len(), 16);
+    assert_eq!(absolute.len(), 40);
+    assert_eq!(relative.len(), 40);
     for (index, (a, b)) in absolute.iter().zip(&relative).enumerate() {
         assert_eq!(b.end_sample, (index as u64 + 1) * 4800);
         assert_eq!(a.end_sample, (index as u64 + 1) * 4800 + 9600);

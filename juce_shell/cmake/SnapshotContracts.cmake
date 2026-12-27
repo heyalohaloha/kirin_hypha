@@ -14,6 +14,11 @@ if(TARGET KirinHyphaRustFFI)
 endif()
 add_test(NAME kirin_snapshot_abi_contract COMMAND KirinSnapshotAbiContractTests)
 
+# Display-only policy + synthetic message transport, deliberately no plug-in or FFI link.
+add_executable(KirinWatchTransientViewTests tests/WatchTransientViewRequestModel.cpp)
+target_compile_features(KirinWatchTransientViewTests PRIVATE cxx_std_17)
+add_test(NAME kirin_watch_transient_view COMMAND KirinWatchTransientViewTests)
+
 # Product-native synthetic before/after evidence for the 1.1.58 readability fixes.
 add_test(NAME kirin_readability_fixes_visual COMMAND KirinUiRenderContractTests --readability-fixes-only)
 

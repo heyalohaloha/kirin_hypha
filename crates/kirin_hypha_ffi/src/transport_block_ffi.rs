@@ -1,6 +1,26 @@
 //! Audio-thread host transport publication.
 use super::*;
 
+/// Report the POST callback's host transport to the IO worker. Unknown is
+/// not a stop. This does not publish a Watch pass or write a pairing decision.
+///
+/// # Safety
+/// `handle` is null or a live engine owned by the caller's audio callback.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_note_post_transport(
+    handle: *mut KirinHyphaEngine,
+    reported: bool,
+    playing: bool,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Some(engine) = unsafe { handle.as_ref() } {
+            engine
+                .post_transport_busy_or_unknown
+                .store(!reported || playing, Ordering::Release);
+        }
+    }));
+}
+
 impl KirinHyphaEngine {
     /// Publish one host transport block. Audio Thread only; atomics and the
     /// existing ring-cursor seqlock make this RT-safe.
@@ -12,6 +32,13 @@ impl KirinHyphaEngine {
         num_frames: u64,
         force_new_pass: bool,
     ) {
+        // An in-play, zero-frame availability callback witnesses no sample endpoint.
+        // It must not replace the last real block's address (or create a new pass
+        // when a host supplies a provisional position/validity). A real stop and
+        // initial zero-frame Play edge retain their existing transport semantics.
+        if playing && num_frames == 0 && self.transport_previous_playing.load(Ordering::Acquire) {
+            return;
+        }
         let previous_playing = self
             .transport_previous_playing
             .swap(playing, Ordering::AcqRel);

@@ -2,16 +2,14 @@
 # Labels, legends, units and names stay as written; the rest never reaches the screen as prose.
 KIRIN_HYPHA_VU_CALIBRATION_V1\n	VU calibration preference file version marker; never screen text
 KIRIN_HYPHA_LU_ZERO_V1	LU face shared 0 file version marker; never screen text
-10 ms RMS / 6 S   PRE trace / POST body   bars POST - PRE	DRUM legend
-RMS / 6 S / bars POST-PRE	DRUM legend
+10 ms RMS / 6 s   PRE trace / POST body   bars POST - PRE	DRUM legend
+RMS / 6 s / bars POST-PRE	DRUM legend
 bars POST-PRE	DRUM legend
-10 ms RMS / 6 S   POST body   bars POST values	DRUM legend
-RMS / 6 S / POST values	DRUM legend
+10 ms RMS / 6 s   POST body   bars POST values	DRUM legend
+RMS / 6 s / POST values	DRUM legend
 POST values	DRUM legend
 +/-1 acum	DRUM lane scale
 0..8 acum	DRUM lane scale
-M / momentary LUFS	LEVEL history legend
-TP / > -1 dBTP events	LEVEL history legend
 PSB / delta pp	PSB legend
 0-24 Bark | LR	PSB axis caption
  / 6s field	FREQ legend fragment
@@ -32,6 +30,10 @@ Full track	Kirin OS vocabulary name
 POST Kirin Hypha	plug-in name the host shows
 PRE Kirin Hypha	plug-in name the host shows
 Format unconfirmed	plug-in format name
+BLOCKED AU LOGIC PLAYING	Internal AUTO/SIGNAL blocker; translated via MeasureLayout
+BLOCKED AU HOST IDENTITY	Internal AUTO/SIGNAL blocker; translated via MeasureLayout
+BLOCKED LOGIC ROUTE	Internal AUTO/SIGNAL blocker; translated via MeasureLayout
+BLOCKED LOGIC PRE	Internal AUTO/SIGNAL blocker; translated via MeasureLayout
 , cue 	accessibility description only
 , selected 	accessibility description only
 KIRIN_HYPHA_OPEN_ATTACK	environment variable name
@@ -40,7 +42,6 @@ Focus Trail UI storage must remain below the 256 KiB budget	compile-time asserti
 Audio Thread host-state notifications must remain lock-free	compile-time assertion
 Momentary Loudness — ITU BS.1770 (LUFS)	unused theme help
 Short-term Loudness — ITU BS.1770, 3 s (LUFS)	unused theme help
-Integrated Loudness — current Keep session (LUFS)	unused theme help
 True Peak — inter-sample peak, ITU BS.1770 (dBTP)	unused theme help
 Crest Factor — peak vs RMS difference (dB)	unused theme help
 Peak to Short-term Loudness Ratio (dB)	unused theme help
@@ -52,7 +53,6 @@ Capture one exact 4 s PRE/POST range	debug builds only
 Capture scheduled; keep playback running for 5 seconds	debug builds only
 Capture not scheduled; reopen Validation facts for the exact reason	debug builds only
 Full song	REF cue name
-CHAIN ACTION / PRE TO POST M	Debug-only CHAIN ACTION legend; a release build never shows it
 Studio Pro	host executable name compared by the chain clock policy; never drawn
 VST3 continuous	host clock source name in validation diagnostics
 AU render	host clock source name in validation diagnostics
@@ -119,6 +119,9 @@ C / KIRIN OS	Reference comparison source selector label
 Song 1	Synthetic preview song title, treated as a user-provided name
 Song 2	Synthetic preview song title, treated as a user-provided name
 Example target	Synthetic preview target name, treated as a user-provided name
+Synthetic Reference Set	Synthetic preview set title, treated as a user-provided name
+Synthetic B 1	Synthetic preview song title, treated as a user-provided name
+Synthetic B 2	Synthetic preview song title, treated as a user-provided name
 MONO / STEREO	channel layout names retained in both languages
 ALIGN OFF	Fixed action label for explicitly disabling automatic alignment during a Blind timing wait; its explanation is localized
 PRE1 → A → PRE2 → B → POST	User-confirmed insertion order; role and candidate labels stay identical in both languages
@@ -138,4 +141,139 @@ LEVEL / NUM RATE	LEVEL display cadence menu label
 /oct	FREQ compact tilt unit
 Application Support	OS filesystem directory component in StorageWritePathPolicy protected-root discovery; never displayed UI text
 KIRIN_HYPHA_LU_LEASE_V2	LU shared-zero owner lease file version marker; never displayed UI text
-Which do you prefer?	Fixed English label for the BLIND choice; explanatory text still localizes.
+Check Preset	Fixed product name, retained in both languages; typography wrapping token (not a separate UI label)
+Hypha APP QA	Fixed diagnostic-only test helper window identifier; separate from the shipped editor and its localized instructions
+Hypha APP (private)	Fixed Core Audio aggregate endpoint identifier for the private test helper; not a user instruction
+anchor apple generic and identifier "com.kirinmastering.hypha.apphelper" and certificate leaf[subject.OU] = "7N8BSMA684"	署名検証条件（非表示）
+Kirin Hypha	製品フォルダ名（変更しない）
+/Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app/Contents/MacOS/HyphaAppHelper	実行ファイルの固定パス（非表示）
+/Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app	補助アプリの固定パス（非表示）
+Hypha APP	固定製品名（翻訳しない）
+Choose an app	アプリを選んでください（補助バンドルの ja.lproj で翻訳）
+
+# Existing APP/AUTO boundaries: identifiers, invariant legends, and strings localized before this layer.
+Pro Audio	Windows MMCSS task identifier, passed to AvSetMmThreadCharacteristicsW, not screen text
+pro tools	lower-case selection/identity match key, not app row label
+studio one	lower-case selection/identity match key, not app row label
+ableton live	lower-case selection/identity match key, not app row label
+bitwig studio	lower-case selection/identity match key, not app row label
+logic pro	lower-case selection/identity match key, not app row label
+kirin hypha	lower-case selection/identity match key, not app row label
+logic pro x	lower-case selection/identity match key, not app row label
+fl studio	lower-case selection/identity match key, not app row label
+digital performer	lower-case selection/identity match key, not app row label
+Logic Pro X	official app or plugin identity matching string, not translated
+Kirin Hypha PRE	official app or plugin identity matching string, not translated
+Kirin Hypha POST	official app or plugin identity matching string, not translated
+PRE_NOT_ASSIGNED	diagnostic reject identifier, not localized UI prose
+PAIR_DUPLICATE_POST	diagnostic reject identifier, not localized UI prose
+PAIR_DUPLICATE_PRE	diagnostic reject identifier, not localized UI prose
+PAIR_MISSING_OR_BUSY	diagnostic reject identifier, not localized UI prose
+PAIR_PRE_ABSENT	diagnostic reject identifier, not localized UI prose
+HOST_FORMAT_OR_IDENTITY	diagnostic reject identifier, not localized UI prose
+HOST_WITNESS_OR_IDENTITY	diagnostic reject identifier, not localized UI prose
+PAIR_NO_SLOT	diagnostic reject identifier, not localized UI prose
+CUBASE_GEOMETRY_ONLY	diagnostic reject identifier, not localized UI prose
+CPU STATE UNKNOWN	status protocol fragment; AutoInventoryPainter uses the Japanese CPU unknown and reason words inline
+CPU STATE UNKNOWN 	status protocol fragment; AutoInventoryPainter uses the Japanese CPU unknown and reason words inline
+  CPU STATE UNKNOWN 	status protocol fragment; AutoInventoryPainter uses the Japanese CPU unknown and reason words inline
+ extra point	already localized inline: 追加 followed by count and 点
+ extra points	already localized inline: 追加 followed by count and 点
+Start measurement	MeasurePlanControlsLayout already supplies the exact Japanese branch inline
+Δ  POST − PRE       INTERSAMPLE  ·  POST TP − POST SP	compact measurement legend/symbol, no prose
+P50   median	compact measurement legend/symbol, no prose
+min γ² 	compact measurement legend/symbol, no prose
+No apps available	APP helper localized through ja.lproj/Localizable.strings and NSLocalizedString
+BLOCKED AU NO CALLBACK	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU TRANSPORT	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU POSITION	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU RENDER CLOCK	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU FORMAT	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU RECORDING OR BYPASS	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU CLOCK PENDING	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED AU INITIALISING	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+BLOCKED BUFFER SOURCE	AUTO reason code; MeasureLayout.h maps it to Japanese-cataloged prose, never screen text
+U07Q | Interrupted	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message
+U07Q | Publication failed	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message
+U07Q | Prepared	U07Q status prefix compared with startsWith; the shown sentence is the full Controller.cpp message
+BLOCKED AU SEPARATE PROCESS	Internal AUTO/SIGNAL blocker; translated via MeasureLayout
+BLOCKED AU LOGIC BUFFER	Internal AUTO/SIGNAL buffer blocker; translated via MeasureLayout
+\tAU_HOST_PROPERTY\t	Diagnostic log row key written by ProductAdmissionDiag to a local file, never screen text
+AUHostVersion 0x	Internal host-version record for a separate-process Logic AU identity; never screen text
+/Library/Application Support	macOS folder path the POST opens to verify the installed APP helper; never screen text
+\tLOGIC_AUTO_PRESS	Local opt-in diagnostic record type, not screen text.
+BLOCKED AAX MAC OUTPUT BUFFER	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED AAX NO RECENT PROCESSING	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED AAX PLAYBACK ENGINE	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED AAX RECORDING OR BYPASS	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED AAX TRANSPORT UNCONFIRMED	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED AU LOGIC STOPPED CALLBACK	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED CUBASE DEVICE BUFFER	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED CUBASE GEOMETRY ONLY	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED CUBASE NO RECENT PROCESSING	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED CUBASE OBSERVATION CHANGED	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED CUBASE READING PAIR	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED CUBASE STOPPED TIMING	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED LOGIC DUPLICATE POST	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED LOGIC DUPLICATE PRE	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED LOGIC PRE CHECK NOT QUIET	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED NATIVE FORMAT CHANGED	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED OFFLINE RENDER	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED PLUGIN INITIALISING	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED REAPER AU DEVICE SOURCE	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED REAPER DEVICE BUFFER	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED REAPER NO RECENT PROCESSING	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED SONAR DEVICE BUFFER	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED SONAR NO RECENT PROCESSING	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED STOPPED PAIR	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED STUDIO NO RECENT PROCESSING	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED STUDIO PRO DEVICE BUFFER	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED STUDIO PRO DEVICE BUFFER HAL ONLY	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED VST CALLBACK SIZE CHANGING	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+LOGIC_REQUEST_ACCEPTED	Local opt-in diagnostic record type, not screen text.
+LOGIC_REQUEST_REJECTED	Local opt-in diagnostic record type, not screen text.
+Native RT bypass fence must use native lock-free atomics	C++ compile-time assertion, not screen text.
+BLOCKED CUBASE MAC OUTPUT ONLY	Internal diagnostic translated into a user-facing next action in MeasureLayout. No processing or paired-clock evidence is implied.
+BLOCKED PRE UNAVAILABLE	Internal reason code mapped to user-facing PRE guidance by MeasureLayout
+BLOCKED PRE NOT RUNNING	Internal reason code mapped to user-facing PRE guidance by MeasureLayout
+BLOCKED MUTES LEFT	Internal reason code mapped to user-facing restore guidance by MeasureLayout
+BLOCKED AMBIGUOUS PAIR	Internal reason code mapped to user-facing multiple-instance guidance by MeasureLayout
+Cakewalk Sonar	DAW proper name for a diagnostic label
+BLOCKED CUBASE NATIVE CLOCK UNVERIFIED	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED PLAN LISTEN ONLY	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED PLAN FORMAT CHANGED	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+cakewalk sonar	Host process name compared case-insensitively to identify the DAW; never screen text.
+cakewalk sonar.exe	Host process name compared case-insensitively to identify the DAW; never screen text.
+BLOCKED PLAN INCOMPLETE SINE CYCLE	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+BLOCKED PLAN LEVEL DURATION GRID	Internal MEASURE state ID; MeasureLayout converts it to localized action text. Not a user-facing English sentence.
+VU live publication must be lock-free	Compile-time static_assert message for developers; never screen text.
+the observed callback and the Watch v1 wire must use the same point budget	Compile-time static_assert message for developers; never screen text.
+Ableton Live	Windows host executable name prefix compared by the confirmed device buffer eligibility (ConfirmedDeviceBuffer.h); never drawn.
+BLOCKED DAW PROCESSING STOPPED	internal status code; MeasureLayout turns it into the translated sentences before drawing
+Kirin Hypha AUTO recovery 1	Internal local recovery marker; never displayed as text.
+BLOCKED NO PRE CHOSEN	state code compared in source; the screen shows the sentence it maps to
+BLOCKED NO PRE FOUND	state code compared in source; the screen shows the sentence it maps to
+BLOCKED PREPARATION LONG	state code compared in source; the screen shows the sentence it maps to
+BLOCKED PRE POST BUILD MISMATCH	state code compared in source; the screen shows the sentence it maps to
+BLOCKED STUDIO PRO 	state code prefix compared in source
+PAIR_BUILD_MISMATCH	wire reason code between PRE and POST
+TOO_MANY_MUTED	wire reason code between PRE and POST
+COMPLETE HW UNCALIBRATED	status code compared in source; the screen shows the localized status
+ LUFS | PRE TP 	readout labels and units between numbers
+observation saved	status value inside a saved evidence file
+ordinary processor must select current item binding	static_assert message
+Hypha APP deadline stage=%s\n	stderr diagnostic
+Hypha APP deadline stage=%{public}s	system log diagnostic
+\tSIGNAL_WITNESS\tpeer=	diagnostic log row
+N1797_STAGE\t%u\t%llu\t%llu\t%llu\t%llu\t%u\t%u\t%d\t%.6f\n	diagnostic log row
+family ownership checks passed: 8 allowed, 20 rejected plus 7 object/lifecycle cases\n	test program output
+HYPHA_APP_LANGUAGE=ja	environment entry POST hands the APP helper; never screen text
+HYPHA_APP_LANGUAGE=en	environment entry POST hands the APP helper; never screen text
+Hypha MATCH stale: %s\n	diagnostic log row
+HYPHA_APP_LANGUAGE	environment variable name POST sets for the APP helper; never screen text
+ point not measured)	English half of the count beside its Japanese in measure/SignalTimeWords.h
+ points not measured)	English half of the count beside its Japanese in measure/SignalTimeWords.h
+\tREPEATED\tcount=	Diagnostic log row key written by ProductAdmissionDiag to a local file, never screen text
+SIGNAL_PEERS\tpath=	diagnostic log row
+SIGNAL_REREGISTER\trole=	diagnostic log row
+\tOWN_PLUGIN_CLOCKS\tapart_samples=	diagnostic log row: the DAW counts continuous time per plug-in; never screen text

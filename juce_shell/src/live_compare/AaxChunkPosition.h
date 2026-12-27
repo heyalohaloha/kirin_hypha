@@ -1,5 +1,6 @@
 #pragma once
 #include "AaxAnalysisClock.h"
+#include "LiveCompareLoopCycle.h"
 
 #include <cmath>
 #include <cstdint>
@@ -37,8 +38,9 @@ namespace hypha::live_compare
 class AaxChunkPosition
 {
 public:
-    void apply (BlockClock& block, double rate) noexcept
+    void apply (BlockClock& block, double rate, bool compensationOff = false) noexcept
     {
+        if (compensationOff) { reset(); return; }
         if (state != State::idle && (! sameClockProof (proof, block) || ! LoopContext::identical (rate, proofRate)))
             reset();
         if (! certifiedAaxClock (block) || block.transportRestart) { reset(); return; }
@@ -56,18 +58,19 @@ public:
         }
         else
         {
-            const auto pendingCycle = earlyCycle, pendingChunk = earlyChunk;
-            earlyCycle = earlyChunk = 0; // only the very next closed chunk can confirm the wrap
+            const auto pendingCycle = earlyCycle;
+            const auto pendingChunk = earlyChunk;
+            earlyCycle = {}; earlyChunk = 0; // only the very next closed chunk can confirm the wrap
             const bool closed = continuing && closes (block, rate);
             if (closed && state != State::proven && block.loop.sameRange (proof.loop) && elapsed == pendingChunk)
                 cycle = pendingCycle;
             if (closed) { chunk = elapsed; state = State::proven; }
             else state = State::anchored;
-            if (! closed || ! block.loop.active || ! block.loop.sameRange (proof.loop)) cycle = 0;
-            head = block.project; proof = block; proofRate = rate; frames = block.frames; elapsed = frames;
+            if (! closed || ! block.loop.active || ! block.loop.sameRange (proof.loop)) cycle = {};
+            head = block.project; proof = ChunkProof (block); proofRate = rate; frames = block.frames; elapsed = frames;
         }
         if (! checkedClockAdd (block.clock, block.frames, nextClock)) { refuse (block); return; }
-        block.chunkCycleSamples = state == State::proven ? cycle : 0;
+        block.chunkCycleSamples = state == State::proven ? cycle.published() : 0;
     }
 
     void reset() noexcept { *this = {}; }
@@ -99,11 +102,12 @@ private:
         const bool looping = proof.loop.active && block.loop.active;
         if (looping && ! loopPositionMatches (proof.loop, head, elapsed, block.loop, block.project, rate)) return false;
         if (measured == 0) return true;
-        if (! looping || block.loop.ppq >= proof.loop.ppq || proof.loop.advance (elapsed, rate) >= proof.loop.ppq)
-            return false;
-        if (state != State::proven) { earlyCycle = measured; earlyChunk = elapsed; return false; }
-        if (cycle != 0 && measured != cycle) return false;
-        cycle = measured;
+        const auto reached = proof.loop.advance (elapsed, rate);
+        if (! looping || block.loop.ppq >= proof.loop.ppq
+            || (reached >= proof.loop.ppq && reached < proof.loop.end - proof.loop.beats (1, rate) - 1.0e-9)) return false;
+        if (state != State::proven) { earlyCycle = {}; if (measured > 0) earlyCycle.take (measured); earlyChunk = elapsed; return false; }
+        if (! cycle.admits (measured)) return false;
+        cycle.take (measured);
         return true;
     }
 
@@ -119,8 +123,9 @@ private:
             ppq = proof.loop.advance (elapsed, rate);
             if (ppq < proof.loop.ppq) // this callback lies past the wrap
             {
-                if (cycle <= chunk) { block.projectValid = false; return true; } // one wrap per chunk, measured
-                if (! checkedClockSubtract (position, cycle, position)) return false;
+                if (cycle.last <= chunk) { block.projectValid = false; return true; } // one wrap per chunk, measured
+                if (! checkedClockSubtract (position, cycle.last, position)) return false;
+                block.namedPastWrap = true;
             }
         }
         block.project = position;
@@ -130,9 +135,28 @@ private:
     }
 
     State state = State::idle;
-    std::int64_t head = 0, nextClock = 0, elapsed = 0, chunk = 0, cycle = 0, earlyCycle = 0, earlyChunk = 0;
+    std::int64_t head = 0, nextClock = 0, elapsed = 0, chunk = 0, earlyChunk = 0;
+    MeasuredLaps cycle, earlyCycle;
     std::int32_t frames = 0;
     double proofRate = 0.0;
-    BlockClock proof; // the chunk's last host report: its position, loop and clock certificate
+    // Keep exactly the fields used across callbacks. The REAPER measurement stamp
+    // and other per-callback diagnostics are not part of the AAX clock certificate.
+    struct ChunkProof
+    {
+        LoopContext loop;
+        std::uint64_t runtimeChainA = 0, runtimeChainB = 0, runtimeRevision = 0;
+        std::uint32_t maximumDelaySamples = 0, outputPresentationSamples = 0;
+        std::uint8_t clockBasis = 0, clockAuthority = 0, presentationSource = 0;
+        bool outputPresentationValid = false;
+
+        ChunkProof() = default;
+        explicit ChunkProof (const BlockClock& b) noexcept
+            : loop (b.loop), runtimeChainA (b.runtimeChainA), runtimeChainB (b.runtimeChainB),
+              runtimeRevision (b.runtimeRevision), maximumDelaySamples (b.maximumDelaySamples),
+              outputPresentationSamples (b.outputPresentationSamples), clockBasis (b.clockBasis),
+              clockAuthority (b.clockAuthority), presentationSource (b.presentationSource),
+              outputPresentationValid (b.outputPresentationValid) {}
+    };
+    ChunkProof proof;
 };
 }

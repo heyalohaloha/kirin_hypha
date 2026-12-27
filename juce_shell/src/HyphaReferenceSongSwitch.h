@@ -31,13 +31,13 @@ struct SongComparison
 // Cue の段の右の CUE／SONG：枠で囲んだ 2 つの区切りで、選んでいる側を明るい地で埋める。LOOP では CUE の側に Cue の
 // 時刻を添える（「CUE 0:30-1:00」）。FOLLOW A では曲全体を鳴らすので時刻を添えない（Cue を鳴らしているように読ませない。
 // 時間軸の札の幅も残す）。SONG で比べられない Check（songSupported）では SONG を押せず、押すと理由を言う。
-// 文字は C の画面の大きさで 12 px 以上、どの地とも 4.5:1 以上で、透明度で薄めない（試験が確かめる）。
+// 文字は C の画面の大きさで 14 px 以上、どの地とも 4.5:1 以上で、透明度で薄めない（試験が確かめる）。
 class SongSwitch final : public juce::Component
 {
 public:
-    static constexpr int height = 22;
+    static int heightFor (presentation::Context context) { return context.logicalWidth >= 1000 ? 28 : 22; }
     static juce::Font font (presentation::Context context)
-    { return labelFont (context, typography::TextRole::unit, typography::Composition::information); }
+    { return minimumLabelFont (labelFont (context, typography::TextRole::unit, typography::Composition::information), context.logicalWidth >= 1000 ? 24.f : 14.f); }
     static juce::Colour frameFill() { return BG.brighter (0.05f); }
     static juce::Colour selectedFill() { return COL_NORMAL.interpolatedWith (BG, 0.80f); }
     static juce::Colour unavailableFill() { return BG; }  // 押せない側は一段沈める（文字は読める濃さのまま）
@@ -62,13 +62,10 @@ public:
     std::function<void (bool)> onChoose;  // true：SONG
     static juce::String cueText (double startSeconds, double endSeconds, bool followA)
     {
-        if (followA || ! std::isfinite (startSeconds) || ! std::isfinite (endSeconds) || endSeconds <= startSeconds) return "CUE";
-        const auto clock = [] (double seconds)
-        {
-            const auto whole = juce::roundToInt (seconds);
-            return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
-        };
-        return "CUE " + clock (startSeconds) + "-" + clock (endSeconds);
+        if (followA || ! std::isfinite (startSeconds) || ! std::isfinite (endSeconds)
+            || startSeconds < 0.0 || endSeconds <= startSeconds
+            || endSeconds > static_cast<double> (std::numeric_limits<int>::max())) return "CUE";
+        return "CUE " + referenceCueClock (startSeconds) + "-" + referenceCueClock (endSeconds);
     }
     // 両方の言葉が切れずに入る幅（それぞれ言葉の幅に余白）。
     static int widthFor (const juce::String& cueWords, presentation::Context context)
@@ -78,11 +75,15 @@ public:
         return part (cueWords) + part ("SONG") + 4;
     }
     // `songLit`：SONG で比べている。`songAvailable`：この Check で SONG を選べる（だめなら理由を持たせる）。
-    void setChoice (bool songLit, bool songAvailable, const juce::String& cueWords, presentation::Context next)
+    void setChoice (bool songLit, bool songAvailable, const juce::String& cueWords, presentation::Context next,
+                    const juce::String& fullCueWords = {})
     {
         context = cue.context = song.context = next;
         cue.setButtonText (cueWords);
-        cue.setName (cueWords);
+        const auto fullName = fullCueWords.isNotEmpty() ? fullCueWords : cueWords;
+        cue.setName (fullName);
+        cue.setTitle (fullName);
+        cue.setTooltip (fullName != cueWords ? fullName + "\n" + help_text::songCompare : juce::String (help_text::songCompare));
         cue.setToggleState (! songLit, juce::dontSendNotification);
         song.setToggleState (songLit, juce::dontSendNotification);
         unavailable::set (song, songAvailable, songUnsupportedText);
@@ -101,7 +102,7 @@ public:
     void resized() override
     {
         auto area = getLocalBounds().reduced (2);
-        const auto cueWidth = juce::roundToInt (std::ceil (text_style::shownWidth (font (context), cue.getName()))) + 20;
+        const auto cueWidth = juce::roundToInt (std::ceil (text_style::shownWidth (font (context), cue.getButtonText()))) + 20;
         cue.setBounds (area.removeFromLeft (juce::jmin (cueWidth, area.getWidth() / 2 + area.getWidth() / 4)));
         song.setBounds (area);
     }
@@ -125,8 +126,10 @@ private:
                 g.drawRoundedRectangle (area, 3.0f, 1.0f);
             }
             g.setColour (context.referenceCheck ? COL_NORMAL : textColour (lit));
-            g.setFont (labelFont (context, typography::TextRole::unit, typography::Composition::information));  // = font()
-            text_style::drawText (g, getName(), getLocalBounds(), juce::Justification::centred);
+            g.setFont (minimumLabelFont (font (context), context.logicalWidth >= 1000 ? 24.f : 14.f));
+            // The segment width is measured in this face; the wider layout also gives it a full-height line.
+            text_style::drawText (g, getButtonText(), getLocalBounds(), juce::Justification::centred,
+                                  context.logicalWidth < 1000);
         }
     };
     Segment cue { "CUE" }, song { "SONG" };

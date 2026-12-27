@@ -159,6 +159,9 @@ namespace
                  && std::abs (sourcePeakCeiling.bGainDb - 3.0) < 1.0e-9
                  && std::abs (sourcePeakCeiling.preservedPeakCeilingDbtp - 0.2) < 1.0e-9,
                  "pre-existing A peak above -1 dBTP must be preserved instead of rejecting B");
+        const auto convertedGuard = ref::planRuntimeV2BlindGain (3.8, 0.5, -4.0, true, -4.0);
+        require (convertedGuard.lowerAApprovalRequired && std::abs(convertedGuard.preservedPeakCeilingDbtp+0.6)<1.0e-9,
+                 "converted B requires explicit lower-A approval when the extra SRC margin is exceeded");
         const auto lowerA = ref::planRuntimeV2BlindGain (6.0, -8.0, -2.0);
         require (lowerA.lowerAApprovalRequired
                  && std::abs (lowerA.aGainDb) < 1.0e-9
@@ -401,6 +404,9 @@ namespace
         require (approvalBlind.render (audibleOutput, a->startSample + 128, true),
                  "active lower-A Blind must keep dispatching frozen stimuli across callbacks");
         approvalBlind.invalidate();
+        require (! approvalBlind.renderInvalidatedA (output, true, false)
+                 && std::memcmp (output.getReadPointer (0), &unattenuated, sizeof (float)) == 0,
+                 "no attenuation write on a missing timeline before END");
         require (approvalBlind.renderInvalidatedA (output, true)
                  && std::abs (output.getSample (0, 0)
                     - unattenuated * std::pow (10.0f,

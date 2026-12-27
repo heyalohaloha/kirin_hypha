@@ -7,7 +7,6 @@ use std::cell::UnsafeCell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
@@ -94,7 +93,10 @@ pub struct AttackRuntime {
     sample_producer: UnsafeCell<Producer<f32>>,
     block_producer: UnsafeCell<Producer<AttackIngressBlock>>,
     consumers: Mutex<Option<AttackConsumers>>,
-    worker: Mutex<Option<JoinHandle<AttackConsumers>>>,
+    #[cfg(not(test))]
+    worker: Mutex<Option<std::thread::JoinHandle<AttackConsumers>>>,
+    #[cfg(test)]
+    worker: Mutex<Option<receipt::WorkerHandle>>,
     wake: (Mutex<()>, Condvar),
     history: Mutex<AttackHistory>,
     bins: Mutex<bins::AttackBins>,
@@ -373,14 +375,10 @@ impl AttackRuntime {
     }
 
     fn ensure_worker(self: &Arc<Self>) -> bool {
-        let mut worker_slot = match self.worker.lock() {
-            Ok(worker) => worker,
-            Err(_) => return false,
+        let Ok(mut worker_slot) = self.worker.lock() else {
+            return false;
         };
-        if worker_slot
-            .as_ref()
-            .is_some_and(|worker| !worker.is_finished())
-        {
+        if worker_slot.as_ref().is_some_and(|w| !w.is_finished()) {
             return true;
         }
         if let Some(finished) = worker_slot.take() {
@@ -412,6 +410,8 @@ impl AttackRuntime {
             },
         ) {
             Ok(worker) => {
+                #[cfg(test)]
+                let worker = receipt::WorkerHandle::Running(worker);
                 *worker_slot = Some(worker);
                 true
             }

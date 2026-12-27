@@ -206,11 +206,22 @@ fn post_rearm_survives_each_contended_guard() {
             let _held = post.attack_pair_authority.lock().unwrap();
             assert!(!post.post_tick("post", Some(target.clone())));
         }
+        assert!(
+            runtime.perceptual_rearm_pending(),
+            "guard {guard} lost witness"
+        );
+        assert!(post.post_tick("post", Some(target.clone())));
+        let replacement = {
+            let current = post.post_session.lock().unwrap();
+            let current = current.as_ref().unwrap();
+            assert_ne!(current.request_id, old, "guard {guard} lost rearm");
+            assert!(current.state_epoch_samples.is_none());
+            current.request_id
+        };
+        assert!(!runtime.perceptual_rearm_pending());
         assert!(post.post_tick("post", Some(target.clone())));
         let current = post.post_session.lock().unwrap();
-        let current = current.as_ref().unwrap();
-        assert_ne!(current.request_id, old, "guard {guard} lost rearm");
-        assert!(current.state_epoch_samples.is_none());
+        assert_eq!(current.as_ref().unwrap().request_id, replacement);
     }
     post.shutdown();
     runtime.shutdown_and_join();

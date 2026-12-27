@@ -24,7 +24,7 @@ inline void precisionProcessorBenchmark (int frames)
     for (auto role : {Processor::Role::Pre, Processor::Role::Post})
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         processor.setProcessingPrecision (std::is_same_v<Sample, double> ? juce::AudioProcessor::doublePrecision
                                                                        : juce::AudioProcessor::singlePrecision);
         processor.setPlayHead (&clock); prepareFixtureProcessor (processor, 48000, frames);

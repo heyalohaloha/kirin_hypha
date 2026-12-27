@@ -4,7 +4,8 @@
 #include <atomic>
 #include <juce_gui_basics/juce_gui_basics.h>
 
-// Project-local presentation choices. Zero is always the established appearance/cadence;
+// Project-local presentation choices. Zero is always the default appearance/cadence. NUM RATE's
+// is 0.4 s, the pace Kirin OS uses for the same numbers: LIVE turned them over faster than they read.
 // absent and unknown attributes restore it, just as FREQ AVG does.
 namespace hypha::display_settings
 {
@@ -23,7 +24,7 @@ inline constexpr std::array<std::array<const char*, choiceLimit>, fieldCount> la
     { "STD", "OFF", "1/24 oct", "1/12 oct", "1/6 oct", "1/24-1/6 oct", "1/12-1/3 oct", "1/6-1/2 oct" },
     { "1", "0.7", "1.3" },
     { "ON", "OFF", "SLOW" },
-    { "LIVE", "0.2 S", "0.5 S", "1 S" },
+    { "0.4 s", "0.2 s", "0.5 s", "1 s", "LIVE" },
     { "40 dB/s", "20 dB/s", "12 dB/s", "6 dB/s" },
     { "STD", "RICH" }
 }};
@@ -39,12 +40,18 @@ struct Values
     float fallDbPerSecond() const noexcept { return std::array<float, 4> { 40, 20, 12, 6 }[(size_t) (*this)[fall]]; }
     bool slowPeak() const noexcept { return (*this)[peak] == 2; }
     bool richFill() const noexcept { return (*this)[fill] == 1; }
-    double numericMs() const noexcept { return std::array<double, 4> { 0, 200, 500, 1000 }[(size_t) (*this)[rate]]; }
+    double numericMs() const noexcept { return std::array<double, 5> { 400, 200, 500, 1000, 0 }[(size_t) (*this)[rate]]; }
 };
 inline bool valid (int field, int choice) noexcept
 {
     return field >= 0 && field < fieldCount && choice >= 0 && choice < choiceLimit
         && labels[(size_t) field][(size_t) choice] != nullptr;
+}
+// RATE prose changed to the standard lowercase unit, not the saved project tokens.
+inline const char* storedChoice (int field, int choice) noexcept
+{
+    constexpr std::array<const char*, 5> rateTokens { "0.4 S", "0.2 S", "0.5 S", "1 S", "LIVE" };
+    return field == rate ? rateTokens[(size_t) choice] : labels[(size_t) field][(size_t) choice];
 }
 class Preference final
 {
@@ -70,15 +77,19 @@ public:
         const auto value = get();
         for (int field = 0; field < fieldCount; ++field)
             if (value.selected[(size_t) field] != 0)
-                xml.setAttribute (keys[(size_t) field], labels[(size_t) field][(size_t) value.selected[(size_t) field]]);
+                xml.setAttribute (keys[(size_t) field], storedChoice (field, value.selected[(size_t) field]));
     }
     static Values read (const juce::XmlElement& xml)
     {
         Values value;
         for (int field = 0; field < fieldCount; ++field)
+        {
+            const auto stored = xml.getStringAttribute (keys[(size_t) field]);
             for (int choice = 0; valid (field, choice); ++choice)
-                if (xml.getStringAttribute (keys[(size_t) field]) == labels[(size_t) field][(size_t) choice])
+                if (stored == storedChoice (field, choice)
+                    || (field == rate && stored == labels[(size_t) field][(size_t) choice]))
                     value.selected[(size_t) field] = choice;
+        }
         return value;
     }
 private:

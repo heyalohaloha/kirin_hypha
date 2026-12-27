@@ -35,6 +35,7 @@ std::optional<CueLevel> readCueLevel (const juce::File& root, const RuntimeWorks
 struct RangeLevels
 {
     std::optional<CueLevel> cue, song;
+    bool cueRateMismatch {}; // only after verifying source ranges, not a generic missing analysis
 };
 RangeLevels readRangeLevels (const juce::File& root, const RuntimeWorkspace&, const RuntimeCandidate&,
                              const RuntimeCue&, const RuntimeSource&);

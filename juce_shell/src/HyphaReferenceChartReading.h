@@ -1,5 +1,7 @@
 #pragma once
 
+#include "HyphaMonotoneCurve.h"
+#include "HyphaDisplayNumber.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <algorithm>
@@ -77,8 +79,22 @@ std::optional<CurveReading> readAt (const ReadCurve& curve, float hz, YFor&& yFo
         if (low > hz || curve.hz[index] <= low || ! std::isfinite (from) || ! std::isfinite (to))
             return std::nullopt;
         const float position = std::log (hz / low) / std::log (curve.hz[index] / low);
+        // 数字は元の 2 点の間のまま。丸の高さは、描いた曲線の上に置く。
+        std::vector<juce::Point<float>> around;
+        std::size_t segment = 0u;
+        for (auto i = index >= 2u ? index - 2u : 0u; i < std::min (count, index + 2u); ++i)
+        {
+            if (! std::isfinite (curve.level[i]))
+            {
+                if (i > index) break;
+                around.clear();
+                continue;
+            }
+            if (i + 1u == index) segment = around.size();
+            around.push_back ({ std::log (curve.hz[i]), yFor (curve.level[i]) });
+        }
         return CurveReading { from + (to - from) * position,
-                              yFor (from) + (yFor (to) - yFor (from)) * position };
+                              monotone_curve::heightThrough (around, segment, position) };
     }
     return std::nullopt;
 }
@@ -111,7 +127,7 @@ bool paintChartReading (juce::Graphics& g, juce::Rectangle<float> chart, double 
             spectrum_peaks::find (mix->hz.data(), mix->level.data(), std::min (mix->hz.size(), mix->level.size())),
             xFor, [&] (const spectrum_peaks::Peak& peak) { return yFor (peak.level); },
             [] (const spectrum_peaks::Peak& peak)
-        { return juce::String (juce::roundToInt (peak.hz)) + " Hz " + juce::String (peak.level, 1); });
+        { return juce::String (juce::roundToInt (peak.hz)) + " Hz " + hypha::display_number::fixedAscii (peak.level, 1); });
     if (! chart.contains (pointer))
         return false;
     const float hz = static_cast<float> (minimumHz * std::pow (
@@ -132,14 +148,14 @@ bool paintChartReading (juce::Graphics& g, juce::Rectangle<float> chart, double 
             continue;
         g.setColour (curve.colour);
         g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ pointer.x, reading->y }));
-        const auto level = juce::String (reading->level, 1);
+        const auto level = hypha::display_number::fixedAscii (reading->level, 1);
         if (std::string_view (curve.name) == "A") compactA = level;
         if (std::string_view (curve.name) == "B") compactB = level;
         parts.push_back ({ juce::String (curve.name) + " " + level + levelUnit, curve.colour });
     }
     if (range != nullptr)
         if (const auto low = readAt (range->low, hz, yFor), high = readAt (range->high, hz, yFor); low && high)
-            target = Part { "TARGET " + juce::String (low->level, 1) + " TO " + juce::String (high->level, 1) + levelUnit,
+            target = Part { "TARGET " + hypha::display_number::fixedAscii (low->level, 1) + " TO " + hypha::display_number::fixedAscii (high->level, 1) + levelUnit,
                             COL_NORMAL.withAlpha (0.86f) };
     if (target) parts.push_back (*target);
     // Normal-height readouts wrap each complete reading to the next row when necessary.

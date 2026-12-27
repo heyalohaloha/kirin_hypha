@@ -1,4 +1,8 @@
+#include "HyphaDisplayDecimal.h"
+#include "HyphaDisplayNumber.h"
 #include "HyphaMetricFacePainter.h"
+#include "HyphaDisplayDecimal.h"
+#include "HyphaMetricReferenceText.h"
 #include "HyphaTextStyle.h"
 #include "HyphaTheme.h"
 #include <array>
@@ -54,7 +58,8 @@ void text (juce::Graphics& g, const juce::String& value, juce::Rectangle<float> 
 juce::String number (double value)
 {
     if (!std::isfinite (value)) return juce::String::charToString (0x2014);
-    return (value > 0.0 ? "+" : "") + juce::String (value, 2);
+    const auto rounded = hypha::display_decimal::rounded (value, 2);
+    return (rounded > 0.0 ? "+" : "") + hypha::display_number::fixedAscii (rounded, 2);
 }
 void needle (juce::Graphics& g, const Geometry& dial, std::optional<float> position,
              juce::Colour colour, bool own)
@@ -149,9 +154,15 @@ void paint (juce::Graphics& g, juce::Rectangle<int> bounds, const metric_needle:
     const bool compact = area.getHeight() < 220.0f;
     const bool tiny = area.getHeight() < 130.0f;
     const auto width = (area.getWidth() - 16) / 3.0f;
+    auto readoutContext = context;
+    readoutContext.referenceCompact = true;
+    const auto font = labelFont (readoutContext, typography::TextRole::legend, instrument);
+    const auto live = [&] (const char* side, double value) {
+        return liveValueText (frame, side, value, juce::String (side) + " " + number (value), font, width);
+    };
     const std::array<juce::String, 3> values {
-        juce::String (frame.ownIsPre ? "PRE " : "POST ") + number (facts.own),
-        frame.ownIsPre ? juce::String {} : "PRE " + number (facts.pre), "REF " + number (facts.reference)};
+        live (frame.ownIsPre ? "PRE" : "POST", facts.readoutOwn),
+        frame.ownIsPre ? juce::String {} : live ("PRE", facts.readoutPre), "REF " + number (facts.reference)};
     const std::array<juce::Colour, 3> colours {ivory, COL_SPECTRUM_PRE, COL_SPECTRUM_DELTA};
     for (std::size_t index = 0; index < values.size(); ++index)
         if (values[index].isNotEmpty())
@@ -159,10 +170,11 @@ void paint (juce::Graphics& g, juce::Rectangle<int> bounds, const metric_needle:
                   context, colours[index], trace);
     juce::String status;
     const bool unavailable = frame.status != metric_needle::Status::ready || !std::isfinite (frame.median);
-    if (frame.status == metric_needle::Status::measuring) status = text_style::shownText ("PREPARING");
+    if (unavailable && frame.liveWindowPending) status = text_style::shownText (comparisonWaitDetail);
+    else if (frame.status == metric_needle::Status::measuring) status = text_style::shownText ("PREPARING");
     else if (unavailable && !frame.reason.empty()) status = text_style::shownText (metric_needle::reasonText (frame.reason));
     else if (frame.status != metric_needle::Status::ready || !std::isfinite (frame.median)) status = text_style::shownText ("UNAVAILABLE");
-    else status = "0 = " + juce::String (frame.median, 2) + " " + metric_needle::unit (frame.face);
+    else status = "0 = " + hypha::display_number::fixedAscii (hypha::display_decimal::rounded (frame.median, 2), 2) + " " + metric_needle::unit (frame.face);
     if (compact) status = juce::String (metric_needle::label (frame.face)) + "  " + status
         + (unavailable && !frame.reason.empty() ? juce::String {} : "  " + juce::String::fromUTF8 (frame.song.c_str()));
     text (g, status, {area.getX() + 8, bottom - (tiny ? 15.0f : compact ? 22.0f : 55.0f), area.getWidth() - 16, tiny ? 15.0f : 20.0f}, context, COL_NORMAL, trace, text_style::LabelPolicy::fixed);

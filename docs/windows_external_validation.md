@@ -21,7 +21,7 @@ blocked until its exact signatures, installer lifecycle and real-host evidence a
   VST3 files.
 - Fallback packaging: `scripts/ls_release/build_kirin_hypha_windows_vst3_zip.mjs` creates a manual
   recovery ZIP. It never replaces the primary installer.
-- Per-release validation gate: real Windows DAW load, PRE/POST discovery, Keep, Record, offline
+- Per-release validation gate: real Windows DAW load, PRE/POST discovery, saved Record preservation and readback, offline
   bounce, and audio transparency must be complete before LS-ready.
 - Authenticode scope: PRE/POST VST3, PRE/POST AAX, Setup EXE and generated uninstaller must all
   be Valid before publication. Retain exact payload hashes and AAX PACE verification evidence.
@@ -190,6 +190,10 @@ Fail data:
 
 ## Test 2: Watch Files
 
+Before playback in Test 2, inventory the full Record storage directory for each format.
+Use a test copy containing a known 1.1.59 Record. Retain relative paths, byte counts and SHA-256
+for every file. Store evidence and exports outside this directory.
+
 1. Create a short session with audio playback.
 2. Insert PRE before the processing chain and POST after it on the same bus or main bus.
 3. Press play for at least 10 seconds.
@@ -213,62 +217,45 @@ Fail data:
 - Output of the two PowerShell commands.
 - Zip of `%TEMP%\kirin` if it exists.
 
-## Test 3: Pairing And Keep
+## Test 3. Pairing and session restore
 
 1. Optionally name the PRE instance with a simple label such as `Mix` or `Drum`.
 2. On POST, open the pair menu.
 3. Select that exact PRE under **PRE connection**; matching names are not required.
-4. Press `Keep`.
-5. Confirm PRE acknowledges the record request and POST indicates active Keep/Record state.
-6. Stop Keep.
+4. Save and reopen the test project. Confirm that the same pair returns and no recording starts.
 
 Pass:
 
 - POST can see the PRE candidate.
 - Selecting the PRE updates the POST pair label.
-- Keep starts without error.
-- Stop exits Keep without leaving the DAW in a bad state.
+- Reopening the project preserves the selection, the original audio and zero latency.
 
 Fail data:
 
 - Screenshot of POST pair menu.
-- Screenshot before and after pressing Keep.
+- Screenshots before and after restoring the project.
 - Zip of `%TEMP%\kirin`.
 
 ## Test 4: Offline Bounce Record
 
-1. Select the same PRE/POST pair.
-2. Press `Keep`.
-3. Run an offline bounce/export for at least 20 seconds.
-4. Confirm POST remains in the active Keep/Record generation after the bounce. Host offline-render state is evidence about processing mode; it does not own the Record lifecycle.
-5. Press `Stop` explicitly to close the take.
-6. Check Record/plugin_data output:
+Keep the report ID `TEST4-OFFLINE-BOUNCE-RECORD`. Run each format separately.
 
-```powershell
-Get-ChildItem "$env:LOCALAPPDATA\Kirin OS\plugin_data" -Recurse -Filter *.json |
-  Sort-Object LastWriteTime -Descending |
-  Select-Object -First 20 FullName,Length,LastWriteTime
-```
+1. Check that the stopped POST menu offers no Keep, All Keep or Record from Keep.
+   Retaining an AUTO result as A is a separate action.
+2. Export the same non-silent range of at least 20 seconds offline twice, first without Hypha,
+   then with the PRE/POST pair measuring normally. Use identical settings. Neither run may crash.
+3. Run `python3 scripts/acceptance/wav_null.py without.wav with.wav` from the candidate source.
+   Require exit 0, equal rate, channels and frame count, zero differing samples, zero non-finite
+   samples and zero latency without alignment. Retain both WAVs and the complete JSON result.
+4. After playback, stop, save, reopen and both exports, read one known 1.1.59 Record.
+   Log its relative path and a value or text read from its contents. Do not use screenshots.
+   Repeat the inventory from Test 2. Require a non-empty, identical list with no additions,
+   changes or deletions. Missing evidence cannot pass.
+5. Retain `results/T4-records-unchanged.json` for VST3 and `results/A17-records-unchanged.json`
+   for AAX with the observations, inventories and WAV comparison. Bind both by path and SHA-256.
+   Include this note in the row.
 
-For the newest PRE and POST record JSON files, search for Phase D fields:
-
-```powershell
-Select-String -Path "<LATEST_JSON_PATH>" -Pattern '"n_prime_total"','"sharpness"','"psb"'
-```
-
-Pass:
-
-- Record JSON files are written under `%LOCALAPPDATA%\Kirin OS\plugin_data`.
-- PRE and POST record files are both present.
-- The newest files contain measurement frames.
-- `n_prime_total`, `sharpness`, or `psb` fields are present after Phase D warm-up.
-- Offline bounce does not crash the DAW.
-
-Fail data:
-
-- Output of the PowerShell commands.
-- Zip of `%LOCALAPPDATA%\Kirin OS\plugin_data`.
-- Screenshot of POST after bounce.
+> 1.1.60 は新規の Record を作らない版。保存済みの Record は読むだけ。 1.1.60 creates no new Records. Saved Records are read-only.
 
 ## Test 5: Audio Transparency
 

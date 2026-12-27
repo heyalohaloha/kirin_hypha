@@ -2,6 +2,11 @@
 #include "../src/PluginProcessor.h"
 #include <atomic>
 #include <stdexcept>
+#if JUCE_WINDOWS
+ #include <process.h>
+#else
+ #include <unistd.h>
+#endif
 
 namespace hypha::tests
 {
@@ -40,8 +45,33 @@ inline void prepareFixtureProcessor (KirinHyphaProcessorBase& processor, double 
         static std::atomic<unsigned> next { 1 };
         const auto value = next.fetch_add (1);
         if (value > 0xffff) throw std::runtime_error ("fixture instance ID budget exhausted");
-        id = "i" + juce::String::toHexString (value);
+        // Test programs run side by side on one storage root; the same ID in a second live
+        // program is a held copy, so its PRE never publishes. Keep each program's IDs apart.
+       #if JUCE_WINDOWS
+        const auto program = static_cast<int> (_getpid());
+       #else
+        const auto program = static_cast<int> (::getpid());
+       #endif
+        id = "i" + juce::String::toHexString (program) + "x" + juce::String::toHexString (value);
     }
     processor.prepareToPlay (rate, frames);
+}
+
+// Both the cold project load and the prepared processor must ignore this legacy payload.
+inline bool addObsoleteRecordFields (juce::MemoryBlock& state)
+{
+    const auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), static_cast<int> (state.getSize()));
+    if (! xml || ! xml->hasTagName ("KirinHyphaState")) return false;
+    xml->setAttribute ("keep_phase", 2);
+    xml->setAttribute ("all_keep", true);
+    xml->createNewChildElement ("Keep")->setAttribute ("recording", true);
+    juce::AudioProcessor::copyXmlToBinary (*xml, state);
+    return true;
+}
+
+inline bool omitsObsoleteRecordFields (const juce::XmlElement& xml)
+{
+    return xml.hasTagName ("KirinHyphaState") && ! xml.hasAttribute ("keep_phase")
+        && ! xml.hasAttribute ("all_keep") && xml.getChildByName ("Keep") == nullptr;
 }
 }

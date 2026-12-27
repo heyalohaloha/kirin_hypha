@@ -131,6 +131,8 @@ int main()
     assert (unpackedFreeSize.width == 720 && unpackedFreeSize.height == 480);
     const auto legacySize = observatory::editorSizeFromState (2, 3, 720, 480);
     assert (legacySize.width == 600 && legacySize.height == 400);
+    const auto restoredUnsupportedSize = observatory::editorSizeFromState (5, 3, 100000, 200);
+    assert (restoredUnsupportedSize.width == 600 && restoredUnsupportedSize.height == 400);
     const auto restoredFreeSize = observatory::editorSizeFromState (3, 3, 720, 480);
     assert (restoredFreeSize.width == 720 && restoredFreeSize.height == 480);
     const auto rejectedStoredSize = observatory::editorSizeFromState (3, 3, 720, 400);
@@ -250,6 +252,9 @@ int main()
         == observatory::Domain::level);
     static_assert (observatory::nextDomain (
         observatory::Role::post, observatory::Domain::space)
+        == observatory::Domain::measure);
+    static_assert (observatory::nextDomain (
+        observatory::Role::post, observatory::Domain::measure)
         == observatory::Domain::reference);
     static_assert (observatory::timeRangeFromState (99u)
         == observatory::TimeRange::seconds30);

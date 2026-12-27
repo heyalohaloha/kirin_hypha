@@ -3,6 +3,8 @@
 #include "LiveCompareCalibration.h"
 #include "LiveCompareLoopCycle.h"
 #include "LiveCompareLoopEntry.h"
+#include "LiveCompareHeldPlace.h"
+#include "LiveCompareRunOrigin.h"
 #include <atomic>
 #include <cstdint>
 
@@ -15,6 +17,7 @@ struct TimingHeader
     std::atomic<std::uint64_t> sequence { 0 }, generation { 0 };
     std::atomic<std::uint64_t> ownerA { 0 }, ownerB { 0 }; // immutable, one PRE mapping lifetime
     // bits0..2: active/linear/loop; bit3: wall gap; bit4: this callback's position was named;
+    // bit5: `origin` is this run's before its first wrap; bit6: PRE saw the transport start;
     // bits8..15: generation cause; bits16..31: PRE's host reports so far (wraps).
     std::atomic<std::uint32_t> flags { 0 };
     std::atomic<std::uint32_t> proof { 0 }, outputPresentation { 0 }, maximumDelay { 0 };
@@ -25,10 +28,12 @@ struct TimingHeader
     // PRE's wall-clock reading and thread for this callback (LiveCompareChainTiming.h).
     std::atomic<std::uint64_t> wallNanos { 0 }, thread { 0 };
     std::atomic<std::uint64_t> runtimeChainA { 0 }, runtimeChainB { 0 }, runtimeRevision { 0 };
+    W5PdcStampWire w5Pdc;
     AtomicIntervals intervals;
 };
 
-constexpr std::uint32_t timingNamedPosition = 16u;
+constexpr std::uint32_t timingNamedPosition = 16u, timingRunOrigin = 32u, timingRunStart = 64u,
+    timingPastWrap = 128u;
 
 // A PRE callback between two host reports adds no observation; its next report does. A PRE that
 // reports every callback, which is every host but a split Pro Tools chunk, always counts.
@@ -41,7 +46,7 @@ struct TimingSnapshot
     std::uint16_t reports = 0;  // PRE's host-reported positions so far; wraps
     std::uint64_t generation = 0;
     std::uint64_t ownerA = 0, ownerB = 0;
-    bool active = false;
+    bool active = false, runOrigin = false, runStart = false; // PRE's run (LiveCompareRunOrigin.h)
     TimelineBreak cause = TimelineBreak::unknown; // belongs to this whole PRE generation
     std::int64_t origin = 0;
     BlockClock block;
@@ -60,7 +65,10 @@ inline bool readTiming (const TimingHeader& h, TimingSnapshot& result) noexcept
     next.active = (flags & 1u) != 0;
     next.block.wallGap = (flags & 8u) != 0;
     next.block.positionInterpolated = (flags & timingNamedPosition) != 0;
+    next.block.namedPastWrap = (flags & timingPastWrap) != 0;
     next.reports = static_cast<std::uint16_t> (flags >> 16u);
+    next.runOrigin = (flags & timingRunOrigin) != 0;
+    next.runStart = (flags & timingRunStart) != 0;
     next.anchor.linearKnown = (flags & 2u) != 0;
     next.anchor.loopKnown = (flags & 4u) != 0;
     const auto cause = (flags >> 8u) & 0xffu;
@@ -78,6 +86,7 @@ inline bool readTiming (const TimingHeader& h, TimingSnapshot& result) noexcept
     next.block.runtimeChainB = h.runtimeChainB.load (std::memory_order_relaxed);
     next.block.runtimeRevision = h.runtimeRevision.load (std::memory_order_relaxed);
     next.anchor.intervals = h.intervals.load();
+    next.block.w5Pdc = h.w5Pdc.load();
     next.origin = h.origin.load (std::memory_order_relaxed);
     next.anchor.runStart = h.start.load (std::memory_order_relaxed);
     if (! checkedClockSubtract (next.anchor.runStart, next.origin, next.anchor.runProject))
@@ -104,10 +113,14 @@ inline bool readTiming (const TimingHeader& h, TimingSnapshot& result) noexcept
 
 // PRE Audio Thread. Always records clock continuity; no input pointer, samples, demand, or gain.
 // A stop/gap/missing clock/seek/range or tempo edit fences the old origin immediately.
+struct W5Published {
+    std::uint64_t ownerA = 0, ownerB = 0, run = 0, sequence = 0;
+};
+
 class TimingPublisher
 {
 public:
-    TimelineStep observe (TimingHeader& h, const BlockClock& block, double rate) noexcept
+    TimelineStep observe (TimingHeader& h, const BlockClock& block, double rate, W5Published* out = nullptr) noexcept
     {
         if (h.sequence.load (std::memory_order_relaxed) == 0)
         {
@@ -116,6 +129,8 @@ public:
         }
         const bool active = block.playing && block.clockValid && block.projectValid && block.frames > 0;
         auto movement = timeline.observe (block, rate);
+        if (runOriginClock (block)) run.observe (block, rate);
+        const bool runKnown = active && runOriginClock (block) && run.known();
         const auto cycle = logicRender (block) ? LoopCycleReading {} : cycles.observe (block, rate);
         const auto proof = proofWord (block);
         // An absent token exempts only the token and its bound; every other proof item is compared.
@@ -155,6 +170,8 @@ public:
         h.generation.store (generation, std::memory_order_release); // individual fence for an already-seeded PCM consumer
         h.flags.store ((active ? (1u | (linearKnown ? 2u : 0u) | (loopKnown ? 4u : 0u)) : 0u)
                            | (block.wallGap ? 8u : 0u) | (block.positionInterpolated ? timingNamedPosition : 0u)
+                           | (block.namedPastWrap ? timingPastWrap : 0u)
+                           | (runKnown ? timingRunOrigin | (run.sawStart() ? timingRunStart : 0u) : 0u)
                            | (static_cast<std::uint32_t> (generationCause) << 8u)
                            | (static_cast<std::uint32_t> (reports) << 16u),
                        std::memory_order_relaxed);
@@ -168,11 +185,12 @@ public:
         h.runtimeChainB.store (block.runtimeChainB, std::memory_order_relaxed);
         h.runtimeRevision.store (block.runtimeRevision, std::memory_order_relaxed);
         h.intervals.store (intervals);
-        h.origin.store (origin, std::memory_order_relaxed);
+        h.w5Pdc.store (block.w5Pdc);
+        h.origin.store (runKnown && block.loop.active ? run.origin() : origin, std::memory_order_relaxed);
         h.start.store (start, std::memory_order_relaxed);
         h.loopClock.store (loopClock, std::memory_order_relaxed);
         h.loopProject.store (loopProject, std::memory_order_relaxed);
-        h.loopSamples.store (cycle.known ? cycle.samples : block.chunkCycleSamples, std::memory_order_relaxed);
+        h.loopSamples.store (publishedLap (cycle, block.chunkCycleSamples), std::memory_order_relaxed);
         h.ppq.store (loop.ppq, std::memory_order_relaxed);
         h.loopStart.store (loop.start, std::memory_order_relaxed);
         h.loopEnd.store (loop.end, std::memory_order_relaxed);
@@ -180,6 +198,9 @@ public:
         h.wallNanos.store (block.wallNanos, std::memory_order_relaxed);
         h.thread.store (block.thread, std::memory_order_relaxed);
         h.sequence.store (seq + 2, std::memory_order_release);
+        if (out != nullptr && active)
+            *out = { h.ownerA.load (std::memory_order_relaxed), h.ownerB.load (std::memory_order_relaxed),
+                     generation, seq + 2 };
         havePrevious = active;
         previousBlock = compared;
         // The PCM run and MATCH history must end at the same proof boundary as metadata.
@@ -199,6 +220,7 @@ private:
     }
     LoopTimeline timeline;
     LoopCycleMeter cycles;
+    RunOrigin run;
     std::uint64_t generation = 0;
     std::uint16_t reports = 0;
     bool havePrevious = false, linearKnown = false, loopKnown = false;
@@ -218,6 +240,7 @@ struct TimingEvidence
     std::int64_t loopSamples = 0;
     LoopEntryKind kind = LoopEntryKind::none;
     LoopEntryFailure failure = LoopEntryFailure::none;
+    bool resumed = false; // the distance proven before one side's clock went missing, seen to hold again
 
     // K survives unavailable callback evidence until the observer actually invalidates it.
     // This permits loop continuity, never a new PCM admission or an analysis delta.
@@ -232,8 +255,11 @@ class TimingObserver
 public:
     explicit TimingObserver (CalibrationProfile profileIn = {}) noexcept : profile (profileIn) {}
     TimingEvidence observe (const TimingSnapshot& pre, const BlockClock& post, double rate,
-                            std::int64_t capacity, bool coherent = true) noexcept
+                            std::int64_t capacity, bool coherent = true,
+                            const RunOrigin* postRun = nullptr) noexcept
     {
+        if (postRun == nullptr && runOriginClock (post)) run.observe (post, rate);
+        const auto& postOriginRun = postRun != nullptr ? *postRun : run;
         const auto reaperLoss = coherent ? reaperContinuity.observe (pre, post) : TimelineBreak::none;
         const bool active = reaperLoss == TimelineBreak::none && pre.active && post.playing && post.clockValid && post.projectValid
             && post.frames > 0 && ! post.afterGap;
@@ -243,6 +269,7 @@ public:
         adoptFirstReaperToken (previousPost, comparedPost);
         const bool postProofChanged = havePostProof && ! sameClockProof (previousPost, comparedPost);
         if (ownerChanged || postProofChanged) heldValid = false;
+        if (ownerChanged) runHeld = false; // a clock that went missing for a moment comes back to the same proof
         if (coherent) { previous = pre; generation = pre.generation; haveSource = true; }
         std::int64_t start = 0, preEnd = 0, age = 0;
         const bool addressValid = ! valid
@@ -257,16 +284,27 @@ public:
         // Feeding the raw clamp into the cycle meter would revoke a proven K every wrap.
         const auto cycle = logicRender (post) ? LoopCycleReading {}
             : postCycles.observe (corroborated ? verified : post, rate);
-        const auto postCycle = cycle.known ? cycle.samples : post.chunkCycleSamples;
+        const auto postCycle = publishedLap (cycle, post.chunkCycleSamples);
         const auto movement = timeline.observe (corroborated ? verified : post, rate,
                                                 coherent ? (age > 0 && age < capacity ? age : 0) : lastAge);
         wrapCorroborated = corroborated; wrapProject = verified.project; wrapPpq = verified.loop.ppq;
-        if (! active || sourceChanged || postProofChanged || movement.broken || cycle.changed)
+        if (corroborated && verified.project != post.project) places.tail();
+        const bool moved = coherent && (! corroborated || verified.project == post.project) && valid
+            && places.refutes (kind, k, pre.anchor, pre.block, pre.reports, post, rate);
+        if (! active || sourceChanged || postProofChanged || movement.broken || cycle.changed || moved)
             invalidate();
         // A named position inside an AAX chunk is not an observation; only host reports calibrate.
         const bool preCounts = preReportCounts (pre.block.positionInterpolated, pre.reports, countedReports);
+        constexpr auto content = static_cast<std::uint8_t> (ClockAuthority::certifiedContent);
+        const bool contentProof = pre.block.clockAuthority == content && post.clockAuthority == content;
+        // A report already visible at the discontinuity cannot become the first
+        // vote of a new linear or loop calibration just by being read again.
+        if (contentProof && coherent && (sourceChanged || postProofChanged || movement.broken || cycle.changed || ! active))
+            contentReportAtBoundary = pre.sequence;
+        const bool newContentReport = ! contentProof || (pre.sequence != 0
+            && pre.sequence != countedContentReport && pre.sequence != contentReportAtBoundary);
         if (coherent && active && ! sourceChanged && ! movement.broken && havePrevious && ! post.positionInterpolated
-            && ! post.loop.active && ! pre.anchor.loopKnown && pre.anchor.linearKnown)
+            && ! post.loop.active && ! pre.anchor.loopKnown && pre.anchor.linearKnown && newContentReport)
         {
             std::int64_t postOrigin = 0, candidate = 0, address = 0;
             std::int64_t addressEnd = 0, availableEnd = 0;
@@ -282,6 +320,10 @@ public:
                 else if (streak < profile.streak && preCounts) ++streak;
                 last = candidate;
                 countedReports = pre.reports;
+                // An ahead-scheduled PRE can cover several POST callbacks
+                // with one snapshot. That is one calibration observation, not
+                // several independent confirmations of the new origin.
+                if (contentProof) countedContentReport = pre.sequence;
                 if (streak >= profile.streak)
                 { k = candidate; valid = true; kind = LoopEntryKind::linear; }
             }
@@ -294,7 +336,25 @@ public:
             if (current) { k = 0; valid = true; kind = LoopEntryKind::logicPresentation; }
             else { invalidate(); failure = LoopEntryFailure::clockUnavailable; }
         }
-        if (coherent && active && ! sourceChanged && ! postProofChanged && ! movement.broken
+        std::int64_t runK = 0;
+        const bool runLooks = coherent && active && ! sourceChanged && ! postProofChanged && ! movement.broken
+            && havePrevious && post.loop.active && ! valid;
+        const bool bothOrigins = runLooks && runDistance (pre, post, postOriginRun, rate, capacity, runK);
+        auto place = HeldPlace::unknown;
+        if (runLooks && ! bothOrigins && sameHeldPair (pre.block, post))
+        { runK = runHeldK; place = heldPlace (pre.anchor, pre.block, post, rate, capacity, runK); }
+        if (place == HeldPlace::another) streak = 0;
+        if (bothOrigins || place == HeldPlace::same || place == HeldPlace::moved)
+        {
+            // Both sides saw the same start, or the distance is the one already proven for this pair.
+            // One PRE report read again by later POST callbacks is one observation, not several.
+            if (streak == 0 || runK != last || candidateKind != LoopEntryKind::linear) streak = 1;
+            else if (streak < profile.streak && pre.reports != countedReports) ++streak;
+            last = runK; candidateKind = LoopEntryKind::linear; countedReports = pre.reports;
+            if (streak >= profile.streak || (bothOrigins && runHeld && runK == runHeldK))
+            { k = runK; valid = true; kind = LoopEntryKind::linear; resumed = ! bothOrigins; }
+        }
+        else if (coherent && active && ! sourceChanged && ! postProofChanged && ! movement.broken
             && !logicRender (post) && havePrevious && post.loop.active && ! valid)
         {
             // The revision names the chain and its delay across a seek. The same proof keeps its K.
@@ -302,19 +362,23 @@ public:
             const auto entry = initialLoopCandidate (pre.anchor, pre.block, post, postCycle, rate, capacity,
                                                      held ? &heldK : nullptr);
             failure = entry.failure;
-            if (entry.valid && ! post.positionInterpolated)
+            if (entry.valid && ! post.positionInterpolated && newContentReport)
             {
                 if (streak == 0 || entry.k != last || entry.kind != candidateKind) streak = 1;
                 else if (streak < profile.streak && preCounts) ++streak;
                 last = entry.k;
                 candidateKind = entry.kind;
                 countedReports = pre.reports;
+                if (contentProof) countedContentReport = pre.sequence;
                 if (streak >= profile.streak || (held && entry.k == heldK))
                 { k = entry.k; valid = true; kind = entry.kind; }
             }
-            else if (! entry.valid && entry.failure != LoopEntryFailure::observingCycle)
+            // With the two on either side of a wrap no distance was looked at, so nothing was refuted.
+            else if (! entry.valid && entry.failure != LoopEntryFailure::observingCycle && place != HeldPlace::split)
                 streak = 0;
         }
+        if (valid && kind == LoopEntryKind::linear && coherent && active && ! sourceChanged)
+        { runHeld = true; runHeldK = k; runHeldPre = pre.block; runHeldPost = post; }
         if (valid && kind == LoopEntryKind::reaperBound && reaperRuntimeAge (pre.block, post) > 0)
         { heldValid = true; heldK = k; heldPre = pre.block.runtimeRevision; heldPost = post.runtimeRevision; }
         havePrevious = active;
@@ -328,7 +392,8 @@ public:
         // On the block that completes calibration, start/age above still use the old state.
         std::int64_t linearStart = 0, linearEnd = 0, linearAvailableEnd = 0, linearAge = 0;
         const bool linearReady = valid && ! post.loop.active && pre.anchor.linearKnown
-            && ! pre.anchor.loopKnown && checkedClockSubtract (post.clock, k, linearStart)
+            // PRE already inside a range POST has not reached: the linear K proven before it holds.
+            && (! pre.anchor.loopKnown || kind == LoopEntryKind::linear) && checkedClockSubtract (post.clock, k, linearStart)
             && checkedClockAdd (linearStart, post.frames, linearEnd)
             && checkedClockAdd (pre.block.clock, pre.block.frames, linearAvailableEnd)
             && checkedClockSubtract (linearAvailableEnd, linearStart, linearAge)
@@ -342,13 +407,14 @@ public:
                     : (linearReady || loopReady || (corroborated && inObservedRange))),
                  k, post.clock, generation, pre.ownerA, pre.ownerB,
                  postCycle, kind,
-                 valid ? LoopEntryFailure::none : failure };
+                 valid ? LoopEntryFailure::none : failure, valid && resumed };
     }
     // A torn metadata snapshot is not a source discontinuity. Track POST's continuity using the
     // last anchor, but provide NO evidence for this callback. The next coherent PRE generation
     // must still agree. This preserves K through a writer overlap, never through a seek/stop.
-    TimingEvidence unavailable (const BlockClock& post, double rate, std::int64_t capacity) noexcept
-    { return observe (previous, post, rate, capacity, false); }
+    TimingEvidence unavailable (const BlockClock& post, double rate, std::int64_t capacity,
+                                const RunOrigin* postRun = nullptr) noexcept
+    { return observe (previous, post, rate, capacity, false, postRun); }
     // The coordinates the latest observation's loop proof corroborated for this very block (a host's
     // wrap shape, named as the lap it continues). Another watch of the same callback consumes the
     // SAME coordinates; an uncorroborated block, a seek included, stays as the host reported it.
@@ -359,12 +425,36 @@ public:
     }
     void reset() noexcept { *this = TimingObserver (profile); }
 private:
+    // The distance the two runs' own first laps give; false when either could be a lap out.
+    bool runDistance (const TimingSnapshot& pre, const BlockClock& post, const RunOrigin& postOrigin,
+                      double rate, std::int64_t capacity, std::int64_t& distance) const noexcept
+    {
+        return pre.runOrigin && pre.anchor.loopKnown && ! post.positionInterpolated && postOrigin.known()
+            && runOriginPair (pre.block, post)
+            && loopRangeSamples (pre.anchor.loop, rate) >= runOriginMinimumSeconds * rate
+            && sameRun (pre.block.clock, pre.anchor.runStart, post.clock, postOrigin.startClock(), rate,
+                        loopRangeSamples (pre.anchor.loop, rate))
+            && sameLap (pre.anchor.runStart, pre.origin, postOrigin.startClock(), postOrigin.origin(),
+                        loopRangeSamples (pre.anchor.loop, rate))
+            && checkedClockSubtract (postOrigin.origin(), pre.origin, distance)
+            && ! presentationContradicts (pre.block, post, distance)
+            // The first laps say what the distance was; where the two are now must not say another one.
+            && ! PlaceCheck().refutes (LoopEntryKind::linear, distance, pre.anchor, pre.block, pre.reports, post, rate)
+            && ((pre.runStart && postOrigin.sawStart())
+                || (sameHeldPair (pre.block, post) && distance == runHeldK))
+            && loopAddressIsCurrent (pre.anchor, pre.block, post, distance, rate, capacity);
+    }
+    bool sameHeldPair (const BlockClock& pre, const BlockClock& post) const noexcept
+    { return runHeld && sameClockProof (runHeldPre, pre) && sameClockProof (runHeldPost, post); }
     void invalidate() noexcept
     {
-        valid = false; streak = 0; havePrevious = false; kind = LoopEntryKind::none;
+        valid = false; streak = 0; havePrevious = false; kind = LoopEntryKind::none; places = {};
         candidateKind = LoopEntryKind::none;
+        resumed = false;
+        countedContentReport = 0;
     }
     LoopTimeline timeline;
+    PlaceCheck places;
     LoopCycleMeter postCycles;
     bool wrapCorroborated = false;
     std::int64_t wrapProject = 0;
@@ -376,9 +466,13 @@ private:
     std::int64_t k = 0, last = 0, lastAge = 0, heldK = 0;
     std::uint64_t heldPre = 0, heldPost = 0;
     int streak = 0;
+    std::uint64_t countedContentReport = 0, contentReportAtBoundary = 0;
     std::uint16_t countedReports = 0;
     LoopEntryKind kind = LoopEntryKind::none, candidateKind = LoopEntryKind::none;
-    BlockClock previousPost;
-    bool valid = false, haveSource = false, havePrevious = false, havePostProof = false, heldValid = false;
+    BlockClock previousPost, runHeldPre, runHeldPost;
+    RunOrigin run;
+    std::int64_t runHeldK = 0;
+    bool valid = false, haveSource = false, havePrevious = false, havePostProof = false, heldValid = false,
+         runHeld = false, resumed = false;
 };
 }

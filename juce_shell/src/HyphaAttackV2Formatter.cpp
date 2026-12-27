@@ -34,13 +34,30 @@ juce::String finishText (std::uint8_t finish)
 {
     switch (finish)
     {
-        case KIRIN_FINISH_ACQUIRING: return words ("Acquiring", "Acquiring");
-        case KIRIN_FINISH_FULL: return words ("Complete", "Complete");
-        case KIRIN_FINISH_AUDIO_END: return words ("Audio ended", "Audio ended");
-        case KIRIN_FINISH_NOT_KEPT: return words ("Not retained", "Not retained");
-        case KIRIN_FINISH_RETIRED: return words ("Retired", "Retired");
-        default: return words ("Unavailable", "Unavailable");
+        case KIRIN_FINISH_ACQUIRING: return words ("Acquiring", u8"測定中");
+        case KIRIN_FINISH_FULL: return words ("Complete", u8"完了");
+        case KIRIN_FINISH_AUDIO_END: return words ("Audio ended", u8"入力終了");
+        case KIRIN_FINISH_NOT_KEPT: return words ("Not retained", u8"音を保持していません");
+        case KIRIN_FINISH_RETIRED: return words ("Retired", u8"終了");
+        default: return words ("Unavailable", u8"利用できません");
     }
+}
+
+juce::String evidenceClassCounts (const std::array<std::uint8_t, 5>& counts)
+{
+    constexpr const char* english[] { "Measured", "Range only", "Unknown", "Measuring", "Not applicable" };
+    constexpr const char* japanese[] { u8"確定", "", u8"不明", u8"測定中", "" };
+    const bool ja = i18n::current() == i18n::Language::japanese;
+    juce::StringArray shown;
+    for (std::size_t i = 0; i < counts.size(); ++i)
+        if (counts[i] != 0)
+        {
+            const auto label = (i == 1 || i == 4) ? i18n::tr (english[i])
+                : juce::String::fromUTF8 (ja ? japanese[i] : english[i]);
+            shown.add (label + " " + juce::String (counts[i])
+                + (ja ? juce::String::fromUTF8 (u8"打") : juce::String {}));
+        }
+    return shown.joinIntoString (juce::String::fromUTF8 (ja ? u8"・" : ", "));
 }
 
 bool validInterval (const KirinSnapshotInterval& interval) noexcept
@@ -117,12 +134,12 @@ juce::String reasonText (std::uint8_t reason, bool detailed)
         case KIRIN_REASON_BOTH_SILENT: return words ("Both silent", u8"両側に音なし");
         case KIRIN_REASON_RINGING: return words ("Ringing", u8"余韻あり");
         case KIRIN_REASON_NEXT_HIT: return words ("Next hit", u8"次の打音");
-        case KIRIN_REASON_NOT_KEPT: return words ("Not measured", u8"未計測");
-        case KIRIN_REASON_MAPPING: return words ("No mapping", u8"対応不明");
-        case KIRIN_REASON_CLOCK: return words ("Clock changed", u8"時計変更");
-        case KIRIN_REASON_SOURCE_CHANGED: return words ("Source changed", u8"音源変更");
-        case KIRIN_REASON_WORKER_UNAVAILABLE: return detailed ? words ("Worker unavailable", u8"計測応答なし") : words ("No worker", u8"計測応答なし");
-        case KIRIN_REASON_REQUEST_DEADLINE: return words ("Request expired", u8"取得期限切れ");
+        case KIRIN_REASON_NOT_KEPT: return words ("Not measured", u8"未測定");
+        case KIRIN_REASON_MAPPING: return words ("No mapping", u8"PREと対応が取れません");
+        case KIRIN_REASON_CLOCK: return words ("Clock changed", u8"再生の時刻が変わりました");
+        case KIRIN_REASON_SOURCE_CHANGED: return words ("Source changed", u8"音源が変わりました");
+        case KIRIN_REASON_WORKER_UNAVAILABLE: return detailed ? words ("Worker unavailable", u8"測定が止まっています") : words ("No worker", u8"測定が止まっています");
+        case KIRIN_REASON_REQUEST_DEADLINE: return words ("Request expired", u8"取得時間切れ");
         case KIRIN_REASON_WAITING_AUDIO:
         case KIRIN_REASON_WAITING_SERVICE:
         case KIRIN_REASON_WAITING_PUBLICATION:
@@ -130,8 +147,8 @@ juce::String reasonText (std::uint8_t reason, bool detailed)
                                       : reason == KIRIN_REASON_WAITING_SERVICE ? "Waiting for worker"
                                       : "Waiting for publication",
                                       reason == KIRIN_REASON_WAITING_AUDIO ? u8"音声待ち"
-                                      : reason == KIRIN_REASON_WAITING_SERVICE ? u8"計測待ち" : u8"結果の反映待ち")
-                            : words ("Measuring", u8"計測中");
+                                      : reason == KIRIN_REASON_WAITING_SERVICE ? u8"測定待ち" : u8"結果の反映待ち")
+                            : words ("Measuring", u8"測定中");
         case KIRIN_REASON_SEMANTICS: return words ("Update PRE", u8"PREを更新");
         case KIRIN_REASON_LONG_TAIL: return words ("Long tail", u8"余韻が長い");
         case KIRIN_REASON_AUDIO_END: return words ("Audio ended", u8"入力終了");

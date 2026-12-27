@@ -202,7 +202,7 @@ pub fn show_note_button(license: License) -> bool {
     matches!(license, License::Os)
 }
 
-/// Sense 版「Keep」位置に表示する 1 行案内（R-28 準拠: 控えめ）。
+/// Sense 版「Record」位置に表示する 1 行案内（R-28 準拠: 控えめ）。
 pub const SENSE_RECORD_HINT: &str = "Record mode available in Kirin OS";
 
 /// Sense 版案内タップ時の遷移先 URL。

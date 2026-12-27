@@ -10,6 +10,9 @@ pub(super) struct EnergyCache {
     stride: usize,
     tiles_per_channel: usize,
     sums: Box<[f64]>,
+    /// The tile being filled by callbacks shorter than a tile. Its sum is taken when it is read or
+    /// complete, not at every callback.
+    open: Option<usize>,
 }
 
 impl EnergyCache {
@@ -20,6 +23,7 @@ impl EnergyCache {
             stride,
             tiles_per_channel,
             sums: vec![0.0; tiles_per_channel * channels as usize].into_boxed_slice(),
+            open: None,
         };
         cache.refresh(audio, 0, stride);
         cache
@@ -27,6 +31,21 @@ impl EnergyCache {
 
     pub(super) fn clear(&mut self) {
         self.sums.fill(0.0);
+        self.open = None;
+    }
+
+    fn sum_tiles(&mut self, audio: &[f64], tiles: std::ops::Range<usize>) {
+        for (channel, audio) in audio.chunks_exact(self.stride).enumerate() {
+            for tile in tiles.clone() {
+                self.sums[channel * self.tiles_per_channel + tile] =
+                    squares(self.tile(audio, tile));
+            }
+        }
+    }
+
+    fn tile<'a>(&self, audio: &'a [f64], tile: usize) -> &'a [f64] {
+        let begin = tile * TILE_FRAMES;
+        &audio[begin..(begin + TILE_FRAMES).min(self.stride)]
     }
 
     pub(super) fn refresh(&mut self, audio: &[f64], start: usize, frames: usize) {
@@ -35,13 +54,20 @@ impl EnergyCache {
         }
         assert!(start + frames <= self.stride);
         let first = start / TILE_FRAMES;
-        let last = (start + frames - 1) / TILE_FRAMES;
-        for (channel, audio) in audio.chunks_exact(self.stride).enumerate() {
-            for tile in first..=last {
-                let begin = tile * TILE_FRAMES;
-                let end = (begin + TILE_FRAMES).min(self.stride);
-                self.sums[channel * self.tiles_per_channel + tile] = squares(&audio[begin..end]);
-            }
+        let end = start + frames;
+        let last = (end - 1) / TILE_FRAMES;
+        if let Some(open) = self
+            .open
+            .take()
+            .filter(|open| *open < first || *open > last)
+        {
+            self.sum_tiles(audio, open..open + 1);
+        }
+        if end == self.stride || end % TILE_FRAMES == 0 {
+            self.sum_tiles(audio, first..last + 1);
+        } else {
+            self.sum_tiles(audio, first..last);
+            self.open = Some(last);
         }
     }
 
@@ -53,7 +79,11 @@ impl EnergyCache {
         let last_full = end / TILE_FRAMES * TILE_FRAMES;
         let mut sum = squares(&audio[start..first_full]);
         for tile in first_full / TILE_FRAMES..last_full / TILE_FRAMES {
-            sum += self.sums[channel * self.tiles_per_channel + tile];
+            sum += if self.open == Some(tile) {
+                squares(self.tile(audio, tile))
+            } else {
+                self.sums[channel * self.tiles_per_channel + tile]
+            };
         }
         sum + squares(&audio[last_full..end])
     }

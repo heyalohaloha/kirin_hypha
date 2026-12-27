@@ -42,6 +42,12 @@ use crate::storage::{load_installation_id_safe, StoragePaths};
 use crate::MeasureResult;
 use chrono::TimeZone;
 
+#[path = "record_writer_core_metrics.rs"]
+mod core_metrics;
+use core_metrics::{
+    measure_has_core_metrics, measure_quality_score, measured_trace_result_for_bake,
+    with_trace_silence_core,
+};
 #[path = "record_writer_slot_grid.rs"]
 mod slot_grid;
 use slot_grid::producer_take_slot_positions;
@@ -61,7 +67,12 @@ mod trace_density;
 use trace_density::*;
 #[path = "record_writer_close.rs"]
 mod close;
-use close::close_recording_context;
+use crate::record_display::RecordArtifact;
+use close::{close_recording_context, persist_record_mark_batch};
+pub use close::{writer_close_with_summary, writer_close_with_summary_and_marks};
+#[path = "record_writer_trace_limits.rs"]
+mod trace_limits;
+use trace_limits::{drain_trace_queue_into_writer, mark_trace_limit, within_trace_limits};
 
 /// Frame サンプリング間隔（10 fps / G-50-17 リアルタイム Record）。
 pub const FRAME_INTERVAL_MS: u64 = 100;
@@ -415,7 +426,7 @@ pub struct RecordingCtx {
     pub seal_at_start: u64,
     /// RecordStateMachine の Record 世代。Audio Thread 側の clean take tracker と照合する。
     pub record_generation: u64,
-    /// Audio Thread が積んだ実レンダー長。手動 Keep/Stop の余白ではなく WAV と対応する
+    /// Audio Thread が積んだ実レンダー長。手動 Record/Stop の余白ではなく WAV と対応する
     /// `bounce_take` の正本として使う。
     pub clean_take: Option<RecordTakeSnapshot>,
     /// Producer epoch selected by the exact clean render range. Other epochs need the qualified
@@ -562,7 +573,7 @@ fn normalized_record_session_id(record_session_id: Option<String>) -> Option<Str
 /// - `sample_rate`: writer メタデータに埋め込む sample_rate
 /// - `started_at_ms`: record_signal.started_at を epoch ms に変換したもの
 /// - `project_hash`, `instance_id`: 新構造 path 構築用
-/// - `paired_pre_instance_id`: POST 側でのみ Some。trigger_keep の target_id
+/// - `paired_pre_instance_id`: POST 側でのみ Some。ペア選択 の target_id
 ///   （v1.2 (a) cross-instance pair 復元キー）
 /// - `paired_post_instance_id`: PRE 側でのみ Some。record_signal の requested_by
 ///   （v1.2 (a) cross-instance pair 復元キー）
@@ -826,9 +837,11 @@ pub fn writer_close(ctx: RecordingCtx) {
     let _ = writer_close_result(ctx);
 }
 
-fn writer_close_result(mut ctx: RecordingCtx) -> bool {
-    let final_path = ctx.final_path.clone();
-    let failed_path = ctx.failed_path.clone();
+fn writer_close_result(ctx: RecordingCtx) -> bool {
+    writer_close_outcome(ctx) != RecordArtifact::WriteFailed
+}
+
+fn writer_close_outcome(mut ctx: RecordingCtx) -> RecordArtifact {
     let mut writer_claim = ctx.writer_claim.take();
     refresh_pair_record_metadata_if_missing(&mut ctx);
     bake_continuous_record_timeline(&mut ctx);
@@ -837,25 +850,12 @@ fn writer_close_result(mut ctx: RecordingCtx) -> bool {
     mark_integrity_if_trace_density_is_sparse(&mut ctx);
     mark_integrity_if_record_clock_is_not_wav_bounded(&mut ctx);
     seal_bounce_marker(&mut ctx);
-    let closed = match ctx.writer.close() {
-        Ok(()) if final_path.exists() => {
-            log::info!("[writer] released: {}", final_path.display());
-            true
-        }
-        Ok(()) if failed_path.exists() => {
-            log::warn!("[writer] released diagnostic: {}", failed_path.display());
-            true
-        }
-        Ok(()) => {
-            log::info!("[writer] released: {}", final_path.display());
-            true
-        }
-        Err(e) => {
-            log::warn!("[writer] close failed ({}): {}", final_path.display(), e);
-            false
-        }
-    };
-    if closed {
+
+    let artifact = ctx
+        .writer
+        .close_with_outcome()
+        .unwrap_or(RecordArtifact::WriteFailed);
+    if artifact != RecordArtifact::WriteFailed {
         if let Some(claim) = writer_claim.as_mut() {
             if let Err(e) = claim.mark_closed() {
                 log::warn!("[writer] claim close marker failed: {}", e);
@@ -868,7 +868,7 @@ fn writer_close_result(mut ctx: RecordingCtx) -> bool {
             log::warn!("[writer] claim abandon failed after close error: {}", e);
         }
     }
-    closed
+    artifact
 }
 
 fn refresh_pair_record_metadata_if_missing(ctx: &mut RecordingCtx) {
@@ -1195,42 +1195,6 @@ fn insert_best_trace_candidate<K: Copy + Ord>(
     }
 }
 
-fn measure_has_core_metrics(m: &MeasureResult) -> bool {
-    m.lufs_m.is_some() && m.true_peak.is_some() && m.crest.is_some()
-}
-
-fn with_trace_silence_core(mut result: MeasureResult) -> MeasureResult {
-    result.lufs_m = Some(TRACE_SILENCE_LUFS);
-    result.true_peak = Some(TRACE_SILENCE_TRUE_PEAK_DBTP);
-    result.crest = Some(TRACE_SILENCE_CREST_DB);
-    result
-}
-
-fn measured_trace_result_for_bake(sample: &RecordTraceSample) -> Option<MeasureResult> {
-    if sample.kind != RecordTraceKind::Measured {
-        return None;
-    }
-    if measure_has_core_metrics(&sample.result) {
-        return Some(sample.result.clone());
-    }
-    None
-}
-
-fn measure_quality_score(m: &MeasureResult) -> u8 {
-    let core_fields =
-        m.lufs_m.is_some() as u8 + m.true_peak.is_some() as u8 + m.crest.is_some() as u8;
-    let phase_fields = m.n_prime.is_some() as u8 + m.sharpness.is_some() as u8;
-    let signal_bonus = if is_trace_silence_floor(m) { 0 } else { 8 };
-    signal_bonus + core_fields + phase_fields
-}
-
-fn is_trace_silence_floor(m: &MeasureResult) -> bool {
-    m.lufs_m.is_some_and(|v| v <= TRACE_SILENCE_LUFS + 0.1)
-        && m.true_peak
-            .is_some_and(|v| v <= TRACE_SILENCE_TRUE_PEAK_DBTP + 0.1)
-        && m.crest.is_some_and(|v| v.abs() <= 0.1)
-}
-
 fn clip_clean_timeline_to_duration(ctx: &mut RecordingCtx) {
     if ctx.clean_take.is_some() {
         let duration_ms = record_duration_ms(ctx);
@@ -1251,7 +1215,7 @@ fn clean_take_is_sample_count_ready(ctx: &RecordingCtx, duration_ms: u64) -> boo
     let raw_timeline_ready = ctx
         .raw_trace_timeline_covers_duration
         .unwrap_or_else(|| frame_timeline_covers_duration(ctx, duration_ms));
-    keep_duration_ms(ctx) >= CLEAN_TAKE_MIN_DURATION_MS
+    lifecycle_duration_ms(ctx) >= CLEAN_TAKE_MIN_DURATION_MS
         && frame_timeline_covers_duration(ctx, duration_ms)
         && raw_timeline_ready
         && clean_take_trace_density_ready(ctx, duration_ms)
@@ -1261,7 +1225,7 @@ fn expected_take_is_sample_count_ready(ctx: &RecordingCtx, duration_ms: u64) -> 
     let Some(expected) = expected_wav(ctx) else {
         return false;
     };
-    if !expected.is_usable() || keep_duration_ms(ctx) < CLEAN_TAKE_MIN_DURATION_MS {
+    if !expected.is_usable() || lifecycle_duration_ms(ctx) < CLEAN_TAKE_MIN_DURATION_MS {
         return false;
     }
     if ctx.writer.data().sample_rate != expected.expected_sample_rate {
@@ -1323,7 +1287,7 @@ fn mark_integrity_if_record_is_too_short(ctx: &mut RecordingCtx) {
     if !has_audio_time {
         return;
     }
-    let duration_ms = keep_duration_ms(ctx);
+    let duration_ms = lifecycle_duration_ms(ctx);
     if duration_ms >= CLEAN_TAKE_MIN_DURATION_MS {
         return;
     }
@@ -1339,40 +1303,6 @@ fn mark_integrity_if_record_is_too_short(ctx: &mut RecordingCtx) {
     );
     ctx.writer.mark_integrity_degraded();
     ctx.writer.add_integrity_reason("record_too_short");
-}
-
-/// Record 終了 (B-043 セッション集計注入版)。
-///
-/// `summary` が `Some` の場合、`set_session_aggregates()` で LUFS-I / LRA / PLR
-/// を JSON に焼き込んでから close する。Measure Thread が Record 中に共有スロットに
-/// 書いた最新値を呼出側が `take_session_summary` で読んで渡す。
-pub fn writer_close_with_summary(mut ctx: RecordingCtx, summary: Option<SessionSummary>) {
-    if let Some(s) = summary {
-        ctx.writer.set_session_aggregates(s);
-    }
-    writer_close(ctx);
-}
-
-/// Record 終了時に受理済み MARK を同じ writer へ最終 drain してから close する。
-///
-/// 通常の Record→Watch と lifecycle shutdown がこの単一経路を共有することで、IO tick 間に
-/// queue された最後の MARK も artifact に含める。queue の ACK は close 成功後だけ行う。
-pub fn writer_close_with_summary_and_marks(
-    mut ctx: RecordingCtx,
-    summary: Option<SessionSummary>,
-    record_mark_queue: &RecordMarkQueue,
-) {
-    let mark_ids = pending_record_marks_for_generation(record_mark_queue, ctx.record_generation)
-        .into_iter()
-        .filter_map(|pending| pending.annotation.mark.map(|mark| mark.id))
-        .collect::<Vec<_>>();
-    persist_pending_record_marks(&mut ctx, record_mark_queue);
-    if let Some(summary) = summary {
-        ctx.writer.set_session_aggregates(summary);
-    }
-    if writer_close_result(ctx) {
-        acknowledge_record_marks(record_mark_queue, &mark_ids);
-    }
 }
 
 /// B-134 (G-115-391): degraded 終了専用 close。**best-effort** で
@@ -1406,6 +1336,9 @@ pub fn take_session_summary(slot: &Arc<Mutex<Option<SessionSummary>>>) -> Option
 /// TRACE の主要 3 フィールドが揃ったとき 1 frame を追記する。
 /// Phase D は未ウォームアップでも optional のまま残し、core trace を欠落させない。
 pub fn writer_append_frame(ctx: &mut RecordingCtx, t_ms: u64, m: &MeasureResult) -> bool {
+    if !measure_has_core_metrics(m) {
+        return false;
+    }
     let (Some(lufs_m), Some(true_peak), Some(crest)) = (m.lufs_m, m.true_peak, m.crest) else {
         return false;
     };
@@ -1435,6 +1368,9 @@ pub fn writer_append_frame(ctx: &mut RecordingCtx, t_ms: u64, m: &MeasureResult)
 }
 
 fn writer_append_trace_frame(ctx: &mut RecordingCtx, t_ms: u64, m: &MeasureResult) -> bool {
+    if !measure_has_core_metrics(m) {
+        return false;
+    }
     let (Some(lufs_m), Some(true_peak), Some(crest)) = (m.lufs_m, m.true_peak, m.crest) else {
         return false;
     };
@@ -1486,7 +1422,7 @@ fn mark_trace_time(
 
 /// PSB スナップショット追記。`psb_bark` が None ならスキップ。
 pub fn writer_append_psb(ctx: &mut RecordingCtx, t_ms: u64, m: &MeasureResult) -> bool {
-    let Some(psb_bark) = m.psb_bark else {
+    let Some(psb_bark) = m.psb_bark.filter(|a| a.iter().all(|v| v.is_finite())) else {
         return false;
     };
     ctx.writer.append_psb(t_ms, psb_bark, true);
@@ -1604,7 +1540,7 @@ pub fn run_record_tick_with_pair_names(
 
 /// 本番の PRE/POST 協調 Record 用 tick。
 ///
-/// writer は session_id と相手 instance_id が同じ ACK/Keep transaction から揃った場合だけ
+/// writer は session_id と相手 instance_id が同じ ACK/Record transaction から揃った場合だけ
 /// 開始する。これにより `/tmp` の後読み競合・PRE project split・ACK消失で sessionless
 /// `.failed` shelf を作る経路を入口で閉じる。
 #[allow(clippy::too_many_arguments)]
@@ -1909,30 +1845,7 @@ fn run_record_tick_with_pair_names_inner(
 
 fn persist_pending_record_marks(ctx: &mut RecordingCtx, queue: &RecordMarkQueue) {
     let pending = pending_record_marks_for_generation(queue, ctx.record_generation);
-    if pending.is_empty() {
-        return;
-    }
-    let mut appended = 0_usize;
-    for pending_mark in pending {
-        if ctx
-            .writer
-            .append_record_mark_if_absent(pending_mark.annotation)
-        {
-            appended = appended.saturating_add(1);
-        }
-    }
-    if appended == 0 {
-        return;
-    }
-    ctx.writer.heartbeat_now();
-    match ctx.writer.flush() {
-        Ok(()) => {}
-        Err(error) => log::warn!(
-            "[record_mark] flush failed; retaining {} queued MARK(s): {}",
-            appended,
-            error
-        ),
-    }
+    persist_record_mark_batch(ctx, pending);
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -1951,6 +1864,10 @@ fn append_current_measure_snapshot(
         .clone();
     let now_ms = now_epoch_ms();
     let t_ms = now_ms.saturating_sub(ctx.started_at_ms).max(0) as u64;
+    if !within_trace_limits(0, t_ms) {
+        mark_trace_limit(ctx);
+        return Ok(false);
+    }
 
     let mut wrote_frame = false;
     if t_ms >= ctx.next_frame_ms && writer_append_frame(ctx, t_ms, &m) {
@@ -1961,35 +1878,6 @@ fn append_current_measure_snapshot(
         ctx.next_psb_ms = (t_ms / PSB_INTERVAL_MS + 1) * PSB_INTERVAL_MS;
     }
     Ok(wrote_frame)
-}
-
-fn drain_trace_queue_into_writer(
-    ctx: &mut RecordingCtx,
-    queue: &RecordTraceQueue,
-) -> TraceDrainStats {
-    let mut stats = TraceDrainStats::default();
-    for sample in drain_record_trace_queue_for_generation(queue, ctx.record_generation) {
-        stats.samples += 1;
-        let t_ms = sample.t_ms;
-        mark_trace_time(ctx, t_ms, sample.t_frames_48k, sample.t_native_frames);
-        ctx.trace_samples.push(sample.clone());
-        if sample.has_measured_core()
-            && t_ms >= ctx.next_frame_ms
-            && writer_append_trace_frame(ctx, t_ms, &sample.result)
-        {
-            ctx.next_frame_ms = (t_ms / FRAME_INTERVAL_MS + 1) * FRAME_INTERVAL_MS;
-            stats.frames += 1;
-        }
-        if sample.include_psb
-            && sample.kind == RecordTraceKind::Measured
-            && t_ms >= ctx.next_psb_ms
-            && writer_append_psb(ctx, t_ms, &sample.result)
-        {
-            ctx.next_psb_ms = (t_ms / PSB_INTERVAL_MS + 1) * PSB_INTERVAL_MS;
-        }
-    }
-    ctx.trace_sample_count = ctx.trace_sample_count.saturating_add(stats.samples);
-    stats
 }
 
 // ── B-025 Group B-1 / Gap-8: Startup orphan .tmp recovery ───────────────────
@@ -2019,8 +1907,9 @@ pub struct RecoveryReport {
 /// `*.json.tmp` または `*.json.partial` を持つ通常ファイル全件。`.partial` は実行中の
 /// Record と衝突しないよう mtime stale のものだけ救済する。
 ///
-/// PRE / POST / IO Thread の `thread::spawn` 直後 1 回だけ呼ぶ (Group A
-/// `clear_stale_self_acks_at_startup` と同位相)。loop 内で繰り返さない。
+/// 現行の PRE / POST の起動・周期からは呼ばない。共有履歴を全走査するため。
+/// 起動時に行うのは所有者の消滅を証明した一時領域の限定 sweep のみ。
+/// この helper は明示した隔離回復対象/試験のために維持する。
 ///
 /// R-28 機能的沈黙: storage path 解決失敗 / read_dir 失敗 / ファイル read 失敗
 /// は当該 dir/file のみ skip。UI エラー出さず log のみ。
@@ -2566,7 +2455,7 @@ pub struct StaleSweepReport {
 /// (`recover_orphan_tmps` と同位相)。loop 内で繰り返さない。
 ///
 /// # 触れない領域 (B-026 Pass 15)
-/// - `record_signal` / `all_keep_signal` / `all_stop_signal`: 別スコープ
+/// - `record_signal` / `all_stop_signal`: 別スコープ
 /// - `*.json.tmp`: `recover_orphan_tmps` (Gap-8) の対象
 /// - per-tick PRE liveness 判定 (`PRE_LIVENESS_STALE_SECS`): loop 内専用
 /// - `cleanup::exit_record_full`: per-Record cleanup 専用
@@ -2642,7 +2531,7 @@ fn try_close_one_stale(path: &Path, report: &mut StaleSweepReport) {
     let metadata = match fs::metadata(path) {
         Ok(m) => m,
         Err(e) => {
-            log::warn!("[Gap-9] metadata failed (skip): {} ({})", path.display(), e);
+            log::warn!("[Gap-9] metadata failed (skip): {:?}", e.kind());
             report.skipped += 1;
             return;
         }
@@ -2650,11 +2539,7 @@ fn try_close_one_stale(path: &Path, report: &mut StaleSweepReport) {
     let mtime = match metadata.modified() {
         Ok(t) => t,
         Err(e) => {
-            log::warn!(
-                "[Gap-9] mtime unavailable (skip): {} ({})",
-                path.display(),
-                e
-            );
+            log::warn!("[Gap-9] mtime unavailable (skip): {:?}", e.kind());
             report.skipped += 1;
             return;
         }
@@ -2670,7 +2555,7 @@ fn try_close_one_stale(path: &Path, report: &mut StaleSweepReport) {
     let bytes = match fs::read(path) {
         Ok(b) => b,
         Err(e) => {
-            log::warn!("[Gap-9] read failed (skip): {} ({})", path.display(), e);
+            log::warn!("[Gap-9] read failed (skip): {:?}", e.kind());
             report.skipped += 1;
             return;
         }
@@ -2678,7 +2563,7 @@ fn try_close_one_stale(path: &Path, report: &mut StaleSweepReport) {
     let mut data: PluginDataFile = match serde_json::from_slice(&bytes) {
         Ok(d) => d,
         Err(e) => {
-            log::warn!("[Gap-9] parse failed (skip): {} ({})", path.display(), e);
+            log::warn!("[Gap-9] parse failed (skip): {:?}", e.classify());
             report.skipped += 1;
             return;
         }
@@ -2715,35 +2600,21 @@ fn try_close_one_stale(path: &Path, report: &mut StaleSweepReport) {
     let mut tmp_os = path.as_os_str().to_os_string();
     tmp_os.push(".tmp");
     let tmp = PathBuf::from(tmp_os);
-    if let Err(e) = crate::atomic_file::durable::write(&tmp, &json) {
-        log::warn!(
-            "[Gap-9] tmp write failed (skip): {} ({})",
-            path.display(),
-            e
-        );
+    if crate::atomic_file::durable::write(&tmp, &json).is_err() {
+        log::warn!("[Gap-9] tmp write failed (skip)");
         report.skipped += 1;
         return;
     }
-    if let Err(e) = crate::atomic_file::durable::rename(&tmp, path) {
-        log::warn!("[Gap-9] rename failed (skip): {} ({})", path.display(), e);
+    if crate::atomic_file::durable::rename(&tmp, path).is_err() {
+        log::warn!("[Gap-9] rename failed (skip)");
         report.skipped += 1;
         return;
     }
-    log::info!("[Gap-9] closed stale Active: {}", path.display());
+    log::info!("[Gap-9] closed stale Active");
     report.closed += 1;
 }
 
-/// 別スレッドで Record 停止シグナルを受けたときに writer を即座に閉じる。
-pub fn drain_on_shutdown(shutdown: &Arc<AtomicBool>, recording: &mut Option<RecordingCtx>) -> bool {
-    use std::sync::atomic::Ordering;
-    if shutdown.load(Ordering::Relaxed) {
-        if let Some(ctx) = recording.take() {
-            writer_close(ctx);
-        }
-        return true;
-    }
-    false
-}
+include!("record_writer_shutdown.rs");
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -3826,6 +3697,28 @@ mod tests {
     }
 
     #[test]
+    fn nonfinite_core_is_never_a_measured_record_frame() {
+        let base = isolated_base();
+        let mut ctx = make_ctx(&base, Role::Post, now_epoch_ms());
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for field in 0..3 {
+                let mut m = full_measure_result();
+                match field {
+                    0 => m.lufs_m = Some(bad),
+                    1 => m.true_peak = Some(bad),
+                    _ => m.crest = Some(bad),
+                };
+                assert!(!measure_has_core_metrics(&m));
+                assert!(!writer_append_frame(&mut ctx, 100, &m));
+                assert!(!writer_append_trace_frame(&mut ctx, 100, &m));
+            }
+        }
+        assert!(ctx.data().frames.is_empty());
+        assert!(writer_append_frame(&mut ctx, 200, &full_measure_result()));
+        assert_eq!(ctx.data().frames.len(), 1);
+    }
+
+    #[test]
     fn append_frame_writes_core_metrics_when_phase_d_missing() {
         let base = isolated_base();
         let mut ctx = make_ctx(&base, Role::Post, now_epoch_ms());
@@ -4442,7 +4335,7 @@ mod tests {
     /// `require_record_session: false` 経路でも writer を一切作ってはならない。
     /// `.json.partial`/`.failed`/final すべてに record_session_id を保証するための
     /// 最下層のガード（呼び出し元の規律に依存しない）。
-    /// 2026-07-10 (stopし忘れ検出): Keep 直後、まだ Stop していない「open」なセッションは
+    /// 2026-07-10 (stopし忘れ検出): Record 直後、まだ Stop していない「open」なセッションは
     /// TRACE 用に使える状態のまま残らなければならない — claim marker は closed_at_ms=None、
     /// 進行中の `.json.partial` は record_session_id と実測フレームを既に保持している。
     /// 併せて、この開いたままの partial が最終 `*.json` 棚スキャンに紛れ込まないこと
@@ -4453,7 +4346,7 @@ mod tests {
         let expected = expected_wav_metadata(48_000, 48_000, "bounce-open-claim");
         let session_id = unique_session("session-open-claim");
         crate::record_expected::write_expected_metadata(&base, TEST_PH, &expected).unwrap();
-        // Keep 相当: claim marker を open (closed_at_ms=None) として作る。
+        // Record 相当: claim marker を open (closed_at_ms=None) として作る。
         crate::record_expected::claim_expected_metadata_for_session(&base, TEST_PH, &session_id)
             .unwrap();
 
@@ -4519,7 +4412,7 @@ mod tests {
             &session_id,
         )
         .unwrap()
-        .expect("claim marker must exist after Keep");
+        .expect("claim marker must exist after Record");
         assert_eq!(
             closed_at_ms, None,
             "stop忘れの間、claim marker は open のまま (closed_at_ms=None) でなければならない"
@@ -7230,169 +7123,5 @@ mod tests {
         assert!(back.bounce_take.is_none(), "旧 .kirin → serde default None");
     }
 
-    // ── B-132 (G-115-382 共通B): bounded seal wait ──────────────────────────────
-    use std::time::Duration;
-
-    /// seal が前進すれば wait は true を返す（measure が post-drain finalize 完了を通知）。
-    #[test]
-    fn b132_wait_for_seal_true_when_seal_advances() {
-        let sm = RecordStateMachine::new();
-        let start = sm.seal();
-        sm.bump_seal(); // measure 側 drain 完了相当
-        assert!(super::wait_for_seal(
-            &sm,
-            start,
-            None,
-            Duration::from_millis(200),
-            Duration::from_millis(200)
-        ));
-    }
-
-    /// seal が前進せず、進捗（record_trace_queue の伸び）も無ければ、wait は
-    /// **bounded** に false を返す（measure 死/stall）。
-    /// = deadlock 回帰防止: 待ちは必ず有限時間で抜ける（unbounded wait なら teardown deadlock）。
-    #[test]
-    fn b132_wait_for_seal_times_out_bounded_when_stalled() {
-        let sm = RecordStateMachine::new();
-        let start = sm.seal();
-        let t0 = Instant::now();
-        let sealed = super::wait_for_seal(
-            &sm,
-            start,
-            None,
-            Duration::from_millis(120),
-            Duration::from_millis(120),
-        );
-        let elapsed = t0.elapsed();
-        assert!(!sealed, "seal 不前進・進捗なし → false（timeout）");
-        assert!(
-            elapsed >= Duration::from_millis(120) && elapsed < Duration::from_millis(2000),
-            "bounded: timeout 近傍で抜ける（elapsed={elapsed:?}）"
-        );
-    }
-
-    /// 先行 session の seal を今回 session の barrier が誤検出しない（seal_at_start で識別）。
-    #[test]
-    fn b132_wait_for_seal_ignores_prior_session_seal() {
-        let sm = RecordStateMachine::new();
-        sm.bump_seal(); // 先行 session の seal
-        let start = sm.seal(); // 今回 session 開始 snapshot（= 1）
-                               // 今回 session はまだ drain していない → 前進なし → timeout false。
-        assert!(!super::wait_for_seal(
-            &sm,
-            start,
-            None,
-            Duration::from_millis(60),
-            Duration::from_millis(60)
-        ));
-        sm.bump_seal(); // 今回 session の drain 完了
-        assert!(super::wait_for_seal(
-            &sm,
-            start,
-            None,
-            Duration::from_millis(200),
-            Duration::from_millis(200)
-        ));
-    }
-
-    /// P3 (2026-07-10, offline bounce 構造修正) 回帰: `record_trace_queue` が伸び続けている
-    /// 間は、無進捗タイマーが都度リセットされるため、固定の短い timeout を大幅に超えても
-    /// 待ち続ける（offline bounce の大きな backlog を tight-drain する正当な処理時間を、
-    /// 固定 wall-clock 上限と誤って競合させない）。これが無いと、進捗中の drain でも
-    /// `no_progress_timeout` 相当の固定値だけで打ち切られ、完全なデータなのに
-    /// `drain_seal_timeout` になる（2026-07-10 実障害の一つ: 2Mix PRE が 152/152 frames
-    /// 揃っているのに `drain_seal_timeout` で failed）。
-    #[test]
-    fn b132_wait_for_seal_extends_while_trace_queue_keeps_growing() {
-        let sm = Arc::new(RecordStateMachine::new());
-        let start = sm.seal();
-        let queue = new_record_trace_queue();
-
-        // 別スレッドで「Measure Thread の tight-drain」を模擬する: no_progress_timeout(1s)
-        // より短い間隔で queue へ新しいフレームを push し続け、最後に seal を bump する。
-        // 合計処理時間 (~1.5s) は no_progress_timeout(1s) を超えるが、各 push が
-        // 無進捗タイマーをリセットするので wait は timeout せずに済む。
-        let sm_writer = Arc::clone(&sm);
-        let queue_writer = Arc::clone(&queue);
-        let handle = std::thread::spawn(move || {
-            for i in 0..4u64 {
-                std::thread::sleep(Duration::from_millis(300));
-                queue_writer
-                    .lock()
-                    .unwrap()
-                    .push_back(RecordTraceSample::measured(
-                        1,
-                        i * 100,
-                        0,
-                        None,
-                        MeasureResult::default(),
-                        false,
-                    ));
-            }
-            std::thread::sleep(Duration::from_millis(300));
-            sm_writer.bump_seal();
-        });
-
-        let sealed = super::wait_for_seal(
-            &sm,
-            start,
-            Some(&queue),
-            Duration::from_secs(1),
-            Duration::from_secs(5),
-        );
-        handle.join().unwrap();
-
-        assert!(
-            sealed,
-            "growing trace queue must keep extending the wait past a fixed 80ms ceiling"
-        );
-    }
-
-    /// 進捗監視がある TRACE 経路では、queue が伸び続ける限り `absolute_timeout` では
-    /// 打ち切らない。固定の絶対上限を主決定要因にすると、長い offline bounce の正当な
-    /// drain まで `.failed` に落ち得るため。
-    #[test]
-    fn b132_wait_for_seal_does_not_apply_absolute_timeout_while_trace_queue_progresses() {
-        let sm = Arc::new(RecordStateMachine::new());
-        let start = sm.seal();
-        let queue = new_record_trace_queue();
-
-        let sm_writer = Arc::clone(&sm);
-        let queue_writer = Arc::clone(&queue);
-        let handle = std::thread::spawn(move || {
-            for i in 0..3u64 {
-                std::thread::sleep(Duration::from_millis(250));
-                queue_writer
-                    .lock()
-                    .unwrap()
-                    .push_back(RecordTraceSample::measured(
-                        1,
-                        i * 100,
-                        0,
-                        None,
-                        MeasureResult::default(),
-                        false,
-                    ));
-            }
-            std::thread::sleep(Duration::from_millis(250));
-            sm_writer.bump_seal();
-        });
-
-        let t0 = Instant::now();
-        let sealed = super::wait_for_seal(
-            &sm,
-            start,
-            Some(&queue),
-            Duration::from_secs(1),
-            Duration::from_millis(90),
-        );
-        let elapsed = t0.elapsed();
-        handle.join().unwrap();
-
-        assert!(sealed, "progressing drain must wait for the seal");
-        assert!(
-            elapsed >= Duration::from_millis(160),
-            "test must run past the 90ms absolute timeout (elapsed={elapsed:?})"
-        );
-    }
+    include!("record_writer_seal_wait_tests.rs");
 }

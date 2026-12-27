@@ -98,7 +98,7 @@ struct World
     void render (Listener& l, int index)
     {
         const bool playing = stopped == 0, kValid = playing && calibrating == 0, blind = mode == Mode::blind, pre = preSelected (index);
-        AlignPlayback playback; playback.context = context; playback.verify = true;
+        AlignPlayback playback; playback.context = context; playback.verify = true; playback.host = host;
         // As in the renderer, the run's reach is known from the block after the one that calibrates.
         const auto update = l.alignment.update (playback, blind, pre, l.weight, kValid && wasValid ? run : unknown, rate, playing ? frames : 0);
         if (kValid) l.alignment.resolve (k, l.weight);

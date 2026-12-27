@@ -19,6 +19,8 @@ void verifySharedRingAbi (live_compare::SharedRingMapping& pre,
         require (! reader.open (pairKey, 48000), "a foreign ring ABI is refused");
     }
     pre.ring()->header.version.store (ringVersion);
+    require (reader.open (pairKey, 48000, false), "same ring ABI is readable again without PCM demand");
+    reader.close();
    #if ! defined (_WIN32)
     // A POST of the previous version looks for its own versioned name and finds no PRE at all.
     auto olderName = sharedRingName (pairKey);

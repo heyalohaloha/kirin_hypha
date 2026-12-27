@@ -8,7 +8,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use kirin_measure::all_keep_signal;
 use kirin_measure::all_stop_signal;
 use kirin_measure::io_thread_pre::io_dir;
 use kirin_measure::path_identity::{
@@ -79,9 +78,8 @@ fn c2_all_builders_quarantine_traversal_within_base() {
         let wp = WriterPaths::build(&base, atk, atk, Role::Pre, "2026-06-14T00:00:00Z");
         assert_within_base(&wp.final_path, &base);
 
-        // record_signal / all_keep / all_stop signal_path（全 coordination family）。
+        // record_signal / all_stop signal_path（全 coordination family）。
         assert_within_base(&record_signal::signal_path(&base, atk, atk), &base);
-        assert_within_base(&all_keep_signal::signal_path(&base, atk, atk), &base);
         assert_within_base(&all_stop_signal::stop_signal_path(&base, atk, atk), &base);
 
         // 発火 = invalid-path event surface（silent drop 禁止）。
@@ -173,13 +171,10 @@ fn c1_valid_uuid_is_identical_canonical_across_families() {
     let uuid = "a1b2c3d4-1111-4222-8333-444455556666"; // valid canonical UUID
     let _ = drain_path_events();
 
-    // io_thread path（観測）/ record_signal / all_keep / reservation のいずれも uuid を無改変で含む。
+    // io_thread path（観測）/ record_signal / reservation のいずれも uuid を無改変で含む。
     let wp = WriterPaths::build(&base, uuid, uuid, Role::Pre, "2026-06-14T00:00:00Z");
     assert!(wp.final_path.to_string_lossy().contains(uuid));
     assert!(record_signal::signal_path(&base, uuid, uuid)
-        .to_string_lossy()
-        .contains(uuid));
-    assert!(all_keep_signal::signal_path(&base, uuid, uuid)
         .to_string_lossy()
         .contains(uuid));
     // reservation: valid UUID pairing は quarantine されず正規 cap に数える。

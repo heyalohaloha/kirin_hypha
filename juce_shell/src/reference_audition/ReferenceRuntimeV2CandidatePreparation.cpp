@@ -4,13 +4,13 @@
 
 namespace hypha::reference_audition
 {
-    bool RuntimeV2Controller::selectCandidate (const juce::String& id)
+    bool RuntimeV2Controller::selectCandidate (const juce::String& id, const juce::String& expectedRevision)
     {
         RuntimeSelectionOption option;
         RuntimeIdentity identity;
         CandidatePreparationTarget target;
         std::optional<CandidatePreparationRequest> cancelled;
-        std::int64_t manifestRevision = 0;
+        std::int64_t manifestRevision = 0, observedManifest = 0;
         std::uint64_t configurationGeneration = 0;
         bool restorePublishedSelection = false;
         {
@@ -18,7 +18,9 @@ namespace hypha::reference_audition
             const auto found = std::find_if (
                 currentSnapshot.candidates.begin(), currentSnapshot.candidates.end(),
                 [&] (const auto& item) { return item.id == id; });
-            if (found == currentSnapshot.candidates.end()) return false;
+            if (found == currentSnapshot.candidates.end()
+                || (expectedRevision.isNotEmpty() && found->revisionId != expectedRevision)) return false;
+            observedManifest = currentSnapshot.manifestRevision;
             if (pendingPresetSelectionRequest) return false;
             option = *found;
             currentSnapshot.presetSelectionStatus.clear();
@@ -59,14 +61,17 @@ namespace hypha::reference_audition
                 ready.store (true, std::memory_order_release);
                 return true;
             }
-            return requestSelection ("candidate", id);
+            return requestSelection ("candidate", id, option.revisionId, observedManifest);
         }
         const auto request = candidatePreparationTransport.writeRequest (
             identity, manifestRevision, target, juce::Time::currentTimeMillis());
         if (! request) return false;
         {
             const juce::ScopedLock lock (stateLock);
-            if (requestedConfiguration.generation != configurationGeneration
+            const auto found = std::find_if (currentSnapshot.candidates.begin(), currentSnapshot.candidates.end(),
+                [&] (const auto& item) { return item.id == id && item.revisionId == option.revisionId; });
+            if (currentSnapshot.manifestRevision != observedManifest || found == currentSnapshot.candidates.end()
+                || requestedConfiguration.generation != configurationGeneration
                 || requestedConfiguration.identity.runtimeInstanceId
                        != identity.runtimeInstanceId)
             {

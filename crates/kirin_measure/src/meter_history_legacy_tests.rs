@@ -1,4 +1,4 @@
-//! Direct old-poll regressions: cadence, physical span and arithmetic stay independent of V2.
+//! Old poll preserves cadence and boundaries; valid denominators now shared.
 use super::*;
 
 #[test]
@@ -66,7 +66,22 @@ fn sparse_ten_minutes_keep_the_full_legacy_span_and_every_legacy_bucket_value() 
         ] {
             assert_eq!(range.min, Some(values[0] + offset));
             assert_eq!(range.max, Some(values[values.len() - 1] + offset));
-            assert_eq!(range.mean, Some(mean + offset));
+            let expected = if offset == 10. {
+                values[values.len() - 1] + offset
+            } else if offset == 20. {
+                mean + offset
+            } else {
+                let hi = values[values.len() - 1];
+                hi + offset
+                    + 10.
+                        * (values
+                            .iter()
+                            .map(|v| 10_f64.powf((v - hi) / 10.))
+                            .sum::<f64>()
+                            / values.len() as f64)
+                            .log10()
+            };
+            assert!((range.mean.unwrap() - expected).abs() < 1e-10);
         }
         assert!((row.correlation.mean.unwrap() - mean / 10000.0).abs() < 1e-12);
         assert_eq!(
@@ -86,18 +101,25 @@ fn sparse_ten_minutes_keep_the_full_legacy_span_and_every_legacy_bucket_value() 
         .iter()
         .any(|p| p.valid_count[0] == 0 && p.lufs_m.mean.is_none()));
 
-    // Coarse legacy pixels use observation-weighted means of the ten 1 Hz buckets,
-    // including buckets with different finite counts, exactly as the previous poll did.
+    // Re-decimation retains the same finite weights rather than occupied slots.
     let coarse = history.recent_decimated(MeterHistoryResolution::Hz1, 600, 60);
     assert_eq!(coarse.len(), 60);
     for (index, row) in coarse.iter().enumerate() {
-        let old_mean = legacy[index * 10..index * 10 + 10]
-            .iter()
-            .map(|p| p.lufs_m.mean.unwrap())
-            .sum::<f64>()
-            / 10.0;
+        let values: Vec<_> = (index as u64 * 100 + 1..=index as u64 * 100 + 100)
+            .filter(|slot| (slot - 1) % 8 < 2)
+            .map(|slot| slot as f64)
+            .collect();
+        let hi = values[values.len() - 1];
+        let expected = hi
+            + 10.
+                * (values
+                    .iter()
+                    .map(|v| 10_f64.powf((v - hi) / 10.))
+                    .sum::<f64>()
+                    / values.len() as f64)
+                    .log10();
         assert_eq!(row.observation_count, 100);
-        assert!((row.lufs_m.mean.unwrap() - old_mean).abs() < 1e-12);
+        assert!((row.lufs_m.mean.unwrap() - expected).abs() < 1e-10);
     }
 }
 
@@ -129,7 +151,7 @@ fn legacy_and_v2_reductions_use_their_own_denominators_and_source_boundaries() {
     let time =
         checked_decimate_history(rows.iter().copied(), 2, 1, MeterHistoryResolution::Hz1).unwrap();
     assert_eq!(old[0].observation_count, 20);
-    assert_eq!(old[0].lufs_m.mean, Some(15.0));
+    assert_eq!(old[0].lufs_m.mean, Some(17.5));
     assert_eq!(time[0].valid_count[0], 4);
     assert_eq!(time[0].lufs_m.mean, Some(17.5));
     rows[1].measurement_epoch += 1;

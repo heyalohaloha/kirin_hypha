@@ -47,12 +47,27 @@ inline std::string noteName (float hz)
 }
 
 // `hz` rises. A band with nothing to measure is NaN: no peak stands on it and it ends a valley.
-inline Peaks find (const float* hz, const float* level, std::size_t count)
+inline Peaks find (const float* hz, const float* level, std::size_t count, float windowSeconds = 0.f)
 {
     Peaks result;
     if (count < 3u)
         return result;
     const auto known = [level] (std::size_t index) { return std::isfinite (level[index]); };
+    const auto hannLoss=[](double x){
+        x=std::abs(x);
+        if(x<1e-7)return 0.;
+        if(std::abs(x-1.)<1e-7)return 20.*std::log10(2.);
+        const double p=std::acos(-1.)*x;
+        return -20.*std::log10(std::max(1e-30,std::abs(std::sin(p)/(p*(1.-x*x)))));
+    };
+    const auto openEdge=[&](size_t i,int step){
+        if(windowSeconds<=0.f)return false;
+        const size_t end=step<0?0:count-1;
+        if(std::abs(hz[end]-hz[i])*windowSeconds>2.f)return false;
+        for(auto j=static_cast<std::ptrdiff_t>(i)+step;j>=0&&j<static_cast<std::ptrdiff_t>(count);j+=step)
+            if(!known(static_cast<size_t>(j))||level[j]>level[i])return false;
+        return true;
+    };
     const auto valleyToward = [&] (std::size_t index, std::ptrdiff_t step)
     {
         float valley = level[index];
@@ -75,11 +90,13 @@ inline Peaks find (const float* hz, const float* level, std::size_t count)
         while (last + 1u < count && level[last + 1u] == level[index])
             ++last;
         next = last + 1u;
-        if (last + 1u >= count || ! known (index) || ! known (index - 1u) || ! known (last + 1u)
+        if ((windowSeconds > 0.f && (index < 2u || last + 2u >= count)) || last + 1u >= count || ! known (index) || ! known (index - 1u) || ! known (last + 1u)
             || level[index - 1u] >= level[index] || level[last + 1u] >= level[index]
             || level[index] < quietestLevelDbfs)
             continue;
-        const float base = std::max (valleyToward (index, -1), valleyToward (last, 1));
+        const auto low=valleyToward(index,-1), high=valleyToward(last,1);
+        const bool lowEdge=openEdge(index,-1),highEdge=openEdge(last,1);
+        const float base=lowEdge&&!highEdge?high:highEdge&&!lowEdge?low:std::max(low,high);
         if (level[index] - base < minimumProminenceDb)
             continue;
         if (last != index)
@@ -93,11 +110,28 @@ inline Peaks find (const float* hz, const float* level, std::size_t count)
         const float curvature = before - 2.0f * at + after;
         const float offset = curvature < 0.0f ? 0.5f * (before - after) / curvature : 0.0f;
         const float neighbour = hz[offset >= 0.0f ? index + 1u : index - 1u];
-        candidates.push_back ({ hz[index] * std::pow (neighbour / hz[index], std::abs (offset)),
-                                at - 0.25f * (before - after) * offset });
+        float f=hz[index]*std::pow(neighbour/hz[index],std::abs(offset));
+        double correction=-0.25f*(before-after)*offset;
+        if(windowSeconds>0.f){
+            const auto j=before>=after?index-1:index+1;
+            const double s=std::abs(hz[j]-hz[index])*windowSeconds,e=level[j]-at;
+            if(s>=0.4){
+                double lo=0.,hi=s*.5;
+                for(int k=0;k<30;++k){const double m=(lo+hi)*.5;if(hannLoss(m)-hannLoss(s-m)<e)lo=m;else hi=m;}
+                const double m=(hi+lo)*.5;
+                f=static_cast<float>(hz[index]+(j<index?-1.:1.)*m/windowSeconds);
+                correction=hannLoss(m);
+            } else correction=std::min(correction,hannLoss(std::abs(f-hz[index])*windowSeconds));
+        }
+        candidates.push_back({f,static_cast<float>(at+correction)});
+    }
+    if (windowSeconds > 0.f) {
+        float strongest = -144.f;
+        for (size_t i=0;i<count;++i) if(known(i)) strongest=std::max(strongest,level[i]);
+        candidates.erase(std::remove_if(candidates.begin(),candidates.end(),[&](const Peak& p){ return p.level < strongest-30.f || p.level < quietestLevelDbfs; }),candidates.end());
     }
     std::sort (candidates.begin(), candidates.end(),
-               [] (const Peak& left, const Peak& right) { return left.level > right.level; });
+               [] (const Peak& left, const Peak& right) { return left.level != right.level ? left.level > right.level : left.hz < right.hz; });
     for (const auto& candidate : candidates)
     {
         const auto tooClose = [&candidate] (const Peak& kept)

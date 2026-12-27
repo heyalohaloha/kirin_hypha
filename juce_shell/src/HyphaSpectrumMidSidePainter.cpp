@@ -4,6 +4,7 @@
 #include "HyphaSpectrumUiContract.h"
 #include "HyphaTheme.h"
 #include "HyphaMonotoneCurve.h"
+#include "HyphaSpectrumFloor.h"
 
 #include <cmath>
 #include <optional>
@@ -24,11 +25,12 @@ void magnitudePath (juce::Path& path, const SpectrumBins& values, juce::Rectangl
                                     0.0f, -range, plot.getY(), plot.getBottom());
         xs[index] = x; ys[index] = y;
     }
+    const auto shown = spectrum_floor::shown (ys, plot.getBottom());
     for (size_t first = 0; first < xs.size();)
     {
-        if (! std::isfinite (ys[first])) { ++first; continue; }
+        if (! shown[first]) { ++first; continue; }
         auto last = first;
-        while (last + 1 < xs.size() && std::isfinite (ys[last + 1])) ++last;
+        while (last + 1 < xs.size() && shown[last + 1]) ++last;
         monotone_curve::append (path, xs, ys, first, last);
         first = last + 1;
     }

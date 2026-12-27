@@ -51,7 +51,14 @@ export function readReleaseSourceIdentity({ root = DEFAULT_ROOT, requireBNumber 
   };
 }
 
-export function requireCleanReleaseSource({ root = DEFAULT_ROOT } = {}) {
+export const TRIAL_COMMITS = Object.freeze(['ce01e26a17cc03f0ec16c9ae85f04021232e4ec1']);
+export function assertProductionSourceIdentity(identity, { approvedCommit, trialAncestor = false } = {}) {
+  if (!/^[0-9a-f]{40}$/.test(identity?.commit || '') || identity.sourceState !== 'clean source'
+      || identity.dirtyEntries?.length !== 0) throw new Error('Production source must be clean and identified');
+  if (approvedCommit !== undefined && identity.commit !== approvedCommit) throw new Error('Production source differs from approved candidate');
+  if (trialAncestor || TRIAL_COMMITS.includes(identity.commit)) throw new Error('Qualification-only source is not a production candidate');
+}
+export function requireCleanReleaseSource({ root = DEFAULT_ROOT, approvedCommit } = {}) {
   const resolvedRoot = path.resolve(root);
   const identity = readReleaseSourceIdentity({ root: resolvedRoot });
   if (identity.dirtyEntries.length > 0) {
@@ -59,6 +66,18 @@ export function requireCleanReleaseSource({ root = DEFAULT_ROOT } = {}) {
       `release source is not clean:\n${identity.dirtyEntries.join('\n')}`,
     );
   }
+  const trialAncestor = TRIAL_COMMITS.some(commit => {
+    const exists = childProcess.spawnSync('git', ['cat-file', '-e', commit + '^{commit}'],
+      {cwd: resolvedRoot, stdio:'ignore'});
+    if (exists.error) throw exists.error;
+    if (exists.status !== 0) return false;
+    const result = childProcess.spawnSync('git', ['merge-base', '--is-ancestor', commit, identity.commit],
+      {cwd: resolvedRoot, stdio:'ignore'});
+    if (result.error) throw result.error;
+    if (![0,1].includes(result.status)) throw new Error('Qualification source ancestry could not be verified');
+    return result.status === 0;
+  });
+  assertProductionSourceIdentity(identity, { approvedCommit, trialAncestor });
   run(resolvedRoot, 'bash', ['scripts/verify_juce_patch_state.sh']);
   return identity;
 }

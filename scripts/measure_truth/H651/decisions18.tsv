@@ -1,0 +1,19 @@
+ledger_id	decision	sequence	source	actual_test_or_owner_run	remaining
+L-007	native の試験で決まる	Studio One再生→2秒超遅延挿入→PRE整列	LiveCompareAlign.h:177; LiveComparePreAlign.h:188; LiveCompareTimingWitness.h:238	同版旧2条件の開始/補正/PCM時刻を採る、host実機主管	旧7.73/10.72秒を新候補に代用不可
+L-131	native の試験で決まる	2 REAPER project→別文書PRE一意→POST auto pair	ReaperPdcAdapter.cpp:290–336; ReaperAutomaticPairTrack.h:8–30; PluginProcessorCandidates.cpp:100–159	旧投影rc1→候補rc0、既存 reaper_pdc_adapter_test.cpp:320–339; kirin_automatic_pair_product	混在形式/実host、完全scan absent候補のみ
+L-176	native の試験で決まる	Win REAPER WaveOut 48k1024→遅延FX→LISTEN PRE	LiveBlindReaperDelay.h:8; LiveCompareTimingWitness.h:238; LiveComparePreAlign.h:188	主管同素材512/1024、実PRE受信時刻/遅延とLISTEN音	旧実機と候補同一性なし
+L-024	native の試験で決まる	窓を閉じる→前窓向け要求到着→別窓	PluginEditorWatchRequest.cpp:180–209; PluginProcessorIdentity.cpp:151/221	旧iMac window-generation fixture＋OS両端	閉じた窓宛先の実相手確認
+L-027	native の試験で決まる	未組POST→自動preview→UI継続操作	PluginEditorPairPreview.cpp:62–80; PluginProcessorCandidates.cpp:122–159	旧iMac ctest -R kirin_automatic_pair_contention; 実worker IOと期限後0	CPU/UI応答時間
+L-045	native の試験で決まる	TRACK/2MIX表示→番号消失→同番号再掲載	mix_display_watch_transition_tests.rs:86–107; watch_link/display.rs:181–192	旧iMac cargo test -p kirin_measure unchanged_watch_track_freq_returns_with_same_sequence_after_budget_omission; OS実受信	番号再掲載と期限別検証
+L-046	native の試験で決まる	旧新BLIND同素材→同PCM→同0.5秒判定	BlindReceiptParityProductTest.h:32–55,152,212–220	主管旧新build同条件 native AAX parity fixture	旧署名版証拠別
+L-101	native の試験で決まる	旧A5 PRE聴取開始→新同条件→波形先頭	BlindReceiptParityProductTest.h:32–55,212–220	主管同PCMと開始遅延/区間の両版記録	旧実行ファイル必要
+L-116	native の試験で決まる	VERSION BLIND開始→連続選択/競合→復帰	ReferenceVersionBlindScreen.cpp:27–28; ReferenceBlindCommitRaceFixture.h; ReferenceComparisonController.cpp:358–370	旧iMac ctest -R kirin_reference_pending_fixture_probe	全正式入口順の追加
+L-157	native の試験で決まる	旧録音中All Stop→発信POST即除去→他POST停止確認	stop_control.rs:72–169、PinnedStop:20–39、test:202–229; Operations.cpp:266–271	旧iMac cargo test -p kirin_hypha_ffi pinned_stop; 旧記録compatの発信元破棄統合試験	新規Keep停止と旧内部終了別、worker生成失敗/IO失敗は別
+L-158	native の試験で決まる	旧記録All Stop→一部保存失敗→画面案内	stop_control.rs:110–152 stderr分岐; PluginEditorOperations.cpp:266–271	旧iMac既存pinned_stop_failed_terminal_write_never_notifies、UI失敗案内は新fixture要	現在旧録音入口の到達、通知仕様主管
+L-191	起きる（source規則投影、実機はnative）	C一覧open→同ID改訂→旧クリック	HyphaReferenceSelectionControl.h:47–60; HyphaReferenceRuntimeView.h:68–79; RuntimeV2CandidatePreparation.cpp:49–75	投影旧rc1→候補rc0/144、native既存testにrevision交換追加／ctest -R kirin_ui_render_contract	同ID revision空、同epochの実runtime競合
+L-192	native の試験で決まる	B再開→Cue折返し→RETURN前音量	ReferenceComparisonController.cpp:358–370; ReferenceRuntimeV2Workspace.cpp:123–129	旧iMac ctest -R kirin_reference_audition_runtime / 一定刺激で3条件切分	音量/位置別
+L-195	native の試験で決まる	Watch owner旧→新owner同棚→新測定	watch_link/display.rs:181–192; mix_display_watch_transition_tests.rs:47–83	旧iMac cargo test -p kirin_measure watcher_owner_restart_requires_a_fresh_measurement_before_republishing_numbers	旧値再掲載防止のexact fixtureあり、実行は未
+L-050	native の試験で決まる	Windows外付けV→外す→再接続	ReferenceRuntimeV2Workspace.cpp:123–129; ReferenceVersionOutsideWaitUiTest.h:50–59	主管実機再接続で同源再生とUI、ctest kirin_reference_audition_runtime	自動復帰範囲別
+L-070	機能の追加	B/BLINDの比較→PRE1選択→元A復帰	AGENTS.md:82–93 R12; ReferenceComparisonController.cpp:358–370	別設計書L070、通常経路無変更の試験	比較役追加は主管仕様承認
+L-079	機能の追加	聴感または全曲MATCHを選択→値比較→取消	AGENTS.md:82–93; HyphaObservatoryLiveCompare.cpp:194–203	別設計書L079、聴感定義/全曲範囲の主管採否	音の道・上限・表示
+L-207	機能の追加	2MIX POST窓閉じる→FREQとATTACK→OS/iPad連続表示	PluginProcessorAnalysis.cpp:341–352; PluginEditorAnalysis.cpp:320唯一poll呼び出し	H659正式別担当順; 通常窓開閉なしwriter/reader同時検証	源コードは窓側poll依存、独断常時CPU増加なし

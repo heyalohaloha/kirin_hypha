@@ -1,3 +1,4 @@
+#include "../HyphaJsonText.h"
 #include "ReferencePresetSelectionTransport.h"
 #include "../AtomicFile.h"
 #include <algorithm>
@@ -130,10 +131,10 @@ namespace hypha::reference_audition
             if (value.isDouble())
             {
                 const auto number = static_cast<double> (value);
-                return std::isfinite (number) ? juce::JSON::toString (value, true)
+                return std::isfinite (number) ? hypha::json_text::toString (value, true)
                                              : juce::String {};
             }
-            if (value.isString()) return juce::JSON::toString (value, true);
+            if (value.isString()) return hypha::json_text::toString (value, true);
             if (const auto* array = value.getArray())
             {
                 juce::String output ("[");
@@ -162,7 +163,7 @@ namespace hypha::reference_audition
                 if (index != 0) output += ",";
                 const auto child = canonicalValue (object->getProperty (keys[index]));
                 if (child.isEmpty()) return {};
-                output += juce::JSON::toString (juce::var (keys[index].toString()), true)
+                output += hypha::json_text::toString (juce::var (keys[index].toString()), true)
                        + ":" + child;
             }
             return output + "}";

@@ -10,6 +10,7 @@
 
 #include "kirin_hypha_ffi.h"
 #include "HyphaAttackLaneModel.h"
+#include "HyphaDisplayDecimal.h"
 
 // DRUM band summary (2026-09-29): the words and numbers of the recent hits that rise in the
 // chosen band, as the engine summed them (KirinAttackBandSummary). The view says what the chain
@@ -59,10 +60,8 @@ inline int decimalsFor (std::size_t lane) noexcept
 
 inline juce::String number (float value, int decimals, bool sign)
 {
-    const auto step = std::pow (10.0f, static_cast<float> (decimals));
-    auto rounded = std::round (value * step) / step;
-    if (rounded == 0.0f)
-        rounded = 0.0f;
+    if (! std::isfinite (value)) return "--";
+    const auto rounded = display_decimal::roundedFloat (value, decimals);
     const auto text = juce::String (std::abs (rounded), decimals);
     if (! sign)
         return rounded < 0.0f ? "-" + text : text;

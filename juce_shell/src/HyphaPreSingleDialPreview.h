@@ -4,6 +4,7 @@
 #include "HyphaMetricNeedle.h"
 #include "HyphaTextStyle.h"
 #include "HyphaVuNeedlePainter.h"
+#include "HyphaDisplayNumber.h"
 #include <array>
 
 namespace hypha::metric_face::pre_preview
@@ -183,7 +184,7 @@ inline void paint (juce::Graphics& g, juce::Rectangle<int> outer,
         {
             const auto centre = dial.pivot + (point - dial.pivot) * 1.24f;
             const auto text = zero ? juce::String ("0") : (n > 0.5f ? "+" : "-")
-                + juce::String (extent, frame.face == metric_needle::Face::sharp ? 1 : 0);
+                + hypha::display_number::fixedAscii (extent, frame.face == metric_needle::Face::sharp ? 1 : 0);
             const auto box = juce::Rectangle<int> (juce::roundToInt (size (68.0f, 36.0f)), 17)
                 .withCentre (centre.toInt());
             text_style::draw (g, text, box, context, typography::TextRole::axis,

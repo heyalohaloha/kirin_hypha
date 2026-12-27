@@ -1,11 +1,16 @@
 #include "HyphaObservatoryView.h"
 
 #include "HyphaCaptureHistoryPainter.h"
+#include "HyphaCaptureHistoryGeometry.h"
 #include "HyphaChainSummaryText.h"
 #include "HyphaChannelReadoutLayout.h"
-#include "HyphaComparisonPresentation.h"
+#include "HyphaLevelConditionFit.h"
 #include "HyphaCompactLevelRows.h"
 #include "HyphaLevelMetricContract.h"
+#include "HyphaLevelValueText.h"
+#include "HyphaLanguage.h"
+#include "kirin_hypha_display_ffi.h"
+#include "HyphaLevelStoppedLra.h"
 #include "HyphaBoundedText.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTextStyle.h"
@@ -18,12 +23,13 @@ namespace hypha::observatory
 {
 namespace
 {
-juce::String valueText (double value, int decimals, bool signedValue)
+using level_value_text::valueText;
+juce::String warmingLra (const KirinObservatoryFrame& frame)
 {
-    if (! std::isfinite (value))
-        return "---";
-    return (signedValue && value >= 0.0 ? "+" : "") + juce::String (value, decimals);
+    return stopped_lra::stoppedShort (frame) ? juce::String ("Under 60 s")
+        : juce::String (stopped_lra::secondsToGo (frame)) + " s left";
 }
+using level_value_text::levelDeltaDisplayValue;
 
 void paintChainSummary (juce::Graphics& g, juce::Rectangle<int> area,
                         const KirinChainSnapshot& snapshot,
@@ -53,108 +59,14 @@ void drawPanel (juce::Graphics& g,
     surface_material::paintPanel (g, area.toFloat(), opacity);
 }
 
-void drawMetric (juce::Graphics& g,
-                 juce::Rectangle<int> area,
-                 const juce::String& label,
-                 double value,
-                 const juce::String& unit,
-                 ExperienceFamily family,
-                 presentation::Context presentation,
-                 bool signedValue = false,
-                 int decimals = 1,
-                 const juce::String& textOverride = {},
-                 float panelOpacity = -1.0f,
-                 const juce::String& auxiliaryText = {},
-                 bool verticalStack = false,
-                 typography::TextRole valueRole = typography::TextRole::primaryValue)
-{
-    drawPanel (g, area, family, panelOpacity);
-    if (verticalStack)
-    {
-        const auto labelHeight = juce::jlimit (14, 18, area.getHeight() / 4);
-        const auto unitHeight = juce::jlimit (14, 16, area.getHeight() / 5);
-        const auto labelArea = area.removeFromTop (labelHeight);
-        const auto unitArea = area.removeFromBottom (textOverride.isEmpty() ? unitHeight : 0);
-        g.setColour (COL_TEXT_TERTIARY);
-        g.setFont (labelFont (presentation, typography::TextRole::metricLabel,
-                              typography::Composition::facts));
-        text_style::drawText (g, label, labelArea.reduced (4, 0), juce::Justification::centred);
-        g.setColour (std::isfinite (value) || textOverride.startsWith ("Preparing ")
-                         ? COL_OBSERVATORY_VALUE : COL_MUTED);
-        if (textOverride.isNotEmpty())
-            bounded_text::metricState (g, textOverride, area.reduced (4, 0).toFloat(), presentation,
-                                       valueRole, juce::Justification::centred);
-        else
-            drawTabularText (g, monoFont (presentation, valueRole, typography::Composition::facts),
-                             valueText (value, decimals, signedValue),
-                             area.reduced (4, 0).toFloat(), juce::Justification::centred);
-        g.setFont (labelFont (presentation, typography::TextRole::unit,
-                              typography::Composition::facts));
-        // A second figure of the same quantity (PSR's SONG) takes the unit row, with the unit when
-        // both fit.
-        const auto withUnit = auxiliaryText + " " + unit;
-        const auto bottom = auxiliaryText.isEmpty() ? unit
-            : text_style::shownWidth (g.getCurrentFont(), withUnit) <= unitArea.getWidth() - 6
-                ? withUnit : auxiliaryText;
-        g.setColour (auxiliaryText.isEmpty() ? COL_TEXT_TERTIARY : COL_TEXT_SECONDARY);
-        if (textOverride.isEmpty())
-            text_style::drawText (g, bottom, unitArea.reduced (3, 0), juce::Justification::centred);
-        return;
-    }
-    const auto labelArea = area.removeFromTop (juce::jmax (14, area.getHeight() / 4));
-    g.setColour (COL_TEXT_TERTIARY);
-    g.setFont (labelFont (presentation, typography::TextRole::metricLabel,
-                          typography::Composition::facts));
-    text_style::drawText (g, label, labelArea.reduced (6, 1), juce::Justification::centredLeft);
-    if (auxiliaryText.isNotEmpty())
-    {
-        const auto auxiliaryHeight = juce::jlimit (10, 14, area.getHeight() / 3);
-        const auto auxiliaryArea = area.removeFromBottom (auxiliaryHeight);
-        g.setColour (COL_TEXT_SECONDARY);
-        g.setFont (labelFont (presentation, typography::TextRole::status,
-                              typography::Composition::facts));
-        text_style::drawText (g, auxiliaryText, auxiliaryArea.reduced (6, 0),
-                    juce::Justification::centredRight);
-    }
-    if (textOverride.isNotEmpty())
-    {
-        g.setColour (COL_MUTED);
-        bounded_text::metricState (g, textOverride, area.reduced (5, 0).toFloat(), presentation,
-                                   valueRole, juce::Justification::centred);
-        return;
-    }
-    if (area.getWidth() < 180)
-    {
-        g.setFont (labelFont (presentation, typography::TextRole::unit,
-                              typography::Composition::facts));
-        text_style::drawText (g, unit, labelArea.reduced (6, 1), juce::Justification::centredRight);
-        g.setColour (std::isfinite (value) && textOverride.isEmpty() ? COL_NORMAL : COL_MUTED);
-        drawTabularText (g, monoFont (presentation, valueRole,
-                                      typography::Composition::facts),
-                         textOverride.isNotEmpty() ? textOverride
-                                                   : valueText (value, decimals, signedValue),
-                         area.reduced (5, 0).toFloat(), juce::Justification::centred);
-        return;
-    }
-    const auto unitWidth = juce::jmin (46, area.getWidth() / 3);
-    const auto unitArea = area.removeFromRight (unitWidth);
-    g.setColour (std::isfinite (value) && textOverride.isEmpty() ? COL_NORMAL : COL_MUTED);
-    drawTabularText (g, monoFont (presentation, valueRole,
-                                  typography::Composition::facts),
-                     textOverride.isNotEmpty() ? textOverride
-                                               : valueText (value, decimals, signedValue),
-                     area.reduced (5, 0).toFloat(), juce::Justification::centredRight);
-    g.setColour (COL_TEXT_TERTIARY);
-    g.setFont (labelFont (presentation, typography::TextRole::unit,
-                          typography::Composition::facts));
-    text_style::drawText (g, unit, unitArea.reduced (2, 0), juce::Justification::centredLeft);
-}
+#include "HyphaObservatoryMetricPanel.h"
 
 double optionValue (double value, bool available)
 {
     return available && std::isfinite (value)
         ? value : std::numeric_limits<double>::quiet_NaN();
 }
+#include "HyphaObservatoryLevelCells.h"
 }
 
 void View::paintRecordDisplay (juce::Graphics& g, juce::Rectangle<int> area)
@@ -227,15 +139,48 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
     const auto& summaryMeter = captureFrame ? summarySource
         : levelReadout.summary (summarySource,
             &summarySource == &sessionCoverage.session ? sessionCoverage.summary_status : -1);
-    const auto maximumBound = sessionMaximumBoundText (&summaryMeter);
     const auto& numericWatch = captureFrame ? watchDisplay : levelReadout.watch (watchDisplay, watchDisplayAvailable);
     const auto& delta = numbers.delta;
     const bool currentAvailable = currentFactsAvailable();
     const bool cumulativeAvailable = cumulativeFactsAvailable();
+    const bool summaryPending = sessionSummaryPending();
+    const auto unsupported = [] (double rate, uint8_t kind) { return rate > 0.0 && ! kirin_hypha_metric_rate_supported (static_cast<uint32_t> (rate), kind); };
+    const bool unsupportedCurrentTp = unsupported (meter.sample_rate, 0);
+    const bool unsupportedSummaryTp = unsupported (summaryMeter.sample_rate, 0);
+    const bool unsupportedCurrentLoudness = unsupported (meter.sample_rate, 1);
+    const bool unsupportedSummaryLoudness = unsupported (summaryMeter.sample_rate, 1);
+    const auto unsupportedRateText = i18n::tr ("Rate unsupported. Try a 48 kHz project");
+    const auto maximumBound = cumulativeAvailable && ! unsupportedSummaryTp ? sessionMaximumBoundText (&summaryMeter) : juce::String();
+    const auto stoppedPeak = stoppedMaximumCoverage();
+    const auto maximumValue = stoppedPeak.value_or (summaryMeter.max_true_peak);
+    const bool maximumAvailable = cumulativeAvailable && ! unsupportedSummaryTp
+        && (! summaryPending || maximumBound.isNotEmpty() || stoppedPeak.has_value());
+    const bool iProcessedOnly = cumulativeAvailable
+        && stopped_lra::integratedProcessedOnly (observatoryFrame, summaryMeter, summaryPending, stoppedLoudnessCoverage());
     const auto density = currentPreset().density;
     const auto context = presentationContext();
     const auto family = experienceFamily();
     const auto compact = family == ExperienceFamily::compactMeter;
+    // 履歴の上の数字の面が、帯（図を大きく）か段 0（図を最大に）の形か。
+    const auto split = includeChannelStrips || compact ? level_split::Form::tiers : levelSplit.form();
+    const bool levelWide = ! includeChannelStrips && ! compact && levelSplit.wide();
+    const auto paintCells = [&] (const std::vector<LevelCell>& cells) {
+        std::vector<juce::Rectangle<int>> places;
+        if (split == level_split::Form::strip && levelWide)
+        {
+            float total = 0.0f, used = 0.0f;
+            for (const auto& cell : cells) total += stripWeight (cell);
+            for (const auto& cell : cells)
+            {
+                const auto left = area.getX() + juce::roundToInt (area.getWidth() * used / total);
+                used += stripWeight (cell);
+                places.push_back (juce::Rectangle<int>::leftTopRightBottom (left, area.getY(),
+                    area.getX() + juce::roundToInt (area.getWidth() * used / total), area.getBottom()).reduced (2));
+            }
+            paintLevelStrip (g, area, cells, places, family, context);
+        }
+        else places = levelLinePlaces (area, cells, context, true, g);
+        for (std::size_t i = 0; i < places.size(); ++i) metricHelpArea (places[i], cells[i].metric); };
     juce::Rectangle<int> channelStrips;
     if (includeChannelStrips && target() == ObservationTarget::absolute
         && (measurementOnlySurround || density == Density::standard || isFullDensity (density)))
@@ -248,20 +193,21 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                 : isFullDensity (density)
                     ? channelStripWidth (context, density == Density::inspection ? 164 : 120)
                     : 62).reduced (2);
-    const bool unavailableComparison = target() == ObservationTarget::delta
-        && ! deltaFactsAvailable();
-    if (unavailableComparison)
+    const auto* w5 = w5LevelVisible() ? w5Level.current (observatoryFrame, juce::Time::getMillisecondCounterHiRes()) : nullptr;
+    const bool levelDeltaAvailable = w5 || deltaFactsAvailable();
+    if (target() == ObservationTarget::delta && split == level_split::Form::tiers)
     {
         const auto statusArea = area.removeFromTop (compact ? 20 : 24);
         g.setColour (COL_TEXT_SECONDARY);
         g.setFont (labelFont (context, typography::TextRole::status,
                               typography::Composition::facts));
         text_style::drawEllipsized (
-            g,
-            comparison_presentation::statusText (observatoryFrame.comparison_state,
-                                                  observatoryFrame.comparison_reason),
+            g, comparison_presentation::fittingLevelCondition (g.getCurrentFont(), statusArea.reduced (4, 1).getWidth(),
+                observatoryFrame.comparison_state, observatoryFrame.comparison_reason,
+                observatoryFrame.meter_stalled != 0, levelDeltaAvailable),
             statusArea.reduced (4, 1), juce::Justification::centred);
     }
+    else if (split != level_split::Form::tiers) {}
     else if (compact && density != Density::compact)
     {
         auto summary = area.removeFromTop (20); // CURRENT / MAX; 100% is view-only
@@ -275,20 +221,37 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
         if (chainSnapshotAvailable)
             paintChainSummary (g, summary, chainSnapshot, chainPoints, context, false);
     }
-    // Without its history the metrics are LEVEL's main window: framed inside the body.
-    if (includeChannelStrips)
+    if (includeChannelStrips) // Without its history, the LEVEL frame owns the main window.
     {
         area.reduce (main_frame::inset(), main_frame::inset());
         main_frame::paint (g, area.toFloat());
     }
     if (target() == ObservationTarget::delta)
     {
+        if (split != level_split::Form::tiers)
+        {
+            const std::array<double, 4> facts {
+                W5LevelPresentation::choose (w5, 0, delta.lufs), W5LevelPresentation::choose (w5, 1, delta.lufs_s),
+                W5LevelPresentation::choose (w5, 2, delta.true_peak), W5LevelPresentation::choose (w5, 3, delta.crest) };
+            const std::array<const char*, 4> names { "M", "S", "TP", "CREST" }, units { "LU", "LU", "dB", "dB" };
+            const std::array<level_metrics::Metric, 4> metrics { level_metrics::Metric::momentary,
+                level_metrics::Metric::shortTerm, level_metrics::Metric::truePeak, level_metrics::Metric::crest };
+            std::vector<LevelCell> cells;
+            for (std::size_t i = 0; i < 4; ++i)
+            {
+                const auto value = optionValue (levelDeltaDisplayValue (facts[i]), levelDeltaAvailable);
+                cells.push_back ({ hypha::delta() + names[i], valueText (value, 1, true), units[i], {},
+                                   std::isfinite (value), true, metrics[i] });
+            }
+            paintCells (cells);
+            return;
+        }
         if (compact)
         {
             const std::array<double, 3> values {
-                selectedShortTermLoudness ? delta.lufs_s : delta.lufs,
-                delta.true_peak,
-                delta.crest
+                W5LevelPresentation::choose (w5, selectedShortTermLoudness ? 1u : 0u, selectedShortTermLoudness ? delta.lufs_s : delta.lufs),
+                W5LevelPresentation::choose (w5, 2, delta.true_peak),
+                W5LevelPresentation::choose (w5, 3, delta.crest)
             };
             const std::array<const char*, 3> labels {
                 selectedShortTermLoudness ? "S" : "M", "TP", "CREST"
@@ -303,15 +266,17 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                     index == 0 ? (selectedShortTermLoudness ? level_metrics::Metric::shortTerm : level_metrics::Metric::momentary)
                                : index == 1 ? level_metrics::Metric::truePeak : level_metrics::Metric::crest);
                 const auto label = hypha::delta() + labels[(size_t) index];
-                const auto value = optionValue (values[(size_t) index], deltaFactsAvailable());
+                const bool rateMissing = (index == 1 && unsupportedCurrentTp) || (index == 0 && unsupportedCurrentLoudness);
+                const auto value = optionValue (levelDeltaDisplayValue (values[(size_t) index]), levelDeltaAvailable && ! rateMissing);
                 if (onePanel) compact_level_rows::paintRow (g, row, label, valueText (value, 1, true),
-                    units[(size_t) index], {}, std::isfinite (value), context);
-                else drawMetric (g, row, label, value, units[(size_t) index], family, context, true);
+                    units[(size_t) index], {}, std::isfinite (value), context, rateMissing ? unsupportedRateText : juce::String(), false);
+                else drawMetric (g, row, label, value, units[(size_t) index], family, context, true, 1, rateMissing ? unsupportedRateText : juce::String());
             }
             return;
         }
         const std::array<double, 4> values {
-            delta.lufs, delta.lufs_s, delta.true_peak, delta.crest
+            W5LevelPresentation::choose (w5, 0, delta.lufs), W5LevelPresentation::choose (w5, 1, delta.lufs_s),
+            W5LevelPresentation::choose (w5, 2, delta.true_peak), W5LevelPresentation::choose (w5, 3, delta.crest)
         };
         const std::array<const char*, 4> labels { "M", "S", "TP", "CREST" };
         const std::array<const char*, 4> units { "LU", "LU", "dB", "dB" };
@@ -320,13 +285,16 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
                         std::array { level_metrics::Metric::momentary, level_metrics::Metric::shortTerm,
                             level_metrics::Metric::truePeak, level_metrics::Metric::crest }[(size_t) index]),
                         hypha::delta() + labels[(size_t) index],
-                        optionValue (values[(size_t) index], deltaFactsAvailable()),
-                        units[(size_t) index], family, context, true);
+                        optionValue (levelDeltaDisplayValue (values[(size_t) index]), levelDeltaAvailable && !(index == 2 && unsupportedCurrentTp)),
+                        units[(size_t) index], family, context, true, 1, index == 2 && unsupportedCurrentTp ? unsupportedRateText : juce::String());
         return;
     }
 
-    const auto mainHeight = compact ? area.getHeight()
-                                    : juce::roundToInt (area.getHeight() * 0.58f);
+    const bool hasRateNotice = unsupportedCurrentTp || unsupportedSummaryTp || unsupportedCurrentLoudness || unsupportedSummaryLoudness;
+    const int noticeHeight = 4 + 14 + 3 * 11; // The narrow support row needs three Japanese lines below its label.
+    const auto mainHeight = compact ? area.getHeight() : split != level_split::Form::tiers ? 0
+                                    : juce::jmin (juce::roundToInt (area.getHeight() * 0.58f),
+                                                 hasRateNotice ? juce::jmax (0, area.getHeight() - noticeHeight) : area.getHeight());
     auto main = area.removeFromTop (mainHeight);
     if (compact)
     {
@@ -343,12 +311,12 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
         const std::array<double, 3> compactValues {
             watch.lufs_s,
             trackStem ? watch.crest : summaryMeter.lufs_i,
-            summaryMeter.max_true_peak
+            maximumValue
         };
         const std::array<bool, 3> compactAvailable {
             compactFactsAvailable,
             trackStem ? compactFactsAvailable : cumulativeAvailable,
-            cumulativeAvailable
+            maximumAvailable
         };
         const std::array<const char*, 3> compactLabels {
             compactShowsMaximum ? "MAX S" : "S",
@@ -370,11 +338,14 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
             const auto i = static_cast<size_t> (index);
             const auto row = metricHelpArea (onePanel ? compact_level_rows::take (area, 3-index)
                 : area.removeFromLeft (area.getWidth() / (3-index)).reduced (2), compactMetrics[i]);
-            const auto value = optionValue (compactValues[i], compactAvailable[i]);
             const auto bound = index == 2 ? maximumBound : juce::String();
+            const bool rateMissing = (index == 2 && unsupportedSummaryTp) || (index == 0 && unsupportedCurrentLoudness) || (index == 1 && ! trackStem && unsupportedSummaryLoudness);
+            const auto value = optionValue (compactValues[i], compactAvailable[i] && ! rateMissing);
+            const auto missing = rateMissing ? unsupportedRateText : juce::String();
             if (onePanel) compact_level_rows::paintRow (g, row, compactLabels[i], valueText (value, 1, false),
-                compactUnits[i], bound, std::isfinite (value), context);
-            else drawMetric (g, row, compactLabels[i], value, compactUnits[i], family, context, false, 1, bound);
+                compactUnits[i], bound, std::isfinite (value), context, missing, true);
+            else drawMetric (g, row, compactLabels[i], value, compactUnits[i], family, context,
+                false, 1, missing, -1.0f, {}, false, typography::TextRole::primaryValue, bound);
         }
         if (! channelStrips.isEmpty())
             paintChannelStrips (g, channelStrips);
@@ -394,102 +365,110 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
         "LUFS", "LUFS", trackStem ? "dB" : "LUFS"
     };
     constexpr int mainCount = 3;
-    for (int index = 0; index < mainCount; ++index)
+    for (int index = 0; index < mainCount && split == level_split::Form::tiers; ++index)
     {
         drawMetric (g, metricHelpArea (main.removeFromLeft (main.getWidth() / (mainCount - index)).reduced (2),
                     metricLayout.main[(size_t) index]),
                     level_metrics::label (metricLayout.main[(size_t) index]),
-                    optionValue (mainValues[(size_t) index], mainAvailable[(size_t) index]),
+                    optionValue (mainValues[(size_t) index], mainAvailable[(size_t) index] && !(index < 2 ? unsupportedCurrentLoudness : ! trackStem && unsupportedSummaryLoudness)),
                     mainUnits[(size_t) index], family, context,
-                    false, 1, {}, isFullDensity (density) ? 0.42f : -1.0f,
-                    {}, isFullDensity (density));
+                    false, 1, (index < 2 ? unsupportedCurrentLoudness : ! trackStem && unsupportedSummaryLoudness) ? unsupportedRateText : juce::String(), isFullDensity (density) ? 0.42f : -1.0f,
+                    ! trackStem && index == 2 && iProcessedOnly ? juce::String ("So far") : juce::String(),
+                    isFullDensity (density), typography::TextRole::primaryValue, {}, levelWide);
     }
 
     // Every cell but the fourth keeps its place in TRACK and 2MIX: I for a track, PLR for the mix.
     const std::array<double, 5> supportValues {
-        numericWatch.current.psr, meter.true_peak, summaryMeter.max_true_peak,
-        trackStem ? summaryMeter.lufs_i : optionValue (summaryMeter.plr, ! sessionSummaryPending()),
+        numericWatch.current.psr, meter.true_peak, maximumValue,
+        trackStem ? summaryMeter.lufs_i
+            : optionValue (stoppedPeak ? *stoppedPeak - summaryMeter.lufs_i : summaryMeter.plr,
+                ! summaryPending && maximumBound.isEmpty()),
         summaryMeter.lra
     };
+    const auto shownLraState = stopped_lra::shownState (observatoryFrame, summaryMeter);
+    const auto lraProcessedOnly = cumulativeAvailable
+        && stopped_lra::processedOnly (observatoryFrame, summaryMeter,
+            settledPausedCoverage() || stoppedLoudnessCoverage());
     const std::array<bool, 5> supportAvailable {
-        currentAvailable && watchDisplayAvailable, currentAvailable, cumulativeAvailable, cumulativeAvailable,
-        cumulativeAvailable && observatoryFrame.lra_state == KIRIN_LRA_READY
+        currentAvailable && watchDisplayAvailable, currentAvailable, maximumAvailable, cumulativeAvailable,
+        cumulativeAvailable && shownLraState == KIRIN_LRA_READY
     };
     const std::array<const char*, 5> supportUnits { "dB", "dBTP", "dBTP", trackStem ? "LUFS" : "dB", "LU" };
     constexpr int supportCount = 5;
     // The song's PSR under the PSR of now: one figure for the whole song, read where it is loudest.
     const auto songText = "SONG " + (cumulativeAvailable && std::isfinite (summaryMeter.song_psr)
-        ? juce::String (summaryMeter.song_psr, 1) : juce::String ("---"));
+        ? valueText (summaryMeter.song_psr, 1, false) : juce::String ("---"));
+    if (split != level_split::Form::tiers)
+    {
+        // 帯と段 0: 上の 3 つと下の 5 つを同じ順の 1 列に。値の条件と注の語は 2 段の時と同じ。
+        std::vector<LevelCell> cells;
+        const juce::String soFar ("So far");
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            const bool rateMissing = i < 2 ? unsupportedCurrentLoudness : ! trackStem && unsupportedSummaryLoudness;
+            const auto value = optionValue (mainValues[i], mainAvailable[i] && ! rateMissing);
+            cells.push_back ({ level_metrics::label (metricLayout.main[i]), valueText (value, 1, false), mainUnits[i],
+                               rateMissing ? unsupportedRateText : ! trackStem && i == 2 && iProcessedOnly ? soFar : juce::String(),
+                               std::isfinite (value), true, metricLayout.main[i] });
+        }
+        for (std::size_t i = 0; i < 5; ++i)
+        {
+            const auto metric = metricLayout.support[i];
+            const bool rateMissing = (unsupportedCurrentTp && (i == 0 || i == 1))
+                || (unsupportedSummaryTp && (i == 2 || (i == 3 && ! trackStem)))
+                || (unsupportedCurrentLoudness && i == 0) || (unsupportedSummaryLoudness && (i == 3 || i == 4));
+            const bool warming = ! rateMissing && i == 4 && cumulativeAvailable && shownLraState == KIRIN_LRA_WARMING;
+            const bool maximum = metric == level_metrics::Metric::maximumTruePeak;
+            const auto value = optionValue (supportValues[i], supportAvailable[i] && ! rateMissing);
+            const bool bounded = ! rateMissing && maximum && maximumBound.isNotEmpty();
+            auto note = metric == level_metrics::Metric::psr ? songText + " dB" : juce::String();
+            if ((i == 4 && lraProcessedOnly) || (trackStem && i == 3 && iProcessedOnly)) note = soFar;
+            if (rateMissing) note = unsupportedRateText;
+            auto shown = bounded ? maximumBound : valueText (value, 1, false);
+            if (warming) { shown = hypha::emDash(); note = warmingLra (observatoryFrame); }
+            cells.push_back ({ level_metrics::label (metric), shown, warming ? "" : supportUnits[i], note,
+                               bounded || std::isfinite (value),
+                               metric == level_metrics::Metric::truePeak && split == level_split::Form::line, metric, warming,
+                               bounded ? maximumBound : juce::String(), compact });
+        }
+        // 段 0 の行は、同じ単位が続く所を最後の 1 つにまとめる（M・S・I の LUFS）。
+        if (split == level_split::Form::line)
+            for (std::size_t i = 0; i < 2; ++i)
+                if (cells[i].unit == cells[i + 1].unit)
+                { cells[i].signedUnit = cells[i].unit == "LUFS"; cells[i].unit.clear(); }
+        paintCells (cells);
+        if (! channelStrips.isEmpty())
+            paintChannelStrips (g, channelStrips);
+        return;
+    }
     for (int index = 0; index < supportCount; ++index)
     {
         constexpr auto lraIndex = 4;
         const auto warming = index == lraIndex && cumulativeAvailable
-                          && observatoryFrame.lra_state == KIRIN_LRA_WARMING;
-        const auto warmingText = warming
-            ? "Preparing " + juce::String ((int) std::floor (observatoryFrame.lra_elapsed_seconds)) + " s"
+                          && shownLraState == KIRIN_LRA_WARMING;
+        const bool rateMissing = (unsupportedCurrentTp && (index == 0 || index == 1))
+            || (unsupportedSummaryTp && (index == 2 || (index == 3 && ! trackStem)))
+            || (unsupportedCurrentLoudness && index == 0) || (unsupportedSummaryLoudness && (index == 3 || index == 4));
+        const auto warmingText = rateMissing ? unsupportedRateText : warming
+            ? warmingLra (observatoryFrame)
             : juce::String();
         drawMetric (g, metricHelpArea (area.removeFromLeft (
                         area.getWidth() / (supportCount - index)).reduced (2),
                         metricLayout.support[(size_t) index]),
                     level_metrics::label (metricLayout.support[(size_t) index]),
-                    optionValue (supportValues[(size_t) index], supportAvailable[(size_t) index]),
+                    optionValue (supportValues[(size_t) index], supportAvailable[(size_t) index] && ! rateMissing),
                     supportUnits[(size_t) index], family, context,
-                    false, 1,
+                    false, 1, warmingText, isFullDensity (density) ? 0.54f : -1.0f,
+                    metricLayout.support[(size_t) index] == level_metrics::Metric::psr && ! rateMissing ? songText
+                        : (index == lraIndex && lraProcessedOnly)
+                            || (trackStem && index == 3 && iProcessedOnly) ? juce::String ("So far") : juce::String(),
+                    true, typography::TextRole::secondaryValue,
                     metricLayout.support[(size_t) index] == level_metrics::Metric::maximumTruePeak
-                        && maximumBound.isNotEmpty() ? maximumBound : warmingText,
-                    isFullDensity (density) ? 0.54f : -1.0f,
-                    metricLayout.support[(size_t) index] == level_metrics::Metric::psr ? songText : juce::String(),
-                    true, typography::TextRole::secondaryValue);
+                        ? maximumBound : juce::String(), levelWide);
     }
     if (! channelStrips.isEmpty())
         paintChannelStrips (g, channelStrips);
 }
 
-void View::paintLevelWithHistory (juce::Graphics& g, juce::Rectangle<int> area)
-{
-    const auto inspection = getWidth() >= 900;
-    juce::Rectangle<int> channelStrips;
-    if (target() == ObservationTarget::absolute)
-        channelStrips = area.removeFromRight (channelStripWidth (
-            presentationContext(), measurementOnlySurround ? (inspection ? 230 : 190)
-                                                            : (inspection ? 126 : 116))).reduced (2);
-
-    const auto historyArea = levelHistoryBounds (area);
-    auto metricsArea = area.withBottom (historyArea.getY() - 4);
-    paintLevel (g, metricsArea, false);
-    levelHistoryArea = historyArea.reduced (2);
-    if (! captureFrame) levelHistoryArea.removeFromTop (22);
-    levelHistoryArea.reduce (main_frame::inset(), main_frame::inset()); // LEVEL's main window, in its frame
-    const auto maximumMomentary = target() == ObservationTarget::absolute
-                               && cumulativeFactsAvailable()
-                               && std::isfinite (observatoryFrame.meter.max_lufs_m)
-        ? juce::String ("MAX M ") + juce::String (observatoryFrame.meter.max_lufs_m, 1) + " LUFS"
-        : juce::String();
-    const auto held = levelInspection.held();
-    if (! levelHistoryFactsAvailable())
-    {
-        static const std::vector<KirinMeterHistoryEntry> noVerifiedHistory;
-        capture_history::paint (g, levelHistoryArea, noVerifiedHistory, true,
-            static_cast<double> (observatoryFrame.meter.sample_rate), presentationContext(), std::nullopt,
-            comparison_presentation::statusText (observatoryFrame.comparison_state, observatoryFrame.comparison_reason));
-        return;
-    }
-    capture_history::paint (g, levelHistoryArea, held ? levelInspection.snapshot : history,
-                            target() == ObservationTarget::delta,
-                            held ? levelInspection.sampleRate : static_cast<double> (observatoryFrame.meter.sample_rate),
-                            presentationContext(),
-                            held ? levelInspection.index : captureFrame ? std::nullopt : hoveredLevelHistoryIndex,
-                            held ? juce::String ("HOLD") : hoveredLevelHistoryIndex ? juce::String() : maximumMomentary,
-                            frameAvailable ? &observatoryFrame.meter : nullptr,
-                            held && levelInspection.chainSnapshot.count > 0u
-                                ? &levelInspection.chainSnapshot
-                                : chainSnapshotAvailable && ! held ? &chainSnapshot : nullptr,
-                            held && ! levelInspection.chainPoints.empty()
-                                ? &levelInspection.chainPoints
-                                : chainSnapshotAvailable && ! held ? &chainPoints : nullptr,
-                            &chainGeometry,
-                            held && ! levelInspection.index ? levelInspection.selectedChain() : nullptr);
-    if (! channelStrips.isEmpty())
-        paintChannelStrips (g, channelStrips);
-}
+#include "HyphaObservatoryLevelHistoryImpl.h"
 }

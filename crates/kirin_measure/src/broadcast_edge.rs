@@ -1,6 +1,6 @@
 //! Bounded memory for one-shot producer notifications.
 //!
-//! All Keep and All Stop files are durable pointers to the latest immutable generation edge.
+//! All Stop files are durable pointers to the latest immutable generation edge.
 //! Elapsed wall time is never permission to replay an unchanged edge. One key per originator is
 //! sufficient because that originator's next generation replaces its current file and key.
 

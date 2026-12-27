@@ -127,13 +127,15 @@ inline void verifyFreqDisplayContract()
             for (const auto mode : { KIRIN_SPECTRUM_CHANNEL_LR, KIRIN_SPECTRUM_CHANNEL_MID, KIRIN_SPECTRUM_CHANNEL_SIDE })
             {
                 SpectrumComponent view; view.setLowScope (low); view.setAbsoluteObservation (absolute);
+                view.setSignalActive (true);
                 view.setAverageChoice (spectrum_average::Choice::seconds10);
                 auto frame = lowFrame (48000, true); frame.channel_mode = mode;
                 if (! low) { frame.min_hz = 10; frame.max_hz = 22000; frame.aperture_samples = 4096;
                     frame.fft_size = 8192; frame.approximate_below_hz = 35.15625f; }
                 std::fill (std::begin (frame.post_dbfs), std::end (frame.post_dbfs), -60);
                 std::fill (std::begin (frame.display_db), std::end (frame.display_db), 0);
-                KirinSpectrumBatch batch {}; batch.count = 1; batch.frames[0] = batch.latest = frame;
+                auto batchHeap = std::make_unique<KirinSpectrumBatch>();
+                auto& batch = *batchHeap; batch.count = 1; batch.frames[0] = batch.latest = frame;
                 view.setBatch (batch, 11, 22);
                 const auto start = view.curveUpdateTimeForTest();
                 batch.count = 8;
@@ -160,18 +162,22 @@ inline void verifyFreqDisplayContract()
             }
     // The first poll of a segment must recover its earlier facts even though its curve snaps
     // to the latest frame. A peak only in the first frame cannot be recovered by later polls.
+    // A changed history continuity starts a new segment (HISTFIX), so its recovered history
+    // replaces the previous segment's history instead of being appended to it.
     for (const bool low : { false, true })
         for (const bool absolute : { false, true })
             for (const auto mode : { KIRIN_SPECTRUM_CHANNEL_LR, KIRIN_SPECTRUM_CHANNEL_MID, KIRIN_SPECTRUM_CHANNEL_SIDE })
             {
                 SpectrumComponent view; view.setLowScope (low); view.setAbsoluteObservation (absolute);
+                view.setSignalActive (true);
                 view.setAverageChoice (spectrum_average::Choice::seconds10);
                 auto frame = lowFrame (48000, true); frame.channel_mode = mode;
                 if (! low) { frame.min_hz = 10; frame.max_hz = 22000; frame.aperture_samples = 4096;
                     frame.fft_size = 8192; frame.approximate_below_hz = 35.15625f; }
                 for (uint64_t segment = 1; segment <= 2; ++segment)
                 {
-                    KirinSpectrumBatch batch {}; batch.count = KIRIN_SPECTRUM_BATCH_CAPACITY;
+                    auto batchHeap = std::make_unique<KirinSpectrumBatch>();
+                    auto& batch = *batchHeap; batch.count = KIRIN_SPECTRUM_BATCH_CAPACITY;
                     for (uint32_t at = 0; at < batch.count; ++at)
                     {
                         frame.presentation_end_samples = 48000 + static_cast<int64_t> (segment * 32 + at) * 1600;
@@ -182,7 +188,7 @@ inline void verifyFreqDisplayContract()
                     batch.latest = frame;
                     const auto original = batch;
                     view.setBatch (batch, segment * 11, segment * 22);
-                    const auto count = static_cast<size_t> (segment * batch.count);
+                    const auto count = static_cast<size_t> (batch.count);
                     check (view.absoluteHistorySizeForTest() == count && view.absolutePeakHoldForTest (128) == -6,
                            "first and changed segment polls retain every recovered absolute frame and its brief peak");
                     if (! absolute)
@@ -245,6 +251,7 @@ inline void verifyFreqDisplayContract()
                "10 Hz PSB values advance on frames between observations");
         frame.status = KIRIN_SPECTRUM_WARMING_UP; frame.has_data = 0; view.setPsbSnapshot (frame);
         frame.status = KIRIN_SPECTRUM_ACTIVE; frame.has_data = 1; frame.shares[0] = 0.05; frame.shares[1] = 0.05;
+        frame.presentation_end_samples += 2 * 4800; // one window is missing between the two
         view.setPsbSnapshot (frame);
         check (view.displayedPsbForTest (0) == 0.05, "PSB never interpolates across a missing window");
     }
@@ -340,6 +347,10 @@ inline void verifyFreqDisplayContract()
                "settings leave MARK and measured focus history intact");
     }
     {
+        static_assert (spectrum_geometry::effectiveProbeBlend (0.f) == 0.f);
+        static_assert (spectrum_geometry::effectiveProbeBlend (0.00009f) == 0.f);
+        static_assert (spectrum_geometry::effectiveProbeBlend (0.0001f) == 0.0001f);
+        static_assert (spectrum_geometry::effectiveProbeBlend (0.25f) == 0.25f);
         level_readout::Display read;
         read.setInterval (500);
         KirinObservatoryFrame frame {}; frame.meter.lufs_m = -20;
@@ -350,6 +361,15 @@ inline void verifyFreqDisplayContract()
         frame.meter.generation++; frame.meter.lufs_m = -30;
         check (read.read (frame, 501).meter.lufs_m == -30, "LEVEL session boundaries replace the hold");
         check (! read.takeDue (2000), "a shown reading asks for no further paint");
+        {
+            level_readout::Display epoch;
+            epoch.setInterval (1000);
+            auto first = frame; first.meter.lufs_m = -25; epoch.read (first, 5000);
+            first.meter.lufs_m = -35; epoch.read (first, 5001);
+            check (! epoch.takeDue (NAN) && epoch.takeDue (1) && ! epoch.takeDue (1)
+                   && epoch.read (first, 1).meter.lufs_m == -35,
+                   "a backward UI clock releases exactly one pending final reading");
+        }
         frame.meter.lufs_m = -40;
         check (read.read (frame, 600).meter.lufs_m == -30 && ! read.takeDue (1000) && read.takeDue (1001)
                && ! read.takeDue (3000) && read.read (frame, 1001).meter.lufs_m == -40 && ! read.takeDue (9000),
@@ -395,6 +415,48 @@ inline void verifyFreqDisplayContract()
         check (read.summary (summary).max_true_peak == -0.8, "summary availability is immediate");
         summary.max_true_peak = NAN;
         check (std::isnan (read.summary (summary).max_true_peak), "summary cannot retain an invalid maximum");
+        summary.generation++;
+        summary.lufs_i = -19.0; summary.lra = 0.0;
+        check (read.summary (summary).lufs_i == -19.0 && read.summary (summary).lra == 0.0,
+               "new summary session may have a measured zero LRA");
+        summary.measurement_epoch++; summary.lufs_i = -27.0; summary.lra = NAN;
+        check (read.summary (summary).lufs_i == -27.0 && std::isnan (read.summary (summary).lra),
+               "a new source epoch never inherits the previous finite I or zero LRA");
+        for (const auto role : { 0u, 1u })
+            for (const auto channels : { 1u, 2u })
+                for (const auto rate : { 44100u, 48000u, 88200u, 96000u, 176400u, 192000u })
+                {
+                    level_readout::Display isolated; isolated.setInterval (1000);
+                    KirinObservatoryFrame f {};
+                    f.meter.sample_rate = rate;
+                    f.meter.channels = static_cast<decltype (f.meter.channels)> (channels);
+                    f.meter.state = KIRIN_METER_SESSION_ACTIVE;
+                    f.meter.lufs_i = f.meter.lufs_m = -32.0 + role;
+                    isolated.read (f, 0);
+                    isolated.summary (f.meter);
+                    auto current = f;
+                    current.meter.lufs_m = -20.0;
+                    check (isolated.read (current, 1).meter.lufs_m == -32.0 + role,
+                           "same-source live values retain the intentional interval");
+                    auto next = f.meter;
+                    next.lufs_i = -15.0;
+                    check (isolated.summary (next).lufs_i == -32.0 + role,
+                           "same identity summary retains the intentional interval");
+                    next.channels = static_cast<decltype (next.channels)> (3u - channels);
+                    check (isolated.summary (next).lufs_i == -15.0,
+                           "independently published channel count never inherits an old I");
+                    next.channel_positions[0]++;
+                    next.lufs_i = -17.0;
+                    check (isolated.summary (next).lufs_i == -17.0,
+                           "independently published position map never inherits an old I");
+                    next.state = KIRIN_METER_SESSION_PAUSED;
+                    next.lufs_i = -19.0;
+                    check (isolated.summary (next).lufs_i == -19.0,
+                           "a settled source transition shows the new finite value promptly");
+                    current.meter.channel_positions[0]++;
+                    check (isolated.read (current, 2).meter.lufs_m == -20.0,
+                           "a published channel-position boundary cannot retain an old live value");
+                }
         check (read.read (frame, 999).meter.lufs_m == -20 && read.read (frame, 1000).meter.lufs_m == -10,
                "availability changes do not postpone the ordinary number deadline");
     }
@@ -422,7 +484,8 @@ inline void verifyFreqDisplayContract()
                     const auto width = spectrum_magnitude_chrome::labelWidth (scale, 120);
                     check (text_style::shownWidth (font, "-120") <= width, "120 dB axis fits at every size and language");
                     if (absolute) check (width <= plot.getX(), "magnitude label stays outside the absolute plot");
-                    else check (plot.getRight() + 3 * scale + width <= bounds.getRight(), "right magnitude label stays inside the component");
+                    // 2026-12-25: Δ の右の軸は外した（軸は左の 1 本）。図が部品の中で終わることを見る。
+                    else check (plot.getRight() <= bounds.getRight() - 12.0f * scale + 0.5f, "the plot without a right axis stays inside the component");
                 }
                 const text_style::ShownTextLog log;
                 const auto image = view.createComponentSnapshot (view.getLocalBounds());

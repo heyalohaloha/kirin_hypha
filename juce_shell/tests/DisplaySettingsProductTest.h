@@ -1,9 +1,10 @@
 #pragma once
+#include <memory>
 
 // Included after the shipping processor/editor fixture helpers.
 struct DisplayMenuAccess
 {
-    using Type = juce::PopupMenu (KirinHyphaEditor::*)();
+    using Type = juce::PopupMenu (KirinHyphaEditor::*)(const KirinHyphaProcessorBase::DeviceBufferMenu&);
     friend Type testMember (DisplayMenuAccess);
 };
 template struct TestAccess<DisplayMenuAccess, &KirinHyphaEditor::operationsMenu>;
@@ -17,9 +18,81 @@ template struct TestAccess<DisplayChoiceAccess, &KirinHyphaEditor::handleOperati
 inline void verifyDisplaySettingsProduct()
 {
     namespace settings = hypha::display_settings;
+    // Prior audit readings: test the shipping label formatter independently, never count them as a new measurement.
+    const std::pair<double, const char*> auditedLabels[] {
+        { -10.028805, "-10.0" },
+        { -69.451555, "-69.5" },
+        { -22.993509, "-23.0" },
+        { -22.993718, "-23.0" },
+        { -22.993636, "-23.0" },
+        { -22.99357, "-23.0" },
+        { -22.992528, "-23.0" },
+        { -22.993441, "-23.0" },
+        { -23.993549, "-24.0" },
+        { -23.993653, "-24.0" },
+        { -23.993382, "-24.0" },
+        { -23.993774, "-24.0" },
+        { -23.993478, "-24.0" },
+        { -23.993688, "-24.0" },
+        { -17.990527, "-18.0" },
+        { -22.990611, "-23.0" },
+        { -23.993562, "-24.0" },
+        { -22.978882, "-23.0" },
+        { -23.975891, "-24.0" },
+        { -22.954, "-23.0" },
+        { -32.96, "-33.0" },
+        { -23.014, "-23.0" },
+        { -23.014, "-23.0" },
+        { -22.979, "-23.0" },
+        { -22.986, "-23.0" },
+        { -22.998, "-23.0" },
+        { -6.0, "-6.0" },
+        { -6.033, "-6.0" },
+        { -5.985, "-6.0" },
+        { -5.998, "-6.0" },
+        { 2.977, "3.0" },
+        { -0.13, "-0.1" },
+        { -0.086, "-0.1" },
+        { -0.181, "-0.2" },
+        { -0.086, "-0.1" },
+        { 10.001, "10.0" },
+        { 4.999, "5.0" },
+        { 19.995, "20.0" },
+        { 14.999, "15.0" },
+        { 4.975, "5.0" },
+        { 14.993, "15.0" },
+    };
+    for (const auto& item : auditedLabels)
+        require (hypha::fmtVal (item.first) == item.second, "audited metric rounds to one displayed decimal");
+    require (hypha::fmtVal (NAN) == "---" && hypha::fmtDelta (NAN) == "---", "missing value is not measured zero");
+    // The numbers turn over at the pace they are read; LIVE stays a choice, and an old project's token still means itself.
+    require (settings::Values {}.numericMs() == 400.0, "LEVEL's numbers change every 0.4 s until the user chooses otherwise");
+    for (const auto& [token, ms] : { std::pair<const char*, double> { "LIVE", 0 }, { "0.2 S", 200 }, { "0.5 S", 500 }, { "1 S", 1000 } })
+    {
+        juce::XmlElement saved ("KirinHyphaState"); saved.setAttribute ("level_rate", token);
+        require (settings::Preference::read (saved).numericMs() == ms, "each saved NUM RATE keeps the pace it names");
+    }
+    {
+        // Gaining or losing a digit must not move the decimal point: the right edge stays with the widest reading's.
+        namespace peak = hypha::observatory::maximum_peak_display;
+        const juce::Font mono (juce::Font::getDefaultMonospacedFontName(), 22.0f, juce::Font::plain);
+        const auto right = [&] (const juce::String& text, const char* unit) {
+            const auto shown = hypha::tabularTextWidth (mono, text);
+            const auto area = peak::steadyArea ({ 0.0f, 0.0f, 200.0f, 30.0f }, shown,
+                                                hypha::tabularTextWidth (mono, peak::steadyTemplate (text, unit, false)));
+            return area.getCentreX() + shown * 0.5f; };
+        const auto minus = juce::String::charToString (peak::minusCodepoint);
+        for (const auto& text : { minus + "8.1", minus + "11.1", juce::String ("0.3"), minus + "0.1", minus + "100.0" })
+            require (std::abs (right (text, "dBTP") - right (minus + "16.4", "dBTP")) < 0.01f, "TRUE PEAK keeps its decimal point in place");
+        for (const auto& text : { "8.1", "12.3" })
+            require (std::abs (right (text, "dB") - right ("14.0", "dB")) < 0.01f, "an unsigned reading keeps its decimal point in place");
+        require (peak::steadyTemplate ("---", "dBTP", false).isEmpty(), "a missing value stays centred");
+    }
+    require (hypha::fmtVal (9.95) == "10.0" && hypha::fmtDelta (-0.04) == "+0.0"
+        && hypha::fmtVal (INFINITY) == "---", "shared port handles midpoint and zero/missing");
     for (const auto role : { Processor::Role::Pre, Processor::Role::Post })
     {
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         const auto save = [&]
         {
             juce::MemoryBlock bytes; processor.getStateInformation (bytes);
@@ -75,7 +148,7 @@ inline void verifyDisplaySettingsProduct()
             for (int choice = 0; settings::valid (field, choice); ++choice)
             {
                 const int action = settings::firstAction + field * 10 + choice;
-                const auto menu = (shipping.*testMember (DisplayMenuAccess {}))();
+                const auto menu = (shipping.*testMember (DisplayMenuAccess {}))(KirinHyphaProcessorBase::DeviceBufferMenu {});
                 bool found = false;
                 for (juce::PopupMenu::MenuItemIterator item (menu, true); item.next();)
                     if (item.getItem().itemID == action)
@@ -101,7 +174,7 @@ inline void verifyDisplaySettingsProduct()
         }
         if (preview.isNotEmpty())
         {
-            const auto menu = (shipping.*testMember (DisplayMenuAccess {}))();
+            const auto menu = (shipping.*testMember (DisplayMenuAccess {}))(KirinHyphaProcessorBase::DeviceBufferMenu {});
             for (juce::PopupMenu::MenuItemIterator item (menu, true); item.next();)
             {
                 const auto& entry = item.getItem();
@@ -161,7 +234,8 @@ inline void verifyDisplaySettingsProduct()
     }
     for (int width : { 300, 375, 450, 600, 900 })
     {
-        hypha::observatory::View view (hypha::observatory::Role::post); view.setSize (width, width * 2 / 3);
+        const std::unique_ptr<hypha::observatory::View> viewHeap (new hypha::observatory::View(hypha::observatory::Role::post));
+        auto& view = *viewHeap; view.setSize (width, width * 2 / 3);
         view.setLevelNumericInterval (1000);
         KirinObservatoryFrame first {}; first.version = KIRIN_OBSERVATORY_FRAME_VERSION;
         first.signal_state = KIRIN_SIGNAL_STATE_ACTIVE; first.meter.state = KIRIN_METER_SESSION_ACTIVE;

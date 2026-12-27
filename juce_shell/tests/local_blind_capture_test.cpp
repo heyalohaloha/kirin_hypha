@@ -190,6 +190,31 @@ int main()
     producer.join(); // storage retirement, independently of PCM publication
     capture.cancel();
     require (capture.completedPcm() == nullptr);
+    // A zero-frame observation cannot fill a range or break contiguous PCM.
+    for (int variant : { 0, 1, 2, 3 })
+    {
+        ExactRangeCaptureSlot slot;
+        require (slot.publish (std::make_unique<ExactRangeCapture> (
+            CaptureRange { 44, 48000, 1, 0, 12 }, 48), 1, 0, 0));
+        const float* first[] = { input.data() };
+        const float* last[] = { input.data() + 6 };
+        require (slot.process (nullptr, 1, clockAt (0, 0), 48000));
+        require (slot.process (first, 1, clockAt (0, 6), 48000));
+        auto flush = clockAt (6, 0);
+        if (variant == 1) flush.bypassed = true;
+        if (variant == 2) ++flush.outputLatency;
+        if (variant == 3) ++flush.position;
+        require (slot.process (nullptr, 1, flush, 48000));
+        if (variant)
+        {
+            require (slot.control()->failure() == (variant == 1 ? CaptureFailure::transport : CaptureFailure::clock));
+            continue;
+        }
+        require (slot.control()->state() == CaptureState::pending);
+        require (slot.process (last, 1, clockAt (6, 6), 48000));
+        require (slot.control()->completedPcm() != nullptr);
+        require (std::memcmp (slot.control()->completedPcm()->data(), input.data(), 48) == 0);
+    }
     // A role-local publication slot keeps allocation and reclamation off the Audio Thread.
     {
         ExactRangeCaptureSlot slot;

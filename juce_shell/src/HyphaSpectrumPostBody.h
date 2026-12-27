@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HyphaSpectrumFloor.h"
 #include <cmath>
 #include <juce_graphics/juce_graphics.h>
 
@@ -64,7 +65,15 @@ inline void stoppedPeak (juce::Graphics& g, juce::Rectangle<float> plot, const B
     if (workspace != nullptr) workspace->beginFrame();
     auto& line = workspace != nullptr
         ? workspace->path (0, static_cast<int> (KIRIN_SPECTRUM_BAND_COUNT * 7u)) : temporary;
-    monotone_curve::append (line, x, y, 0, KIRIN_SPECTRUM_BAND_COUNT - 1, true, true);
+    const auto shown = spectrum_floor::shown (y, plot.getBottom());
+    for (size_t first = 0; first < x.size();)
+    {
+        if (! shown[first]) { ++first; continue; }
+        auto last = first;
+        while (last + 1 < x.size() && shown[last + 1]) ++last;
+        monotone_curve::append (line, x, y, first, last, true, true);
+        first = last + 1;
+    }
     g.setColour (COL_FLORA_BR.withMultipliedBrightness (brightness).withAlpha (ui_contract::spectrumHoldAlpha));
     g.strokePath (line, juce::PathStrokeType (0.85f * ui_contract::spectrumStrokeScale (visualScale),
                                               juce::PathStrokeType::curved, juce::PathStrokeType::rounded));

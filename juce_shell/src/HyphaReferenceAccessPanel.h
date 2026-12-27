@@ -73,6 +73,9 @@ public:
         refresh();
     }
 
+    bool showingOwnerHelp() const noexcept { return ownerHelp; }
+    void showOwnerHelp() { if (owner.onClick && ! ownerHelp) owner.onClick(); }
+
     void setRecheckUnconfirmed (bool value)
     {
         if (unconfirmed == value) return;
@@ -130,11 +133,11 @@ private:
                          juce::dontSendNotification);
         const auto text = owned
             ? juce::String ("Open Kirin OS.\n"
-                            "Saved Reference presets arrive automatically.")
+                            "Saved Reference sets arrive automatically.")
             : help
                 ? (unconfirmed ? "License not confirmed. " : "")
                     + juce::String ("Open Kirin OS, then Recheck License.\n"
-                                    "Saved Reference presets arrive automatically.")
+                                    "Saved Reference sets arrive automatically.")
                 : juce::String ("Compare audio registered in Kirin OS.\n"
                                 "About: product, trial and purchase information.");
         detail.setText (text, juce::dontSendNotification);

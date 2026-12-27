@@ -1,9 +1,11 @@
 #pragma once
 
+#include "HyphaDisplayNumber.h"
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
 #include <cmath>
+#include "HyphaDisplayDecimal.h"
 #include <cstdint>
 #include <limits>
 #include <vector>
@@ -43,6 +45,15 @@ constexpr Window packedWindow (std::uint8_t packed) noexcept
     return value == 1u ? Window::shortTerm : Window::momentary; // legacy I opens on M
 }
 
+// Stored XML writes one ASCII digit. Preserve the two legacy I faces on M;
+// malformed text is not a request to select the LU face.
+constexpr std::uint8_t restoredChoiceDigit (int codepoint) noexcept
+{
+    if (codepoint < '0' || codepoint > '5') return 0;
+    const auto raw = static_cast<std::uint8_t> (codepoint - '0');
+    return packChoice (packedLuFace (raw), packedWindow (raw));
+}
+
 // The scale is linear from -18 to +9 LU (the EBU +9 scale). A value that does not exist rests
 // on the left stop; values past either end rest on that end.
 inline float normalized (double lu) noexcept
@@ -60,7 +71,7 @@ inline double relativeLu (double lufs, double zeroLufs) noexcept
 
 struct Band
 {
-    double lowLufs = nan, highLufs = nan;
+    double lowLufs = nan, highLufs = nan, medianLufs = nan;
     bool valid() const noexcept { return std::isfinite (lowLufs) && std::isfinite (highLufs); }
     bool operator== (const Band& other) const noexcept
     {
@@ -81,7 +92,9 @@ inline Band percentileBand (std::vector<double> values)
         const auto index = static_cast<std::size_t> (std::ceil (fraction * static_cast<double> (values.size())));
         return values[std::clamp<std::size_t> (index, 1, values.size()) - 1];
     };
-    return { rank (0.10), rank (0.90) };
+    const auto lower = (values.size() - 1) / 2;
+    const auto upper = values.size() / 2;
+    return { rank (0.10), rank (0.90), values[lower] * 0.5 + values[upper] * 0.5 };
 }
 
 enum class Zero : std::uint8_t
@@ -103,6 +116,7 @@ enum class SamePlace : std::uint8_t
 struct Facts
 {
     bool readable = false;        // the Kirin OS Reference library can be read
+    bool entitled = true;         // false: this machine does not use Reference, so the VU row says nothing of it
     Zero zero = Zero::noSong;
     juce::String song;
     juce::String role;            // "B" or "C", the role whose song it is; empty in a PRE, which reads a shared 0
@@ -116,7 +130,7 @@ struct Facts
     bool operator== (const Facts& other) const noexcept
     {
         const auto same = [] (double a, double b) { return a == b || (std::isnan (a) && std::isnan (b)); };
-        return readable == other.readable && zero == other.zero && song == other.song && role == other.role
+        return readable == other.readable && entitled == other.entitled && zero == other.zero && song == other.song && role == other.role
             && same (zeroLufs, other.zeroLufs) && playedOffsetLu == other.playedOffsetLu && band == other.band
             && samePlace == other.samePlace && same (samePlaceLufs, other.samePlaceLufs);
     }
@@ -171,7 +185,7 @@ struct EasedNeedle
 inline juce::String signedLu (double lu)
 {
     if (! std::isfinite (lu)) return "---";
-    const auto rounded = std::round (lu * 10.0) / 10.0;
-    return (rounded > 0.0 ? "+" : rounded < 0.0 ? "-" : "") + juce::String (std::abs (rounded), 1);
+    const auto rounded = display_decimal::rounded (lu, 1);
+    return (rounded > 0.0 ? "+" : rounded < 0.0 ? "-" : "") + hypha::display_number::fixedAscii (std::abs (rounded), 1);
 }
 }

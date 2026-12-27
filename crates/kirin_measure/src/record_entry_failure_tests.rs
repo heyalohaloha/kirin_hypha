@@ -14,7 +14,7 @@ fn a_closed_entry_releases_its_unattached_lane_for_retry() {
     crate::cleanup::retire_failed_record_entry(&sm, &ingress, 1);
     assert!(
         ingress.prepare_for_generation(2),
-        "Stop before Record publication must not poison the next Keep"
+        "Stop before Record publication must not poison the next Record"
     );
 }
 

@@ -2,6 +2,7 @@
 #include <chrono>
 #include <cstring>
 #include <thread>
+#include <vector>
 #if defined (_WIN32)
  #include <windows.h>
 #else
@@ -29,14 +30,15 @@ inline void crashedPreCannotRestampOldReaders()
 {
     constexpr std::uint64_t key = 0x202610019999;
    #if defined (_WIN32)
-    wchar_t path[32768] {};
-    const auto length = GetModuleFileNameW (nullptr, path, 32768);
-    require (length > 0 && length < 32768, "fixture executable path");
-    std::wstring command = std::wstring (L"\"") + path + L"\" --abandon-pre 202610019999";
+    constexpr DWORD capacity = 32768;
+    std::vector<wchar_t> path (capacity);
+    const auto length = GetModuleFileNameW (nullptr, path.data(), capacity);
+    require (length > 0 && length < capacity, "fixture executable path");
+    std::wstring command = std::wstring (L"\"") + path.data() + L"\" --abandon-pre 202610019999";
     STARTUPINFOW startup {};
     startup.cb = static_cast<DWORD> (sizeof (startup));
     PROCESS_INFORMATION child {};
-    require (CreateProcessW (path, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
+    require (CreateProcessW (path.data(), command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
                             &startup, &child) != FALSE, "spawn only this fixture's child");
     CloseHandle (child.hThread);
    #else

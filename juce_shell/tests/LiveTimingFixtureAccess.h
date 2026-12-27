@@ -3,11 +3,15 @@
 #include "../src/HyphaLiveCompareClockPolicy.h"
 
 #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+extern "C" bool kirin_hypha_test_start_record (KirinHypha*);
+extern "C" bool kirin_hypha_test_record_ready (KirinHypha*);
 extern "C" std::uint64_t kirin_hypha_test_oversized_drops (KirinHypha*);
 extern "C" std::uint32_t kirin_hypha_test_heartbeat (KirinHypha*);
 extern "C" bool kirin_hypha_test_analysis_input_drained (KirinHypha*);
 extern "C" bool kirin_hypha_test_wait_analysis_input (KirinHypha*, std::uint32_t);
 extern "C" bool kirin_hypha_test_wait_analysis_exchange (KirinHypha*, std::uint32_t, bool);
+extern "C" bool kirin_hypha_test_bind_w5_clock (KirinHypha*, std::uint64_t (*)());
+extern "C" bool kirin_hypha_test_w5_heartbeat_live (KirinHypha*);
 #endif
 
 // Non-shipping synthetic host. Both compilers must model the SAME measured clock policy;
@@ -18,6 +22,74 @@ class LiveTimingFixtureAccess
 {
 public:
    #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+   #if ! defined (KIRIN_HYPHA_U07Q)
+
+    static float exchangePinPostTarget (KirinHyphaProcessorBase& p, float target)
+    {
+        return p.liveCompare.postTarget.exchange (target);
+    }
+    static void service (KirinHyphaProcessorBase& p) { p.timerCallback(); }
+    static std::uint64_t resultFormat (const KirinHyphaProcessorBase& p) { return p.liveCompare.resultFormat.number.load(); }
+    static int canonicalMeasurementState (const KirinHyphaProcessorBase& p)
+    {
+        const juce::ScopedLock lock (p.handleLock);
+        return p.hyphaHandle ? kirin_hypha_get_signal_state (p.hyphaHandle) : -1;
+    }
+    static bool explicitVst3BypassBadge (const KirinHyphaProcessorBase& p)
+    { return p.vst3ParameterBypassed(); }
+    static const char* signalObstruction (KirinHyphaProcessorBase& p)
+    {
+        hypha::signal_product::EndpointIdentity endpoint {};
+        hypha::signal_product::RunSpec request {};
+        bool noise = false, geometry = false;
+        const char* reason = "";
+        p.observeProductSignal (endpoint, request, noise, geometry, reason);
+        return reason;
+    }
+    static void showAutoList (KirinHyphaProcessorBase& p, const hypha::measure_face::AutoSnapshot& list,
+                              const hypha::measure_face::SignalSnapshot& signal)
+    {
+        p.productSnapshot.automatic = list; p.productSnapshot.signal = signal;
+        p.productPlan = signal.selection;
+        p.liveCompare.authority.revoke(); // what choosing a PRE does: a pair has a ticket
+        p.autoResultStartContext = p.currentAutoResultContext(); p.autoResultViewRevision = 0;
+        p.productSnapshot.automatic.revision = ++p.productSnapshotRevision;
+    }
+    static void endAutoList (KirinHyphaProcessorBase& p)
+    { p.productSnapshot.automatic = {}; p.autoResultStartContext = {}; p.autoResultViewRevision = 0; }
+    static bool stoppedEvidence (KirinHyphaProcessorBase& p)
+    {
+        hypha::signal_product::HostEvidence host {};
+        return p.signalMeasureCallback.passiveBlocks.read (host, hypha::live_compare::callbackWallNanos());
+    }
+   #endif
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL) && ! KIRIN_HYPHA_PRE_DISPLAY && (defined (__APPLE__) || defined (_WIN32))
+    static void appPort (KirinHyphaProcessorBase& p, std::unique_ptr<hypha::app_compare::PostHelperProcessorPort> port)
+    { p.postAppPort = std::move (port); }
+    static void pendingAppReturn (KirinHyphaProcessorBase& p, std::uint64_t epoch)
+    {
+        p.postAppLocalDawWitness.begin (p.hostProcessHeartbeatValue());
+        p.postAppReturnAfterCallback.store (p.hostProcessHeartbeatValue());
+        p.postAppReturnRequested.store (epoch);
+    }
+    static bool refreshAppReturn (KirinHyphaProcessorBase& p, const hypha::app_compare::PostAppSnapshot& app)
+    {
+        p.refreshPostAppReturn (app);
+        return p.postAppLocalDawWitness.request() != 0 || p.postAppReturnRequested.load() != 0;
+    }
+    static bool heldForRecord (KirinHyphaProcessorBase& p) { return p.heldFormat.held; }
+    static void applyAfterRecord (KirinHyphaProcessorBase& p) { p.applyHeldFormatIfRecordReleased(); }
+    static kirin::HeldFormat& heldFormat (KirinHyphaProcessorBase& p) { return p.heldFormat; }
+    static const void* engine (KirinHyphaProcessorBase& p) { return p.hyphaHandle; }
+    static const juce::CriticalSection& engineOwnership (KirinHyphaProcessorBase& p) { return p.engineSwapLock; }
+    static bool preRingMissing (const KirinHyphaProcessorBase& p) { return p.liveCompare.preRingMissing.load(); }
+    static void preRingRetryNow (KirinHyphaProcessorBase& p) { p.liveCompare.preRingRetryAtMs = 0.0; }
+    static auto appFacts (KirinHyphaProcessorBase& p) { return p.currentPostAppHostFacts(); }
+   #endif
+    static bool startRecord (KirinHyphaProcessorBase& processor)
+    { return kirin_hypha_test_start_record (processor.hyphaHandle); }
+    static bool recordReady (KirinHyphaProcessorBase& processor)
+    { return kirin_hypha_test_record_ready (processor.hyphaHandle); }
     static std::uint64_t oversizedDrops (KirinHyphaProcessorBase& processor)
     { return kirin_hypha_test_oversized_drops (processor.hyphaHandle); }
     static std::uint32_t heartbeat (KirinHyphaProcessorBase& processor)
@@ -28,6 +100,10 @@ public:
     { return kirin_hypha_test_wait_analysis_input (processor.hyphaHandle, timeoutMillis); }
     static bool waitAnalysisExchange (KirinHyphaProcessorBase& processor, std::uint32_t timeoutMillis, bool endpoint)
     { return kirin_hypha_test_wait_analysis_exchange (processor.hyphaHandle, timeoutMillis, endpoint); }
+    static bool bindW5Clock (KirinHyphaProcessorBase& processor, std::uint64_t (*clock)())
+    { return kirin_hypha_test_bind_w5_clock (processor.hyphaHandle, clock); }
+    static bool w5HeartbeatLive (KirinHyphaProcessorBase& processor)
+    { return kirin_hypha_test_w5_heartbeat_live (processor.hyphaHandle); }
     static bool analysisInputDrained (KirinHyphaProcessorBase& processor)
     { return kirin_hypha_test_analysis_input_drained (processor.hyphaHandle); }
    #endif
@@ -44,6 +120,10 @@ public:
         kirin_hypha_set_aax_analysis_ingress (processor.hyphaHandle, true,
                                               processor.role == KirinHyphaProcessorBase::Role::Post);
     }
+    static void isolatedAudioUnit (KirinHyphaProcessorBase& processor, bool apart) { processor.isolatedAudioUnit = apart ? 1 : 0; }
+    static auto midRestore (KirinHyphaProcessorBase& processor)
+    { processor.stateInformationSeen.store (true); return processor.liveCompare.authority.restoringState(); }
+    static void savedStateWaited (KirinHyphaProcessorBase& processor, double ms) { processor.savedStateWaitSinceMs -= ms; }
     static void enableFixtureWrites (KirinHyphaProcessorBase& processor)
     { processor.enableWritesNow(); }
     static void serviceTiming (KirinHyphaProcessorBase& processor)
@@ -64,6 +144,11 @@ public:
     { return processor.liveCompareNeedsService(); }
     static const juce::CriticalSection& handleOwnership (KirinHyphaProcessorBase& processor)
     { return processor.handleLock; }
+    // What the Reference asks of its processor from under its own locks.
+    static bool answersReference (KirinHyphaProcessorBase& p)
+    { (void) p.externalOutputStates(); (void) p.setReferenceAuditionGate (false); (void) p.setVersionBlindExclusion (false); return true; }
+    static bool localBlindCaptureRunning (const KirinHyphaProcessorBase& processor)
+    { return processor.localBlindCapture.running(); }
     static void retirePreparedFormatRing (KirinHyphaProcessorBase& processor)
     { processor.stopLiveCompareForFormatChange(); }
     // Exercise the real publication slot and service path without requiring OS shared memory.
@@ -85,10 +170,21 @@ public:
     { return processor.liveCompare.matchMemory; }
     static void traceForTest (KirinHyphaProcessorBase& processor, std::unique_ptr<hypha::chain_trace::Recorder> trace)
     { processor.liveCompare.trace = std::move (trace); }
-    static const hypha::live_compare::SharedRingMapping* publishedRing (const KirinHyphaProcessorBase& processor)
-    { return processor.liveCompare.ring.control(); }
+    static auto publishedRing (const KirinHyphaProcessorBase& processor)
+    { return processor.liveCompare.ring.borrowControl(); }
+    static bool ringStorageRetained (const KirinHyphaProcessorBase& processor)
+    { return processor.liveCompare.ring.hasStorage(); }
     static bool chunkProven (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.liveCompare.chunkPosition.proven(); }
+    static auto& w5Watch (KirinHyphaProcessorBase& processor) noexcept
+    { return processor.liveCompare.w5Watch; }
+    static std::uint64_t w5PdcControl (const KirinHyphaProcessorBase& processor, std::uint64_t now) noexcept
+    { return processor.nativeHostContext.reaper.currentW5Control (now); }
+    static void completeW5RestoreFence (KirinHyphaProcessorBase& processor) noexcept
+    {
+        // The real restore's first state transition, without doing non-RT XML or I/O in this hook.
+        const auto restore = processor.liveCompare.authority.restoringState();
+    }
     static bool timingRingPublished (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.liveCompare.ring.hasPublishedRealtime(); }
     static hypha::live_compare::AnalysisClockReading aaxLocalClock (const KirinHyphaProcessorBase& processor) noexcept
@@ -102,6 +198,8 @@ public:
             && kirin_hypha_spectrum_stats (processor.hyphaHandle, &stats);
     }
 
+    static hypha::HostProcessClock hostProcessClock (const KirinHyphaProcessorBase& processor)
+    { return processor.readHostProcessClock(); }
     // Drive the production input/timing/analysis transaction while another audition owns output.
     static void processAaxAnalysisWithOtherOutputOwner (KirinHyphaProcessorBase& processor,
                                                        juce::AudioBuffer<float>& buffer)
@@ -109,7 +207,7 @@ public:
         const auto clock = processor.readHostProcessClock();
         const auto frames = static_cast<std::uint64_t> (buffer.getNumSamples());
         const bool admitted = processor.feedMeasurementInput (buffer, clock, 0, buffer.getNumSamples(),
-            clock.positionSamples, frames, false);
+            clock.positionSamples, frames, false, nullptr);
         processor.processLiveCompare (buffer, clock, false, false, true);
         processor.pushPairedAnalysis (admitted ? frames : 0, static_cast<std::uint32_t> (buffer.getNumChannels()), 0);
     }
@@ -144,6 +242,9 @@ public:
     static hypha::live_compare::OffsetEstimate jumpFacts (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.contentJumpFacts; }
     // Each new clock mapping (or a block that fails its sample check) opens a new content check.
+    static std::uint64_t blindHostPosition (const KirinHyphaProcessorBase& processor) noexcept
+    { return processor.liveCompare.blindAnswerPosition().host; }
+
     static std::uint64_t alignRevision (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.liveCompare.renderer.alignRevision(); }
     static void clearContent (KirinHyphaProcessorBase& processor)
@@ -168,9 +269,25 @@ public:
     { processor.liveCompare.blind.start (firstPre); }
     static auto alignmentHearingForTest (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.blindHearing.read(); }
+   #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    struct AnswerEvidence { std::uint64_t command, generation, clock, hearingNow; int fade, frames; bool bounded; int relistenStart; };
+    // The synthetic host is the sole Audio writer and calls this only outside its callback.
+    static AnswerEvidence answerEvidenceForTest (const KirinHyphaProcessorBase& processor)
+    {
+        const auto& blind = processor.liveCompare.blind;
+        return { blind.answerCommand, blind.answerGeneration, blind.answerClock,
+                 processor.liveCompare.blindHearing.generation(), blind.answerWarmFrames, blind.answerFrames, blind.answerBounded, blind.relistenStartingSource };
+    }
+   #endif
+    static std::uint64_t blindCorrectionGenerationForTest (const KirinHyphaProcessorBase& processor)
+    { return processor.liveCompare.blindHearing.generation(); }
+   #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
+    static void advanceBlindCreditSequenceForTest (KirinHyphaProcessorBase& processor)
+    { processor.liveCompare.blind.playedSequence.fetch_add (1, std::memory_order_acq_rel); }
+   #endif
     static auto alignmentHearingCommandForTest (const KirinHyphaProcessorBase& processor)
     { return processor.liveCompare.blind.command().word; }
-    static bool confirmAlignmentForTest (KirinHyphaProcessorBase& processor, std::int64_t frames)
+    static bool confirmAlignmentForTest (KirinHyphaProcessorBase& processor, std::int64_t frames, bool verifySamples = false)
     {
         using namespace hypha::live_compare;
         OffsetEstimate estimate;
@@ -179,7 +296,7 @@ public:
         estimate.alignRevision = processor.liveCompare.renderer.alignRevision();
         estimate.stopGeneration = processor.liveCompare.contentHold.generation();
         estimate.timelineGeneration = processor.liveCompare.timelineGeneration.load();
-        OffsetMonitor::Step step; step.settled = true; step.sampleRate = 48000; step.lagFrames = -frames;
+        OffsetMonitor::Step step; step.settled = true; step.sampleRate = 48000; step.lagFrames = -frames; step.verifySamples = verifySamples;
         return processor.alignLiveCompare (step, estimate);
     }
     static void deferContentMonitorForTest (KirinHyphaProcessorBase& processor)
@@ -205,11 +322,20 @@ public:
     }
     static bool serviceTimerRunning (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.isTimerRunning(); }
+    static int serviceTimerInterval (const KirinHyphaProcessorBase& processor) noexcept
+    { return processor.getTimerInterval(); }
+   #if ! defined (KIRIN_HYPHA_U07Q)
+    // SIGNAL passive observation keeps the 4 Hz idle timer while the host format is supported (B-10962).
+    static bool signalEndpointNeedsService (const KirinHyphaProcessorBase& processor) noexcept
+    { return processor.signalMeasureCallback.needsService(); }
+    static auto& measurePassiveForTest (KirinHyphaProcessorBase& processor) noexcept
+    { return processor.signalMeasureCallback.passiveBlocks; }
+   #endif
     static bool serviceUpdatePending (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.isUpdatePending(); }
     static bool retainsFadeSource (const KirinHyphaProcessorBase& processor) noexcept
     {
-        const auto* mapping = processor.liveCompare.ring.control();
+        const auto mapping = processor.liveCompare.ring.borrowControl();
         return processor.liveCompare.ring.hasPublishedRealtime() && mapping != nullptr
             && mapping->ring() != nullptr && mapping->ring()->header.demand.load() == 1;
     }
@@ -269,6 +395,16 @@ public:
 
     static hypha::live_compare::BlindCommand command (const KirinHyphaProcessorBase& processor) noexcept
     { return processor.liveCompare.blind.command(); }
+
+    // Message thread only. Inspect the queued result before a host reset invalidates delivery.
+    static bool appliedNamedMatchReady (const KirinHyphaProcessorBase& processor, std::uint64_t generation)
+    {
+        const auto& state = processor.liveCompare;
+        const auto& plan = state.namedMatchPlan;
+        return state.namedMatchReady && !state.namedMatchPending && state.namedMatchApplied
+            && plan.generationBound && plan.generation == generation && !plan.needsApproval
+            && plan.failure == hypha::live_compare::MatchFailure::none;
+    }
 
     // Only after real BLIND admission; exercise both random outcomes before its first callback.
     static void assignBlindForTest (KirinHyphaProcessorBase& processor, bool firstPre) noexcept

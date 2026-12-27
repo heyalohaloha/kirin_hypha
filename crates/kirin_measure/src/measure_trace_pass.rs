@@ -4,7 +4,7 @@ use super::*;
 
 /// Phase D's own resampler for the TRACE at a rate other than 48 kHz (none at 48 kHz), with its
 /// output. A TRACE pass end finishes and restarts it (`close_trace_pass`); the live engine behind
-/// the Watch and Keep displays keeps its own, so its stream runs on through the pass end as in
+/// the Watch and Record displays keeps its own, so its stream runs on through the pass end as in
 /// 1.1.51 (a restart there would cut it and move its true peak). Its own type, so neither the pass
 /// end nor the Stop tail can be handed the live engine's resampler.
 pub(super) struct TraceResampler {
@@ -45,7 +45,7 @@ impl TraceResampler {
     }
 }
 
-/// The TRACE pass of the selected take ends: a later pass of the Keep begins, the take jumps, or
+/// The TRACE pass of the selected take ends: a later pass of the Record begins, the take jumps, or
 /// the Record stops. At a rate other than 48 kHz Phase D's resampler still holds the pass's last
 /// samples, so the Phase D half of its last slots is incomplete. Pump them out into Phase D, join
 /// every slot, emit the core slots left without Phase D, and start Phase D's resampler and Phase D

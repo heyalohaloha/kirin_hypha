@@ -7,6 +7,7 @@
 #include <limits>
 #include <memory>
 #include <vector>
+#include <utility>
 
 #include "ReferenceRuntimeV2Measurement.h"
 #include "kirin_hypha_reference_visual_ffi.h"
@@ -38,7 +39,14 @@ struct DynamicsHops
 {
     std::array<std::vector<double>, static_cast<std::size_t> (DynamicsFact::count)> values;
     std::int64_t hopSamples = 0;  // 比べる側の元の sample（A は A の sample）での区間の長さ
-    std::size_t size() const noexcept { return values[0].size(); }
+    std::array<std::int64_t, static_cast<std::size_t> (DynamicsFact::count)> factHopSamples {};
+    std::int64_t coverageSamples = 0; // longest actually grouped A observation
+    std::size_t size() const noexcept {
+        std::size_t result=0; for (const auto& v:values) result=std::max(result,v.size()); return result;
+    }
+    std::int64_t hopOf(DynamicsFact fact) const noexcept {return factHopSamples[static_cast<std::size_t>(fact)];}
+    void setHop(DynamicsFact fact,std::int64_t hop) noexcept {factHopSamples[static_cast<std::size_t>(fact)]=hop;}
+
     const std::vector<double>& operator[] (DynamicsFact fact) const noexcept { return values[static_cast<std::size_t> (fact)]; }
     std::vector<double>& operator[] (DynamicsFact fact) noexcept { return values[static_cast<std::size_t> (fact)]; }
 };
@@ -48,6 +56,9 @@ DynamicsHops aggregateHops (const KirinReferenceVisualBin* bins, std::size_t cou
 
 // C・V：Kirin OS の詳しい値を、元の曲の [startSample, endSample) に入る区間で切り出す（区間が丸ごと入るもの）。
 DynamicsHops kirinHops (const RuntimeDetailedMeasurement&, std::int64_t startSample, std::int64_t endSample);
+/// Group A once per distinct comparison hop. Unsupported hop leaves only C.
+DynamicsHops comparableAHops(const DynamicsHops& other,const KirinReferenceVisualBin* bins,
+                             std::size_t count,int channels,std::int64_t rate);
 
 struct FactRange
 {
@@ -85,4 +96,11 @@ private:
     std::vector<KirinReferenceVisualBin> held;
     std::shared_ptr<const std::vector<KirinReferenceVisualBin>> published;
 };
+
+inline int exactTicksPerHop (std::int64_t sourceHop, std::int64_t rate) noexcept
+{
+    if (rate < 10 || rate % 10 != 0 || sourceHop <= 0 || sourceHop % (rate / 10) != 0) return 0;
+    const auto ticks = sourceHop / (rate / 10);
+    return ticks <= DynamicsTicks::capacity ? static_cast<int> (ticks) : 0;
+}
 }

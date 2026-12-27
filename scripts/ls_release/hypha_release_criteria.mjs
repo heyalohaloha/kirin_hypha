@@ -13,7 +13,7 @@ export const OWNER_DEFERRED = 'OWNER_DEFERRED';
 export const EVIDENCE_KINDS = ['audio', 'screen', 'binary'];
 // One host row per release walks every Pro Tools transition, changed or not; it names no promise.
 export const FULL_TRANSITIONS = 'full-transitions';
-export const REQUIRED_DAWS = ['Studio One', 'Logic Pro', 'REAPER', 'Pro Tools', 'Cubase', 'Ableton Live', 'Cakewalk'];
+export const REQUIRED_DAWS = ['Studio One', 'Logic Pro', 'REAPER', 'Pro Tools', 'Cubase', 'Ableton Live', 'Cakewalk', 'Bitwig'];
 const dawKey = value => value.toLowerCase().replace(/\s+/g, '');
 const dawAliases = new Map([['logic', 'Logic Pro'], ['live', 'Ableton Live'],
   ['cakewalkbybandlab', 'Cakewalk'], ['cakewalksonar', 'Cakewalk'], ['sonar', 'Cakewalk']]);
@@ -134,6 +134,9 @@ export function fixRows(file, candidate, reserved = HOST_TESTS, notes = '') {
       }
       if (daw === 'Logic Pro' && row.os !== 'macos') throw new Error(`Fix row ${row.id}: Logic Pro requires macos`);
       if (daw === 'Cakewalk' && row.os !== 'windows') throw new Error(`Fix row ${row.id}: Cakewalk requires windows`);
+      if (daw === 'Bitwig' && row.hosts.some(host => host.split('/')[2]?.toUpperCase() !== 'VST3')) {
+        throw new Error(`Fix row ${row.id}: Bitwig requires VST3`);
+      }
       if (light && new Set(row.hosts).size !== row.hosts.length) throw new Error('Duplicate light host format');
       if (light && row.hosts.some(host => !/^(macOS\/x86_64|Windows\/x64)\/(AU|VST3|AAX)$/.test(host)
           || !applicableHost(daw, row.os, host.split('/')[2]))) {

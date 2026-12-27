@@ -1,3 +1,4 @@
+#include <memory>
 #include "JungleAppearanceContractTest.h"
 
 #include <array>
@@ -77,7 +78,8 @@ void verifyRole (observatory::Role role,
     const auto prefix = juce::String (role == observatory::Role::pre ? "pre" : "post");
     for (const auto preset : observatory::sizePresets)
     {
-        observatory::View view (role);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+        auto& view = *viewHeap;
         view.setSize (preset.width, preset.height);
         configure (view, role, meter, watch, history);
         for (const auto domain : {
@@ -125,7 +127,8 @@ void verifyJungleAppearanceContract (
     verifyRole (observatory::Role::pre, meter, watch, history);
     verifyRole (observatory::Role::post, meter, watch, history);
 
-    observatory::View post (observatory::Role::post);
+    const std::unique_ptr<observatory::View> postHeap (new observatory::View(observatory::Role::post));
+    auto& post = *postHeap;
     post.setSize (600, 400);
     configure (post, observatory::Role::post, meter, watch, history);
     post.setObservatoryFrame (frame, true);

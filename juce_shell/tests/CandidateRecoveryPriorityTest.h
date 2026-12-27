@@ -73,7 +73,7 @@ template<class Require> void verifyCandidateRecoveryPriority (Require require)
     check ("Compensation off: enable it (POST)", "Enable DAW delay compensation");
     named.compensationOff = blind.compensationOff = false;
     named.loopBlock = blind.loopBlock = LoopPairingBlock::auCycle;
-    check ("Turn Cycle off to compare (POST)", "Turn Cycle off to compare");
+    check ("Restart playback once to compare (POST)", "Restart playback once to compare");
     named.loopBlock = blind.loopBlock = LoopPairingBlock::aaxLoop;
     check ("Loop Playback on: turn it off to compare (POST)", "Turn off Loop Playback to compare");
     named.loopBlock = blind.loopBlock = LoopPairingBlock::none;
@@ -85,9 +85,20 @@ template<class Require> void verifyCandidateRecoveryPriority (Require require)
     check ("This DAW has no verified audio clock; PRE is unavailable (POST)", "This DAW has no verified audio clock; PRE is unavailable");
     named.clockUnavailable = blind.clockUnavailable = false;
     named.observation = blind.observation = RecoveryReason::contentAmbiguous;
-    check ("Position unconfirmed; B plays", "Position unconfirmed; B plays");
+    check ("Position unconfirmed; B plays", "Position unconfirmed");
+    for (const auto candidate : { false, true })
+    {
+        blind.candidate = candidate;
+        for (const auto source : { 1, 2 })
+        {
+            blind.trial.selected = source;
+            require (std::strcmp (blindRecovery (blind, false).instruction, positionUnknown) == 0,
+                     "blind position guidance does not announce a source on either button");
+        }
+    }
+    blind.candidate = true;
     named.observation = blind.observation = RecoveryReason::stopped;
-    check ("DAW stopped: play to resume (POST)", "DAW stopped: play to resume (POST)");
+    check ("DAW stopped. Play; check output.", "DAW stopped. Play; check output.");
     for (const auto reason : { RecoveryReason::ceiling, RecoveryReason::nonFinite })
     {
         named.observation = blind.observation = reason;

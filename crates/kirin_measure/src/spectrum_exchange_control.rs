@@ -7,25 +7,19 @@ impl SpectrumCoordinator {
 
     /// Message/control thread only. Filesystem work remains deferred to the existing IO thread.
     pub fn set_post_visible(&self, visible: bool) {
-        let previous = self.post_visible.swap(visible, Ordering::AcqRel);
-        if visible && !previous {
-            let mut session = match self.post_session.lock() {
-                Ok(session) => session,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            *session = Some(self.new_post_session());
-        } else if !visible {
-            // Serialize the close edge with an in-flight exchange tick before releasing the
-            // process-wide lease. A new POST can never overlap the previous owner's worker.
-            let _tick_guard = match self.post_session.lock() {
-                Ok(session) => session,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            self.disable_analysis_runtimes();
-            self.release_analysis_lease();
-            self.store_view(SpectrumViewStatus::Hidden, None, None);
-            self.store_mid_side_view(SpectrumViewStatus::Hidden, None);
-            self.store_attack_view(AttackPairViewSnapshot::default());
+        {
+            let mut session = self.post_session.lock().unwrap_or_else(|e| e.into_inner());
+            let previous = self.update_post_visibility(visible);
+            if visible && !previous {
+                *session = Some(self.new_post_session());
+            } else if !visible {
+                // Retire this generation before releasing its process-wide slot.
+                self.disable_analysis_runtimes();
+                self.release_analysis_lease();
+                self.store_view(SpectrumViewStatus::Hidden, None, None);
+                self.store_mid_side_view(SpectrumViewStatus::Hidden, None);
+                self.store_attack_view(AttackPairViewSnapshot::default());
+            }
         }
         self.exchange_worker.notify();
     }
@@ -39,6 +33,8 @@ impl SpectrumCoordinator {
         if session.is_none() && self.post_visible() {
             *session = Some(self.new_post_session());
         }
+        let changed = self.runtime.analysis_mode() != mode
+            || (mode == AnalysisViewMode::Spectrum && self.runtime.mid_side_enabled());
         if mode == AnalysisViewMode::Spectrum && !self.runtime.set_mid_side_enabled(false) {
             return false;
         }
@@ -46,6 +42,9 @@ impl SpectrumCoordinator {
             return false;
         }
         self.disable_analysis_runtimes();
+        if changed {
+            self.retire_post_ui_definition(&mut session);
+        }
         let status = if self.post_visible() {
             SpectrumViewStatus::WarmingUp
         } else {
@@ -62,10 +61,11 @@ impl SpectrumCoordinator {
 
     /// UI/control thread only. Mid/Side is POST-local and never enters the PRE request protocol.
     pub fn set_post_mid_side_enabled(&self, enabled: bool) -> bool {
-        let _session = match self.post_session.lock() {
+        let mut session = match self.post_session.lock() {
             Ok(session) => session,
             Err(poisoned) => poisoned.into_inner(),
         };
+        let changed = self.runtime.mid_side_enabled() != enabled;
         if enabled
             && self.runtime.analysis_mode() != AnalysisViewMode::Spectrum
             && !self.runtime.set_analysis_mode(AnalysisViewMode::Spectrum)
@@ -76,6 +76,9 @@ impl SpectrumCoordinator {
             return false;
         }
         self.disable_analysis_runtimes();
+        if changed {
+            self.retire_post_ui_definition(&mut session);
+        }
         let status = if self.post_visible() {
             SpectrumViewStatus::WarmingUp
         } else {
@@ -100,8 +103,12 @@ impl SpectrumCoordinator {
         if session.is_none() && self.post_visible() {
             *session = Some(self.new_post_session());
         }
+        let changed = self.runtime.channel_mode() != mode;
         if !self.runtime.set_channel_mode(mode) {
             return false;
+        }
+        if changed {
+            self.retire_post_ui_definition(&mut session);
         }
         let status = if self.post_visible() {
             SpectrumViewStatus::WarmingUp
@@ -111,6 +118,26 @@ impl SpectrumCoordinator {
         self.store_view(status, None, None);
         self.exchange_worker.notify();
         true
+    }
+
+    fn retire_post_ui_definition(&self, slot: &mut Option<PostSession>) {
+        if let Some(current) = slot.as_mut() {
+            // Give even an A→B→A edge a new request. The exact old response expires
+            // normally; the control thread never performs file work or borrows an old epoch.
+            current.request_id = Uuid::new_v4();
+            current.state_epoch_samples = None;
+            current.last_renewed = None;
+            current.last_renewal_attempt = None;
+            current.started_at = None;
+            current.last_presented_at = None;
+            current.last_presented_end_samples = None;
+            current.spectrum_wrap = None;
+            current.spectrum_first_lap = None;
+            current.post_spectrum_receipt = None;
+            current.perceptual_clock_wait = None;
+            current.spectrum_pair_clock_seen = false;
+        }
+        let _ = self.runtime.set_perceptual_state_epoch(None);
     }
 
     /// UI/control thread only. The guard is the same one the channel edge holds: a tick that
@@ -136,6 +163,7 @@ impl SpectrumCoordinator {
             session.last_renewed = None;
             session.last_renewal_attempt = None;
             session.started_at = None;
+            session.spectrum_pair_clock_seen = false;
             session.last_presented_at = None;
             session.last_presented_end_samples = None;
         }
@@ -150,7 +178,10 @@ impl SpectrumCoordinator {
     }
 
     pub fn shutdown(&self) {
-        self.post_visible.store(false, Ordering::Release);
+        {
+            let _session = self.post_session.lock().unwrap_or_else(|e| e.into_inner());
+            self.update_post_visibility(false);
+        }
         self.exchange_worker.shutdown_and_join();
         {
             let mut post_session = match self.post_session.lock() {
@@ -189,6 +220,11 @@ impl SpectrumCoordinator {
             started_at: None,
             last_presented_at: None,
             last_presented_end_samples: None,
+            post_spectrum_receipt: None,
+            spectrum_pair_clock_seen: false,
+            perceptual_clock_wait: None,
+            spectrum_wrap: None,
+            spectrum_first_lap: None,
             analysis_mode: self.runtime.analysis_mode(),
             channel_mode: self.runtime.channel_mode(),
             spectrum_scope: self.runtime.spectrum_scope(),

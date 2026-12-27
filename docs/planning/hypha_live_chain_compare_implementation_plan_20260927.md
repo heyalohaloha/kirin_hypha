@@ -771,7 +771,7 @@ G2で解析grantの停止/再取得とcomparison ownerの寿命を分離し、�
 | 相手 | 条件 |
 | --- | --- |
 | 別POST、Reference通常試聴、Version Blind、別入口Blind | 共通owner保持中は同時開始を拒否 |
-| Keep、All Keep、Record | 予約、armed、記録、finalizeの双方の入口を保護。減衰保持や終了未確認を早く解放しない。拒否時は保持中の比較と終了手段を示す |
+| Record | 予約、armed、記録、finalizeの双方の入口を保護。減衰保持や終了未確認を早く解放しない。拒否時は保持中の比較と終了手段を示す |
 | Reference Capture A | 新規取得と比較開始は排他。保存済み情報の閲覧とは分ける |
 | 通常meter | raw正本を観測。試聴音を新たなPOST測定として扱わない |
 | 下流Record、別project、別DAW | 既存の保守的scopeを維持。未知routingや同名pairを安全と推定しない |
@@ -1084,7 +1084,7 @@ PREとPOSTのbit一致は純粋な既知delay fixtureの評価に限定し、一
 | LC-22 editor | 画面置換/固定表示、E2のunity/減衰保持/RT未確認を区別。owner保持中に別instanceが空いた解析枠を取得でき、再取得拒否でも減衰/Record排他が維持される。旧command解除、ready時の1操作、失効時の再準備、終了導線を確認 |
 | LC-23 匿名UI | 英日双方で名前/gain/meter/波形/tooltip/accessibilityの対応漏れなし。Blindの900×600最小/resize制限と終了receipt後のlive表示復帰を確認 |
 | LC-24 worker隔離 | 解析停止中のenqueue停止、同一runでのanalysis epoch/gap更新、旧queue/部分窓の破棄、新鮮な連続窓での復帰を確認。追従/Pin保留と固定gain試聴を分離し、計画的な停止を音声故障と混同しない |
-| LC-25 回帰 | 既存Local Blind、Reference A/B/C、Version Blind、計測、Keep/Record、PRE不在、再起動、ファイル欠損を確認 |
+| LC-25 回帰 | 既存Local Blind、Reference A/B/C、Version Blind、計測、Record、PRE不在、再起動、ファイル欠損を確認 |
 | LC-26 境界の分類 | 時計通知/PCM境界/実行順を分け、片側先着、古い証拠、reset、複数pending epoch、timeoutを注入。旧PCMの存在だけでは継続せず、現在も有効な証拠の範囲のみPRE。失効時はPOST、有限期限で分類する。境界では証明が戻った最初のblockでPREへ自動復帰し、証明前の復帰0。説明できない欠落と失効では自動復帰0。自動復帰は対称5 ms遷移で、確かめていないPREを遷移に使わない。PRE待ちの表示が実音と一致 |
 | LC-27 Pinの代替 | 周期4/8/16秒、余白付き窓の縁（q + B − 1、p + 1）と窓外、非分割境界のexact subrange、予約締切、arm遅延、loop変更、宣言値を超えるcallback、誤epochを確認。同一passの独立raw tapと比較し、前周回の故障注入を拒否。既存1秒leadと境界block回避だけでは4秒loopを取れない対照を保持。無言置換0 |
 | LC-28 小さい画面 | live/記名ABの100%復帰例外、125%以上の詳細操作、Blindへの拡大とresize制限を別試験。英日通知、language切替、許可拡大段階、DPI、keyboard/accessibilityを確認 |

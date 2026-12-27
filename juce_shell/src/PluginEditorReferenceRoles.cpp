@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #if ! KIRIN_HYPHA_PRE_DISPLAY
+#include "HyphaReferenceEmptySetNotice.h"
 #include "HyphaReferenceRuntimeView.h"
 #include "HyphaReferenceCueSummary.h"
+#include "HyphaReferenceSpectrumDisplay.h"
 #include "HyphaReferenceNotices.h"
 #include "HyphaReferenceGuide.h"
 #include "reference_audition/ReferenceWholeSongSpectrum.h"
@@ -14,47 +16,41 @@
 #include "HyphaKirinPopupMenu.h"
 #include "HyphaLanguage.h"
 #include "HyphaLuReferenceFacts.h"
+#include "HyphaCheckMenuChoice.h"
 
 // A／B／C／V の B（REF）。B を押すと B の画面にして B を鳴らす。REFERENCE SET と曲は B の画面で選ぶ。
 using namespace hypha::reference_ui::runtime_view;
 
 void KirinHyphaEditor::wireReferenceRoles()
 {
-    referenceView.onOpenLarge = [this] (int slot) { openReferenceLarge (slot); };
     observatoryView.lu().onReferenceMenu = [this] { showMeterReferenceMenu(); };
-    // A size the user chooses ends the wait for the page-opened notice (it is not the host's).
-    observatoryView.onSizeChange = [this, choose = std::move (observatoryView.onSizeChange)] (hypha::observatory::SizePreset preset)
-    {
-        referenceOpenedSlot = 0;
-        if (choose) choose (preset);
-    };
     referenceView.onSelectRef = [this]
     {
         if (waitsForAbTail (hypha::output_owner::Activity::audition, hypha::live_compare_ui::AfterTail::referenceB)) return;
         if (outputRefused (hypha::output_owner::Activity::audition)) return;  // a refused press keeps the waiting ones
-        referenceRematchUntil = liveCompareStartAfterReturnUntil = 0.0;  // 別の役は待たせた C の MATCH・LISTEN を捨てる
-        afterTail = {};
+        const auto waits = takeWaitingPresses();  // 別の役は待たせた C の MATCH・LISTEN を捨てる
         processorRef.selectReferenceVisualSlot (3);
         if (processorRef.selectReferenceRef()) return;
         const auto latest = processorRef.referenceAuditionSnapshot();
         const auto& slot = latest.referenceSelection ? *latest.referenceSelection : latest;
-        showToast (hypha::reference_ui::notice::roleUnavailable (3, slotStep (slot, latest.transportPlaying), slot.matchFailure, rejectionCodeOf (slot)));
+        keepWaitingPresses (latest, 3, waits);
+        sayReferenceAnswer (latest, hypha::reference_ui::notice::answeredPress (latest, 3, hypha::reference_ui::notice::roleUnavailable (3, slotStep (slot, latest.transportPlaying, &latest), slot.matchFailure, rejectionCodeOf (slot))));
     };
     referenceView.onSelectSong = [this] (const juce::String& id)
     {
-        if (! processorRef.selectReferenceSong (id)) { showToast ("Song selection was not changed"); return; }
+        if (! processorRef.selectReferenceSong (id)) { showRefusal ("Song unchanged. Choose again"); return; }
         KirinObservatoryFrame frame {};
         const bool available = processorRef.pollObservatoryFrame (frame);
         refreshReferenceAudition (frame, available);
     };
     referenceView.onSelectSongSet = [this] (const juce::String& id)
-    { if (! processorRef.selectReferenceSongSet (id)) showToast ("Reference set selection was not changed"); };
+    { if (! processorRef.selectReferenceSongSet (id)) showRefusal ("Set unchanged. Choose again"); };
     // B・C の流し方（B と C で 1 つ、state に保存）と FOLLOW A の手のずらし。切り替えても鳴らし始めない。すぐ描き直す。
     const auto refreshNow = [this]
     { KirinObservatoryFrame frame {}; const bool available = processorRef.pollObservatoryFrame (frame); refreshReferenceAudition (frame, available); };
     referenceView.onSetFollowA = [this, refreshNow] (bool follow) { processorRef.setReferenceFollowA (follow); refreshNow(); };
     referenceView.onNudgeFollow = [this, refreshNow] (int slot, double seconds)
-    { if (! processorRef.nudgeReferenceFollow (slot, seconds)) showToast ("Choose FOLLOW A to move the song against A"); refreshNow(); };
+    { if (! processorRef.nudgeReferenceFollow (slot, seconds)) showRefusal ("Choose FOLLOW A to move the song against A"); refreshNow(); };
     referenceView.onResetFollow = [this, refreshNow] (int slot) { processorRef.resetReferenceFollow (slot); refreshNow(); };
     // C の MATCH をもう一度。合わせられないときは理由を言う（R-28）。
     referenceView.onMatch = [this]
@@ -64,15 +60,16 @@ void KirinHyphaEditor::wireReferenceRoles()
         switch (processorRef.rematchReferenceCheck())
         {
             case Result::matched: break;
-            case Result::notPlaying: showToast ("C is not playing. Press C to play it matched."); break;
-            case Result::original: showToast ("This Check plays at its original level."); break;
-            case Result::peakMatch: showToast ("This Check matches True Peak when C starts. Press A, then C."); break;
+            case Result::notPlaying: showRefusal ("C is not playing. Press C to play it matched."); break;
+            case Result::original: showRefusal ("This Check plays at its original level."); break;
+            case Result::peakMatch: showRefusal ("This Check matches True Peak when C starts. Press A, then C."); break;
+            case Result::sourceLevelUnavailable: showRefusal ("C needs a level. Measure its source in Kirin OS"); break;
             case Result::levelUnavailable:  // 断らずに待たせ、A がたまったら合わせる（2026-10-31）。期限は置かない
                 referenceRematchUntil = nowSecs();  // 待っている印（押した時刻。期限ではない）
                 referenceRematchNextAt = nowSecs() + 1.0;
                 referenceRematchKey = referenceRematchTarget();
                 referenceRematchQuiet = false;
-                showToast ("MATCH waits until A has played the Cue length (up to 30 s).");
+                showRefusal ("MATCH waits until A has played the Cue length (up to 30 s).");
                 break;
         }
     };
@@ -89,12 +86,7 @@ void KirinHyphaEditor::showMeterReferenceMenu()
     const auto* zero = hypha::lu_needle::zeroRole (runtime);
     const bool zeroIsC = zero != nullptr && zero == runtime.checkSelection.get();
     const auto sounding = [] (const hypha::reference_audition::Snapshot& now)
-    {
-        const int slot = now.audibleComparisonSlot >= 2 ? now.audibleComparisonSlot
-                       : now.switchingSlot >= 2 ? now.switchingSlot
-                       : now.pendingAudition.waiting() ? now.pendingAudition.slot : 0;
-        return slot == 2 || slot == 3 ? slot : 0;
-    };
+    { return hypha::reference_audition::soundingMenuSlot (now); };
     const bool heard = sounding (runtime) != 0;
     using Choice = std::function<void (KirinHyphaEditor&)>;
     const auto choices = std::make_shared<std::vector<Choice>>();
@@ -110,16 +102,19 @@ void KirinHyphaEditor::showMeterReferenceMenu()
         editor.refreshReferenceAudition (frame, available);
     };
     // The answer is for the song that was listed: one that is gone by then changes nothing and says so.
-    const auto songOfB = [again, sounding] (const juce::String& setId, const juce::String& songId) -> Choice
+    const auto songOfB = [again, sounding, restore = runtime.referenceRestoreEpoch]
+        (const juce::String& setId, const juce::String& songId) -> Choice
     {
-        return [again, sounding, setId, songId] (KirinHyphaEditor& editor)
+        return [again, sounding, restore, setId, songId] (KirinHyphaEditor& editor)
         {
             const auto now = editor.processorRef.referenceAuditionSnapshot();
+            if (now.referenceRestoreEpoch != restore)
+            { editor.showRefusal ("Song unchanged. Choose again"); return; }
             const bool listed = std::any_of (now.songSets.begin(), now.songSets.end(), [&] (const auto& set)
             {
                 return set.id == setId && std::any_of (set.songs.begin(), set.songs.end(), [&] (const auto& song) { return song.id == songId; });
             });
-            if (! listed) { editor.showToast ("Song selection was not changed"); return; }
+            if (! listed) { editor.showRefusal ("Song unchanged. Choose again"); return; }
             const int slot = sounding (now);
             if (now.selectedSongSetId != setId) editor.referenceView.onSelectSongSet (setId);
             editor.referenceView.onSelectSong (songId);
@@ -143,16 +138,33 @@ void KirinHyphaEditor::showMeterReferenceMenu()
             for (const auto& song : set.songs)
                 add (chosen ? menu : songs, song.label, chosen && ! zeroIsC && song.id == runtime.selectedSongId, songOfB (set.id, song.id));
             if (chosen && set.songs.empty()) menu.addItem (-1, tr ("No song in this set"), false);
-            if (! chosen) menu.addSubMenu ("B  " + set.name, songs, ! set.songs.empty());
+            if (! chosen)
+            {
+                const auto name = "B  " + set.name;
+                const auto label = set.songs.empty() ? tr ("No song in this set") + ": " + name : name;
+                menu.addSubMenu (label, songs, ! set.songs.empty());
+            }
         }
     if (const auto* check = runtime.checkSelection.get(); check != nullptr && check->candidateId.isNotEmpty())
     {
         menu.addSeparator();
-        add (menu, "C  " + check->candidateName, zeroIsC, [again, sounding, id = check->candidateId] (KirinHyphaEditor& editor)
+        add (menu, "C  " + check->candidateName, zeroIsC,
+             [again, sounding, restore = runtime.referenceRestoreEpoch,
+              choice = hypha::reference_ui::CheckMenuChoice (*check)] (KirinHyphaEditor& editor)
         {
+            using Result = hypha::reference_ui::CheckMenuChoice::Result;
             const auto now = editor.processorRef.referenceAuditionSnapshot();
-            if (now.checkSelection == nullptr || now.checkSelection->candidateId != id) { editor.showToast ("Song selection was not changed"); return; }
-            if (sounding (now) == 3) editor.referenceView.onSelectC(); // B sounds: the choice is C, as pressing C
+            if (now.referenceRestoreEpoch != restore)
+            { editor.showRefusal ("Song unchanged. Choose again"); return; }
+            const auto admission = choice.inspect (now.checkSelection.get());
+            if (admission != Result::current)
+            {
+                editor.showRefusal (admission == Result::missing ? "This song is not in the library."
+                                                                : "Song unchanged. Choose again");
+                return;
+            }
+            // Use the ordinary C action, including the stopped-transport queue and its existing admission.
+            if (sounding (now) == 3) editor.referenceView.onSelectC();
             else { editor.dropReferenceAfterTail(); editor.processorRef.selectReferenceVisualSlot (2); }
             again (editor);
         });
@@ -177,6 +189,8 @@ bool KirinHyphaEditor::ensureReferenceRoom()
     if (getWidth() >= 900 && getHeight() >= 600) return true;  // 広い窓は縮めない
     updateResizeLimits();
     const auto size = sizeConstrainer.allowedSize ({ 900, 600 });
+    // The shared Blind screen also lays out SOURCE, REVEAL and END at the minimum size.
+    if ((size.width < 900 || size.height < 600) && getWidth() >= 300 && getHeight() >= 200) return true;
     // 広げた大きさは REF の頁の物。利用者の大きさとして保存せず、頁を離れたら元へ戻す。
     if (referenceReturnSize.isOrigin())
     {
@@ -185,69 +199,10 @@ bool KirinHyphaEditor::ensureReferenceRoom()
     }
     referenceHeldSize = { size.width, size.height };
     setSize (size.width, size.height);
-    if (getWidth() >= 900 && getHeight() >= 600) return true;
+    if (getWidth() >= 300 && getHeight() >= 200) return true;
     returnToHeldSize (referenceReturnSize);
-    showToast ("This display cannot fit the Reference controls. Move the window to a larger display.");
+    showRefusal ("This display cannot fit the Reference controls. Move the window to a larger display.");
     return false;
-}
-
-void KirinHyphaEditor::openReferenceLarge (int slot)
-{
-    // 100%より大きく300%未満で C を押したら広げる。鳴らすのはもう一度押したとき。
-    // まだ鳴らせない（準備中・選んでいない）ときは「押せば鳴る」と言わない（理由は開いた画面の状態の行）。
-    if (slot != 2) return;  // V uses the selected size.
-    const auto& state = referenceView.state();
-    const bool playable = hypha::reference_ui::canHearCheck (state) || hypha::reference_ui::canQueueSource (state, false);
-    const juce::Point<int> from { getWidth(), getHeight() };
-    referenceOpenedSlot = 0;  // a new press replaces the wait of the last one
-    if (! ensureReferenceRoom()) return;
-    if (from.x >= 900 && from.y >= 600)
-    {
-        showToast (hypha::reference_ui::notice::pageOpened (2, playable));
-        return;
-    }
-    // 広げた窓は host が後から戻すことがある。知らせは 0.2 秒後の REF の timer まで待つ。
-    referenceOpenedSlot = 2;
-    referenceOpenedAt = nowSecs();
-    referenceOpenedToastUntil = toastUntil;
-    referenceOpenedFrom = from;
-    referenceOpenedKey = referenceOpenedTarget (referenceOpenedSlot);
-}
-
-// 待ちが答える押下：見ている頁と役、その役の選択、鳴っている役と待たせた試聴、Blind。
-juce::String KirinHyphaEditor::referenceOpenedTarget (int slot) const
-{
-    if (observatoryDomain != hypha::observatory::Domain::reference || localBlindOpen || liveBlindOpen) return {};
-    const auto latest = processorRef.referenceAuditionSnapshot();
-    if (latest.blindPhase != hypha::reference_audition::BlindPhase::inactive) return {};
-    const auto& role = slot == 1 ? (latest.versionSelection ? *latest.versionSelection : latest)
-                                 : (latest.checkSelection ? *latest.checkSelection : latest);
-    return juce::String (slot) + "|" + juce::String (latest.comparisonSlot)
-         + "|" + (slot == 1 ? role.selectedVersionId : role.checkId + "/" + role.cueId)
-         + "|" + juce::String (latest.audibleComparisonSlot) + "|" + juce::String ((int) latest.bSelected)
-         + "|" + juce::String (latest.pendingAudition.slot) + "|" + juce::String ((int) latest.pendingAudition.waiting());
-}
-
-void KirinHyphaEditor::serviceReferenceOpenedNotice()
-{
-    if (referenceOpenedSlot == 0) return;
-    const auto waited = nowSecs() - referenceOpenedAt;
-    if (waited < 0.2) return;
-    const auto slot = std::exchange (referenceOpenedSlot, 0);
-    // Past 1 s (a hidden window, a stalled timer), after another notice, or for another role, selection,
-    // audition, page or Blind, the wait is dropped without a word.
-    const auto target = referenceOpenedTarget (slot);
-    if (waited > 1.0 || toastUntil != referenceOpenedToastUntil || target.isEmpty() || target != referenceOpenedKey)
-        return;
-    const auto& state = referenceView.state();  // whether pressing again plays, as it is now
-    const bool playable = hypha::reference_ui::canHearCheck (state) || hypha::reference_ui::canQueueSource (state, false);
-    // 2026-11-11：まだ鳴らせなければ、開いた時に理由と直し方も言う（もう一度押すまで分からなかった）。
-    if (getWidth() >= 900 && getHeight() >= 600)
-        showToast (hypha::reference_ui::notice::pageOpened (slot, playable)
-                   + (playable ? juce::String() : " " + hypha::reference_ui::unavailableText (state, slot == 1)));
-    else if (getWidth() == referenceOpenedFrom.x && getHeight() == referenceOpenedFrom.y)
-        showToast (hypha::reference_ui::notice::roomRequired());  // back at the size before: say what C needs
-    // Any other size is the user's own or the host's: nothing is said.
 }
 
 void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
@@ -271,6 +226,7 @@ void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
     };
     const auto count = juce::String (static_cast<int> (runtime.songSets.size()));
     bool selectedSongMissing = false;
+    state.songInOtherSet = hypha::reference_ui::songKeptFromAnotherSet (runtime.songSets, runtime.selectedSongSetId, runtime.selectedSongId);
     for (const auto& set : runtime.songSets)
     {
         state.songSets.push_back ({ set.id, set.name + "   " + juce::String (set.rank) + " / " + count });
@@ -280,11 +236,14 @@ void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
                 const auto& song = set.songs[index];
                 const bool missing = index < set.facts.size() && set.facts[index].sourceMissing;
                 selectedSongMissing = selectedSongMissing || (missing && song.id == runtime.selectedSongId);
-                state.songs.push_back ({ song.id, hypha::reference_ui::songChoiceLabel (song.label, song.requiresPreparation, missing) });
+                state.songs.push_back ({ song.id, song.label });
                 hypha::reference_ui::SongFact fact;
+                fact.sourceMissing = missing;
                 fact.prepared = ! song.requiresPreparation;
                 fact.preparation = preparationOf (song.id);
-                fact.loaded = std::find (runtime.preloadedSongs.begin(), runtime.preloadedSongs.end(), song.id) != runtime.preloadedSongs.end();
+                // The list of loaded songs is made now and then; what the role knows of its own song is known now.
+                const bool refused = hypha::reference_ui::publishedSongRefused (runtime.referenceSelection.get(), song.id);
+                fact.loaded = ! refused && std::find (runtime.preloadedSongs.begin(), runtime.preloadedSongs.end(), song.id) != runtime.preloadedSongs.end();
                 if (index < set.facts.size())
                 {
                     const auto& source = set.facts[index];
@@ -295,8 +254,7 @@ void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
                     }
                     fact.lufsI = source.lufsI;
                     fact.loudnessOffsetLu = source.playbackLoudnessOffsetLu;
-                    fact.centersHz = source.spectrumCentersHz;
-                    fact.medianDb = source.spectrumMedianDb;
+                    hypha::reference_ui::setSongBands (fact, source.spectrumCentersHz, source.spectrumMedianDb, source.sampleRateHz);
                     fact.part = source.part;
                     fact.partStartSeconds = source.partStartSeconds;
                     fact.partEndSeconds = source.partEndSeconds;
@@ -317,6 +275,8 @@ void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
     if (issue.isNotEmpty() && referenceSetsIssueShown != issue) showToast (issue);
     // B の画面の状態の行でも言い続ける（2026-11-11：知らせは一度だけで、B の画面には何も残らなかった）。
     state.publicationIssue = slot.publicationIssue.isNotEmpty() ? rejectedStatus (slot.publicationIssue) : skipped;
+    // 読み直しに成功したら、欠けを知らせた一時の板も消す。
+    if (issue.isEmpty() && referenceSetsIssueShown.isNotEmpty()) feedbackStrip.faults.resolved (hypha::fault::Id::library);
     referenceSetsIssueShown = issue;
     state.referenceStep = referenceStep (runtime, slot, state.aAvailable);
     state.referenceRejectionCode = runtime.libraryReceived ? rejectionCodeOf (slot) : juce::String {};
@@ -324,6 +284,7 @@ void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
     const auto& checkRole = runtime.checkSelection ? *runtime.checkSelection : runtime;
     if (runtime.visualTimeline) state.aKirin = runtime.visualTimeline->aKirin;
     state.cueKirin = checkRole.cueSpectrum;
+    state.sourceSampleRateHz = checkRole.sourceSampleRateHz;
     state.cueMeasurement = checkRole.detailedMeasurement;
     state.cuePart = checkRole.cuePart;
     state.cueLoudness = checkRole.cueLevelAvailable ? checkRole.cueIntegratedLoudness : std::numeric_limits<double>::quiet_NaN();
@@ -333,19 +294,21 @@ void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
     // ときも状態の行が理由と直し方を言う。4 帯域は曲全体には無いので「—」。
     using hypha::reference_audition::WholeSongSpectrum;
     state.cueSubstitute = hypha::reference_ui::CueSubstitute::none;
-    if (! state.cueKirin && checkRole.detailedMeasurement && std::isfinite (checkRole.sourceIntegratedLoudness)
-        && checkRole.sourceIntegratedLoudness < 0.0)
+    if (! state.cueKirin && checkRole.detailedMeasurement && std::isfinite (checkRole.sourceIntegratedLoudness))
     {
         if (auto window = hypha::reference_audition::wholeSongWindow (*checkRole.detailedMeasurement))
         {
             state.cueKirin = std::move (window);
             state.cueLoudness = checkRole.sourceIntegratedLoudness;
-            state.cuePart = hypha::reference_audition::CuePart::whole;
             state.cueSubstitute = hypha::reference_ui::CueSubstitute::wholeSong;
         }
         else if (hypha::reference_audition::wholeSongSpectrum (*checkRole.detailedMeasurement) == WholeSongSpectrum::differentDefinition)
             state.cueSubstitute = hypha::reference_ui::CueSubstitute::noSpectrum;
     }
+    if (! state.cueKirin && checkRole.cueRateMismatch)
+        state.cueSubstitute = hypha::reference_ui::CueSubstitute::cueRateMismatch;
+    if (! state.cueKirin && checkRole.lengthRemeasured)
+        state.cueSubstitute = hypha::reference_ui::CueSubstitute::lengthDiffers;
     state.cueStartSeconds = checkRole.cueStartSeconds;
     state.cueEndSeconds = checkRole.cueEndSeconds;
     state.sourceDurationSeconds = checkRole.sourceDurationSeconds;
@@ -405,9 +368,11 @@ void KirinHyphaEditor::applyReferenceRoles (hypha::reference_ui::State& state,
         hypha::reference_ui::markSourceMissing (state.rolePreparation);
     const bool measuringA = pendingWaiting && state.pendingAudition.stage == hypha::reference_audition::PendingAuditionView::Stage::level;
     const bool pressWaits = pendingWaiting && state.pendingAudition.stage != hypha::reference_audition::PendingAuditionView::Stage::play;
-    state.preparationOverdue = referencePreparationWatch.observe (
+    if (watchedSlot == 2 && ! state.checkGuideRequested && state.audibleComparisonSlot != 2)
+    { referencePreparationWatch = {}; state.preparationOverdue.clear(); }
+    else state.preparationOverdue = referencePreparationWatch.observe (
         watchedSlot, watchedStep, measuringA, state.osOnline, state.transportPlaying, juce::Time::getMillisecondCounterHiRes() / 1000.0,
-        pressWaits);
+        pressWaits, state.pendingAudition.waitingOutsideVersion(), state.pendingAudition.intentId);
     // B の曲は Kirin OS の Preset ではないので、Preset を開く・表示を準備する・Genre を編集する操作は出さない
     // （直し方は曲の側から）。
     if (runtime.comparisonSlot == 3) { state.actionText.clear(); state.action = {}; }
@@ -443,7 +408,58 @@ void KirinHyphaEditor::serviceReferenceRematch()
     // Target first: a MATCH for another C never changes a gain.
     if (referenceRematchTarget() != referenceRematchKey) { referenceRematchUntil = 0.0; return; }
     using hypha::reference_ui::RematchWait;
-    const auto next = hypha::reference_ui::rematchWait (processorRef.rematchReferenceCheck());
-    if (next != RematchWait::wait) referenceRematchUntil = 0.0;
+    const auto result = processorRef.rematchReferenceCheck();
+    if (hypha::reference_ui::rematchWait (result) != RematchWait::wait)
+    {
+        if (! referenceRematchQuiet && result == hypha::reference_audition::RematchResult::sourceLevelUnavailable)
+            showRefusal ("C needs a level. Measure its source in Kirin OS");
+        referenceRematchUntil = 0.0;
+    }
+}
+
+// 押した所で言う答え。横の断り（鳴っている音はそのまま）なら、その答えが続く間だけの知らせにする。
+void KirinHyphaEditor::sayReferenceAnswer (const hypha::reference_audition::Snapshot& latest, const juce::String& english)
+{
+    refusedAsideShown = latest.refusedAside;
+    refusedMainShown.reset();
+    if (refusedAsideShown.slot == 0 && latest.pendingAudition.answersRefusal()) refusedMainShown = latest.pendingAudition;
+    showRefusal (english);
+    refusedAsideNotice = refusedAsideShown.slot != 0 || refusedMainShown ? refusalShown : juce::String();
+}
+
+// 鳴っている役の状態の行はそのまま、断りは足元で 1 回言う。断りが終わったら、残っているその知らせだけを下げる。
+void KirinHyphaEditor::followRefusedAside (const hypha::reference_audition::Snapshot& latest)
+{
+    const auto& now = latest.refusedAside;
+    if (hypha::reference_ui::newRefusedAside (refusedAsideShown, now))
+    {
+        showRefusal (hypha::reference_ui::refusedAsideText (now));
+        refusedAsideNotice = refusalShown;
+        refusedMainShown.reset();
+    }
+    else if (refusedAsideNotice.isNotEmpty() && ! hypha::reference_ui::refusalAnswerStands (
+                 refusedMainShown.value_or (now), refusedMainShown.has_value(), now, latest.pendingAudition))
+    {
+        if (refusalShown == refusedAsideNotice) endRefusal();
+        refusedAsideNotice.clear();
+        refusedMainShown.reset();
+    }
+    refusedAsideShown = now;
+}
+
+KirinHyphaEditor::WaitingPresses KirinHyphaEditor::takeWaitingPresses()
+{
+    WaitingPresses waits { referenceRematchUntil, liveCompareStartAfterReturnUntil, afterTail };
+    referenceRematchUntil = liveCompareStartAfterReturnUntil = 0.0;
+    afterTail = {};
+    return waits;
+}
+
+void KirinHyphaEditor::keepWaitingPresses (const hypha::reference_audition::Snapshot& latest, int slot, WaitingPresses waits)
+{
+    if (! hypha::reference_ui::pressRefused (latest.refusedAside, latest.pendingAudition, slot)) return;
+    referenceRematchUntil = waits.rematch;
+    liveCompareStartAfterReturnUntil = waits.listen;
+    afterTail = std::move (waits.tail);
 }
 #endif

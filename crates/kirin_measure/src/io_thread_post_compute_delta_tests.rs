@@ -265,3 +265,104 @@ fn no_pair_with_multiple_instances_falls_to_no_pre() {
     assert_eq!(result.0.mode, DeltaMode::NoPre);
     assert!(result.0.lufs.is_none());
 }
+
+#[test]
+fn n1825_old_pre_psr_stays_numeric_but_never_enters_mixed_delta() {
+    let pd = isolated_project_dir();
+    let now = chrono::Utc::now()
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    write_pre_with_short_term(&pd, "pre", &now, -14., -15.);
+    let path = pd.join("pre").join("pre.json");
+    let before = fs::read(&path).unwrap();
+    let post = MeasureResult {
+        lufs_m: Some(-10.),
+        lufs_s: Some(-11.),
+        psr: Some(10.),
+        ..Default::default()
+    };
+    let old = compute_delta_with_state(&pd, &post, &stereo_layout(), None)
+        .unwrap()
+        .0;
+    assert_eq!(old.psr, None);
+    assert_eq!(old.lufs_s, Some(4.));
+    let mut value: serde_json::Value = serde_json::from_slice(&before).unwrap();
+    assert_eq!(value["psr"].as_f64(), Some(8.));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    value["psr_window_ms"] = serde_json::json!(3000);
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let new = compute_delta_with_state(&pd, &post, &stereo_layout(), None)
+        .unwrap()
+        .0;
+    assert_eq!(new.psr, Some(2.));
+    assert_eq!(new.lufs_s, Some(4.));
+}
+
+// H751: only the explicitly isolated subprocess may enter this fixture.
+// No application directory, clock, host project or device is touched.
+#[cfg(unix)]
+#[test]
+#[ignore = "invoked by H751 native 25-pair subprocess runner"]
+fn h751_native_locale_child() {
+    let locale = std::ffi::CString::new(std::env::var("LC_ALL").unwrap()).unwrap();
+    assert!(!unsafe { libc::setlocale(libc::LC_ALL, locale.as_ptr()) }.is_null());
+    let dir = std::path::PathBuf::from(std::env::var_os("H751_TEST_DIR").unwrap());
+    assert!(
+        dir.is_absolute()
+            && dir
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("TEST ONLY ")
+    );
+    let step = std::env::var("H751_TEST_STEP").unwrap();
+
+    let pre_dir = dir.join("fixture-pre");
+    if step == "send" {
+        std::fs::create_dir_all(&pre_dir).unwrap();
+        let source = MeasureResult {
+            lufs_m: Some(-13.25),
+            lufs_s: Some(-14.125),
+            true_peak: Some(-1.125),
+            ..Default::default()
+        };
+        let wire = crate::io_thread_pre::serialize_pre_json(
+            "fixture-pre",
+            "TEST ONLY 日本語 🧪",
+            SignalState::Active,
+            &source,
+        );
+        let mut json: serde_json::Value = serde_json::from_str(&wire).unwrap();
+        // The isolate supplies the declared pair map just as the existing delta fixture does.
+        json["layout"] = serde_json::to_value(stereo_layout()).unwrap();
+        assert_eq!(
+            json["lufs_m"].as_f64().unwrap().to_bits(),
+            (-13.25f64).to_bits()
+        );
+        std::fs::write(pre_dir.join("pre.json"), serde_json::to_vec(&json).unwrap()).unwrap();
+    } else if step == "receive" {
+        let post = MeasureResult {
+            lufs_m: Some(-10.75),
+            lufs_s: Some(-13.0),
+            true_peak: Some(-1.0),
+            ..Default::default()
+        };
+        let (d, state) = compute_delta_with_state(&dir, &post, &stereo_layout(), None).unwrap();
+        assert_eq!(d.mode, DeltaMode::Active);
+        assert_eq!(state, Some(SignalState::Active));
+        assert_eq!(d.lufs.unwrap().to_bits(), 2.5f64.to_bits());
+        assert_eq!(d.lufs_s.unwrap().to_bits(), 1.125f64.to_bits());
+        assert_eq!(d.tp.unwrap().to_bits(), 0.125f64.to_bits());
+        std::fs::write(
+            dir.join("native-pre-receipt.json"),
+            serde_json::to_vec(&[d.lufs, d.lufs_s, d.tp]).unwrap(),
+        )
+        .unwrap();
+    } else if step == "verify" {
+        let bytes = std::fs::read(dir.join("native-pre-receipt.json")).unwrap();
+        let d: [Option<f64>; 3] = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(d, [Some(2.5), Some(1.125), Some(0.125)]);
+    } else {
+        panic!("only send/receive/verify are allowed");
+    }
+}

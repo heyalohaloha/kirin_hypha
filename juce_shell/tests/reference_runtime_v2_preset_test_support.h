@@ -55,6 +55,11 @@ namespace
 {
     const auto adoptionFile = ref::PresetAdoptionTransport (transportRoot).adoptionFile (
         identity, manifestRevision, sourcePreset);
+    // publishReady releases stateLock before the worker writes the immutable receipt.
+    // Wait for the final path only. Invalid bytes must fail on the first read.
+    reference_wait_diagnostic::await ("work_preset_adoption", controller, [&] {
+        return reference_wait_diagnostic::all ({{ "receiptPublished", adoptionFile.existsAsFile() }});
+    });
     const auto adoptionJson = juce::JSON::parse (adoptionFile);
     const auto* adoptionObject = adoptionJson.getDynamicObject();
     const auto* adoptedTemplate = adoptionObject == nullptr ? nullptr
@@ -68,9 +73,19 @@ namespace
                  "format", "version", "runtime_instance_id", "host_process_id",
                  "work_id", "manifest_revision", "source_template_artifact",
                  "source_preset_artifact", "adopted_at_ms" })
+             && adoptionObject->getProperty ("format") == "kirin_hypha_reference_preset_adoption"
+             && adoptionObject->getProperty ("version") == "1.0"
+             && adoptionObject->getProperty ("runtime_instance_id") == identity.runtimeInstanceId
+             && static_cast<juce::int64> (adoptionObject->getProperty ("host_process_id"))
+                    == static_cast<juce::int64> (identity.hostProcessId)
+             && adoptionObject->getProperty ("work_id") == identity.workId
+             && initialSnapshot.manifestRevision == manifestRevision
+             && initialSnapshot.presetId == sourcePreset.presetId
              && static_cast<juce::int64> (
                  adoptionObject->getProperty ("manifest_revision")) == manifestRevision
              && adoptedTemplate != nullptr && adoptedPreset != nullptr
+             && adoptedTemplate->getProperty ("preset_id") == sourcePreset.presetId
+             && adoptedPreset->getProperty ("preset_id") == sourcePreset.presetId
              && adoptedTemplate->getProperty ("revision_id") == expectedTemplateRevision
              && adoptedPreset->getProperty ("revision_id") == expectedPresetRevision,
              "Hypha must report actual adoption only after the exact Work snapshot becomes ready");

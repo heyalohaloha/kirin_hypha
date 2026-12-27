@@ -21,7 +21,8 @@ impl AttackSnapshotAuthority {
         let role = *engine.write_role.try_lock().ok()?;
         let post_id = engine.identity.try_lock().ok()?.instance_id.clone();
         let project_hash = engine.project_hash_cell.try_read().ok()?.clone();
-        let claim = engine.pair_claimed_at.try_read().ok()?.to_bits();
+        let claim = kirin_measure::pair_claim_index::read_pair_claimed_at(&engine.pair_claimed_at)?
+            .to_bits();
         Some(Self {
             pair,
             role,

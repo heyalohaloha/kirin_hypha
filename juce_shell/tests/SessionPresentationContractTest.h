@@ -40,7 +40,7 @@ template<class Require> void verifySessionPresentationContract (Require require)
     };
     boundary([](auto& f){++f.comparison_identity;},"comparison binding boundary");
     boundary([](auto& f){f.meter_stalled=1;},"stalled meter is not retained LIVE");
-    boundary([](auto& f){++f.keep_first_pass_only;},"Keep progress fact changes immediately");
+    boundary([](auto& f){++f.record_first_pass_only;},"Record progress fact changes immediately");
     boundary([](auto& f){++f.comparison_state;},"comparison availability changes immediately");
     boundary([](auto& f){++f.comparison_reason;},"comparison reason changes immediately");
     boundary([](auto& f){++f.delta_available;},"delta validity changes immediately");

@@ -85,8 +85,8 @@ inline const char* nextStep (RecoveryAction action) noexcept
         case RecoveryAction::returnLevel: return "POST is still lowered. Press RETURN, then LISTEN.";
         case RecoveryAction::listen: return "POST plays now. MENU > LISTEN compares again.";
         case RecoveryAction::loopOff: return "POST plays now. Turn off the DAW's Loop Playback to compare.";
-        case RecoveryAction::cycleOff: return "Turn Cycle off to compare (POST)";
-        case RecoveryAction::cycleOffEndBlind: return "Turn Cycle off. Press END, then start BLIND again.";
+        case RecoveryAction::cycleOff: return "Restart playback once to compare (POST)";
+        case RecoveryAction::cycleOffEndBlind: return "Restart playback once. Press END, then start BLIND again.";
         case RecoveryAction::noOutputLatency: return "POST plays now. PRE timing cannot be verified from this DAW's audio clock.";
         case RecoveryAction::busy: case RecoveryAction::none: break;
     }
@@ -137,6 +137,24 @@ inline Reason contentNoticeReason (std::int64_t lagFrames) noexcept
 inline const char* positionNotice (bool candidate) noexcept
 { return candidate ? "Position unconfirmed; B plays" : "Position unconfirmed; POST plays"; }
 inline const char* candidateUnconfirmedNotice() noexcept { return "Position unconfirmed; A plays"; }
+inline constexpr const char* positionUnknown = "Position unconfirmed";
+struct CandidatePosition
+{
+    const char* text;
+    bool lightA;
+};
+// An inconclusive alignment estimate says nothing about the monitor side. Use the
+// renderer's report, not the requested switch. On an ambiguous handover keep the
+// requested light, but never announce the requested source as the one being heard.
+inline CandidatePosition candidatePosition (const live_compare::Status& state, bool liveOutput) noexcept
+{
+    const bool fallback = state.preSelected && state.preWaiting && !state.preAudible;
+    if (!liveOutput || !state.active || state.finishing || state.interrupted || state.timingReentryPending
+        || state.verdict != live_compare::Verdict::accepted
+        || (!fallback && (state.preWaiting || state.preSelected != state.preAudible)))
+        return { positionUnknown, state.preSelected };
+    return { state.preAudible ? candidateUnconfirmedNotice() : positionNotice (true), state.preAudible };
+}
 
 inline const char* candidateRecoveryText (bool hostInactive, bool bypassed) noexcept
 {
@@ -145,26 +163,31 @@ inline const char* candidateRecoveryText (bool hostInactive, bool bypassed) noex
                    : "A/B: timing unavailable; check PRE1 and PRE2";
 }
 
-inline RecoveryPresentation blindRecovery (const live_compare::LiveBlindStatus& state, bool stopped) noexcept
+inline RecoveryPresentation blindRecovery (const live_compare::LiveBlindStatus& state, bool stopped,
+                                          bool resultPlaybackStopped = false) noexcept
 {
     const auto reason = state.reason == Reason::none ? state.observation : state.reason;
+    if (!stopped && state.prolongedWait && (resultPlaybackStopped || reason == Reason::stopped))
+        return { Reason::stopped, RecoveryAction::play, "DAW stopped. Play; check output." };
     if (!stopped && state.prolongedWait && state.candidate
         && (state.candidateHostInactive || state.candidateBypassed))
         return { reason, RecoveryAction::checkPre, candidateRecoveryText (state.candidateHostInactive, state.candidateBypassed) };
     if (!stopped && state.signalWait)
         return { Reason::none, RecoveryAction::none, "MATCH waits for more signal" };
     if (!stopped && !state.prolongedWait) return {};
-    if (!stopped && reason == Reason::stopped)
-        return { reason, RecoveryAction::play, "DAW stopped: play to resume (POST)" };
     if (!stopped && (reason == Reason::ceiling || reason == Reason::nonFinite))
         return { reason, RecoveryAction::checkLevels, "Check chain levels; resumes automatically (POST)" };
+    // The named view can identify B/POST; the blind trial must not identify
+    // the sounding source while the read position is unconfirmed.
     if (!stopped && state.observation == Reason::contentAmbiguous)
-        return { Reason::contentAmbiguous, RecoveryAction::none, positionNotice (state.candidate) };
+        return { Reason::contentAmbiguous, RecoveryAction::none, positionUnknown };
     // An uncertified AAX host looping a range observes an unidentifiable loop too; loop playback off
     // restores the linear proof, so this actionable remedy comes before the host boundaries below.
-    if (reason == Reason::cycleUnverified || (! stopped && state.loopBlock == live_compare::LoopPairingBlock::auCycle))
+    if (reason == Reason::cycleUnverified || (! stopped && live_compare::isAuCycle (state.loopBlock)))
         return { Reason::cycleUnverified, stopped ? RecoveryAction::cycleOffEndBlind : RecoveryAction::cycleOff,
-                 stopped ? "Turn Cycle off. Press END, then start BLIND again." : "Turn Cycle off to compare" };
+                 stopped ? "Restart playback once. Press END, then start BLIND again."
+                         : state.loopBlock == live_compare::LoopPairingBlock::auCycleShort
+                             ? "Cycle under 0.25 s: use a longer range to compare" : "Restart playback once to compare" };
     if (state.loopBlock == live_compare::LoopPairingBlock::aaxLoop && ! stopped)
         return { reason, RecoveryAction::loopOff, "Turn off Loop Playback to compare" };
     if (!stopped && state.observation == Reason::loopClockUnavailable)
@@ -216,9 +239,11 @@ inline RecoveryPresentation namedPresentation (const live_compare::Status& state
         return { Reason::contentAmbiguous, RecoveryAction::none, "Position unconfirmed; POST plays" };
     // An uncertified AAX host looping a range observes an unidentifiable loop too, but loop playback
     // off restores the linear proof: this actionable remedy comes before any host boundary below.
-    if (state.active && state.loopBlock == live_compare::LoopPairingBlock::auCycle
+    if (state.active && live_compare::isAuCycle (state.loopBlock)
         && (state.preWaiting || ! state.preAudible))
-        return { Reason::cycleUnverified, RecoveryAction::cycleOff, "Turn Cycle off to compare (POST)" };
+        return { Reason::cycleUnverified, RecoveryAction::cycleOff,
+            state.loopBlock == live_compare::LoopPairingBlock::auCycleShort
+                ? "Cycle under 0.25 s: use a longer range to compare (POST)" : "Restart playback once to compare (POST)" };
     if (state.active && state.loopBlock == live_compare::LoopPairingBlock::aaxLoop && (state.preWaiting || ! state.preAudible))
         return result (RecoveryAction::loopOff, "Loop Playback on: turn it off to compare (POST)");
     if (state.active && !state.interrupted)
@@ -252,7 +277,7 @@ inline RecoveryPresentation namedPresentation (const live_compare::Status& state
         return result (RecoveryAction::checkLevels, "Check chain levels; resumes automatically (POST)");
     if (state.active && state.preSelected && state.preWaiting)
     {
-        if (state.observation == Reason::stopped) return result (RecoveryAction::play, "DAW stopped: play to resume (POST)");
+        if (state.observation == Reason::stopped) return result (RecoveryAction::play, "DAW stopped. Play; check output.");
         if (state.observation == Reason::clockMissing || state.observation == Reason::projectClockMissing)
             return result (RecoveryAction::stopPlay, "Clock missing: restart playback (POST)");
         if (state.observation == Reason::blockTooLarge) return result (RecoveryAction::busy, "Block too large: reduce buffer (POST)");
@@ -286,6 +311,10 @@ inline RecoveryPresentation candidateNamedPresentation (const live_compare::Stat
 {
     if (candidate && current.reason == Reason::contentAmbiguous && current.action == RecoveryAction::none)
         current.instruction = positionNotice (true);
+    // An observed B/C/V output takes precedence over a PRE1/PRE2 hint.
+    // Repairing a silent candidate cannot return the monitor from REFERENCE.
+    if (current.reason == Reason::outputTaken && current.action == RecoveryAction::none
+        && *current.instruction != 0) return current;
     if (!candidate || !state.active || state.finishing || state.interrupted || !state.prolongedWait
         || state.verdict == live_compare::Verdict::accepted) return current;
     const auto reason = state.reason != Reason::none ? state.reason : state.observation;

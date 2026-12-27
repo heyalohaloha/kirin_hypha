@@ -17,6 +17,7 @@ pub(crate) struct PairBinding {
     recording_pre: Arc<Mutex<Option<String>>>,
     latched_pre: Arc<Mutex<Option<LatchedPre>>>,
     generation: AtomicU64,
+    claim_metadata: Arc<RwLock<f64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +51,26 @@ impl PairBinding {
             recording_pre: Arc::new(Mutex::new(None)),
             latched_pre: Arc::new(Mutex::new(None)),
             generation: AtomicU64::new(1),
+            claim_metadata: Arc::new(RwLock::new(0.0)),
         }
+    }
+
+    pub(crate) fn claim_metadata(&self) -> Arc<RwLock<f64>> {
+        Arc::clone(&self.claim_metadata)
+    }
+
+    fn stamp_name_transition(&self, name: &str) {
+        self.write_claim_metadata(if name.is_empty() {
+            0.0
+        } else {
+            super::epoch_secs_now()
+        });
+    }
+
+    /// A rewritten whole timestamp is current again: clear any poison left by a past panic so
+    /// every reader sees one healthy value (v392g ④).
+    fn write_claim_metadata(&self, value: f64) {
+        kirin_measure::pair_claim_index::write_pair_claimed_at(&self.claim_metadata, value);
     }
 
     pub(crate) fn desired_name(&self) -> Arc<RwLock<String>> {
@@ -198,7 +218,7 @@ impl PairBinding {
             })
     }
 
-    /// IO self-check が採った古い判定で、rename/re-Keep 後の binding を消さないための
+    /// IO self-check が採った古い判定で、rename/re-Record 後の binding を消さないための
     /// generation付きcompare-and-release。name と generation を transition lock 内で再照合し、
     /// 一致した世代だけを人名selector・recording・latchごと解放する。利用者が選択を解除するまで
     /// selection intent は保持し、名前なし exact pair も Waiting として区別する。
@@ -293,6 +313,7 @@ impl PairBinding {
         *desired = name;
         self.selection_intent
             .store(!desired.is_empty(), Ordering::Release);
+        self.stamp_name_transition(&desired);
         let generation = next_generation(&self.generation);
 
         PairTargetTransition {
@@ -352,6 +373,7 @@ impl PairBinding {
             previous_recording.or_else(|| previous_latched.map(|latched| latched.instance_id));
         *desired = name;
         self.selection_intent.store(true, Ordering::Release);
+        self.write_claim_metadata(super::epoch_secs_now());
         let generation = next_generation(&self.generation);
         PairTargetTransition {
             changed: true,

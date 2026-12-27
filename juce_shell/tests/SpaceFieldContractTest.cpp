@@ -1,9 +1,13 @@
+#include <memory>
 #include "SpaceFieldContractTest.h"
 #include "SpaceLiveContract.h"
-
+#include "SpaceDirectionContract.h"
+#include "SpaceNoInputContract.h"
 #include "../src/HyphaMonoSumPainter.h"
 #include "../src/HyphaMonoSumHistory.h"
-
+#include "../src/HyphaSpaceAppearance.h"
+#include "../src/HyphaSpacePainter.h"
+#include "../src/HyphaTheme.h"
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -76,7 +80,8 @@ KirinMeterSession fixture (bool sideDominant)
 juce::Image renderOverTime (int width, int height, int observationCount,
                             const std::function<KirinMeterSession (int)>& observationAt)
 {
-    observatory::View view (observatory::Role::post);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+    auto& view = *viewHeap;
     view.setSize (width, height);
     view.setDomain (observatory::Domain::space);
     for (int observation = 0; observation < observationCount; ++observation)
@@ -98,7 +103,8 @@ juce::Image renderOverTime (int width, int height, int observationCount,
 juce::Image render (const KirinMeterSession& meter, int width, int height,
                     int observationCount = (int) mono_sum_history::capacity)
 {
-    observatory::View view (observatory::Role::post);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+    auto& view = *viewHeap;
     view.setSize (width, height);
     view.setDomain (observatory::Domain::space);
     // Through setObservatoryFrame, which is the entry point the plug-in uses. Feeding the view by
@@ -136,6 +142,91 @@ int changedPixels (const juce::Image& first, const juce::Image& second)
 
 namespace
 {
+#include "MonoSparseBandContract.h"
+void verifySpaceInkAndRim()
+{
+    // Uniform full density isolates the per-pixel alpha; an equally valid empty
+    // density frame avoids text/status changes in the background control.
+    auto full = fixture (false), blank = full;
+    for (auto& bin : full.field_density) bin = 255u;
+    for (auto& bin : blank.field_density) bin = 0u;
+    for (const auto width : { 300, 375, 600, 900 })
+    {
+        const auto preset = observatory::presetForWidth (width);
+        const auto context = presentation::forEditor (width, preset.height);
+        const juce::Rectangle<int> panel { 0, 0, width, preset.height - 50 };
+        const bool compact = ! observatory::isFullDensity (context.density);
+        const auto paint = [&] (const auto& meter)
+        {
+            juce::Image image (juce::Image::ARGB, width, panel.getHeight(), true);
+            juce::Graphics g (image);
+            space_field::paint (g, panel, meter, {}, true, true, compact, context);
+            return image;
+        };
+        const auto field = space_field::plotBounds (panel, compact, context);
+        const int x = field.getX() + field.getWidth() / 3;
+        const int y = field.getY() + field.getHeight() / 4;
+        const auto background = paint (blank).getPixelAt (x, y);
+        const auto measured = paint (full).getPixelAt (x, y);
+        const auto expected = background.overlaidWith (
+            COL_SPECTRUM_POST.interpolatedWith (COL_FLORA_BR, 0.40f).withAlpha (0.86f));
+        KIRIN_SPACE_REQUIRE (std::abs (measured.getRed() - expected.getRed()) <= 12);
+        KIRIN_SPACE_REQUIRE (std::abs (measured.getGreen() - expected.getGreen()) <= 12);
+        KIRIN_SPACE_REQUIRE (std::abs (measured.getBlue() - expected.getBlue()) <= 12);
+    }
+
+    // No curve/history: the interior must be completely unmarked, while at
+    // least one actual tick remains. This would catch either former full line.
+    for (auto& value : blank.mono_sum_db)
+        value = std::numeric_limits<float>::quiet_NaN();
+    juce::Image rim (juce::Image::ARGB, 480, 250, true);
+    juce::Graphics g (rim);
+    mono_sum_curve::paint (g, rim.getBounds(), blank, {}, true, false, false,
+                           presentation::forEditor (900, 600));
+    const juce::Image::BitmapData pixels (rim, juce::Image::BitmapData::readOnly);
+    for (int yy = 25; yy < 116; ++yy)
+        for (int xx = 44; xx < 463; ++xx)
+            KIRIN_SPACE_REQUIRE (pixels.getPixelColour (xx, yy).getAlpha() == 0u);
+    // The curve has the whole height now (no field under it): -6 dB sits at its middle.
+    for (int yy = 125; yy < 220; ++yy)
+        for (int xx = 44; xx < 463; ++xx)
+            KIRIN_SPACE_REQUIRE (pixels.getPixelColour (xx, yy).getAlpha() == 0u);
+    bool tick = false;
+    for (int yy = 113; yy < 124; ++yy)
+        for (int xx = 30; xx < 36; ++xx)
+            tick |= pixels.getPixelColour (xx, yy).getAlpha() != 0u;
+    KIRIN_SPACE_REQUIRE (tick);
+
+    verifySparseMonoBands (blank);
+
+    // Too few cycles observed: the same value, drawn fainter, with no divider or mark.
+    blank.mono_sum_approximate_below_hz = 100.0f;
+    for (auto& value : blank.mono_sum_db)
+        value = -12.0f;
+    const juce::Colour panel { 0xff171410 };
+    // At 125% as well: the change is one gradient, so no column may stand out of its neighbours.
+    for (const float scale : { 1.0f, 1.25f, 1.5f })
+    {
+        juce::Image split (juce::Image::ARGB, juce::roundToInt (480.0f * scale), juce::roundToInt (250.0f * scale), true);
+        juce::Graphics sg (split);
+        sg.fillAll (panel);
+        sg.addTransform (juce::AffineTransform::scale (scale));
+        mono_sum_curve::paint (sg, { 0, 0, 480, 250 }, blank, {}, true, false, false, presentation::forEditor (900, 600));
+        const auto light = [&] (float x, float y) { return (int) split.getPixelAt (juce::roundToInt (x * scale), juce::roundToInt (y * scale)).getRed() - (int) panel.getRed(); };
+        const auto strongest = [&] (float x) {
+            int most = 0; for (int yy = 140; yy < 200; ++yy) most = std::max (most, light (x, (float) yy)); return most;
+        };
+        KIRIN_SPACE_REQUIRE (strongest (80.0f) > 0);
+        KIRIN_SPACE_REQUIRE (strongest (80.0f) < strongest (400.0f) * 3 / 4);
+        KIRIN_SPACE_REQUIRE (light (80.0f, 90.0f) > 0 && light (80.0f, 90.0f) < light (400.0f, 90.0f) * 3 / 4);
+        for (int xx = juce::roundToInt (50.0f * scale); xx < juce::roundToInt (440.0f * scale); ++xx)
+        {
+            const auto red = [&] (int column) { return (int) split.getPixelAt (column, juce::roundToInt (90.0f * scale)).getRed(); };
+            KIRIN_SPACE_REQUIRE (red (xx) <= std::max (red (xx - 1), red (xx + 1)) + 4);
+        }
+    }
+}
+
 /// The split scale is the contract: the top half carries 0..-6 dB because that is where every
 /// value a user acts on lives, and the bottom half carries -6..-24 dB.
 void verifyMonoSumScale()
@@ -225,27 +316,9 @@ void verifyMonoSumHistory()
                          <= mono_sum_history::seconds + 0.0001);
 }
 
-/// More loss is more ink, and a band with nothing to measure leaves none.
-void verifyMonoSumFieldInk()
-{
-    // A band that was measured always leaves some ink, even when it lost nothing, so that no ink
-    // can only mean there was nothing to measure. The two are different facts.
-    KIRIN_SPACE_REQUIRE (mono_sum_curve::fieldAlphaStepFor (0.0f) > 0u);
-    KIRIN_SPACE_REQUIRE (mono_sum_curve::fieldAlphaStepFor (0.0f) < 8u);
-    const auto panned = mono_sum_curve::fieldAlphaStepFor (-3.0103f);
-    const auto deep = mono_sum_curve::fieldAlphaStepFor (-18.0f);
-    const auto floor = mono_sum_curve::fieldAlphaStepFor (KIRIN_MONO_SUM_DISPLAY_FLOOR_DB);
-    KIRIN_SPACE_REQUIRE (panned > mono_sum_curve::fieldAlphaStepFor (-0.7f));
-    KIRIN_SPACE_REQUIRE (deep > panned);
-    KIRIN_SPACE_REQUIRE (floor >= deep);
-    KIRIN_SPACE_REQUIRE (mono_sum_curve::fieldAlphaStepFor (
-                             std::numeric_limits<float>::quiet_NaN()) == 0u);
-}
-
-/// The six seconds behind the curve have to reach the screen, and their vertical axis has to be
-/// time. Both cases end on the same observation, so the live curve is identical and every
-/// difference between them is the field.
-void verifyMonoSumFieldReachesTheScreen()
+/// The six-second field under the curve was removed. Past observations must not reach the screen
+/// while the latest one is the same, and the latest one still must.
+void verifyMonoSumShowsTheLatestOnly()
 {
     constexpr int kWidth = 900;
     constexpr int kHeight = 600;
@@ -256,24 +329,18 @@ void verifyMonoSumFieldReachesTheScreen()
     for (size_t band = 10u; band < 16u; ++band)
         dipped.mono_sum_db[band] = -18.0f;
 
-    // Oldest half dipped, newest half flat.
     const auto wasDipped = renderOverTime (kWidth, kHeight, kCount,
         [&] (int index) { return index < kCount / 2 ? dipped : flat; });
-    // Flat throughout.
-    const auto neverDipped = renderOverTime (kWidth, kHeight, kCount,
-        [&] (int) { return flat; });
-    KIRIN_SPACE_REQUIRE (changedPixels (wasDipped, neverDipped) > 100);
+    const auto neverDipped = renderOverTime (kWidth, kHeight, kCount, [&] (int) { return flat; });
+    KIRIN_SPACE_REQUIRE (changedPixels (wasDipped, neverDipped) == 0);
 
-    // Newest half dipped instead. Its live curve differs, but so must the field, and the two
-    // dipped cases cannot look the same or the field is not carrying time at all.
     const auto isDipped = renderOverTime (kWidth, kHeight, kCount,
         [&] (int index) { return index < kCount / 2 ? flat : dipped; });
     KIRIN_SPACE_REQUIRE (changedPixels (wasDipped, isDipped) > 100);
 
-    // One observation cannot fill six seconds of field, so it differs from a full one.
     const auto single = renderOverTime (kWidth, kHeight, 1, [&] (int) { return dipped; });
     const auto full = renderOverTime (kWidth, kHeight, kCount, [&] (int) { return dipped; });
-    KIRIN_SPACE_REQUIRE (changedPixels (single, full) > 100);
+    KIRIN_SPACE_REQUIRE (changedPixels (single, full) == 0);
 }
 
 /// The curve has to move with the value, stop where the scale stops, and break where a band was
@@ -343,10 +410,13 @@ void verifySpaceFieldContract()
 {
     space_live_contract::verify();
     space_live_contract::verifyRendering (fixture (false));
+    verifySpaceInkAndRim();
+    verifySpaceDirection (fixture (false));
+    verifySpaceNoInput (fixture (false));
+    verifySpaceAutoScale();
     verifyMonoSumScale();
     verifyMonoSumHistory();
-    verifyMonoSumFieldInk();
-    verifyMonoSumFieldReachesTheScreen();
+    verifyMonoSumShowsTheLatestOnly();
     verifyMonoSumCurveRendering();
     const auto mid = fixture (false);
     const auto side = fixture (true);
@@ -396,7 +466,8 @@ void verifySpaceFieldContract()
     // An open editor holds the material cache (HyphaMaterialCache.h), so its steady repaint draws
     // the static panels and wells from images. The gate measures that repaint.
     material_cache::Lifetime editorMaterial;
-    observatory::View steady (observatory::Role::post);
+    const std::unique_ptr<observatory::View> steadyHeap (new observatory::View(observatory::Role::post));
+    auto& steady = *steadyHeap;
     steady.setSize (600, 400);
     steady.setDomain (observatory::Domain::space);
     steady.setMeterSnapshot (mid, true);

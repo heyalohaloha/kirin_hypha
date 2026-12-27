@@ -85,7 +85,7 @@ fn distinct_absolute_and_relative_gate_reject_independent_known_tones() {
 }
 
 #[test]
-fn cuts_keep_completed_gate_and_peaks_without_completing_partial_gates() {
+fn cuts_record_completed_gate_and_peaks_without_completing_partial_gates() {
     let mut meter = KirinLiveMatchSpan::new(RATE as u32, 1).unwrap();
     let body = tone(-28.0, RATE);
     let partial = tone(-8.0, RATE * 39 / 100);

@@ -54,7 +54,7 @@ template<class Require> void verifyLiveBlindPreparationDeadline (Require require
                  && ! post.liveCompareStatus().active,
              "thirty seconds of playback end the preparation with its reason and POST is normal");
     const auto screen = live_blind_ui::screenFor (status, true, post.liveCompareStatus().postActual);
-    require (! screen.guidanceShown && screen.instruction == "No MATCH: not enough signal",
+    require (! screen.guidanceShown && screen.instruction == "Weak signal. END, then play louder audio",
              "the screen retains the signal failure instead of waiting for more playback");
 }
 
@@ -134,7 +134,7 @@ template<class Require> void verifyLiveBlindDeadlineReturnsPost (Require require
                  && ! post.liveCompareStatus().active, "30 s of playback end the preparation with its reason");
     const auto failedScreen = live_blind_ui::screenFor (status, true, post.liveCompareStatus().postActual);
     require (! failedScreen.guidanceShown && ! failedScreen.alignOffShown
-                 && failedScreen.instruction == "No MATCH: timing not confirmed",
+                 && failedScreen.instruction == "Timing unknown. END, then BLIND",
              "the actual screen puts the final reason ahead of recovery guidance");
     host.render (60, false, false);
     const auto after = post.liveCompareStatus();
@@ -146,13 +146,13 @@ template<class Require> void verifyLiveBlindDeadlineReturnsPost (Require require
     const auto laterScreen = live_blind_ui::screenFor (later, true, post.liveCompareStatus().postActual);
     require (later.stage == BlindStage::failed && later.waiting == MatchFailure::notProven
                  && ! laterScreen.guidanceShown && ! laterScreen.alignOffShown
-                 && laterScreen.instruction == "No MATCH: timing not confirmed",
+                 && laterScreen.instruction == "Timing unknown. END, then BLIND",
              "the actual screen keeps the final reason after the return and the old wait notice ages");
     auto stale = later; stale.trial.invalidated = true; stale.prolongedWait = stale.contentHeld = true;
     stale.observation = RecoveryReason::contentAmbiguous;
     const auto staleScreen = live_blind_ui::screenFor (stale, true, 1.0f);
     require (! staleScreen.guidanceShown && ! staleScreen.alignOffShown
-                 && staleScreen.instruction == "No MATCH: timing not confirmed",
+                 && staleScreen.instruction == "Timing unknown. END, then BLIND",
              "a failed preparation never revives stale recovery controls or hides its reason");
 }
 }

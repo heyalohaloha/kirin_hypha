@@ -4,6 +4,7 @@
 
 #include "HyphaAttackDepth.h"
 #include "HyphaDepthMaterial.h"
+#include "HyphaKeptArt.h"
 #include "HyphaMaterialCache.h"
 #include "HyphaAttackUiContract.h"
 #include "HyphaTheme.h"
@@ -12,11 +13,10 @@ namespace hypha::attack_stage
 {
 namespace
 {
-const juce::Image& myceliumBed()
+juce::Image myceliumBed()
 {
-    static const juce::Image image = juce::ImageFileFormat::loadFrom (
-        BinaryData::bg_mycelium_png, static_cast<size_t> (BinaryData::bg_mycelium_pngSize));
-    return image;
+    return kept_art::picture (kept_art::Item::mycelium, BinaryData::bg_mycelium_png,
+                              static_cast<size_t> (BinaryData::bg_mycelium_pngSize));
 }
 }
 
@@ -33,7 +33,7 @@ static void paintMaterial (juce::Graphics& g, juce::Rectangle<float> area, float
                                 BG.darker (0.82f), outer.getCentreX(), outer.getBottom(), false);
     g.setGradientFill (depth);
     g.fillRoundedRectangle (outer, radius);
-    const auto& image = myceliumBed();
+    const auto image = myceliumBed();
     if (bed > 0.0f && image.isValid())
     {
         juce::Graphics::ScopedSaveState saved (g);

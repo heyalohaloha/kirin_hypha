@@ -1,0 +1,444 @@
+file	line	kind	literal_ms_if_present	source
+juce_shell/tests/AaxChunkProductTest.h	37	join		host.join();
+juce_shell/tests/AaxStateHostFixture.h	72	join		foreign.join();
+juce_shell/tests/AlignContextProductTest.h	291	join		service.join();
+juce_shell/tests/AnalysisProductTiming.h	108	sleep		sleep (std::chrono::milliseconds (milliseconds));
+juce_shell/tests/AppCompareFactsTest.cpp	207	wait		if (! wait.wait()) return 70;
+juce_shell/tests/AppCompareFactsTest.cpp	208	wait		auto waiting = std::async(std::launch::async, [&] { return wait.wait(); });
+juce_shell/tests/AppCompareFactsTest.cpp	209	wait_for		if (waiting.wait_for(12ms) != std::future_status::timeout)
+juce_shell/tests/AppCompareFactsTest.cpp	212	wait_for		if (waiting.wait_for(500ms) != std::future_status::ready)
+juce_shell/tests/AppCompareFactsTest.cpp	215	wait		auto stopping = std::async(std::launch::async, [&] { return wait.wait(); });
+juce_shell/tests/AppCompareFactsTest.cpp	217	wait		if (stopping.get() || wait.wait()) return 74;
+juce_shell/tests/AppCompareRefOutputTest.cpp	125	join		ui.join();
+juce_shell/tests/AppCompareRefProcessorRoutingFixture.h	385	wait_for		finishedWithOwnershipHeld.store (finishedFuture.wait_for (2s) == std::future_status::ready);
+juce_shell/tests/AppCompareRefProcessorRoutingFixture.h	393	wait_for		if (enteredFuture.wait_for (2s) != std::future_status::ready)
+juce_shell/tests/AppCompareRefProcessorRoutingFixture.h	403	join		control.join();
+juce_shell/tests/AppSourceReplacementTest.cpp	62	wait		if (gate.valid()) gate.wait();
+juce_shell/tests/AppSourceReplacementTest.cpp	286	join		if (opener.joinable()) opener.join();
+juce_shell/tests/AppWaitPumpTest.cpp	62	sleep_for	8	std::this_thread::sleep_for (std::chrono::milliseconds (8));
+juce_shell/tests/AppWaitPumpTest.cpp	86	sleep_for	1000	std::this_thread::sleep_for (std::chrono::milliseconds (1000)); // the app is paused
+juce_shell/tests/AppWaitPumpTest.cpp	131	sleep_for		std::this_thread::sleep_for (std::chrono::milliseconds (spacingMs));
+juce_shell/tests/AuCycleSpectrumCallbackTest.h	69	sleep_for	6	std::this_thread::sleep_for (std::chrono::milliseconds (6));
+juce_shell/tests/CandidateBlindScopeRaceTest.h	43	wait_for	5000	notified = notification.wait_for (std::chrono::seconds (5)) == std::future_status::ready;
+juce_shell/tests/CandidateBlindScopeRaceTest.h	49	join		if (restore.joinable()) restore.join();
+juce_shell/tests/CandidateLifetimeTest.h	42	wait		entering.wait();
+juce_shell/tests/CandidateLifetimeTest.h	43	wait_for	300	overlapped = done.wait_for (std::chrono::milliseconds (300)) == std::future_status::ready;
+juce_shell/tests/CandidateLifetimeTest.h	49	join		other.join();
+juce_shell/tests/CandidateLifetimeTest.h	58	wait		locked.set_value(); unlock.wait();
+juce_shell/tests/CandidateLifetimeTest.h	60	wait		acquired.wait();
+juce_shell/tests/CandidateLifetimeTest.h	62	join		release.set_value(); owner.join();
+juce_shell/tests/CandidateLifetimeTest.h	161	wait_for	300	overlapped = done.wait_for (std::chrono::milliseconds (300)) == std::future_status::ready;
+juce_shell/tests/CandidateLifetimeTest.h	166	join		other.join();
+juce_shell/tests/CandidateOtherPair.h	42	sleep_for	100	std::this_thread::sleep_for (std::chrono::milliseconds (100));
+juce_shell/tests/CandidateTailOwnershipTest.h	31	wait		entering.wait();
+juce_shell/tests/CandidateTailOwnershipTest.h	32	wait_for	250	overlapped = done.wait_for (std::chrono::milliseconds (250)) == std::future_status::ready;
+juce_shell/tests/CandidateTailOwnershipTest.h	35	join		timer.join();
+juce_shell/tests/CaptureWorkAttachmentTest.cpp	67	sleep	10	juce::Thread::sleep (10);
+juce_shell/tests/CaptureWorkAttachmentTest.cpp	101	sleep	10	juce::Thread::sleep (10);
+juce_shell/tests/EditorShellRepairChecks.h	28	join		host.join(); // No message dispatch: timer setup must be posted, never synchronous here.
+juce_shell/tests/EditorShellRepairChecks.h	88	join		restore.join();
+juce_shell/tests/FixtureAudioProgress.h	25	wait_until		return changedEvent.wait_until (guard, deadline, ready);
+juce_shell/tests/FixtureAudioProgress.h	29	wait		void wait (Predicate&& ready)
+juce_shell/tests/FixtureAudioProgress.h	32	wait		changedEvent.wait (guard, ready);
+juce_shell/tests/FixtureTickNotification.h	23	wait		return pulse.wait (static_cast<int> (std::ceil (remaining)))
+juce_shell/tests/InitialSourcePhaseWait.h	39	wait_until		return state.changed.wait_until (lock, deadline, [&] { return state.sequence != observed; });
+juce_shell/tests/LiveBlindAudioFixture.h	44	wait		audioProgress.wait ([this] { return ! suspendAudio.load() || ! running.load(); });
+juce_shell/tests/LiveCompareLifecycleHelpers.h	69	join		host.join();
+juce_shell/tests/LiveMatchFormatLeaseProductTest.h	97	join		menu.join();
+juce_shell/tests/LiveMatchSpanLifecycleProductTest.h	222	join		if (notifyingHost.joinable()) notifyingHost.join();
+juce_shell/tests/LuProcessorEditorTest.h	143	wait		wait ([&] {
+juce_shell/tests/LuProcessorEditorTest.h	175	wait		"wait ([&] { const auto& f = view->lu().facts(); return f.song == a.displayName && std::abs (f.zeroLufs + 24.0) < 0.01; }, ""closed POST restore A publishes A zero"");"
+juce_shell/tests/LuProcessorEditorTest.h	177	wait		"wait ([&] { const auto& f = view->lu().facts(); return f.song == b.displayName && std::abs (f.zeroLufs + 12.0) < 0.01; }, ""closed POST restore B replaces A zero and name"");"
+juce_shell/tests/LuProcessorEditorTest.h	197	wait		"wait ([&] { const auto& f = view->lu().facts(); return f.readable && f.zero == lu_needle::Zero::noSong && f.song.isEmpty(); }, ""deselect removes old zero and name"");"
+juce_shell/tests/MeasureAutoFaceSizesContract.h	212	sleep	100	for (int i = 0; pictures.isNotEmpty() && i < 12; ++i) { juce::Thread::sleep (100); view->resized(); }
+juce_shell/tests/MeasureAutoFaceSizesContract.h	273	sleep	46000	juce::Thread::sleep (46000);
+juce_shell/tests/MeasureButtonStatesContract.h	108	sleep	100	for (int i = 0; i < 13 && size[0] >= 600; ++i) { juce::Thread::sleep (100); view->setSignalControls (71, true); }
+juce_shell/tests/MeasureConfirmNameContract.h	81	sleep	100	for (int i = 0; i < 13; ++i) { juce::Thread::sleep (100); view->setSignalControls (71, true); }
+juce_shell/tests/N1644BackupIndependenceFixture.h	11	wait_for		"require (changed.wait_for (lock, seconds (15), [this] { return released; }), ""worker fixture gate timed out"");"
+juce_shell/tests/N1644BackupIndependenceFixture.h	16	wait_for		"require (changed.wait_for (lock, seconds (5), [this] { return arrived; }), ""never reached the worker fixture gate"");"
+juce_shell/tests/N1644BackupIndependenceFixture.h	76	sleep_for		std::this_thread::sleep_for (milliseconds (5));
+juce_shell/tests/N1644BackupIndependenceFixture.h	106	wait	5000	"require (scanEntered.wait (5000) && ! reader.take(), ""second instance entered scan without returning an unfinished pair"");"
+juce_shell/tests/N1644BackupNativeWorkerContract.cpp	39	sleep_for		std::this_thread::sleep_for (milliseconds (5));
+juce_shell/tests/N1644BackupNativeWorkerContract.cpp	60	sleep_for		std::this_thread::sleep_for (milliseconds (5));
+juce_shell/tests/PublicationStorageContract.h	49	sleep_for	10	std::this_thread::sleep_for (std::chrono::milliseconds (10));
+juce_shell/tests/ReferenceAWindowRuntimeTest.h	58	join		answer.join();
+juce_shell/tests/ReferenceAWindowRuntimeTest.h	162	wait		wake.wait (lock, [this] { return stepsLeft != 0; });
+juce_shell/tests/ReferenceAmbiguousEditorTest.h	108	wait		require (wait ([&] {
+juce_shell/tests/ReferenceAmbiguousEditorTest.h	169	wait		"require (wait ([&] { return r.post->referenceAuditionSnapshot().checkReady; }), ""the original selection recovers"");"
+juce_shell/tests/ReferenceAmbiguousEditorTest.h	178	wait		if (!cancel) require (wait ([&] { return r.post->referenceOutputSlot() == 2; }),
+juce_shell/tests/ReferenceAuthorityPublisher.h	41	sleep_for	100	if (attempt < attempts) std::this_thread::sleep_for (std::chrono::milliseconds (100));
+juce_shell/tests/ReferenceAutoVersionSafetyTest.h	46	wait		"wait ([] (const auto& s) { return s.checkArmable && ! s.versions.empty(); }, ""AUTO safety library"");"
+juce_shell/tests/ReferenceAutoVersionSafetyTest.h	70	wait		"wait ([] (const auto& s) { return s.versionArmable; }, ""AUTO's Version can be prepared"");"
+juce_shell/tests/ReferenceAutoVersionSafetyTest.h	130	wait		"wait ([] (const auto& s) { return s.checkArmable; }, ""C can play"");"
+juce_shell/tests/ReferenceBlindCallbackGapTest.h	262	stopThread	3000	"require (worker.stopThread (3000), ""song end: join the ordinary worker before inspecting the trial"");"
+juce_shell/tests/ReferenceBlindCommitRaceFixture.h	266	wait		wait ([] (const auto& s) { return s.checkReady; });
+juce_shell/tests/ReferenceChangeNotesRaceTest.h	43	wait_for		if(s.reached && !s.changed.wait_for(lock,std::chrono::seconds(30),[&]{return s.exited;})) s.timedOut=true;
+juce_shell/tests/ReferenceChangeNotesRaceTest.h	50	wait_for		return s.changed.wait_for(lock,std::chrono::seconds(30),[&]{return s.reached;}) && !s.timedOut;
+juce_shell/tests/ReferenceChangeNotesRaceTest.h	61	wait_for		return s.changed.wait_for(lock,std::chrono::seconds(30),[&]{return s.exited;}) && !s.timedOut;
+juce_shell/tests/ReferenceChangeNotesRaceTest.h	74	wait_for		if(!s.changed.wait_for(lock,std::chrono::seconds(30),[&]{return s.released;})) s.timedOut=true;
+juce_shell/tests/ReferenceCommitWait.cpp	82	wait_for		if (state.changed.wait_for (lock, std::chrono::milliseconds (timeoutMs), [&] { return state.pauseEntered; })) return true;
+juce_shell/tests/ReferenceCommitWait.cpp	96	wait		state.changed.wait (lock, [&] { return state.pauseReleased; });
+juce_shell/tests/ReferenceCommitWait.cpp	108	wait_for		return state.changed.wait_for (lock, std::chrono::seconds (10), [&] {
+juce_shell/tests/ReferenceCommitWait.cpp	225	wait_until		return state.changed.wait_until (lock, deadline, [&] { return state.sequence != sequence; });
+juce_shell/tests/ReferenceConcurrentSwitch.h	43	wait		changed.wait(lock, [&] { return cancelled || generation != previous; });
+juce_shell/tests/ReferenceConcurrentSwitch.h	60	join		} catch (...) { rounds.cancel(); switches.join(); throw; }
+juce_shell/tests/ReferenceConcurrentSwitch.h	61	join		switches.join();
+juce_shell/tests/ReferenceControllerTestAccess.h	169	join		poll.join();
+juce_shell/tests/ReferenceDeviceReadShutdownTest.h	302	wait_for	2000	require (control.wait_for (std::chrono::seconds (2)) == std::future_status::ready
+juce_shell/tests/ReferenceEventRetryTest.h	63	wait		const auto first = wait ([] (const Facts& f) { return f.attempts == 1; });
+juce_shell/tests/ReferenceEventRetryTest.h	65	sleep	200	juce::Thread::sleep (200);
+juce_shell/tests/ReferenceEventRetryTest.h	67	wait		const auto second = wait ([] (const Facts& f) { return f.attempts == 2; });
+juce_shell/tests/ReferenceEventRetryTest.h	71	wait		const auto written = wait ([] (const Facts& f) { return f.written; });
+juce_shell/tests/ReferenceEventRetryTest.h	78	wait		const auto completionFirst = wait ([] (const Facts& f) { return f.attempts == 1 && f.completed > 0; });
+juce_shell/tests/ReferenceEventRetryTest.h	79	sleep	200	juce::Thread::sleep (200);
+juce_shell/tests/ReferenceEventRetryTest.h	81	wait		const auto completionSecond = wait ([] (const Facts& f) { return f.attempts == 2; });
+juce_shell/tests/ReferenceEventRetryTest.h	85	wait		wait ([] (const Facts& f) { return f.startId.isEmpty(); });
+juce_shell/tests/ReferenceLibraryReceivedRuntimeTest.h	160	wait_for	5000	const bool completed = stop.wait_for (std::chrono::seconds (5)) == std::future_status::ready;
+juce_shell/tests/ReferenceLibraryReceivedRuntimeTest.h	189	wait_for	5000	const bool destroyed = destroy.wait_for (std::chrono::seconds (5)) == std::future_status::ready;
+juce_shell/tests/ReferenceLibraryReceivedTest.h	31	wait		changed.wait (lock, [&] { return released; });
+juce_shell/tests/ReferenceLibraryReceivedTest.h	44	wait_for		require (changed.wait_for (lock, std::chrono::seconds (30), [&] { return entered; }),
+juce_shell/tests/ReferenceLibraryReceivedTest.h	56	wait_for		return changed.wait_for (lock, std::chrono::seconds (5), [&] {
+juce_shell/tests/ReferenceLibraryReceivedTest.h	167	wait_for	5000	require (stop.wait_for (std::chrono::seconds (5)) == std::future_status::ready,
+juce_shell/tests/ReferenceLiveAuthorityFixture.h	45	wait_for		while (! changed.wait_for (lock, std::chrono::seconds (1), [this] { return stopping; }))
+juce_shell/tests/ReferenceLiveAuthorityFixture.h	65	join		if (worker.joinable()) worker.join();
+juce_shell/tests/ReferenceManualService.h	24	waitForIdle	30000	"if (!revisions.waitForIdle (std::chrono::seconds (30))) throw std::runtime_error (""source worker did not become idle"");"
+juce_shell/tests/ReferenceManualService.h	84	wait_for	30000	return check.valid() && check.wait_for (std::chrono::seconds (30)) == std::future_status::ready;
+juce_shell/tests/ReferenceMeasuredTargetTest.h	165	wait	-1	service.setBeforePublishForTest ([&] { reached.signal(); release.wait (-1); });
+juce_shell/tests/ReferenceMeasuredTargetTest.h	166	wait	30000	require (service.importFiles ({ file.getFullPathName() }) && reached.wait (30000),
+juce_shell/tests/ReferenceMetricContentCacheTest.h	11	waitForTest		first.service (original.source, 48000, 2, 1, {0, 24000}); first.waitForTest();
+juce_shell/tests/ReferenceMetricContentCacheTest.h	31	waitForTest		third.waitForTest(); third.service (unprepared.source, 48000, 2, 3, {0, 24000});
+juce_shell/tests/ReferenceMetricContentCacheTest.h	44	waitForTest		if (rejected.startsForTest() != 0) rejected.waitForTest();
+juce_shell/tests/ReferenceMetricContentCacheTest.h	52	waitForTest		if (stale.startsForTest() != 0) stale.waitForTest();
+juce_shell/tests/ReferenceMetricContentCacheTest.h	65	waitForTest		at48.service (stereo.source, 48000, 2, 1, {0, 24000}); at48.waitForTest();
+juce_shell/tests/ReferenceMetricContentCacheTest.h	73	waitForTest		at44.waitForTest(); at44.service (stereo.source, 44100, 2, 2, {0, 22050});
+juce_shell/tests/ReferenceMetricContentCacheTest.h	88	waitForTest		one.service (mono.source, 48000, 1, 1, {0, 24000}); one.waitForTest();
+juce_shell/tests/ReferenceMetricContentCacheTest.h	94	waitForTest		two.waitForTest(); two.service (mono.source, 48000, 2, 2, {0, 24000});
+juce_shell/tests/ReferenceMetricContentCacheTest.h	109	waitForTest		current.waitForTest(); current.service (stereo.source, 48000, 2, 4, {0, 24000});
+juce_shell/tests/ReferenceMetricFocusedRuntimeTest.h	25	wait		changed.wait (lock, [&] { return released >= phase; });
+juce_shell/tests/ReferenceMetricFocusedRuntimeTest.h	32	wait_for		return changed.wait_for (lock, std::chrono::seconds (30), [&] { return entered >= phase; });
+juce_shell/tests/ReferenceMetricFocusedRuntimeTest.h	64	waitForTest		gates->open (2); runtime.waitForTest();
+juce_shell/tests/ReferenceMetricJobTest.cpp	15	wait_for		if (!changed.wait_for (lock, std::chrono::seconds(5), [&] { return released; }))
+juce_shell/tests/ReferenceMetricJobTest.cpp	19	wait		"void wait() { std::unique_lock<std::mutex> lock(mutex); if (!changed.wait_for(lock, std::chrono::seconds(5), [&] {return entered;})) throw std::runtime_error(""test gate entry timeout""); }"
+juce_shell/tests/ReferenceMetricJobTest.cpp	19	wait_for		"void wait() { std::unique_lock<std::mutex> lock(mutex); if (!changed.wait_for(lock, std::chrono::seconds(5), [&] {return entered;})) throw std::runtime_error(""test gate entry timeout""); }"
+juce_shell/tests/ReferenceMetricJobTest.cpp	34	wait		gate->wait();
+juce_shell/tests/ReferenceMetricJobTest.cpp	37	waitForTest		first.cancel(); gate->release(); first.waitForTest();
+juce_shell/tests/ReferenceMetricJobTest.cpp	40	waitForTest		second.waitForTest();
+juce_shell/tests/ReferenceMetricJobTest.cpp	45	waitForTest		second.waitForTest();
+juce_shell/tests/ReferenceMetricJobTest.cpp	50	wait		auto completed = closing->completionForTest(); blocked->wait();
+juce_shell/tests/ReferenceMetricJobTest.cpp	55	waitForTest		first.waitForTest();
+juce_shell/tests/ReferenceMetricJobTest.cpp	63	wait		workGate->wait(); resource.reset(); workGate->release(); destructionGate->wait();
+juce_shell/tests/ReferenceMetricJobTest.cpp	63	wait		workGate->wait(); resource.reset(); workGate->release(); destructionGate->wait();
+juce_shell/tests/ReferenceMetricJobTest.cpp	65	waitForTest		destructionGate->release(); cleanup.waitForTest();
+juce_shell/tests/ReferenceMetricJobTest.cpp	68	waitForTest		second.waitForTest(); second.cancel();
+juce_shell/tests/ReferenceMetricJobTest.cpp	72	waitForTest		"first.waitForTest(); require(first.take(9).has_value(), ""already-started fault job finishes safely"");"
+juce_shell/tests/ReferenceMetricSetRuntimeTest.cpp	36	waitForTest		for (int i = 0; i < 5; ++i) { runtime.service (r); runtime.waitForTest(); }
+juce_shell/tests/ReferenceMetricSetRuntimeTest.cpp	63	waitForTest		runtime.service (r); runtime.waitForTest(); runtime.service (r, false);
+juce_shell/tests/ReferenceMetricSetRuntimeTest.cpp	103	waitForTest		runtime.service (r); runtime.waitForTest(); runtime.service (r, false);
+juce_shell/tests/ReferenceMetricSetRuntimeTest.cpp	107	waitForTest		now = 1.0; runtime.service (r); runtime.waitForTest(); runtime.service (r, false);
+juce_shell/tests/ReferenceMetricSetRuntimeTest.cpp	115	waitForTest		runtime.service (r); runtime.waitForTest(); runtime.service (r, false); now += 1.0;
+juce_shell/tests/ReferenceMetricSetRuntimeTest.cpp	125	waitForTest		runtime.service (r); runtime.waitForTest(); runtime.service (r, false);
+juce_shell/tests/ReferenceMetricSetRuntimeTest.cpp	132	waitForTest		runtime.service (r); runtime.waitForTest(); runtime.service (r, false);
+juce_shell/tests/ReferenceMetricSetRuntimeTest.cpp	135	waitForTest		runtime.service (r); runtime.waitForTest(); runtime.service (r, false);
+juce_shell/tests/ReferenceMetricSetRuntimeTest.cpp	160	wait		gate->changed.wait (lock, [&] { return gate->released; });
+juce_shell/tests/ReferenceMetricSetRuntimeTest.cpp	171	wait_for		require (gate->changed.wait_for (lock, std::chrono::seconds (5), [&] { return gate->entered; }),
+juce_shell/tests/ReferenceMetricSetSourceTest.cpp	186	waitForTest		runtime.waitForTest();
+juce_shell/tests/ReferenceMetricSetSourceTest.cpp	251	waitForTest		changed.waitForTest();
+juce_shell/tests/ReferenceMetricSharedCacheTest.h	13	waitForTest		reference.service (a.source, 48000, 2, 1, {0, 24000}); reference.waitForTest();
+juce_shell/tests/ReferenceMetricSharedCacheTest.h	21	waitForTest		check.service (b.source, 48000, 2, 3, {0, 24000}); check.waitForTest();
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	120	waitForTest		runtime.waitForTest();
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	131	waitForTest		runtime.service (other.source, 48000, 2, 20, {0, 24000}); runtime.waitForTest();
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	205	waitForTest		runtime.service (f.source, 48000, 2, 3, {0, 24000}); runtime.waitForTest();
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	222	waitForTest		shortRuntime.service (shortAudio.source, 8000, 2, 6, {0, 400}); shortRuntime.waitForTest();
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	231	waitForTest		directRuntime.service (direct.source, 48000, 2, 7, {0, 24000}); directRuntime.waitForTest();
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	248	waitForTest		directRuntime.service (f.source, 48000, 2, 10, {0, 24000}); directRuntime.waitForTest();
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	256	waitForTest		directRuntime.waitForTest(); directRuntime.service (direct.source, 48000, 2, 11, {0, 24000});
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	281	wait		changed.wait (lock, [this] { return released; });
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	286	wait_for		return changed.wait_for (lock, std::chrono::seconds (5), [this] { return entered; });
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	316	waitForTest		gate->open(); runtime.waitForTest(); runtime.service (f.source, 8000, 2, 3, {800, 3200});
+juce_shell/tests/ReferenceMetricSourceScanTest.cpp	338	waitForTest		gate->open(); cancelled.waitForTest();
+juce_shell/tests/ReferenceMonoVisualTest.cpp	72	wait_until		"check (changed.wait_until (lock, watchdog, [&] { return sequence != before; }), ""observation stopped publishing"");"
+juce_shell/tests/ReferenceMonoVisualTest.cpp	76	wait		wait ([&] { const auto s = observation.snapshot(); return s && s->pairedObserving && observation.inputGeneration(); });
+juce_shell/tests/ReferenceMonoVisualTest.cpp	94	wait		wait ([&] { const auto s = observation.snapshot(); return s && s->bins.size() > size_t (start/4800)
+juce_shell/tests/ReferencePageWaitTestAccess.h	26	stopThread	-1	if (! ((juce::Thread&) p).stopThread (-1))
+juce_shell/tests/ReferenceReceiptPluginLifetimeTest.h	36	wait		self.changed.wait (lock, [&] { return self.released; });
+juce_shell/tests/ReferenceReceiptPluginLifetimeTest.h	43	wait_for		return changed.wait_for (lock, std::chrono::seconds (30), [&] { return entered; });
+juce_shell/tests/ReferenceReceiptPluginLifetimeTest.h	110	wait_for	5000	const bool closed = unloading.wait_for (std::chrono::seconds (5)) == std::future_status::ready;
+juce_shell/tests/ReferenceReceiptPluginProbe.h	113	stopThread	5000	if (! ((juce::Thread&) *probe.runtime).stopThread (5000)) return false;
+juce_shell/tests/ReferenceRetryControllerTest.h	25	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""stop the visual worker for a deterministic hash count"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	30	waitForIdle	30000	"require (service.waitForIdle (std::chrono::seconds (30)), ""no earlier hash is still running"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	35	waitForIdle	30000	"require (service.waitForIdle (std::chrono::seconds (30)), ""first worker attempt finishes"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	55	wait_for		require (sourceHashPauseCondition.wait_for (lock, std::chrono::seconds (30), [] { return sourceHashEntered; }),
+juce_shell/tests/ReferenceRetryControllerTest.h	64	waitForIdle	30000	"require (service.waitForIdle (std::chrono::seconds (30)), ""retry attempt finishes"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	72	waitForIdle	30000	"require (service.waitForIdle (std::chrono::seconds (30)), ""recovery attempt finishes"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	95	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""stop the visual worker for a deterministic hash count"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	121	waitForIdle	30000	"require (service.waitForIdle (std::chrono::seconds (30)), ""no earlier hash is still running"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	130	waitForIdle	30000	"require (service.waitForIdle (std::chrono::seconds (30)), ""previous source probe completes"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	179	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""stop the visual owner"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	206	waitForIdle	30000	"require (revision::service().waitForIdle (std::chrono::seconds (30)), ""first verification completes"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	226	waitForIdle	30000	"{ feed(); require (revision::service().waitForIdle (std::chrono::seconds (30)), ""recovery verification completes""); }"
+juce_shell/tests/ReferenceRetryControllerTest.h	253	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""stop the visual worker for a deterministic hash count"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	258	waitForIdle	30000	"require (service.waitForIdle (std::chrono::seconds (30)), ""no earlier hash is still running"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	262	waitForIdle	30000	"require (service.waitForIdle (std::chrono::seconds (30)), ""the first attempt finishes"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	272	waitForIdle	30000	require (service.waitForIdle (std::chrono::seconds (30)) && service.startedCount() == started + 1,
+juce_shell/tests/ReferenceRetryControllerTest.h	309	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""deterministic visual owner"");"
+juce_shell/tests/ReferenceRetryControllerTest.h	328	waitForIdle	30000	"require (revision::service().waitForIdle (std::chrono::seconds (30)), ""initial verification finishes"");"
+juce_shell/tests/ReferenceSelectionSafetyTest.h	42	wait	30000	"require (crossed.wait (30000), ""restore attempts to cross the real Check selection transaction"");"
+juce_shell/tests/ReferenceSelectionSafetyTest.h	45	join		if (restore.joinable()) restore.join();
+juce_shell/tests/ReferenceSelectionSafetyTest.h	119	wait		wait ([] (const auto& s) { return s.checkArmable && !s.versions.empty(); });
+juce_shell/tests/ReferenceSelectionSafetyTest.h	131	wait		wait ([] (const auto& s) { return s.versionArmable; });
+juce_shell/tests/ReferenceSelectionSafetyTest.h	179	wait		"wait ([] (const auto& s) { return s.checkSelection->cueLabel == ""Renamed only"" && s.checkArmable; });"
+juce_shell/tests/ReferenceSelectionSafetyTest.h	184	wait		wait ([&] (const auto& s) { return s.checkArmable && s.checkSelection->playbackIdentity != originalKey; });
+juce_shell/tests/ReferenceSelectionSafetyTest.h	233	wait		host (false); wait ([] (const auto& s) { return s.checkSelection->manifestRevision == 4 && s.checkArmable; });
+juce_shell/tests/ReferenceSourceConcurrencyTest.h	11	wait	-1	snapshotCopyReleased->wait (-1);
+juce_shell/tests/ReferenceSourceConcurrencyTest.h	28	wait	-1	inline void holdShutdownCopy() { shutdownCopyEntered.signal(); shutdownCopyRelease.wait (-1); }
+juce_shell/tests/ReferenceSourceConcurrencyTest.h	58	wait	30000	"require (shutdownCopyEntered.wait (30000), ""worker owns an in-flight copy when main returns normally"");"
+juce_shell/tests/ReferenceSourceConcurrencyTest.h	142	wait	30000	const bool copying = entered.wait (30000);
+juce_shell/tests/ReferenceSourceConcurrencyTest.h	212	wait	30000	const bool copying = entered.wait (30000);
+juce_shell/tests/ReferenceSourceConcurrencyTest.h	255	wait	30000	const bool started = entered.wait (30000);
+juce_shell/tests/ReferenceSourceConcurrencyTest.h	258	wait_for	2000	const bool independent = existing.wait_for (std::chrono::seconds (2)) == std::future_status::ready;
+juce_shell/tests/ReferenceSourceConcurrencyTest.h	267	waitForIdle	30000	"require (revision::service().waitForIdle (std::chrono::seconds (30)), ""shared monitor finishes before clock simulation"");"
+juce_shell/tests/ReferenceSourceConcurrencyTest.h	346	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""deterministic visual owner"");"
+juce_shell/tests/ReferenceSourceCtimeTest.h	59	wait_for		sourceHashPauseCondition.wait_for (lock, std::chrono::seconds (30), [] { return sourceHashRelease; });
+juce_shell/tests/ReferenceSourceCtimeTest.h	154	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""stop the independent visual worker for deterministic source races"");"
+juce_shell/tests/ReferenceSourceCtimeTest.h	422	wait_for		require (sourceHashPauseCondition.wait_for (lock, std::chrono::seconds (30), [] { return sourceHashEntered; }),
+juce_shell/tests/ReferenceSourceRecoveryTest.h	33	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (comparison, {})).stopThread (-1), ""deterministic visual owner"");"
+juce_shell/tests/ReferenceSourceRecoveryTest.h	50	waitForIdle	30000	"require (revisions.waitForIdle (std::chrono::seconds (30)), ""preceding source work completes"");"
+juce_shell/tests/ReferenceSourceRecoveryTest.h	118	waitForIdle	30000	"require (revisions.waitForIdle (std::chrono::seconds (30)), ""bounded probes finish"");"
+juce_shell/tests/ReferenceSourceRecoveryTest.h	228	wait_for		entered = sourceHashPauseCondition.wait_for (lock, std::chrono::seconds (30), [] { return sourceHashEntered; });
+juce_shell/tests/ReferenceStorageFallbackTest.h	34	wait	-1	juce::WaitableEvent stopped; stopped.wait (-1);
+juce_shell/tests/ReferenceStorageFallbackTest.h	96	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""deterministic visual owner"");"
+juce_shell/tests/ReferenceStorageFallbackTest.h	133	waitForIdle	30000	"require (revision::service().waitForIdle (std::chrono::seconds (30)), ""source audits finish before the exclusive-writer boundary"");"
+juce_shell/tests/ReferenceTargetBoundaryTest.h	211	wait	-1	controller.setBeforeMakePublishForTest ([&] { reached.signal(); release.wait (-1); });
+juce_shell/tests/ReferenceTargetBoundaryTest.h	214	wait	30000	"require (reached.wait (30000), ""MAKE pauses after the real A snapshot and before commit"");"
+juce_shell/tests/ReferenceTargetBoundaryTest.h	216	join		release.signal(); make.join();
+juce_shell/tests/ReferenceVReaderPauseTest.h	141	wait	2000	const bool blocked = entered.wait (2000) && !c.snapshot().blindEligible;
+juce_shell/tests/ReferenceVReaderPauseTest.h	148	join		refill.join();
+juce_shell/tests/ReferenceVReaderPauseTest.h	195	wait	2000	const bool locked = entered.wait (2000);
+juce_shell/tests/ReferenceVReaderPauseTest.h	198	join		release.signal(); refill.join();
+juce_shell/tests/ReferenceVReaderPauseTest.h	352	stopThread	3000	"require (worker.stopThread (3000), ""join the ordinary worker before inspecting the trial"");"
+juce_shell/tests/ReferenceVReaderResumeAndPathTest.h	278	wait	2500	"require (privateProofEntered.wait (2500), ""automatic copy verification reached the blocked storage path"");"
+juce_shell/tests/ReferenceVReaderResumeAndPathTest.h	388	wait	10000	privateProofMayReturn.wait (10000);
+juce_shell/tests/ReferenceVReaderResumeAndPathTest.h	402	wait	25	if (privateProofEntered.wait (25)) return true;
+juce_shell/tests/ReferenceVReaderResumeAndPathTest.h	403	wait_for	0	if (controllerOwner.wait_for (std::chrono::seconds (0)) == std::future_status::ready)
+juce_shell/tests/ReferenceVReaderResumeAndPathTest.h	404	wait	0	return privateProofEntered.wait (0);
+juce_shell/tests/ReferenceVReaderResumeAndPathTest.h	409	wait_for	3000	const auto destroyed = entered && controllerOwner.wait_for (std::chrono::seconds (3)) == std::future_status::ready;
+juce_shell/tests/ReferenceVReaderResumeAndPathTest.h	411	wait	2500	if (entered) privateProofExited.wait (2500);
+juce_shell/tests/ReferenceVReaderRetirementTest.h	109	wait_until		cadence.wait_until (lock, std::min (deadline, next), [] { return false; });
+juce_shell/tests/ReferenceVReaderRetirementTest.h	112	stopThread	3000	"require (worker.stopThread (3000), ""join the production worker before inspecting its ticket"");"
+juce_shell/tests/ReferenceVReaderRetirementTest.h	132	wait	3000	"require (entered.wait (3000), ""old reader locked before preparation"");"
+juce_shell/tests/ReferenceVReaderRetirementTest.h	156	wait	5000	ref::AudioPages::setRenderCopyHookForTest (+[] (ref::AudioPages&) { copied.signal(); releaseCopy.wait (5000); });
+juce_shell/tests/ReferenceVReaderRetirementTest.h	162	wait	3000	"require (copied.wait (3000), ""reader owns actual cells"");"
+juce_shell/tests/ReferenceVReaderRetirementTest.h	185	wait	3000	"require (entered.wait (3000), ""old decoder holds its read lock"");"
+juce_shell/tests/ReferenceVReaderRetirementTest.h	190	wait_for	0	&& reader.wait_for (std::chrono::seconds (0)) == std::future_status::timeout,
+juce_shell/tests/ReferenceVReaderSwapTest.h	44	wait	5000	entered.signal(); done.wait (5000);
+juce_shell/tests/ReferenceVReaderSwapTest.h	97	wait_for	2000	if (r.reattachCopyCheck.valid()) r.reattachCopyCheck.wait_for (std::chrono::seconds (2));
+juce_shell/tests/ReferenceVReaderSwapTest.h	165	wait	10000	resumeOpen.wait (10000);
+juce_shell/tests/ReferenceVReaderSwapTest.h	169	wait	3000	"require (openingDevice.wait (3000), ""POST 1 entered its detached read"");"
+juce_shell/tests/ReferenceVReaderSwapTest.h	238	wait	5000	if (++pathChecks == 1) { verifyingPosition.signal(); resumePosition.wait (5000); }
+juce_shell/tests/ReferenceVReaderSwapTest.h	243	wait	3000	"require (t.admitted && verifyingPosition.wait (3000), ""path check in flight"");"
+juce_shell/tests/ReferenceVReaderSwapTest.h	337	wait_until		cadence.wait_until (lock, std::min (end, next), [] { return false; });
+juce_shell/tests/ReferenceVersionSwitchTest.h	23	wait_for	0	return { running.search.valid() && running.search.wait_for (std::chrono::seconds (0)) == std::future_status::timeout,
+juce_shell/tests/ReferenceVersionSwitchTest.h	29	wait		if (running.search.valid()) running.search.wait();
+juce_shell/tests/ReferenceVersionSwitchTest.h	33	wait		if (const auto& check = (r.*Source).check; check.valid()) check.wait();
+juce_shell/tests/ReferenceVersionSwitchTest.h	40	wait		prepared->versionPosition.search.wait();
+juce_shell/tests/ReferenceVersionSwitchTest.h	43	wait		for (const auto& search : r.*Retired) if (search.valid()) search.wait();
+juce_shell/tests/ReferenceVersionSwitchTest.h	44	wait		for (const auto& check : r.*RetiredChecks) if (check.valid()) check.wait();
+juce_shell/tests/ReferenceVersionSwitchTest.h	87	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""deterministic initial alignment reader owner"");"
+juce_shell/tests/ReferenceVersionSwitchTest.h	278	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""fixture owns decoder observations"");"
+juce_shell/tests/ReferenceVersionSwitchTest.h	285	stopThread	-1	"require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), ""deterministic alignment reader owner"");"
+juce_shell/tests/ReferenceVersionSwitchTest.h	320	wait_for		return sourceHashPauseCondition.wait_for (lock, limit, [] { return sourceHashEntered; });
+juce_shell/tests/ReferenceVersionSwitchTest.h	350	waitForIdle	10000	"require (ref::revision_detail::service().waitForIdle (std::chrono::seconds (10)), ""the hash finishes"");"
+juce_shell/tests/ReferenceVisualSourceEvidenceTest.h	9	wait		require (wait (controller, [&] (const auto& state) {
+juce_shell/tests/ReferenceVisualSourceEvidenceTest.h	15	wait		require (wait (controller, [&] (const auto& state) {
+juce_shell/tests/ReferenceVisualSourceEvidenceTest.h	27	wait		require (wait (controller, [] (const auto& next) { return next.state == ref::RuntimeState::disconnected; })
+juce_shell/tests/ReferenceWorkspaceWaitDiagnostic.h	71	wait		template <class Predicate> bool wait (const char* name, ref::RuntimeV2Controller& controller, Predicate predicate)
+juce_shell/tests/ReferenceWorkspaceWaitDiagnostic.h	101	wait		{ require (wait (name, c, predicate), name); }
+juce_shell/tests/ShortcutKeyContractTest.cpp	39	wait		bool wait()
+juce_shell/tests/ShortcutKeyContractTest.cpp	458	wait		"require (closed.wait() && dialog == nullptr, ""CANCEL closes it after its actual destruction notification"");"
+juce_shell/tests/SpaceLiveContract.h	92	wait		copyStarted.wait(); // Test coordination only; push itself never waits.
+juce_shell/tests/SpaceLiveContract.h	97	wait		if (i == midpoint) { copying.set_value(); writeFinished.wait(); }
+juce_shell/tests/SpaceLiveContract.h	100	join		writer.join();
+juce_shell/tests/StoppedMeasurementScope.h	69	wait		gate.wait();
+juce_shell/tests/StoppedMeasurementScope.h	198	wait		gate.wait();
+juce_shell/tests/StoppedWitnessLateCases.h	102	sleep_for	2	inline void stoppedRealTime() { std::this_thread::sleep_for (std::chrono::milliseconds (2)); }
+juce_shell/tests/TimeSnapshotProbe.cpp	64	sleep_for	10	std::this_thread::sleep_for (std::chrono::milliseconds (10));
+juce_shell/tests/TimeSnapshotProbe.cpp	87	sleep_for	5	std::this_thread::sleep_for (std::chrono::milliseconds (5));
+juce_shell/tests/TimeSnapshotProbe.cpp	118	sleep_for	25	std::this_thread::sleep_for (std::chrono::milliseconds (25));
+juce_shell/tests/TimeSnapshotProbe.cpp	136	sleep_for	450	std::this_thread::sleep_for (std::chrono::milliseconds (450));
+juce_shell/tests/UpdateRecordFixture.h	92	sleep	100	juce::Thread::sleep (100);
+juce_shell/tests/Vst3PrefetchTransportCases.h	56	sleep_for	10	std::this_thread::sleep_for (std::chrono::milliseconds (10));
+juce_shell/tests/app_compare/WinAppWorkerLaunchTest.cpp	13	join		worker.join();
+juce_shell/tests/appearance_contract_test.cpp	154	join		choiceThread.join();
+juce_shell/tests/appearance_contract_test.cpp	155	join		noticeThread.join();
+juce_shell/tests/appearance_contract_test.cpp	183	sleep	5	juce::Thread::sleep (5);
+juce_shell/tests/appearance_contract_test.cpp	196	sleep	5	juce::Thread::sleep (5);
+juce_shell/tests/appearance_contract_test.cpp	238	sleep	500	juce::Thread::sleep (500);
+juce_shell/tests/appearance_contract_test.cpp	258	sleep	5	juce::Thread::sleep (5);
+juce_shell/tests/atomic_file_test.cpp	138	join		for (auto& writer : writers) writer.join();
+juce_shell/tests/automatic_pair_guard_test.cpp	36	wait		allow.wait();
+juce_shell/tests/automatic_pair_guard_test.cpp	38	wait		ready.wait();
+juce_shell/tests/automatic_pair_guard_test.cpp	45	wait_for	2000	const bool immediate = reading.wait_for (std::chrono::seconds (2)) == std::future_status::ready;
+juce_shell/tests/automatic_pair_guard_test.cpp	47	join		writer.join();
+juce_shell/tests/automatic_pair_guard_test.cpp	63	wait_for	2000	return done.wait_for (std::chrono::seconds (2)) == std::future_status::ready;
+juce_shell/tests/automatic_pair_guard_test.cpp	65	wait		changed.wait();
+juce_shell/tests/automatic_pair_guard_test.cpp	112	sleep	100	if (! found) juce::Thread::sleep (100);
+juce_shell/tests/chain_timing_product_test.cpp	95	join		if (audio.joinable()) audio.join();
+juce_shell/tests/chain_timing_product_test.cpp	96	join		if (helper.joinable()) helper.join();
+juce_shell/tests/host_clock_diagnostic/clock_trace_test.cpp	54	join		writer.join();
+juce_shell/tests/isolated/FixtureAudioProgressTest.cpp	30	join		audioFixture.join();
+juce_shell/tests/isolated/FixtureAudioProgressTest.cpp	34	join		for (auto& job : jobs) job.join();
+juce_shell/tests/isolated/HeldFormatTimerResources.cpp	33	wait		ready.wait (state, [&] { return allowDestroy; });
+juce_shell/tests/isolated/HeldFormatTimerResources.cpp	53	wait		ready.wait (state, [&] { return retiring; });
+juce_shell/tests/isolated/HeldFormatTimerResources.cpp	60	join		timer.join();
+juce_shell/tests/isolated/PostHelperIdleWait.cpp	17	wait		assert (wake.wait()); // command queued before producer enters wait
+juce_shell/tests/isolated/PostHelperIdleWait.cpp	18	wait		auto waiting = std::async (std::launch::async, [&] { return wake.wait(); });
+juce_shell/tests/isolated/PostHelperIdleWait.cpp	21	wait		auto second = std::async (std::launch::async, [&] { return wake.wait(); });
+juce_shell/tests/isolated/PostHelperIdleWait.cpp	24	wait		auto released = std::async (std::launch::async, [&] { return wake.wait(); });
+juce_shell/tests/live_blind_product_test.cpp	87	join		if (audio.joinable()) audio.join();
+juce_shell/tests/live_compare/CandidateTransferTest.h	58	join		stale.join();
+juce_shell/tests/live_compare/CandidateTransferTest.h	80	join		first.join();
+juce_shell/tests/live_compare/CandidateTransferTest.h	103	wait		{ entered.set_value(); released.wait(); lastOutput = 2; });
+juce_shell/tests/live_compare/CandidateTransferTest.h	105	wait		entered.get_future().wait();
+juce_shell/tests/live_compare/CandidateTransferTest.h	108	join		leave.set_value(); callback.join();
+juce_shell/tests/live_compare/CountedPublicationLifetimeTest.h	36	join		writer.join();
+juce_shell/tests/live_compare/LiveCompareAlignTest.h	470	join		writer.join();
+juce_shell/tests/live_compare/LiveCompareOwnerLifetimeTest.h	24	sleep_for	1	std::this_thread::sleep_for (std::chrono::milliseconds (1));
+juce_shell/tests/live_compare/LiveCompareOwnerLifetimeTest.h	52	sleep_for	1	std::this_thread::sleep_for (std::chrono::milliseconds (1));
+juce_shell/tests/live_compare/LiveCompareOwnerLifetimeTest.h	55	sleep_for	1	std::this_thread::sleep_for (std::chrono::milliseconds (1));
+juce_shell/tests/live_compare/chain_trace_test.cpp	109	join		consumer.join();
+juce_shell/tests/live_compare/live_compare_correspondence_test.cpp	257	join		writer.join();
+juce_shell/tests/live_compare/reaper_pdc_adapter_test.cpp	248	join		writer.join();
+juce_shell/tests/live_compare/renderer_lease_test.cpp	49	join		release.store (true); audio.join();
+juce_shell/tests/live_compare_aax_group_product_test.cpp	102	join		if (audio.joinable()) audio.join();
+juce_shell/tests/live_compare_aax_group_product_test.cpp	294	wait		audioProgress.wait ([this] { return ! suspendAudio.load() || ! running.load(); });
+juce_shell/tests/live_compare_lifecycle_product_test.cpp	59	join		~Lifecycle() override { stopTimer(); running.store (false); audioProgress.changed(); audio.join(); if (editor) post->editorBeingDeleted (editor.get()); }
+juce_shell/tests/live_compare_lifecycle_product_test.cpp	416	wait		audioProgress.wait ([&] { return ! pause.load() || ! running.load(); });
+juce_shell/tests/live_compare_offset_product_test.cpp	119	join		if (audio.joinable()) audio.join();
+juce_shell/tests/live_compare_pin_product_test.cpp	105	join		if (audio.joinable()) audio.join();
+juce_shell/tests/live_compare_pin_product_test.cpp	213	join		f.audio.join();
+juce_shell/tests/live_compare_processor_benchmark.cpp	161	join		~Benchmark() override { stopTimer(); running.store (false); audio.join(); }
+juce_shell/tests/live_compare_publication_product_test.cpp	76	sleep_for	20	std::this_thread::sleep_for (std::chrono::milliseconds (20));
+juce_shell/tests/live_compare_reentry_product_test.cpp	84	join		{ stopTimer(); running.store (false); matchSpan.releaseForJoin(); audio.join(); pre->releaseResources(); post->releaseResources(); if (alternate) alternate->releaseResources(); }
+juce_shell/tests/live_compare_reentry_product_test.cpp	91	sleep_for	1	"{ require (Steady::now() < deadline, ""bounded callback handoff""); std::this_thread::sleep_for (std::chrono::milliseconds (1)); }"
+juce_shell/tests/live_compare_reentry_product_test.cpp	379	sleep_for	1	{ paused.store (true); std::this_thread::sleep_for (std::chrono::milliseconds (1)); next = Steady::now(); continue; }
+juce_shell/tests/live_compare_timing_product_test.cpp	146	join		if (audio.joinable()) audio.join();
+juce_shell/tests/local_blind_capture_service_test.cpp	46	sleep_for	5	std::this_thread::sleep_for (std::chrono::milliseconds (5));
+juce_shell/tests/local_blind_capture_service_test.cpp	201	sleep_for	100	std::this_thread::sleep_for (std::chrono::milliseconds (100));
+juce_shell/tests/local_blind_capture_service_test.cpp	241	join		concurrentWake.join();
+juce_shell/tests/local_blind_capture_test.cpp	190	join		producer.join(); // storage retirement, independently of PCM publication
+juce_shell/tests/local_blind_host_context_test.cpp	188	join		callback.join();
+juce_shell/tests/local_blind_host_context_test.cpp	301	join		producer.join();
+juce_shell/tests/local_blind_product_test.cpp	97	join		if (audio.joinable()) audio.join();
+juce_shell/tests/local_blind_trial_test.cpp	374	sleep_for		std::this_thread::sleep_for (std::chrono::microseconds (1));
+juce_shell/tests/local_blind_trial_test.cpp	394	join		audio.join();
+juce_shell/tests/local_blind_trial_test.cpp	416	join		admission.join();
+juce_shell/tests/pair_preview_lifetime_test.cpp	55	sleep_for	20	if(cycle%3==2) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+juce_shell/tests/pair_preview_lifetime_test.cpp	70	sleep_for	1	std::this_thread::sleep_for(std::chrono::milliseconds(1));
+juce_shell/tests/pair_preview_lifetime_test.cpp	75	sleep_for	1	std::this_thread::sleep_for(std::chrono::milliseconds(1));
+juce_shell/tests/pair_preview_module.cpp	49	sleep_for	1	std::this_thread::sleep_for (std::chrono::milliseconds (1));
+juce_shell/tests/pre_display_runtime_test.cpp	710	sleep	10	juce::Thread::sleep (10);
+juce_shell/tests/pre_display_runtime_test.cpp	784	sleep	10	juce::Thread::sleep (10);
+juce_shell/tests/pre_display_runtime_test.cpp	794	sleep	10	juce::Thread::sleep (10);
+juce_shell/tests/pre_display_runtime_test.cpp	834	sleep	10	juce::Thread::sleep (10);
+juce_shell/tests/processor_wall_clock_test.cpp	383	sleep_for		std::this_thread::sleep_for (std::chrono::milliseconds (delayMs));
+juce_shell/tests/product_wall_clock_test.cpp	22	sleep_for		std::this_thread::sleep_for (milliseconds (realDelayMs));
+juce_shell/tests/reference_abcv_roles_test.cpp	263	wait		"wait ([] (const auto& s) { return s.referenceReady && s.checkReady; }, ""B and C prepare"");"
+juce_shell/tests/reference_abcv_roles_test.cpp	289	wait		wait ([] (const auto& s) { return s.visualTimeline && s.visualTimeline->aKirin
+juce_shell/tests/reference_abcv_roles_test.cpp	313	wait		"wait ([&] (const auto& s) { return s.checkReady && s.checkSelection->cueId == otherCue; }, ""C prepares its other Cue"");"
+juce_shell/tests/reference_abcv_roles_test.cpp	427	wait		"wait ([] (const auto& s) { return s.referenceReady; }, ""B prepares again"");"
+juce_shell/tests/reference_abcv_roles_test.cpp	481	wait		wait ([] (const auto& s) { return s.referenceSelection != nullptr
+juce_shell/tests/reference_audio_pages_test.cpp	162	join		observer.join();
+juce_shell/tests/reference_audio_streaming_test.cpp	31	sleep_for		std::this_thread::sleep_for (1ms);
+juce_shell/tests/reference_audio_streaming_test.cpp	89	wait		control->condition.wait (guard, [&] { return !control->block; });
+juce_shell/tests/reference_audio_streaming_test.cpp	162	wait_for		require (controlCycle.wait_for (3s) == std::future_status::ready,
+juce_shell/tests/reference_audio_streaming_test.cpp	196	wait		closing.get_future().wait();
+juce_shell/tests/reference_audio_streaming_test.cpp	197	wait_for		require (closed.wait_for (20ms) == std::future_status::timeout && !control->destroyed.load(),
+juce_shell/tests/reference_audio_streaming_test.cpp	200	wait_for		"require (closed.wait_for (3s) == std::future_status::ready, ""close finishes once I/O releases"");"
+juce_shell/tests/reference_audio_streaming_test.cpp	215	wait_for		require (retired.wait_for (20ms) == std::future_status::timeout && !replacement->destroyed.load(),
+juce_shell/tests/reference_audio_streaming_test.cpp	218	wait_for		"require (retired.wait_for (3s) == std::future_status::ready, ""destruction joins without forced thread kill"");"
+juce_shell/tests/reference_audition_runtime_test.cpp	369	sleep	650	juce::Thread::sleep (650);
+juce_shell/tests/reference_b_switch_test.cpp	21	wait		verificationChanged.wait (lock, [] { return ! holdCopy; });
+juce_shell/tests/reference_b_switch_test.cpp	31	wait_for		return verificationChanged.wait_for (lock, std::chrono::seconds (15), [] { return verificationEntered; });
+juce_shell/tests/reference_b_switch_test.cpp	41	wait		verificationChanged.wait (lock, [] { return ! holdVerification; });
+juce_shell/tests/reference_b_switch_test.cpp	52	wait		verificationChanged.wait (lock, [] { return ! holdPathRead; });
+juce_shell/tests/reference_b_switch_test.cpp	315	join		if (! ok) { audition::release (audition::holdPathRead); callback.join(); }
+juce_shell/tests/reference_b_switch_test.cpp	320	wait_for		const bool entered = audition::verificationChanged.wait_for (lock, std::chrono::seconds (15),
+juce_shell/tests/reference_b_switch_test.cpp	346	join		callback.join();
+juce_shell/tests/reference_library_sets_test.cpp	159	wait		"wait (""reference_source_changed"");"
+juce_shell/tests/reference_library_sets_test.cpp	162	sleep	1100	juce::Thread::sleep (1100);
+juce_shell/tests/reference_library_sets_test.cpp	165	wait		"wait (""reference_source_read_failed"");"
+juce_shell/tests/reference_library_test.cpp	212	wait		wait ([] (const auto& state) { return state.libraryReceived && state.checkReady && state.versions.size() == 1; });
+juce_shell/tests/reference_library_test.cpp	224	wait		wait ([] (const auto& state) { return state.versionReady; });
+juce_shell/tests/reference_library_test.cpp	231	wait		"wait ([] (const auto& state) { return state.checkReady && state.checkSelection->checkLabel == ""Dynamics""; });"
+juce_shell/tests/reference_library_test.cpp	284	wait		wait ([] (const auto& state) { return state.manifestRevision == 2; });
+juce_shell/tests/reference_library_test.cpp	299	sleep	150	juce::Thread::sleep (150);
+juce_shell/tests/reference_library_test.cpp	318	sleep	150	juce::Thread::sleep (150);
+juce_shell/tests/reference_library_test.cpp	333	wait		wait ([] (const auto& state) { return state.versionReady && state.checkReady; });
+juce_shell/tests/reference_library_test.cpp	395	wait		wait ([] (const auto& state) { return state.versionSelection->auditionPages == ref::AuditionPageState::sourceUnavailable && state.checkReady; });
+juce_shell/tests/reference_listen_product_test.cpp	6	wait		// screen and says nothing for a short wait (INV-LC21); past 3 s it says what plays and how to return,
+juce_shell/tests/reference_lower_a_product_test.cpp	92	join		stopTimer(); running.store (false); audio.join();
+juce_shell/tests/reference_pending_audition_test.cpp	100	wait	5000	releaseReader.wait (5000);
+juce_shell/tests/reference_pending_audition_test.cpp	102	wait	2000	const bool entered = readerEntered.wait (2000);
+juce_shell/tests/reference_pending_audition_test.cpp	105	join		refill.join();
+juce_shell/tests/reference_pending_audition_test.cpp	162	wait	5000	if (!beginConflict.wait (5000)) return;
+juce_shell/tests/reference_pending_audition_test.cpp	164	wait	5000	conflictEntered.signal(); leaveConflict.wait (5000);
+juce_shell/tests/reference_pending_audition_test.cpp	167	wait	2000	if (before) { beginConflict.signal(); injected = conflictEntered.wait (2000); }
+juce_shell/tests/reference_pending_audition_test.cpp	175	join		leaveConflict.signal(); beginConflict.signal(); contender.join();
+juce_shell/tests/reference_pending_audition_test.cpp	266	wait		wait ([] (const auto& s) { return s.checkArmable && !s.versions.empty(); });
+juce_shell/tests/reference_pending_audition_test.cpp	269	wait		wait ([] (const auto& s) { return s.versionArmable && s.checkArmable; });
+juce_shell/tests/reference_pending_audition_test.cpp	301	wait		wait ([] (const auto& s) { return s.checkReady; });
+juce_shell/tests/reference_pending_audition_test.cpp	389	wait		"wait ([] (const auto& s) { return s.checkArmable && s.checkSelection->comparisonMode == ""loudness_match""; });"
+juce_shell/tests/reference_pending_audition_test.cpp	391	wait		host (true); wait ([] (const auto& s) { return s.checkReady; });
+juce_shell/tests/reference_pending_audition_test.cpp	405	wait		wait ([] (const auto& s) { return s.checkArmable && s.checkReady; });
+juce_shell/tests/reference_pending_audition_test.cpp	417	wait		"wait ([] (const auto& s) { return s.checkArmable && s.checkSelection->comparisonMode == ""loudness_match""; });"
+juce_shell/tests/reference_pending_audition_test.cpp	418	wait		host (true); wait ([] (const auto& s) { return s.checkReady; });
+juce_shell/tests/reference_pending_audition_test.cpp	456	wait		host (true); wait ([] (const auto& s) { return s.checkReady; });
+juce_shell/tests/reference_pending_audition_test.cpp	487	wait		wait ([] (const auto& s) { return s.checkSelection->auditionPages == ref::AuditionPageState::sourceUnavailable; });
+juce_shell/tests/reference_pending_audition_test.cpp	494	wait		host (true); wait ([] (const auto& s) { return s.checkReady && s.checkSelection->auditionPages != ref::AuditionPageState::sourceUnavailable; });
+juce_shell/tests/reference_runtime_blind_test_support.h	313	join		identityReader.join();
+juce_shell/tests/reference_runtime_blind_test_support.h	334	join		callback.join();
+juce_shell/tests/reference_runtime_v2_refresh_test_support.h	20	stopThread	1000	~RefreshTransport() override { stopThread (1000); }
+juce_shell/tests/reference_runtime_v2_refresh_test_support.h	28	sleep	10	juce::Thread::sleep (10);
+juce_shell/tests/reference_runtime_v2_refresh_test_support.h	194	sleep	12	juce::Thread::sleep (12);
+juce_shell/tests/reference_runtime_v2_workspace_test.cpp	296	wait		"require (reference_wait_diagnostic::wait (""initial_revision4_48000"", controller, [&] {"
+juce_shell/tests/reference_runtime_v2_workspace_test.cpp	341	sleep	650	juce::Thread::sleep (650);
+juce_shell/tests/reference_runtime_v2_workspace_test.cpp	351	wait		"const auto converted = reference_wait_diagnostic::wait (""convert_44100"", controller, [&] {"
+juce_shell/tests/reference_runtime_v2_workspace_test.cpp	382	wait		"require (reference_wait_diagnostic::wait (""measured_revision5_48000"", controller, [&] {"
+juce_shell/tests/reference_visual_test.cpp	43	sleep	1	if (blockBinding) { entered = true; ref::notifyReferenceTestCommit(); while (blockBinding) juce::Thread::sleep (1); }
+juce_shell/tests/reference_visual_test.cpp	62	wait		"require (wait ([] (const auto& state) { return !state.observing; }), ""hidden view starts without an analysis owner"");"
+juce_shell/tests/reference_visual_test.cpp	80	sleep	150	observation.setPresented (true); juce::Thread::sleep (150);
+juce_shell/tests/reference_visual_test.cpp	85	wait		"require (wait ([] (const auto& state) { return state.observing; }), ""view uses the released analysis slot"");"
+juce_shell/tests/reference_visual_test.cpp	92	wait		"require (wait ([&] (const auto& state) { return state.observing && state.pass > previousPass; }), ""observation can share admitted audition work"");"
+juce_shell/tests/reference_visual_test.cpp	107	wait		"require (wait ([] (const auto& state) { return state.bins.size() == 80 && state.bins[39].pass != 0; }), ""same-song bins are placed at the verified source position"");"
+juce_shell/tests/reference_visual_test.cpp	122	wait		require (wait ([] (const auto& state) { return std::abs (state.binding.gainDb + 3.0) < 1.0e-9 && state.binding.matched; }),
+juce_shell/tests/reference_visual_test.cpp	130	wait		"require (wait ([] (const auto& state) { return state.aKirin && state.aKirin->wantedFrames == 30; }), ""a shorter A window reaches the display"");"
+juce_shell/tests/reference_visual_test.cpp	132	wait		require (wait ([] (const auto& state) { return state.aKirin && state.aKirin->wantedFrames == 20 && state.aKirin->frames == 20; }),
+juce_shell/tests/reference_visual_test.cpp	135	wait		"require (wait ([] (const auto& state) { return state.aKirin && state.aKirin->wantedFrames == ref::aWindowMaximumBlocks; }), ""ALL reaches the display"");"
+juce_shell/tests/reference_visual_test.cpp	142	wait		"require (wait ([] (const auto& state) { return ! state.aKirin; }), ""RESET drops A's window"");"
+juce_shell/tests/reference_visual_test.cpp	147	wait		"require (wait ([] (const auto& state) { return state.aKirin && state.aKirin->frames == 1; }), ""A's window starts again from the next sound"");"
+juce_shell/tests/reference_visual_test.cpp	161	wait		"require (wait ([&] (const auto& state) { return state.aTicks && state.aTicks->size() >= ticksBefore + 3; }), ""the range strips keep the held-back blocks"");"
+juce_shell/tests/reference_visual_test.cpp	162	wait		"require (wait ([] (const auto& state) { return ! state.aKirin; }), ""the blocks from before RESET never reach A's window"");"
+juce_shell/tests/reference_visual_test.cpp	164	wait		"require (wait ([] (const auto& state) { return state.aKirin && state.aKirin->frames == 1; }), ""the first block after RESET starts A's window"");"
+juce_shell/tests/reference_visual_test.cpp	167	wait		"require (wait ([&] (const auto& state) { return state.binding.key == ""verified-map-2"" && state.pass != measured->pass"
+juce_shell/tests/reference_visual_test.cpp	172	wait		"require (wait ([] (const auto& state) { return state.bins[61].pass == state.pass; }), ""seek publishes a new pass"");"
+juce_shell/tests/reference_visual_test.cpp	235	wait		"require (wait ([] (const auto& state) { return state.observing; }), ""reopen can reacquire after handoff"");"
+juce_shell/tests/reference_visual_test.cpp	238	waitForIdle	30000	"require (revisions.waitForIdle (std::chrono::seconds (30)), ""previous source check completes"");"
+juce_shell/tests/reference_visual_test.cpp	243	wait		require (wait ([] (const auto& state) { return state.binding.aligned && state.observing && state.pairedObserving; }),
+juce_shell/tests/reference_visual_test.cpp	260	wait		require (wait ([] (const auto& state) {
+juce_shell/tests/reference_visual_test.cpp	264	wait		require (wait ([] (const auto& state) { return state.binding.aligned && state.observing && state.pairedObserving; }),
+juce_shell/tests/reference_whole_song_fixture.h	106	sleep	5	juce::Thread::sleep (5);
+juce_shell/tests/reference_whole_song_fixture.h	159	sleep	5	juce::Thread::sleep (5);
+juce_shell/tests/shipping_wall_clock_test.cpp	15	sleep_for		std::this_thread::sleep_for (milliseconds (25));
+juce_shell/tests/storage_paths_test.cpp	86	sleep_for	10	std::this_thread::sleep_for (std::chrono::milliseconds (10));
+juce_shell/tests/update_checker_test.cpp	26	sleep	1	juce::Thread::sleep (1);
+juce_shell/tests/update_checker_test.cpp	79	sleep	100	juce::Thread::sleep (100);
+juce_shell/tests/update_checker_test.cpp	220	sleep	1	while (! cancel.load() || ! mayReturn.load()) juce::Thread::sleep (1);
+juce_shell/tests/update_checker_test.cpp	358	sleep	1	while (! cancel.load()) juce::Thread::sleep (1);
+juce_shell/tests/update_checker_test.cpp	379	sleep	100	{ ++calls; entered = true; juce::Thread::sleep (100); return wire; };
+juce_shell/tests/update_checker_test.cpp	395	sleep	1	{ ++calls; entered = true; while (! finishOwner && ! cancelled) juce::Thread::sleep (1); return wire; };
+juce_shell/tests/update_checker_test.cpp	446	sleep	1	while (! cancelled && juce::Time::getMillisecondCounterHiRes() < deadline) juce::Thread::sleep (1);
+juce_shell/tests/update_runtime_integration_test.cpp	30	sleep	5	juce::Thread::sleep (5);
+juce_shell/tests/update_runtime_integration_test.cpp	189	sleep	1	while (! cancelled) juce::Thread::sleep (1);
+juce_shell/tests/update_runtime_integration_test.cpp	190	sleep	20	juce::Thread::sleep (20); // Destructor must wait for an in-flight worker to return.
+juce_shell/tests/update_runtime_integration_test.cpp	264	sleep	1	while (! releaseFetch && ! cancelled) juce::Thread::sleep (1);
+juce_shell/tests/update_store_test.cpp	63	join		thread.join();

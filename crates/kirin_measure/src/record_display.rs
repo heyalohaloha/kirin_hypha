@@ -1,4 +1,4 @@
-//! Keep世代に結び付いたRecord表示スナップショット。
+//! Record世代に結び付いたRecord表示スナップショット。
 //!
 //! 計測・TRACE・plugin_dataの正本とは独立したread-only presentation cache。
 //! Measure/IO Threadが同じ`RecordStateMachine`経由で更新し、GUIは世代付きの
@@ -19,15 +19,35 @@ pub enum RecordDisplayStatus {
     Dismissed,
 }
 
+/// What this exact writer had proved when it closed. The metering summary is independent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum RecordArtifact {
+    #[default]
+    Unknown,
+    Published,
+    PairPending,
+    Diagnostic,
+    WriteFailed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordDisplayPair {
+    pub project_hash: String,
+    pub pre_instance_id: String,
+    pub binding_generation: u64,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RecordDisplaySnapshot {
+    pub artifact: RecordArtifact,
     pub generation: u64,
     pub status: RecordDisplayStatus,
     pub measure: Option<MeasureResult>,
     pub summary: Option<SessionSummary>,
     pub delta: Option<DeltaResult>,
-    /// このKeep世代のPOST差分を作ったPRE。表示整合性の照合だけに使う。
-    pub pair_pre_instance_id: Option<String>,
+    /// このRecord世代のPOST差分を作ったPRE。表示整合性の照合だけに使う。
+    pub pair: Option<RecordDisplayPair>,
     pub measure_started: bool,
 }
 
@@ -118,7 +138,7 @@ impl RecordDisplayStore {
         &self,
         generation: u64,
         delta: DeltaResult,
-        pair_pre_instance_id: Option<String>,
+        pair: Option<RecordDisplayPair>,
     ) {
         let mut state = self.lock();
         if state.generation != generation
@@ -130,9 +150,12 @@ impl RecordDisplayStore {
         {
             return;
         }
-        if state.pair_pre_instance_id.is_none() {
-            state.pair_pre_instance_id =
-                pair_pre_instance_id.filter(|instance_id| !instance_id.is_empty());
+        if state.pair.is_some() && state.pair != pair {
+            // A later observation cannot replace data under the frozen Record label.
+            return;
+        }
+        if state.pair.is_none() {
+            state.pair = pair;
         }
         state.delta = Some(materialize_last_active(delta));
     }
@@ -151,6 +174,19 @@ impl RecordDisplayStore {
         state.status = RecordDisplayStatus::Finalized;
     }
 
+    pub(crate) fn set_artifact_at_close(&self, generation: u64, value: RecordArtifact) {
+        let mut state = self.lock();
+        if generation != 0
+            && state.generation == generation
+            && !matches!(
+                state.status,
+                RecordDisplayStatus::Empty | RecordDisplayStatus::Dismissed
+            )
+        {
+            state.artifact = value;
+        }
+    }
+
     pub fn mark_unavailable(&self, generation: u64) {
         let mut state = self.lock();
         if state.generation != generation
@@ -166,8 +202,8 @@ impl RecordDisplayStore {
         state.status = RecordDisplayStatus::Unavailable;
     }
 
-    /// A Keep aborted before it was committed has no result: its display ends without one, and
-    /// a late drain of the same generation can no longer finalize a short Keep there.
+    /// A Record aborted before it was committed has no result: its display ends without one, and
+    /// a late drain of the same generation can no longer finalize a short Record there.
     pub fn abandon(&self, generation: u64) {
         let mut state = self.lock();
         if state.generation == generation {
@@ -272,177 +308,5 @@ fn delta_from_snapshot(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn summary(i: f64) -> SessionSummary {
-        SessionSummary {
-            lufs_i: Some(i),
-            lra: Some(4.0),
-            max_true_peak: Some(-0.5),
-            layout: None,
-        }
-    }
-
-    #[test]
-    fn successful_generation_is_live_finalized_held_then_dismissed() {
-        let store = RecordDisplayStore::default();
-        store.begin(7);
-        store.mark_measure_started(7);
-        store.publish_measure(
-            7,
-            MeasureResult {
-                lufs_m: Some(-14.0),
-                computed: true,
-                ..MeasureResult::default()
-            },
-            summary(-14.5),
-        );
-        store.request_stop(7);
-        assert_eq!(store.snapshot().status, RecordDisplayStatus::Finalizing);
-        store.finalize(7, Some(summary(-14.2)));
-        let held = store.snapshot();
-        assert_eq!(held.status, RecordDisplayStatus::Finalized);
-        assert_eq!(held.summary.and_then(|value| value.lufs_i), Some(-14.2));
-        store.dismiss_on_watch_result();
-        assert_eq!(store.snapshot().status, RecordDisplayStatus::Dismissed);
-    }
-
-    #[test]
-    fn stop_before_measure_entry_finalizes_empty_without_hanging() {
-        let store = RecordDisplayStore::default();
-        store.begin(1);
-        store.request_stop(1);
-        let snapshot = store.snapshot();
-        assert_eq!(snapshot.status, RecordDisplayStatus::Finalized);
-        assert!(snapshot.measure.is_none());
-        assert!(snapshot.summary.is_none());
-    }
-
-    #[test]
-    fn measure_entry_racing_with_stop_reopens_empty_result_for_finalization() {
-        let store = RecordDisplayStore::default();
-        store.begin(4);
-        store.request_stop(4);
-        assert_eq!(store.snapshot().status, RecordDisplayStatus::Finalized);
-        store.mark_measure_started(4);
-        let snapshot = store.snapshot();
-        assert_eq!(snapshot.status, RecordDisplayStatus::Finalizing);
-        assert!(snapshot.measure_started);
-    }
-
-    #[test]
-    fn stale_generation_callbacks_cannot_overwrite_next_keep() {
-        let store = RecordDisplayStore::default();
-        store.begin(2);
-        store.begin(3);
-        store.publish_measure(2, MeasureResult::default(), summary(-30.0));
-        store.finalize(2, Some(summary(-30.0)));
-        let snapshot = store.snapshot();
-        assert_eq!(snapshot.generation, 3);
-        assert_eq!(snapshot.status, RecordDisplayStatus::Live);
-        assert!(snapshot.summary.is_none());
-    }
-
-    #[test]
-    fn failed_finalize_discards_live_integrated_value() {
-        let store = RecordDisplayStore::default();
-        store.begin(4);
-        store.mark_measure_started(4);
-        store.publish_measure(4, MeasureResult::default(), summary(-12.0));
-        store.request_stop(4);
-        store.mark_unavailable(4);
-        let snapshot = store.snapshot();
-        assert_eq!(snapshot.status, RecordDisplayStatus::Unavailable);
-        assert!(snapshot.summary.is_none());
-    }
-
-    #[test]
-    fn stale_delta_is_materialized_from_last_active_for_result_hold() {
-        let store = RecordDisplayStore::default();
-        store.begin(5);
-        store.mark_measure_started(5);
-        store.publish_delta(
-            5,
-            DeltaResult {
-                mode: DeltaMode::Stale,
-                last_active: Some(DeltaSnapshot {
-                    lufs: Some(1.0),
-                    lufs_s: Some(2.0),
-                    ..DeltaSnapshot::default()
-                }),
-                ..DeltaResult::default()
-            },
-            Some("pre-a".to_string()),
-        );
-        let snapshot = store.snapshot();
-        assert_eq!(snapshot.pair_pre_instance_id.as_deref(), Some("pre-a"));
-        let delta = snapshot.delta.expect("delta");
-        assert_eq!(delta.mode, DeltaMode::Stale);
-        assert_eq!(delta.lufs, Some(1.0));
-        assert_eq!(delta.lufs_s, Some(2.0));
-    }
-
-    #[test]
-    fn delta_before_measure_entry_cannot_contaminate_empty_keep() {
-        let store = RecordDisplayStore::default();
-        store.begin(6);
-        store.publish_delta(
-            6,
-            DeltaResult {
-                lufs: Some(1.0),
-                lufs_s: Some(2.0),
-                ..DeltaResult::default()
-            },
-            Some("pre-old".to_string()),
-        );
-        store.request_stop(6);
-
-        let snapshot = store.snapshot();
-        assert_eq!(snapshot.status, RecordDisplayStatus::Finalized);
-        assert!(!snapshot.measure_started);
-        assert!(snapshot.delta.is_none());
-        assert!(snapshot.pair_pre_instance_id.is_none());
-    }
-
-    #[test]
-    fn pair_identity_is_frozen_per_keep_generation() {
-        let store = RecordDisplayStore::default();
-        store.begin(8);
-        store.mark_measure_started(8);
-        store.publish_delta(8, DeltaResult::default(), Some("pre-original".to_string()));
-        store.publish_delta(
-            8,
-            DeltaResult::default(),
-            Some("pre-replacement".to_string()),
-        );
-        assert_eq!(
-            store.snapshot().pair_pre_instance_id.as_deref(),
-            Some("pre-original")
-        );
-
-        store.begin(9);
-        assert!(store.snapshot().pair_pre_instance_id.is_none());
-    }
-
-    #[test]
-    fn wav_binding_notice_is_generation_bound_and_nonblocking() {
-        let store = RecordDisplayStore::default();
-        store.begin(1);
-        store.set_wav_binding_pending(1, true);
-        assert_eq!(store.try_wav_binding_pending(1), Some(false));
-        store.request_stop(1);
-        store.set_wav_binding_pending(1, true);
-        assert_eq!(store.try_wav_binding_pending(1), Some(true));
-        let guard = store.lock();
-        assert_eq!(store.try_wav_binding_pending(1), None);
-        drop(guard);
-        store.begin(2);
-        store.set_wav_binding_pending(1, true);
-        assert_eq!(store.try_wav_binding_pending(2), Some(false));
-        store.request_stop(2);
-        store.set_wav_binding_pending(2, true);
-        store.abandon(2);
-        assert_eq!(store.try_wav_binding_pending(2), Some(false));
-    }
-}
+#[path = "record_display_tests.rs"]
+mod tests;

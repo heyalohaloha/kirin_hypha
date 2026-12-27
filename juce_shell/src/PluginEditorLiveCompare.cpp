@@ -1,12 +1,15 @@
 #include "PluginEditor.h"
+#include "HyphaDisplayNumber.h"
+#include "HyphaUnconfirmedTransportNotice.h"
+#include "HyphaNamedComparisonEvidence.h"
 #include "HyphaQueuedStartText.h"
-#include "HyphaKeepPreWait.h"
 #include "HyphaLiveCompareActionResult.h"
 #include "HyphaLiveCompareRecoveryText.h"
 #include "HyphaReferenceAuditionRecoveryText.h"
 #include "HyphaLocalBlindAdmissionText.h"
 #include "HyphaLiveStartAfterReturn.h"
 #include "HyphaPairLabels.h"
+#include "HyphaLanguage.h"
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 #include <cmath>
 #include <cstdlib>
@@ -18,45 +21,21 @@ namespace
 using hypha::live_compare::MatchChoice;
 using hypha::live_compare::MatchFailure;
 using hypha::live_compare::MatchPlan;
-juce::String signedDb (double db)
-{
-    const auto hundredths = juce::roundToInt (db * 100.0);
-    if (hundredths == 0)
-        return "0.00 dB";
-    const auto magnitude = std::abs (hundredths);
-    return juce::String (hundredths > 0 ? "+" : "-") + juce::String (magnitude / 100) + "."
-         + juce::String (magnitude % 100).paddedLeft ('0', 2) + " dB";
-}
-juce::String magnitudeDb (double db)
-{
-    return signedDb (std::fabs (db)).trimCharactersAtStart ("+");
-}
-// INV-LC7: the offset as a fact, without a judgement (R-22), in milliseconds at the rate the ring
-// counts in. The host's rate is not read here: a processor prepared without it reports none.
-juce::String offsetText (std::int64_t lag, double sampleRate, bool candidate)
-{
-    if (sampleRate <= 0.0)
-        return {};
-    const auto ms = std::fabs (static_cast<double> (lag)) * 1000.0 / sampleRate;
-    return juce::String (candidate ? "A " : "PRE ") + juce::String (ms, 2) + (lag < 0 ? " ms early" : " ms late");
-}
-// INV-LC28: the amount the audition's read position already takes up.
-juce::String alignedText (double ms, bool candidate)
-{
-    return juce::String (candidate ? "A " : "PRE ") + juce::String (ms, 2) + " ms aligned";
-}
-juce::String matchFailure (MatchFailure failure)
+#include "HyphaLiveCompareValueText.h"
+juce::String matchFailure (MatchFailure failure,
+                          hypha::live_compare::SignalHint hint = hypha::live_compare::SignalHint::unknown)
 {
     switch (failure)
     {
         case MatchFailure::none:            return {};
         // These only end a MATCH at its deadline (it measures again until then); LISTEN goes on.
-        case MatchFailure::notProven:       return "No MATCH: timing not confirmed";
+        case MatchFailure::notProven:       return "Timing not confirmed. Retry MATCH";
         case MatchFailure::tooShort:        return "No MATCH: play at least 3 seconds";
         case MatchFailure::wholeSpanLost: return "ALL PLAYED lost audio. END and restart.";
-        case MatchFailure::overwritten:
-        case MatchFailure::notEnoughSignal: return "No MATCH: not enough signal";
-        case MatchFailure::outOfRange:      return "MATCH over 24 dB";
+        case MatchFailure::overwritten:     return "No MATCH: the window changed.\nPlay the passage again.";
+        case MatchFailure::notEnoughSignal: return hypha::live_compare::namedSignalNotice (hint);
+        case MatchFailure::unsupportedRate: return "Rate unsupported. Try a 48 kHz project";
+        case MatchFailure::outOfRange:      return "MATCH over 24 dB. Check levels";
         case MatchFailure::stale:
         case MatchFailure::invalidPlan:     return "MATCH failed; try again";
     }
@@ -105,7 +84,7 @@ void KirinHyphaEditor::matchLiveCompare (std::uint64_t menuGeneration)
             || result.failure == MatchFailure::notEnoughSignal || result.failure == MatchFailure::stale
             || result.failure == MatchFailure::tooShort || result.failure == MatchFailure::overwritten;
         if (waiting) processorRef.requestLiveCompareMatch();
-        else showToast (matchFailure (result.failure));
+        else showRefusal (matchFailure (result.failure));
         return;
     }
     if (menuGeneration != UINT64_MAX && (! result.generationBound || result.generation != menuGeneration))
@@ -115,7 +94,7 @@ void KirinHyphaEditor::matchLiveCompare (std::uint64_t menuGeneration)
     if (plan.failure != MatchFailure::none)
     {
         refreshLiveCompare();
-        showToast (matchFailure (plan.failure));
+        showRefusal (matchFailure (plan.failure));
         return;
     }
     if (plan.needsApproval)
@@ -130,37 +109,51 @@ void KirinHyphaEditor::matchLiveCompare (std::uint64_t menuGeneration)
 void KirinHyphaEditor::chooseLiveCompareMatch (const MatchPlan& plan)
 {
     const bool candidate = processorRef.candidateCompareActive();
-    const auto heading = juce::String (candidate ? "A needs " : "PRE needs ") + signedDb (plan.neededPreGainDb)
-        + "; TP ceiling allows " + signedDb (plan.limitedPreGainDb);
-    const auto lower = juce::String (candidate ? "Lower B by " : "Lower POST by ")
-        + magnitudeDb (plan.lowerPostGainDb) + (candidate ? "; A stays at its level" : "; PRE stays at its level");
-    const auto limit = juce::String (candidate ? "Raise A by " : "Raise PRE by ") + signedDb (plan.limitedPreGainDb) + " only (TP LIMIT)";
+    // A remeasured plan may need no approval of its own: one button then applies exactly what it shows.
+    const auto heading = ! plan.needsApproval ? juce::String() : juce::String (candidate ? "A needs " : "PRE needs ")
+        + signedDb (plan.neededPreGainDb) + "; TP ceiling allows " + signedDb (plan.limitedPreGainDb);
+    const auto lower = ! plan.needsApproval ? juce::String (candidate ? "Apply MATCH: A " : "Apply MATCH: PRE ") + signedDb (plan.preGainDb)
+        : juce::String (candidate ? "Lower B by " : "Lower POST by ")
+            + magnitudeDb (plan.lowerPostGainDb) + (candidate ? "; A stays at its level" : "; PRE stays at its level");
+    const auto limit = ! plan.needsApproval ? juce::String()
+        : juce::String (candidate ? "Raise A by " : "Raise PRE by ") + signedDb (plan.limitedPreGainDb) + " only (TP LIMIT)";
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     auto& matchAnchor = observatoryView.liveMatchAnchor();
     auto& anchor = matchAnchor.isVisible() ? matchAnchor : observatoryView.operationsMenuAnchor();
     matchChoicePopup.open (scaleRoot, scaleRoot.getLocalArea (&anchor, anchor.getLocalBounds()), heading, lower, limit,
         logicalPresentationContext(), [safe, plan] (int result)
-        { if (safe != nullptr) safe->handleLiveCompareMatchChoice (plan, result); });
+        { if (safe != nullptr) safe->handleLiveCompareMatchChoice (plan, result); },
+        plan.remeasured ? "The sound changed, so it was measured again." : "");
 }
 
 void KirinHyphaEditor::handleLiveCompareMatchChoice (const MatchPlan& plan, int result)
 {
     if (! liveBlindOpen && (result == 1 || result == 2))
-        applyLiveCompareChoice (plan, result == 1 ? MatchChoice::lowerPost : MatchChoice::limitPre);
+        applyLiveCompareChoice (plan, ! plan.needsApproval ? MatchChoice::basis
+            : result == 1 ? MatchChoice::lowerPost : MatchChoice::limitPre);
 }
 
-void KirinHyphaEditor::applyLiveCompareChoice (const MatchPlan& plan, MatchChoice choice)
+void KirinHyphaEditor::applyLiveCompareChoice (const MatchPlan& plan, MatchChoice choice, int attempt)
 {
     hypha::live_compare::MatchApplication applied;
     std::uint64_t generation = 0;
     hypha::live_compare_ui::performAction (hypha::live_compare_ui::ActionFaultScope::duringAction,
-        [this, &plan, choice, &applied, &generation]
+        [this, &plan, choice, attempt, &applied, &generation]
         {
             generation = processorRef.liveCompareStatus().sessionGeneration;
             applied = processorRef.applyLiveCompareMatch (plan, choice);
             if (applied.failure == MatchFailure::stale)
             {
-                processorRef.requestLiveCompareMatch();
+                const bool asked = choice != MatchChoice::basis || plan.remeasured; // the user chose a value
+                const bool lockOnly = applied.stale == hypha::live_compare::MatchStale::formatLock;
+                if (lockOnly && attempt < 3) // nothing changed: the same approved value, on the next tick
+                    liveMatchRetry = [this, plan, choice, attempt] { applyLiveCompareChoice (plan, choice, attempt + 1); };
+                else if (lockOnly) // told after the closing refresh, like any other refusal
+                {
+                    if (asked) chooseLiveCompareMatch (plan);
+                    return hypha::live_compare_ui::ActionOutcome::refusal;
+                }
+                else processorRef.requestLiveCompareMatch (asked); // a new value needs a new press
                 return hypha::live_compare_ui::ActionOutcome::stale;
             }
             if (! applied) return hypha::live_compare_ui::ActionOutcome::refusal;
@@ -180,11 +173,11 @@ void KirinHyphaEditor::applyLiveCompareChoice (const MatchPlan& plan, MatchChoic
         { return hypha::live_compare_ui::currentNamedAction (processorRef.liveCompareStatus(), generation, true); },
         [this, &plan, choice, &applied]
         {
-            showToast (! applied ? matchFailure (applied.failure)
-                : choice == MatchChoice::lowerPost ? juce::String (processorRef.candidateCompareActive() ? "MATCH: B " : "MATCH: POST ") + signedDb (plan.lowerPostGainDb)
+            showResult (static_cast<bool> (applied), ! applied ? matchFailure (applied.failure)
+                : (choice == MatchChoice::lowerPost ? juce::String (processorRef.candidateCompareActive() ? "MATCH: B " : "MATCH: POST ") + signedDb (plan.lowerPostGainDb)
                 : choice == MatchChoice::limitPre
                     ? juce::String (processorRef.candidateCompareActive() ? "TP limit: A " : "TP limit: PRE ") + signedDb (plan.limitedPreGainDb) + ", need " + signedDb (plan.neededPreGainDb)
-                    : juce::String (processorRef.candidateCompareActive() ? "MATCH: A " : "MATCH: PRE ") + signedDb (plan.preGainDb));
+                    : juce::String (processorRef.candidateCompareActive() ? "MATCH: A " : "MATCH: PRE ") + signedDb (plan.preGainDb)) + matchMeasuredDetail (plan));
         });
 }
 
@@ -196,24 +189,28 @@ bool KirinHyphaEditor::monitorLiveCompareOffset (const hypha::live_compare::Stat
     const auto alignedMs = processorRef.liveCompareAlignMs();
     // INV-LC10: past 3 s a strong estimate the clock cannot act on is told with its amount; PRE plays.
     const auto notice = offsetText (status.contentJumpLagFrames, observed.sampleRate, processorRef.candidateCompareActive());
+    const bool unconfirmed = status.active && !(status.prolongedWait && status.contentHeld)
+        && !status.contentNotRemeasured && processorRef.candidateAlignUnconfirmed();
     liveCompareWarning = status.active && status.prolongedWait && status.contentHeld
         ? (notice.isEmpty() ? juce::String() : notice + " / ") + hypha::live_compare_ui::chainDelayNotice()
         : status.active && status.contentNotRemeasured ? hypha::live_compare_ui::notRemeasuredNotice()
-        : status.active && processorRef.candidateAlignUnconfirmed() ? hypha::live_compare_ui::candidateUnconfirmedNotice()
+        : unconfirmed ? hypha::live_compare_ui::positionUnknown
         : status.active && status.verdict == hypha::live_compare::Verdict::accepted
             && processorRef.liveCompareAlignPending() ? (processorRef.candidateCompareActive() ? "Aligning A" : "Aligning PRE")
         : status.active && status.contentUnmeasured
             ? juce::String (hypha::live_compare_ui::unmeasuredNotice()) + " / " + hypha::live_compare_ui::chainDelayNotice()
-        : status.active && observed.verifySamples ? "Repeated audio: checked per block"
+        : status.active && observed.verifySamples ? "Repeated audio: position checked each time"
         : status.active && alignedMs > 0.0 ? alignedText (alignedMs, processorRef.candidateCompareActive())
         : status.active && observed.settled && std::llabs (observed.lagFrames) > 1
             ? offsetText (observed.lagFrames, observed.sampleRate, processorRef.candidateCompareActive()) : juce::String();
-    return false;
+    // Only the named editor identifies a side. A timing estimate is not a fault.
+    return unconfirmed;
 }
 
 bool KirinHyphaEditor::refreshLiveCompare()
 {
     processorRef.serviceLiveCompare();
+    const auto openingRun = processorRef.liveComparePlaybackRun();
     const auto status = processorRef.liveCompareStatus();
     if (! status.active || status.finishing || liveBlindOpen) matchChoicePopup.close();
     if (liveBlindOpen) return false; // no identity-bearing notices or gain labels in Blind
@@ -227,7 +224,11 @@ bool KirinHyphaEditor::refreshLiveCompare()
     MatchPlan pendingPlan; bool applied = false;
     if (processorRef.takeLiveCompareMatch (pendingPlan, applied))
     {
-        if (pendingPlan.failure != MatchFailure::none) showToast (matchFailure (pendingPlan.failure));
+        const hypha::live_compare_ui::NamedMatchToastScope signalScope {
+            pendingPlan.signalHintGeneration, openingRun, pendingPlan.signalHint };
+        if (pendingPlan.failure == MatchFailure::notEnoughSignal && signalScope)
+            showRefusal ("MATCH failed. Retry MATCH", signalScope);
+        else if (pendingPlan.failure != MatchFailure::none) showRefusal (matchFailure (pendingPlan.failure));
         else if (!applied) chooseLiveCompareMatch (pendingPlan);
         else
         {
@@ -236,7 +237,7 @@ bool KirinHyphaEditor::refreshLiveCompare()
             liveCompareAuto.limit = hypha::live_compare::FollowLimit::none;
             liveCompareAuto.peakDbtp = pendingPlan.prePeakDbtp;
             liveCompareAuto.matchKnown = true;
-            showToast (juce::String (processorRef.candidateCompareActive() ? "MATCH: A " : "MATCH: PRE ") + signedDb (pendingPlan.preGainDb));
+            showToast (juce::String (processorRef.candidateCompareActive() ? "MATCH: A " : "MATCH: PRE ") + signedDb (pendingPlan.preGainDb) + matchMeasuredDetail (pendingPlan));
         }
     }
     processorRef.takeLiveComparePreWait(); // diagnostic receipt; short waits have no UI state
@@ -261,14 +262,49 @@ bool KirinHyphaEditor::refreshLiveCompare()
         newFault = true;
     }
     liveCompareActiveSeen = status.active && ! status.finishing;
-    newFault = monitorLiveCompareOffset (status, now) || newFault;
+    const bool unconfirmed = monitorLiveCompareOffset (status, now);
     // B, C or V in REF may hold the output; past 3 s LISTEN says so. The choice stays.
     const auto auditionSlot = processorRef.referenceOutputSlot();
-    const auto presentation = hypha::live_compare_ui::candidateNamedPresentation (status,
+    const bool candidate = processorRef.candidateCompareActive();
+    const bool inactive = processorRef.candidateHostInactive(), bypassed = processorRef.candidateBypassed();
+    auto presentation = hypha::live_compare_ui::candidateNamedPresentation (status,
         hypha::live_compare_ui::currentListenPresentation (status, processorRef.liveCompareAdmission (false), auditionSlot),
-        processorRef.candidateCompareActive(), processorRef.candidateHostInactive(), processorRef.candidateBypassed());
+        candidate, inactive, bypassed);
+    bool lightA = status.preSelected;
+    const bool ambiguity = presentation.reason == hypha::live_compare::RecoveryReason::contentAmbiguous
+        && presentation.action == hypha::live_compare_ui::RecoveryAction::none;
+    if (candidate && (unconfirmed || ambiguity))
+    {
+        const bool live = !liveBlindOpen && !inactive && !bypassed && auditionSlot == 0
+            && processorRef.hostTransportReport() == KirinHyphaProcessorBase::HostTransportReport::playing
+            && processorRef.heartbeatLive();
+        const auto position = hypha::live_compare_ui::candidatePosition (status, live);
+        lightA = position.lightA;
+        if (unconfirmed) liveCompareWarning = position.text;
+        if (ambiguity) presentation.instruction = position.text;
+    }
     liveCompareStory.clear();
-    if (*presentation.instruction != 0)
+    const auto observedTransport = hypha::live_compare_ui::observeComparisonTransport (processorRef);
+    const auto current = processorRef.liveCompareStatus();
+    const bool sameViewRun = openingRun == processorRef.liveComparePlaybackRun()
+        && current.sessionGeneration == status.sessionGeneration;
+    const auto transport = sameViewRun ? observedTransport : hypha::live_compare_ui::DisplayTransport::unknown;
+    const auto transportCopy = hypha::live_compare_ui::comparisonTransportCopy (
+        presentation.action == hypha::live_compare_ui::RecoveryAction::play, transport);
+    const auto evidence = hypha::live_compare_ui::namedComparisonEvidence (
+        status.active && ! status.finishing && ! status.interrupted && ! inactive && ! bypassed && auditionSlot == 0,
+        transport, sameViewRun && current.active && ! current.finishing,
+        status.verdict == hypha::live_compare::Verdict::accepted && current.verdict == hypha::live_compare::Verdict::accepted,
+        status.timingReentryPending || current.timingReentryPending,
+        (status.matchHeld && ! status.matchOff) || (current.matchHeld && ! current.matchOff),
+        (status.matched && ! status.matchOff && ! status.matchLimited && ! status.matchReady)
+            || (current.matched && ! current.matchOff && ! current.matchLimited && ! current.matchReady));
+    if (transportCopy.title)
+    {
+        liveCompareWarning = transportCopy.title;
+        liveCompareStory = { transportCopy.title, transportCopy.next };
+    }
+    else if (*presentation.instruction != 0)
     {
         if (! status.contentHeld || juce::String (presentation.instruction) != hypha::live_compare_ui::chainDelayNotice())
             liveCompareWarning = presentation.instruction;
@@ -284,15 +320,8 @@ bool KirinHyphaEditor::refreshLiveCompare()
         == hypha::live_compare_ui::candidateRecoveryText (processorRef.candidateHostInactive(), processorRef.candidateBypassed()))
     {
         const auto candidates = processorRef.enumeratePreCandidatesForMenu();
-        juce::String first, second;
-        for (const auto& candidate : candidates)
-        {
-            auto label = hypha::pair_labels::menuLabel (candidates, candidate);
-            const auto id = candidate.instanceId.substring (0, 8);
-            if (!label.contains (id)) label += " / " + id;
-            if (candidate.instanceId == processorRef.pairedPreInstanceId()) first = label;
-            if (candidate.instanceId == processorRef.liveComparePreInstance()) second = label;
-        }
+        const auto [first, second] = hypha::pair_labels::recoveryPairLabels (
+            candidates, processorRef.pairedPreInstanceId(), processorRef.liveComparePreInstance());
         liveCompareStory = { liveCompareWarning, "PRE1: " + first + " / PRE2: " + second };
     }
     if (processorRef.candidateCompareActive() && liveCompareWarning.isEmpty()
@@ -315,22 +344,24 @@ bool KirinHyphaEditor::refreshLiveCompare()
         liveCompareWarning = hypha::live_compare_ui::afterTailWaitNotice (afterTail.action, processorRef);
     if (liveCompareWarning.isEmpty()) liveCompareWarning = hypha::live_compare_ui::heldTailNotice (processorRef);
     hypha::observatory::LiveCompareFooter footer;
+    footer.matchEvidence = evidence;
     footer.entryEnabled = processorRef.liveCompareSupported()
         && hypha::live_compare_ui::entryOffered (processorRef.liveCompareAdmission (false));
     footer.active = status.active;
-    footer.candidate = processorRef.candidateCompareActive();
+    footer.candidate = candidate;
     footer.finishing = status.finishing && ! processorRef.candidateReturning();
     footer.blindAvailable = hypha::live_compare_ui::entryOffered (processorRef.liveCompareAdmission (true));
     footer.entrySupported = processorRef.liveCompareSupported();
     footer.entryRefusal = liveCompareEntryRefusal (false);
     footer.blindRefusal = liveCompareEntryRefusal (true);
-    footer.preSelected = status.active && status.preSelected;
+    footer.preSelected = status.active && lightA;
     footer.preWaiting = false; // selected PRE remains selected during quiet timing recovery
+    footer.heard = hypha::observatory::heardSide (status.active, liveBlindOpen || localBlindOpen || (candidate && (unconfirmed || ambiguity)), lightA, status.preAudible, status.preWaiting, processorRef.isPlaying() && processorRef.heartbeatLive());
     footer.contentHeld = status.active && status.contentHeld; // INV-LC10 notice; PRE still sounds
     footer.compensationOff = status.active && status.compensationOff;
-    footer.recoveryHelp = presentation.instruction;
+    footer.recoveryHelp = transportCopy.title ? transportCopy.title : presentation.instruction;
     footer.matched = status.active && (liveCompareMatched || status.matchHeld);
-    footer.matchHeld = false; // the approved MATCH stays visible across timing recovery
+    footer.matchHeld = status.active && status.matchHeld; // existing gain stays visible; help identifies its state
     footer.matchLimited = footer.matched && liveCompareLimited;
     footer.matchOff = status.active && status.matchOff;
     footer.following = status.active && liveCompareAuto.on && ! status.matchOff; // AUTO rests while MATCH is off
@@ -375,7 +406,7 @@ void KirinHyphaEditor::serviceLiveCompareStartAfterReturn()
         if (nowSecs() < liveCompareStartAfterReturnUntil || block == hypha::live_compare_ui::ReturnBlock::none) return;
         liveCompareStartAfterReturnUntil = 0.0;
         liveCompareStartAfterReturnCandidate.clear();
-        showToast (block == hypha::live_compare_ui::ReturnBlock::offline ? hypha::live_compare_ui::offlineHoldsReturnNotice
+        showRefusal (block == hypha::live_compare_ui::ReturnBlock::offline ? hypha::live_compare_ui::offlineHoldsReturnNotice
                                                                           : hypha::live_compare_ui::bypassHoldsReturnNotice);
         return;
     }
@@ -384,7 +415,7 @@ void KirinHyphaEditor::serviceLiveCompareStartAfterReturn()
         if (nowSecs() < liveCompareStartAfterReturnUntil) return;
         liveCompareStartAfterReturnUntil = 0.0;
         liveCompareStartAfterReturnCandidate.clear();
-        showToast (hypha::live_compare_ui::startFailure (admission));
+        showRefusal (hypha::live_compare_ui::startFailure (admission));
         return;
     }
     liveCompareStartAfterReturnUntil = 0.0;
@@ -405,7 +436,7 @@ void KirinHyphaEditor::serviceLiveCompareStartAfterReturn()
 }
 
 // After END of A/B, POST first returns to its level, then B plays out what it was fed during A/B, and the
-// output table keeps V, C, B and Keep off until both are done (the 4 s of audio, CandidateProcessorControl).
+// output table keeps V, C and B off until both are done (the 4 s of audio, CandidateProcessorControl).
 // A press in that time is not refused: it waits and starts by itself once they are done, and the status
 // line says so (2026-11-11). A later press, A in REF, leaving REF or another REF selection, another pair or
 // restore, a new A/B, a LISTEN or Blind started meanwhile, or a hidden window drops it.
@@ -416,83 +447,53 @@ bool KirinHyphaEditor::waitsForAbTail (hypha::output_owner::Activity activity, h
     // The blockers of this same return: POST returning, a candidate BLIND scope draining, B's tail.
     const bool sameReturn = decision.cause == State::candidateSession || decision.cause == State::liveFinishing
                          || decision.cause == State::liveBlind;
-    // INV-AB6: the return ended at its deadline alone; Keep also waits while B may still play the comparison.
-    const bool unprovenTail = activity == hypha::output_owner::Activity::recordKeep && ! decision.refused()
-                           && processorRef.candidateTailPending();
-    if (! unprovenTail && (! decision.refused() || ! sameReturn || ! processorRef.candidateReturning()
-        || processorRef.candidateCompareActive()))
+    if (! decision.refused() || ! sameReturn || ! processorRef.candidateReturning()
+        || processorRef.candidateCompareActive())
         return false;
     const auto pair = processorRef.pairWaitSnapshot();
-    if (! pair.stable) { if (action == hypha::live_compare_ui::AfterTail::keepAll) showToast ("All Keep targets changed or unavailable. Try again."); return true; }
-    if (action == hypha::live_compare_ui::AfterTail::keepAll)
-    {
-        if (processorRef.keepAll (pair.ticket)) return true;
-        const auto notice = processorRef.drainKeepActionNotice();
-        if (notice != "A/B tail pending")
-        { showToast (notice.isNotEmpty() ? notice : "All Keep targets changed or unavailable. Try again."); return true; }
-    }
+    if (! pair.stable) return true;
+    const auto press = processorRef.referencePressNow (hypha::live_compare_ui::referenceSlotOf (action));
+    if (press.refused) { refusedAsideShown = {}; afterTail.answered (action); holdRefusal(); return true; } // macOS refuses its song: nothing waits
     // One waiting press at a time: this one replaces a waiting LISTEN, BLIND, A/B or C MATCH.
-    liveCompareStartAfterReturnUntil = referenceRematchUntil = 0.0;
-    liveCompareStartAfterReturnCandidate.clear();
-    afterTail = { action, pair.key, pair.ticket, nowSecs(), 0.0,
-                  action == hypha::live_compare_ui::AfterTail::keepAll };
-    return true;  // the status line names the wait from the next refresh (no toast to outlive it)
+    liveCompareStartAfterReturnUntil = referenceRematchUntil = 0.0; liveCompareStartAfterReturnCandidate.clear();
+    afterTail = { action, pair.key, pair.ticket, nowSecs(), press };
+    holdRefusal(); return true;  // the status line names the wait from the next refresh (no toast to outlive it)
 }
 void KirinHyphaEditor::dropReferenceAfterTail() noexcept
 {
-    using hypha::live_compare_ui::AfterTail;
-    if (afterTail.action == AfterTail::referenceV || afterTail.action == AfterTail::referenceC
-        || afterTail.action == AfterTail::referenceB) afterTail = {};
+    if (hypha::live_compare_ui::referenceSlotOf (afterTail.action) != 0) afterTail = {};
 }
 void KirinHyphaEditor::serviceAfterTailPress()
 {
     using hypha::live_compare_ui::AfterTail;
     if (afterTail.action == AfterTail::none) return;
-    const bool reference = afterTail.action == AfterTail::referenceV || afterTail.action == AfterTail::referenceC
-                        || afterTail.action == AfterTail::referenceB;
+    const bool reference = hypha::live_compare_ui::referenceSlotOf (afterTail.action) != 0;
     const auto pair = processorRef.pairWaitSnapshot();
-    const bool restoringGroup = afterTail.action == AfterTail::keepAll && afterTail.groupStaged && ! pair.paired;
-   #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
-    if (hypha::live_compare_ui::afterGroupRestoreReadForTest) hypha::live_compare_ui::afterGroupRestoreReadForTest();
-   #endif
-    if (! pair.stable || (!restoringGroup && pair.key != afterTail.pairKey) || pair.ticket != afterTail.ticket
+    if (! pair.stable || pair.key != afterTail.pairKey || pair.ticket != afterTail.ticket
         || processorRef.candidateCompareActive() || processorRef.liveCompareStatus().active
         || liveBlindOpen || localBlindOpen
         || (reference && observatoryDomain != hypha::observatory::Domain::reference))
     {
-        const bool all = afterTail.action == AfterTail::keepAll;
         afterTail = {};
-        if (all) showToast ("All Keep targets changed or unavailable. Try again.");
         return;
     }
-    if (!reference && nowSecs() - afterTail.since >= hypha::keep_ui::preWaitSeconds)
-    { afterTail = {}; showToast (hypha::live_compare_ui::keepWaitEndedNotice (processorRef)); return; }
-    if (restoringGroup) return;
     if (processorRef.candidateReturning() || processorRef.liveCompareStatus().finishing)
     {
         const auto block = hypha::live_compare_ui::returnBlock (processorRef);
-        // V/C/B end at 10 s; Keep keeps its two-minute tail wait (INV-AB6) and says why. POST's return goes on.
         if (reference && nowSecs() - afterTail.since >= 10.0 && block != hypha::live_compare_ui::ReturnBlock::none)
-        { afterTail = {}; showToast (block == hypha::live_compare_ui::ReturnBlock::offline ? hypha::live_compare_ui::offlineHoldsReturnNotice : hypha::live_compare_ui::bypassHoldsReturnNotice); }
-        return;
-    }
-    if (afterTail.action == AfterTail::keepAll && nowSecs() < afterTail.nextGroupCheck) return;
-    if (! reference && (processorRef.candidateTailPending()
-        || (afterTail.action == AfterTail::keepAll && processorRef.allKeepTailPending())))
-    {
-        afterTail.nextGroupCheck = nowSecs() + hypha::keep_ui::preRetrySeconds;
+        { afterTail = {}; showRefusal (block == hypha::live_compare_ui::ReturnBlock::offline ? hypha::live_compare_ui::offlineHoldsReturnNotice : hypha::live_compare_ui::bypassHoldsReturnNotice); }
         return;
     }
     const auto waited = std::exchange (afterTail, {});
+    processorRef.answerWaitedReferencePress (waited.press); // the press that waited, not this moment
     switch (waited.action)
     {
         case AfterTail::referenceV: if (referenceView.onSelectB) referenceView.onSelectB(); break;
         case AfterTail::referenceC: if (referenceView.onSelectC) referenceView.onSelectC(); break;
         case AfterTail::referenceB: if (referenceView.onSelectRef) referenceView.onSelectRef(); break;
-        case AfterTail::keepPair:   requestKeepPair (false, waited.ticket); break;
-        case AfterTail::keepAll:    requestKeepAll (waited.ticket, waited.groupStaged, waited.since); break;
         case AfterTail::none:       break;
     }
+    processorRef.answerWaitedReferencePress ({});
 }
 #endif
 

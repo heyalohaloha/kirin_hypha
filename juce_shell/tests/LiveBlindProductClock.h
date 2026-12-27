@@ -16,14 +16,18 @@ struct Clock final : juce::AudioPlayHead
             if (certifiedContent)
             {
                 info.setKirinAuxiliaryClockSource (1);
+                info.setKirinVst3TransportContextPresent (true);
+                info.setKirinVst3StopContextPresent (! hypha::tests::FixtureEngineClock::prefetchHost);
                 info.setKirinAuxiliaryClockSamples (position);
                 info.setKirinPresentationLatencySource (1);
                 info.setKirinOutputPresentationLatencySamples (0);
             }
             (sharedLoop != nullptr ? *sharedLoop : loop).decorate (info, position);
         }
+        if (! certifiedContent) engine.name (info);
         return info;
     }
+    hypha::tests::FixtureEngineClock engine;
     std::int64_t position = 0;
     bool playing = false, certifiedContent = false;
     LiveBlindLoopFixture loop;

@@ -1,6 +1,9 @@
 #pragma once
+#include "HyphaDisplayNumber.h"
 
+#include "HyphaDisplayDecimal.h"
 #include <cmath>
+#include "HyphaDisplayDecimal.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -28,7 +31,7 @@ namespace hypha
         COL_MUTED.interpolatedWith (COL_NORMAL, 0.30f) };
     inline const juce::Colour COL_TEXT_TERTIARY {
         COL_MUTED.interpolatedWith (COL_NORMAL, 0.22f) };
-    inline const juce::Colour COL_FLORA     { ui_contract::flora }; // #C9A15A name / flora line / Keeping / preset LED
+    inline const juce::Colour COL_FLORA     { ui_contract::flora }; // #C9A15A name / flora line / Recording / preset LED
     inline const juce::Colour COL_FLORA_BR  { ui_contract::floraBright }; // #F3D7A0 TP > -1.0 dBTP
     inline const juce::Colour COL_GUIDE     { ui_contract::guideGold };
     inline const juce::Colour COL_GUIDE_BR  { ui_contract::guideGoldBright };
@@ -61,6 +64,8 @@ namespace hypha
     // fixed cells because JUCE 7 cannot request the font's OpenType `tnum` feature directly.
     juce::Font labelFont (const presentation::Context&, typography::TextRole,
                           typography::Composition = typography::Composition::shell);
+    // Preserve the face of a semantic label when an existing layout owns an exact pixel height.
+    juce::Font labelFont (const juce::Font& contracted, float exactHeight);
     juce::Font labelFont (const presentation::Context&, typography::BlindImageText, int nameSize = 34);
     juce::Font monoFont (const presentation::Context&, typography::TextRole,
                          typography::Composition = typography::Composition::shell);
@@ -87,6 +92,13 @@ namespace hypha
     juce::String displayableText (const juce::String& text);
     // The system's Japanese-capable text font at the height of a font the contract already chose.
     juce::Font nativeTextFontLike (const juce::Font& contracted);
+    juce::Font ivorySongFontLike (const juce::Font& contracted);
+    juce::Font ivoryNoticeFontLike (const juce::Font& contracted);
+    // Common text floor; the overload also keeps legacy fixed-size panels on their original face.
+    juce::Font minimumLabelFont (const presentation::Context&, typography::TextRole, typography::Composition);
+    juce::Font minimumLabelFont (const juce::Font& contracted, float height, bool fixed = false);
+    bool sameFaceHasGlyph (const juce::Font&, juce::juce_wchar character);
+    juce::Font symbolFontLike (const juce::Font& contracted, juce::juce_wchar character);
     bool usingKimeraTypography() noexcept;
     const char* nativeFallbackLabelFontFamily() noexcept;
     const char* nativeFallbackMonoFontFamily() noexcept;
@@ -98,18 +110,18 @@ namespace hypha
     inline juce::String delta() { return juce::String::charToString ((juce::juce_wchar) 0x0394); }
     inline juce::String emDash() { return juce::String::charToString ((juce::juce_wchar) 0x2014); }
 
-    // ── common.rs: value/delta formatting (1 decimal, "---" for NaN/None) ──────────────────
+    // ── common.rs: value/delta formatting (1 decimal, "---" for a missing or nonfinite value) ──────────────────
     inline juce::String fmtVal (double v)
     {
-        if (std::isnan (v)) return "---";
-        return juce::String (v, 1);
+        if (! std::isfinite (v)) return "---";
+        return hypha::display_number::fixedAscii (display_decimal::rounded (v, 1), 1);
     }
 
     inline juce::String fmtDelta (double v)
     {
-        if (std::isnan (v)) return "---";
-        // fmt_delta: Some(x>=0) -> "+{:.1}", Some(x) -> "{:.1}" (the minus comes from the number).
-        return (v >= 0.0 ? "+" : "") + juce::String (v, 1);
+        if (! std::isfinite (v)) return "---";
+        const auto rounded = display_decimal::rounded (v, 1);
+        return (rounded >= 0.0 ? "+" : "") + hypha::display_number::fixedAscii (rounded, 1);
     }
 
     // val_color: Some -> COL_NORMAL, None -> COL_MUTED.
@@ -149,7 +161,6 @@ namespace hypha
     // ── exact hover help strings (common.rs / editor.rs). em dash = U+2014, UTF-8. ──────────
     inline juce::String helpLufsM() { return juce::CharPointer_UTF8 ("Momentary Loudness \xe2\x80\x94 ITU BS.1770 (LUFS)"); }
     inline juce::String helpLufsS() { return juce::CharPointer_UTF8 ("Short-term Loudness \xe2\x80\x94 ITU BS.1770, 3 s (LUFS)"); }
-    inline juce::String helpLufsI() { return juce::CharPointer_UTF8 ("Integrated Loudness \xe2\x80\x94 current Keep session (LUFS)"); }
     inline juce::String helpTp()    { return juce::CharPointer_UTF8 ("True Peak \xe2\x80\x94 inter-sample peak, ITU BS.1770 (dBTP)"); }
     inline juce::String helpCrest() { return juce::CharPointer_UTF8 ("Crest Factor \xe2\x80\x94 peak vs RMS difference (dB)"); }
     inline juce::String helpPsr()   { return juce::CharPointer_UTF8 ("Peak to Short-term Loudness Ratio (dB)"); }

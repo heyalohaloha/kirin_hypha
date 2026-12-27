@@ -28,6 +28,7 @@ RuntimeSongFacts readSongFacts (const juce::File& root, const RuntimeLibrarySets
     {
         facts.sourcePath = source.source->absolutePath;
         facts.channels = source.source->audio.channels;
+        facts.sampleRateHz = source.source->audio.sampleRateHz;
         facts.sourceMissing = ! juce::File (facts.sourcePath).existsAsFile();
         if (facts.sourceMissing) return facts;
     }
@@ -53,12 +54,14 @@ RuntimeSongFacts readSongFacts (const juce::File& root, const RuntimeLibrarySets
 }
 }
 
-void applyLibrarySongEntries (const juce::File& root, RuntimeWorkspace& workspace)
+void applyLibrarySongEntries (const juce::File& root, RuntimeWorkspace& workspace, bool probeSongFiles)
 {
+    workspace.songFileChecksDeferred = !probeSongFiles;
     auto& presets = workspace.presets;
     presets.erase (std::remove_if (presets.begin(), presets.end(), [] (const auto& preset) { return preset.songEntry; }),
                    presets.end());
     if (! workspace.librarySets) return;
+    workspace.librarySets->songFacts.clear();
     for (const auto& set : workspace.librarySets->songSets)
         for (const auto& song : set.songs)
         {
@@ -78,7 +81,8 @@ void applyLibrarySongEntries (const juce::File& root, RuntimeWorkspace& workspac
             check.candidates.push_back (song);
             entry.checks.push_back (std::move (check));
             presets.push_back (std::move (entry));
-            workspace.librarySets->songFacts[id] = readSongFacts (root, *workspace.librarySets, song);
+            if (probeSongFiles)
+                workspace.librarySets->songFacts[id] = readSongFacts (root, *workspace.librarySets, song);
         }
 }
 }

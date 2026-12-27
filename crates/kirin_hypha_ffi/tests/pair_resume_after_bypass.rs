@@ -2,13 +2,13 @@
 //! playbacks. A host can stop callbacks or keep calling with an explicit bypass flag. Either way PRE measures nothing for that pass, and the matched LEVEL
 //! Δ of identical PRE/POST audio returns on the next cycle and on the next linear playback, joining
 //! only the same windows. Simulated host facts, independent of actual DAW acceptance.
-// Shared with the Keep LOOP test, which uses the rest of the simulated host.
+// Shared with the Record LOOP test, which uses the rest of the simulated host.
 #[allow(dead_code)]
-mod keep_loop_host;
+mod record_loop_host;
 
-use keep_loop_host::callbacks::PreCallback;
-use keep_loop_host::*;
 use kirin_hypha_ffi::{channel_abi::ChannelLayout, KirinHyphaEngine};
+use record_loop_host::callbacks::PreCallback;
+use record_loop_host::*;
 use std::time::Instant;
 
 /// A playback until the matched Δ has returned and held, paced by the measurement.

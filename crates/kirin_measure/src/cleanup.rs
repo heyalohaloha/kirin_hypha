@@ -1,15 +1,15 @@
 //!
-//! POST 側の Record→Watch 遷移は、明示 Stop / Keep 失敗 / All Stop / 10分無音
+//! POST 側の Record→Watch 遷移は、明示 Stop / Record 失敗 / All Stop / 10分無音
 //! など、利用者操作または正当な idle timeout だけに限定する。共有状態
 //! (`record_sm` + `pair_label` + `paired_pre_target`) の cleanup 対称性が構造的に
 //! 保証されないと B-024 G-115-56 同種 (test 2 POST pair: 999999) の再発を招く。
 //!
-//! 本モジュールの [`exit_record_full`] は Keep 失敗など pair 自体を破棄すべき経路の
+//! 本モジュールの [`exit_record_full`] は Record 失敗など pair 自体を破棄すべき経路の
 //! 3 ステップ cleanup を束ねる。通常の Stop/idle auto-stop は Record を閉じるだけで、
 //! pair 選択は [`exit_record_preserve_pair`] で保持する。
 //!
 //! - editor 側 Stop は [`exit_record_preserve_pair`] 経由
-//! - editor 側 `trigger_keep_internal` 失敗は [`exit_record_full`] 経由
+//! - editor 側 `ペア選択` 失敗は [`exit_record_full`] 経由
 //! - IO Thread 側の idle timeout は [`exit_record_preserve_pair`] 経由
 //! - PRE stale / ACK timeout / writer flush failure は診断のみで、Record 停止権限を持たない
 
@@ -67,7 +67,7 @@ pub fn retire_failed_record_entry(
 ///   2. `clear_pair_label(pair_label)` — POST GUI の pair 表示を空文字化
 ///   3. `*paired_pre_target = None` — v1.2 (a) post.json 復元キーをクリア
 ///
-/// Keep 失敗や self-check release など、pair 自体を破棄する経路で呼ぶ。
+/// Record 失敗や self-check release など、pair 自体を破棄する経路で呼ぶ。
 ///
 /// # 構造的契約
 /// "unpair 済 ⟹ pair_label 空 / paired_pre_target = None".

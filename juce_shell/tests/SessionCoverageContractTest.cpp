@@ -1,4 +1,6 @@
+#include <memory>
 #include "SessionCoverageContractTest.h"
+#include "MaximumPeakDisplayContract.h"
 #include "SessionPresentationContractTest.h"
 #include "SessionPresentationViewContract.h"
 #include "../src/HyphaObservatoryView.h"
@@ -8,6 +10,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -31,7 +34,7 @@ bool samePixels (const juce::Image& a, const juce::Image& b)
     return true;
 }
 
-void verifyBoundCell (const observatory::View& view)
+void verifyBoundCell (const observatory::View& view, const text_style::ShownTextLog& log)
 {
     const auto body = view.bodyBounds();
     juce::Point<int> inside (-1, -1);
@@ -47,6 +50,10 @@ void verifyBoundCell (const observatory::View& view)
     while (top > body.getY() && isMaximum ({ inside.x, top - 1 })) --top;
     while (bottom + 1 < body.getBottom() && isMaximum ({ inside.x, bottom + 1 })) ++bottom;
     juce::Rectangle<int> numberArea (left, top, right - left + 1, bottom - top + 1);
+    verifyMaximumPeakLabel (view, numberArea, log, require);
+    // LEVEL の帯と行は名と値を横や詰めた段に置く。値の面の高さの約束は下で「標準」の形にして確かめる。
+    if (view.experienceFamily() != observatory::ExperienceFamily::compactMeter
+        && view.levelSplit.form() != level_split::Form::tiers) return;
     const bool compact = view.experienceFamily() == observatory::ExperienceFamily::compactMeter;
     numberArea.removeFromTop (compact ? juce::jmax (14, numberArea.getHeight() / 4)
         : juce::jlimit (14, 18, numberArea.getHeight() / 4));
@@ -80,7 +87,8 @@ public:
 
 void verifyCoverageRepaint (const KirinObservatoryFrame& frame, KirinMeterSessionV2 coverage)
 {
-    observatory::View view (observatory::Role::post);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+    auto& view = *viewHeap;
     view.setSize (900, 600);
     view.setVisible (true);
     view.setObservatoryFrame (frame, true);
@@ -122,42 +130,7 @@ void verifyCoverageRepaint (const KirinObservatoryFrame& frame, KirinMeterSessio
 }
 // The stop arrives first, its last reading one poll later and then nothing changes: the number
 // held for NUM RATE still reaches the screen, with one paint and no steady repainting.
-void verifyStoppedReadingCatchesUp (KirinObservatoryFrame frame, KirinMeterSessionV2 coverage)
-{
-    observatory::View view (observatory::Role::post);
-    view.setSize (900, 600);
-    view.setVisible (true);
-    view.setLevelNumericInterval (1000);
-    juce::Image screen (juce::Image::ARGB, 900, 600, true);
-    juce::Graphics graphics (screen);
-    const auto poll = [&] (double now)
-    { return view.retainSessionPoll (&frame, &coverage, KIRIN_SNAPSHOT_SUCCESS, true, now); };
-    coverage.session = frame.meter;
-    coverage.processed_frames = frame.meter.active_frames;
-    coverage.pending_frames = 0;
-    coverage.summary_status = KIRIN_SESSION_SUMMARY_COMPLETE;
-    const auto start = juce::Time::getMillisecondCounterHiRes();
-    poll (start);
-    view.setObservatoryFrame (frame, true);
-    view.paintEntireComponent (graphics, true);
-    frame.meter.lufs_s += 1.0;
-    frame.meter.max_lufs_m += 1.0;
-    coverage.session = frame.meter;
-    poll (start + 100);
-    view.setObservatoryFrame (frame, true);
-    view.paintEntireComponent (graphics, true);
-    auto* probe = new CoverageRepaintProbe;
-    view.setCachedComponentImage (probe);
-    probe->requests = 0;
-    poll (start + 200);
-    const auto waiting = probe->requests;
-    poll (start + 60'000);
-    const auto due = probe->requests;
-    for (int at = 1; at <= 10; ++at) poll (start + 60'000 + 100 * at);
-    require (waiting == 0 && due == 1 && probe->requests == 1
-             && probe->lastArea == view.bodyBounds().getIntersection (view.getLocalBounds()),
-             "a held LEVEL reading asks for exactly one body paint after its interval");
-}
+#include "SessionCoverageStoppedCases.h"
 void verifyHeldCoverage (KirinObservatoryFrame frame)
 {
     for (bool pending : { false, true })
@@ -180,7 +153,8 @@ void verifyHeldCoverage (KirinObservatoryFrame frame)
             point.lufs_m.mean = -18.0;
             point.true_peak.max = -4.0;
         }
-        observatory::View view (observatory::Role::post);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap;
         view.setSize (900, 600);
         view.setObservatoryFrame (frame, true);
         view.setHistory (history);
@@ -189,7 +163,9 @@ void verifyHeldCoverage (KirinObservatoryFrame frame)
         juce::Graphics graphics (screen);
         view.paintEntireComponent (graphics, true);
         const auto* live = view.findChildWithID ("history-live");
-        require (live != nullptr && live->isVisible(), "actual LEVEL inspection controls are available");
+        const auto* previous = view.findChildWithID ("history-previous-tp");
+        require (live != nullptr && ! live->isVisible() && previous != nullptr && previous->isVisible(),
+                 "actual LEVEL inspection controls are available; LIVE waits for a held point");
         const auto plot = capture_history::layoutFor (view.levelHistoryBoundsForTest()).sharedPlot;
         require (! plot.isEmpty(), "actual LEVEL data plot is available");
         const auto point = plot.getCentre();
@@ -242,7 +218,8 @@ void verifyPlayingAndTimeCapture (KirinObservatoryFrame frame)
     using Page = analysis_navigation::Page;
     for (const auto role : { observatory::Role::pre, observatory::Role::post })
     {
-        observatory::View view (role);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+        auto& view = *viewHeap;
         view.setSize (900, 600);
         frame.signal_state = KIRIN_SIGNAL_STATE_ACTIVE;
         frame.meter.state = KIRIN_METER_SESSION_ACTIVE;
@@ -307,7 +284,8 @@ void verifyNumericCoverageBoundary (KirinObservatoryFrame frame)
         for (const auto& preset : observatory::sizePresets)
         {
             i18n::ScopedLanguage scoped (language);
-            observatory::View view (observatory::Role::post);
+            const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+            auto& view = *viewHeap;
             view.setSize (preset.width, preset.height); view.setLevelNumericInterval (1000);
             view.setObservatoryFrame (frame, true);
             KirinMeterSessionV2 coverage { 2, sizeof (coverage), frame.meter, frame.meter.active_frames - 479,
@@ -319,7 +297,7 @@ void verifyNumericCoverageBoundary (KirinObservatoryFrame frame)
                 coverage.session.max_true_peak = peak;
                 view.setSessionCoverage (coverage);
                 require (samePixels (pending, paint()),
-                         "NUM RATE 1 S holds the painted lower-bound number within the same pending Session");
+                         "NUM RATE 1 s holds the painted lower-bound number within the same pending Session");
                 require (view.cumulativeMeterForDisplay().max_true_peak == peak,
                          "pending numerical hold leaves the published Session maximum unchanged");
             }
@@ -343,10 +321,23 @@ void verifyNumericCoverageBoundary (KirinObservatoryFrame frame)
             coverage.processed_frames = coverage.session.active_frames; coverage.pending_frames = 0;
             view.setSessionCoverage (coverage);
             const auto completed = paint();
-            require (view.sessionMaximumBoundText().isEmpty() && ! samePixels (beforeCompletion, completed),
-                     "NUM RATE 1 S paints the completed MAX TP together with removal of its lower-bound sign");
+            // v24 (B-11576): a settled, complete paused Session without the DAW-stop proof of its final peak still
+            // calls MAX TP a lower bound. Only the exact stopped maximum removes the sign.
+            require (view.sessionMaximumBoundText() == juce::String::fromUTF8 (u8"−0.8") && ! samePixels (beforeCompletion, completed),
+                     "NUM RATE 1 s paints a completed paused Session without the stopped-peak proof as a lower bound");
+            const auto unproven = completed;
+            view.onStoppedMaximumHost = [] { return true; };
+            const float exactPeak = -0.8f;
+            std::uint32_t bits {};
+            std::memcpy (&bits, &exactPeak, sizeof (bits));
+            coverage.reserved[0] = 1u;
+            for (int i = 0; i < 4; ++i) coverage.reserved[1 + i] = std::uint8_t ((bits >> (8 * i)) & 0xffu);
+            view.setSessionCoverage (coverage);
+            const auto completedExact = paint();
+            require (view.sessionMaximumBoundText().isEmpty() && ! samePixels (unproven, completedExact),
+                     "NUM RATE 1 s paints the completed MAX TP together with removal of its lower-bound sign once the stopped peak is proven");
             view.setLevelNumericInterval (0);
-            require (samePixels (completed, paint()), "tail completion paints the same facts as LIVE at every size");
+            require (samePixels (completedExact, paint()), "tail completion paints the same facts as LIVE at every size");
             // Prime a completed hold, then make the coverage too old without changing generation/state.
             view.setLevelNumericInterval (1000); paint();
             --coverage.session.active_frames; view.setSessionCoverage (coverage);
@@ -381,13 +372,15 @@ void verifySessionCoverageContract()
     verifyHeldCoverage (frame);
     verifyPlayingAndTimeCapture (frame);
     verifyNumericCoverageBoundary (frame);
-    observatory::View rounding (observatory::Role::post);
+    verifyForcedPeakMarker (require);
+    const std::unique_ptr<observatory::View> roundingHeap (new observatory::View(observatory::Role::post));
+    auto& rounding = *roundingHeap;
     rounding.setObservatoryFrame (frame, true);
     const std::pair<double, const char*> endpoints[] {
-        { 2.04, u8"≥ 2.0" }, { 2.06, u8"≥ 2.0" },
-        { -2.04, u8"≥ −2.1" }, { -2.06, u8"≥ −2.1" },
-        { 0.04, u8"≥ 0.0" }, { 0.06, u8"≥ 0.0" },
-        { -0.04, u8"≥ −0.1" }, { -0.06, u8"≥ −0.1" },
+        { 2.04, u8"2.0" }, { 2.06, u8"2.0" },
+        { -2.04, u8"−2.1" }, { -2.06, u8"−2.1" },
+        { 0.04, u8"0.0" }, { 0.06, u8"0.0" },
+        { -0.04, u8"−0.1" }, { -0.06, u8"−0.1" },
     };
     for (const auto& endpoint : endpoints)
     {
@@ -402,7 +395,8 @@ void verifySessionCoverageContract()
         i18n::ScopedLanguage scoped (language);
         for (const auto& preset : observatory::sizePresets)
         {
-            observatory::View view (observatory::Role::post);
+            const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+            auto& view = *viewHeap;
             view.setSize (preset.width, preset.height);
             view.setObservatoryFrame (frame, true);
             view.setSessionCoverage (coverage);
@@ -412,10 +406,16 @@ void verifySessionCoverageContract()
             juce::Graphics graphics (image);
             text_style::ShownTextLog log;
             view.paintEntireComponent (graphics, true);
-            require (view.sessionMaximumBoundText() == juce::String::fromUTF8 ("≥ −1.2")
+            require (view.sessionMaximumBoundText() == juce::String::fromUTF8 ("−1.2")
                      && log.texts().contains ("MAX TP"),
                      "all sizes render Max TP with an explicit confirmed lower bound");
-            verifyBoundCell (view);
+            verifyBoundCell (view, log);
+            view.levelSplit.setPosition (level_split::standardPosition);
+            text_style::ShownTextLog tiersLog;
+            view.paintEntireComponent (graphics, true);
+            verifyBoundCell (view, tiersLog);
+            view.levelSplit.setPosition (level_split::defaultPosition);
+            view.paintEntireComponent (graphics, true);
             const auto output = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_G2_TIME_ARTIFACTS", {});
             if (output.isNotEmpty())
             {
@@ -432,9 +432,22 @@ void verifySessionCoverageContract()
             complete.processed_frames = frame.meter.active_frames;
             complete.pending_frames = 0;
             view.setSessionCoverage (complete);
-            require (! view.sessionSummaryPending() && view.sessionMaximumBoundText().isEmpty()
+            // v24 (B-11576): a complete paused Session keeps MAX TP as a lower bound until the DAW stop proves the peak.
+            require (! view.sessionSummaryPending() && view.sessionMaximumBoundText() == juce::String::fromUTF8 ("−1.2")
                      && ! view.capturePresentationStamp().requiresTypedMetadata,
                      "coherent completed LEVEL remains representable by Capture v1");
+            view.onStoppedMaximumHost = [] { return true; };
+            {
+                const float exactPeak = float (complete.session.max_true_peak);
+                std::uint32_t bits {};
+                std::memcpy (&bits, &exactPeak, sizeof (bits));
+                complete.reserved[0] = 1u;
+                for (int i = 0; i < 4; ++i) complete.reserved[1 + i] = std::uint8_t ((bits >> (8 * i)) & 0xffu);
+            }
+            view.setSessionCoverage (complete);
+            require (! view.sessionSummaryPending() && view.sessionMaximumBoundText().isEmpty()
+                     && ! view.capturePresentationStamp().requiresTypedMetadata,
+                     "a proven stopped peak removes the lower-bound sign and stays representable by Capture v1");
             auto newer = complete;
             newer.session.active_frames = newer.session.observed_frames
                 = newer.processed_frames = frame.meter.active_frames + 1;

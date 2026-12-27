@@ -1,4 +1,6 @@
+#include "ReferenceBlockLimit.h"
 #include "ReferenceRuntimeV2Blind.h"
+#include "ReferencePeakCeiling.h"
 #include "ReferenceContentAlignment.h"
 #include "ReferenceProbeAudio.h"
 #include "kirin_hypha_ffi.h"
@@ -40,7 +42,7 @@ namespace hypha::reference_audition
         bStartSample = alignment.sourceStartSample;
         bEndSample = bStartSample + static_cast<std::int64_t> (std::ceil (
             static_cast<long double> (frameCount) * bSampleRateHz / sampleRateHz));
-        wholeSourceFrames = source.audio.totalSampleFrames;
+        wholeSourceFrames = source.effectiveSampleFrames();
         dawRevisionId = a.dawRevisionId;
         aCuePcmSha256 = a.cuePcmSha256;
         bCuePcmSha256 = referenceProbePcmHash (alignment.alignedProbe);
@@ -53,12 +55,14 @@ namespace hypha::reference_audition
         // whole-source TP, including peaks outside the observed calibration.
         bCueTruePeakDbtp = *source.measurementSummary->maximumTruePeakDbtp;
         if (!std::isfinite (bCueTruePeakDbtp)) return reject ("reference_blind_gain_unavailable");
-        const auto plan = planRuntimeV2BlindGain (pairedLoudnessDeltaDb, aCueTruePeakDbtp, bCueTruePeakDbtp);
+        const auto plan = planRuntimeV2BlindGain (pairedLoudnessDeltaDb, aCueTruePeakDbtp, bCueTruePeakDbtp,
+            referenceRateConverted(double(bSampleRateHz),double(sampleRateHz)),bCueTruePeakDbtp);
         aGainDb = plan.aGainDb; bGainDb = plan.bGainDb;
         requiredAAttenuationDb = plan.requiredAAttenuationDb;
         preservedPeakCeilingDbtp = plan.preservedPeakCeilingDbtp;
-        liveScratch.setSize (channels, 8192);
+        liveScratch.setSize (channels, referenceBlockFrames);
         wholeSong = true;
+        ++calibrationSerial;
         int expected = preparing;
         return lifecycle.compare_exchange_strong (expected,
             plan.lowerAApprovalRequired ? approvalRequired : prepared, std::memory_order_acq_rel);

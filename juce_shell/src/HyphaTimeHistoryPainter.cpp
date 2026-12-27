@@ -1,8 +1,13 @@
+#include "HyphaDisplayNumber.h"
+#include "HyphaDisplayDecimal.h"
+#include "HyphaTimeLatestValue.h"
 #include "HyphaTimeHistoryPainter.h"
 #include "HyphaTimeAxisContract.h"
+#include "HyphaTimeHistoryObservedTrace.h"
 
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTheme.h"
+#include "HyphaLevelValueText.h"
 #include "HyphaTextStyle.h"
 
 #include <algorithm>
@@ -73,13 +78,10 @@ juce::String latestText (const std::vector<KirinMeterHistoryEntry>& history,
                          Metric metric,
                          bool delta)
 {
-    for (auto iterator = history.rbegin(); iterator != history.rend(); ++iterator)
-    {
-        const auto value = rangeFor (*iterator, metric).mean;
-        if (std::isfinite (value))
-            return ((delta || metric == Metric::correlation) && value >= 0.0 ? "+" : "")
-                 + juce::String (value, metric == Metric::correlation ? 2 : 1);
-    }
+    if (const auto value = hypha::time_history::latestValueInRun (history,
+        [metric] (const auto& entry) { return rangeFor (entry, metric).mean; }))
+        return observatory::level_value_text::valueText (
+            *value, metric == Metric::correlation ? 2 : 1, delta || metric == Metric::correlation);
     return "---";
 }
 
@@ -98,7 +100,8 @@ float psrY (juce::Rectangle<float> plot, double value, bool delta) noexcept
 
 juce::String scaleText (double value, bool delta)
 {
-    return (delta && value > 0.0 ? "+" : "") + juce::String (value, 0);
+    const auto shown = display_decimal::rounded (value, 0);
+    return (delta && shown > 0.0 ? "+" : "") + hypha::display_number::fixedAscii (shown == 0.0 ? 0.0 : shown, 0);
 }
 
 // One row of numbers over the PSR trace: the current PSR and what it is, then the session facts
@@ -124,20 +127,26 @@ void paintPsrReadout (juce::Graphics& g,
     }
     if (! row.plr.isEmpty())
     {
-        const auto plr = std::isfinite (sessionPlr) ? juce::String (sessionPlr, 1) : juce::String ("---");
+        const auto plr = std::isfinite (sessionPlr) ? hypha::display_number::fixedAscii (sessionPlr, 1) : juce::String ("---");
         g.setColour (COL_TEXT_SECONDARY);
         text_style::drawText (g, "PLR " + plr + " dB", row.plr, juce::Justification::centredLeft);
     }
     if (row.definition.isEmpty())
         return;
-    // PSR = PEAK - S of one 100 ms point, so the point that gives PSR also gives its PEAK.
-    juce::String definition = delta ? psrDefinition (true) : juce::String();
+    // Only an exact point permits the PSR + S reconstruction. An energy mean
+    // and an arithmetic PSR mean never imply a sample peak.
+    juce::String definition = delta ? (history.empty() || history.back().observation_count == 1u ? psrDefinition (true) : juce::String ("Interval average")) : juce::String();
     for (auto entry = history.rbegin(); ! delta && entry != history.rend(); ++entry)
-        if (std::isfinite (entry->psr.mean) && std::isfinite (entry->lufs_s.mean))
-        {
-            definition = psrDefinition (false, entry->psr.mean + entry->lufs_s.mean, entry->lufs_s.mean);
-            break;
-        }
+    {
+        const auto& end = history.back();
+        if (entry->generation != end.generation || entry->run_id != end.run_id) break;
+        if (! std::isfinite (entry->psr.mean)) continue;
+        if (std::isfinite (entry->lufs_s.mean))
+            definition = entry->observation_count == 1u && entry->resolution == KIRIN_METER_HISTORY_10_HZ
+                ? psrDefinition (false, entry->psr.mean + entry->lufs_s.mean, entry->lufs_s.mean)
+                : juce::String ("Interval average");
+        break; // Match the exact point of latestText; never use an older or aggregated TP fact.
+    }
     g.setFont (monoFont (presentation, typography::TextRole::body,
                          typography::Composition::visualization));
     g.setColour (COL_TEXT_TERTIARY);
@@ -163,8 +172,9 @@ void paintPsrLane (juce::Graphics& g,
     g.drawHorizontalLine (juce::roundToInt (psrY (plot, reference, delta)),
                           plot.getX(), plot.getRight());
 
-    juce::Path path;
+    ObservedTrace trace;
     bool open = false;
+    uint64_t previousEpoch = 0u;
     uint64_t previousGeneration = 0u;
     uint64_t previousRun = 0u;
     for (size_t index = 0u; index < history.size(); ++index)
@@ -178,16 +188,20 @@ void paintPsrLane (juce::Graphics& g,
         }
         const auto x = xFor (plot, entry, axis, index, history.size());
         const auto y = psrY (plot, value, delta);
-        const bool newRun = ! open || entry.generation != previousGeneration
+        const bool newRun = ! open || entry.measurement_epoch != previousEpoch
+                         || entry.generation != previousGeneration
                          || entry.run_id != previousRun;
-        if (newRun) path.startNewSubPath (x, y); else path.lineTo (x, y);
+        trace.add (x, y, newRun);
         open = true;
+        previousEpoch = entry.measurement_epoch;
         previousGeneration = entry.generation;
         previousRun = entry.run_id;
     }
     // Copper is a thin-line colour: no glow band and no filled range under the trace.
     g.setColour (COL_COPPER.withAlpha (0.92f));
-    g.strokePath (path, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved,
+    trace.finish();
+    g.fillPath (trace.isolated);
+    g.strokePath (trace.line, juce::PathStrokeType (1.1f, juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
 
     g.setColour (COL_TEXT_TERTIARY);
@@ -266,7 +280,7 @@ void paintAxes (juce::Graphics& g, juce::Rectangle<float> plot, bool delta,
         {
             g.setColour (COL_TEXT_TERTIARY);
             const auto level = floor * (double) index / 4.0;
-            const auto loudness = juce::String (level == 0.0 ? 0.0 : level, 0); // never "-0"
+            const auto loudness = hypha::display_number::fixedAscii (level == 0.0 ? 0.0 : level, 0); // never "-0"
             text_style::drawText (g, delta ? juce::String (difference[index]) : loudness,
                         juce::roundToInt (plot.getX()) - 32, y - 7,
                         28, 14, juce::Justification::centredRight);
@@ -283,8 +297,8 @@ void paintAxes (juce::Graphics& g, juce::Rectangle<float> plot, bool delta,
         if (plot.getHeight() < 100.0f && std::abs (value) > 0.01 && value > -23.99) continue;
         const auto y = juce::roundToInt (
             yFor (plot, Metric::truePeak, value, false, scaleMode));
-        g.setColour ((value == 0.0 ? COL_TRUE_PEAK : COL_MUTED).withAlpha (0.78f));
-        const auto label = juce::String (value > 0.0 ? "+" : "") + juce::String (value, 0);
+        g.setColour (value == 0.0 ? COL_TRUE_PEAK.withAlpha (0.78f) : COL_TEXT_TERTIARY);
+        const auto label = juce::String (value > 0.0 ? "+" : "") + hypha::display_number::fixedAscii (value, 0);
         text_style::drawText (g, label, juce::roundToInt (plot.getRight()) + 4, y - 7,
                     28, 14, juce::Justification::centredLeft);
     }
@@ -299,9 +313,10 @@ void paintMetric (juce::Graphics& g,
                  meter_context::ScaleMode scaleMode,
                  presentation::Context presentation)
 {
-    juce::Path mean;
+    ObservedTrace mean;
     juce::Path ranges;
     bool open = false;
+    uint64_t previousEpoch = 0u;
     uint64_t previousGeneration = 0u;
     uint64_t previousRun = 0u;
     float lastX = 0.0f;
@@ -326,16 +341,15 @@ void paintMetric (juce::Graphics& g,
             if (top < bottom)
                 ranges.addRectangle ((float) juce::roundToInt (x), top, 1.0f, bottom - top);
         }
-        // Missing data breaks only this metric. Generation/run boundaries still break every
+        // Missing data breaks only this metric. Epoch/generation/run boundaries still break every
         // metric at the same factual endpoint without inventing a cross-metric validity rule.
         const float y = yFor (plot, visual.metric, range.mean, delta, scaleMode);
-        const bool newRun = ! open || entry.generation != previousGeneration
+        const bool newRun = ! open || entry.measurement_epoch != previousEpoch
+                         || entry.generation != previousGeneration
                          || entry.run_id != previousRun;
-        if (newRun)
-            mean.startNewSubPath (x, y);
-        else
-            mean.lineTo (x, y);
+        mean.add (x, y, newRun);
         open = true;
+        previousEpoch = entry.measurement_epoch;
         previousGeneration = entry.generation;
         previousRun = entry.run_id;
         lastX = x;
@@ -346,12 +360,14 @@ void paintMetric (juce::Graphics& g,
     // Direct2D brush/transform submissions per metric on Windows.
     g.setColour (visual.colour.withAlpha (0.16f));
     g.fillPath (ranges);
+    mean.finish();
     g.setColour (visual.colour.withAlpha (0.14f));
-    g.strokePath (mean, juce::PathStrokeType (visual.glowWidth,
+    g.strokePath (mean.line, juce::PathStrokeType (visual.glowWidth,
                                                juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
     g.setColour (visual.colour.withAlpha (0.92f));
-    g.strokePath (mean, juce::PathStrokeType (visual.lineWidth,
+    g.fillPath (mean.isolated);
+    g.strokePath (mean.line, juce::PathStrokeType (visual.lineWidth,
                                                juce::PathStrokeType::curved,
                                                juce::PathStrokeType::rounded));
     if (haveLast)
@@ -437,8 +453,8 @@ void paint (juce::Graphics& g,
         g.setFont (monoFont (presentation, typography::TextRole::status,
                              typography::Composition::visualization));
         const auto emptyText = delta
-            ? juce::String ("EXACT ") + hypha::delta() + " HISTORY " + hypha::emDash()
-            : juce::String ("HISTORY ") + hypha::emDash();
+            ? juce::String ("No verified difference history")
+            : juce::String ("No measured time history");
         text_style::drawText (g, emptyText, area, juce::Justification::centred);
         return;
     }

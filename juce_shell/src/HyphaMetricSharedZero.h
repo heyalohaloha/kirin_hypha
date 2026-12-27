@@ -1,4 +1,5 @@
 #pragma once
+#include "HyphaSharedReferenceSongLabel.h"
 #include "HyphaMetricNeedle.h"
 #include "HyphaUiPreferences.h"
 #include "HyphaVuCalibrationFile.h"
@@ -33,17 +34,28 @@ public:
     explicit SharedMetricZero (juce::File directory = ui_preferences::defaultFile().getSiblingFile ("metric-reference"))
         : root (std::move (directory)), owner (juce::Uuid().toString().removeCharacters ("-")) {}
 
+    ~SharedMetricZero() { ui_write::Queue::cancel(lifetime); }
+
     bool publish (const juce::String& scope, const SharedReferenceZero& zero,
-                  juce::int64 now = juce::Time::currentTimeMillis())
+                  juce::int64 now = juce::Time::currentTimeMillis(), bool retiring = false, const std::shared_ptr<void>& lease = {})
     {
-        if (!validScope (scope) || !metric (zero.face)) return false;
+        if (!validScope (scope) || !metric (zero.face)
+            || (retiring && zero.status != Status::unavailable)) return false;
         auto& slot = writes[index (zero.face)];
         // Scope or state changes wait at most one refresh interval. Old files
         // cannot be refreshed by calls suppressed by this rate limit.
-        if (slot.at != 0 && now >= slot.at && now - slot.at < refreshMs) return false;
+        if (!retiring && slot.at != 0 && now >= slot.at && now - slot.at < refreshMs) return false;
         const auto text = encoded (scope, owner, zero, now);
-        if (text.isEmpty() || root.createDirectory().failed()
-            || !vu_calibration::writeAtomicText (file (scope, zero.face), text)) return false;
+        const auto target = file (scope, zero.face);
+        if (text.isEmpty()) return false;
+        if (lease)
+        {
+            vu_calibration::publishLeaseText(root, target, text, lifetime, lease, true, retiring);
+            slot.at = now;
+            return true; // accepted for asynchronous publication, not a durable receipt
+        }
+        if (text.isEmpty() || root.isSymbolicLink() || target.isSymbolicLink()
+            || root.createDirectory().failed() || !vu_calibration::writeAtomicText (target, text)) return false;
         slot.at = now;
         return true;
     }
@@ -63,8 +75,10 @@ public:
             return fresh (slot.writtenAt, now) ? slot.zero : absent;
         slot.readAt = now;
         const auto target = file (scope, face);
+        if (root.isSymbolicLink() || target.isSymbolicLink() || !target.existsAsFile())
+        { slot.zero = absent; return absent; }
         const auto size = target.getSize();
-        if (!target.existsAsFile() || size <= 0 || size > 256) { slot.zero = absent; return absent; }
+        if (size <= 0 || size > 256) { slot.zero = absent; return absent; }
         auto record = decode (scope, face, rate, channels, target.loadFileAsString(), now);
         if (!record.valid) { slot.zero = absent; return absent; }
         // Retain high-water evidence across damaged or stale reads. A delayed
@@ -78,6 +92,10 @@ public:
         slot.writtenAt = record.writtenAt; slot.zero = std::move (record.zero);
         return slot.zero;
     }
+
+    // Only the dedicated reader calls this, immediately after read().
+    juce::int64 publisherTime(Face face) const noexcept
+    { return metric(face) ? reads[index(face)].writtenAt : 0; }
 
     static juce::String encoded (const juce::String& scope, const juce::String& publisher,
                                  const SharedReferenceZero& zero, juce::int64 now)
@@ -95,9 +113,7 @@ public:
         if (!zero.reason.empty()) fields << ' ' << zero.reason; // Optional field: old ten-field records remain valid.
         const auto prefix = juce::String ("KHMZ1\n") + scope + "\n" + juce::String (fields.str()) + "\n";
         if (prefix.getNumBytesAsUTF8() + 1 > 256) return {};
-        auto name = zero.song.replaceCharacters ("\r\n", "  ");
-        while (prefix.getNumBytesAsUTF8() + name.getNumBytesAsUTF8() + 1 > 256)
-            name = name.dropLastCharacters (1);
+        const auto name = reference_ui::sharedReferenceSongLabel (zero.song, 256 - prefix.getNumBytesAsUTF8() - 1);
         return prefix + name + "\n";
     }
 
@@ -200,6 +216,7 @@ private:
     }
     juce::File file (const juce::String& scope, Face face) const
     { return root.getChildFile (scope + "-" + juce::String (static_cast<int> (face)) + ".txt"); }
+    ui_write::Lifetime lifetime = ui_write::Queue::lifetime();
     juce::File root;
     juce::String owner;
     std::array<Write, 3> writes;

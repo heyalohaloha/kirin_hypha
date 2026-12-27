@@ -2,7 +2,7 @@
 //!
 //! Kirin OS owns the original dropped/exported WAVE, RF64, AIFF, or AIFC header truth.
 //! The serialized `wav_*` keys remain compatibility aliases and always identify that
-//! original file; an analysis-only conversion must never replace this identity. Keep creates a
+//! original file; an analysis-only conversion must never replace this identity. Record creates a
 //! metadata-free Record session lifecycle; it never reads the previous
 //! `plugin_data/{project_hash}/record_expected/current.json`. After Drop, Hypha
 //! binds the new audio generation to pending PRE/POST artifacts and completes the
@@ -63,7 +63,7 @@ pub(crate) struct ExpectedWavClaimMarker {
     /// このセッションが実際に Close した wall-clock epoch ms。`None` の間は
     /// まだ open（Record 中、または Stop/idle-timeout での close をまだ観測していない）。
     ///
-    /// `claimed_at_ms` は Keep 時の一度きりの値で、Close 時に上書きしない（開始/終了を
+    /// `claimed_at_ms` は Record 時の一度きりの値で、Close 時に上書きしない（開始/終了を
     /// 分離する）。Kirin OS 側は「`closed_at_ms` が `None` のまま `claimed_at_ms` から
     /// 想定音声長 + 余裕を超えて経過している」を「stop し忘れ」の検出に使える
     /// （2026-07-10, R-13 Hub & Spoke: Hypha は書くだけ、判定は Kirin OS 側の責務）。
@@ -222,9 +222,9 @@ pub fn claim_expected_metadata_for_session(
     Ok(artifact_metadata)
 }
 
-/// Keep 時点では WAV 世代を選ばず、Record session の open/closed lifecycle だけを作る。
+/// Record 時点では WAV 世代を選ばず、Record session の open/closed lifecycle だけを作る。
 ///
-/// `current.json` は前回 Drop の世代を保持し得るため、Keep 時に読んではならない。Drop 後の
+/// `current.json` は前回 Drop の世代を保持し得るため、Record 時に読んではならない。Drop 後の
 /// reconciliation が bounce_id/hash を確定し、この marker を同じ session_id のまま完成させる。
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn begin_expected_session(
@@ -262,7 +262,7 @@ pub(crate) fn begin_expected_session_for_generation(
     )
 }
 
-/// セッションの Close（成功・`.failed` いずれも）で呼ぶ。`claimed_at_ms`（Keep 時の
+/// セッションの Close（成功・`.failed` いずれも）で呼ぶ。`claimed_at_ms`（Record 時の
 /// 一度きりの claim 時刻）は書き換えず、`closed_at_ms` にだけ現在時刻を刻む
 /// （2026-07-10: 開始/終了時刻を分離し、Kirin OS が「まだ open か」を
 /// `closed_at_ms.is_none()` で判定できるようにする）。
@@ -270,7 +270,7 @@ pub(crate) fn begin_expected_session_for_generation(
 /// 既に WAV metadata を持つ legacy marker は、その immutable snapshot だけを閉じる。
 /// 通常の metadata-free marker は、Drop 後に呼び出し側が確定した `bounce_id` と
 /// `current.json` が一致した場合に限って、その世代を結合して閉じる。したがって
-/// Keep 時点の前回世代や、別 bounce へ再解決されることはない。
+/// Record 時点の前回世代や、別 bounce へ再解決されることはない。
 ///
 /// `bounce_id` は分かる場合の追加検証用（`None` でも可）。`record_session_id` さえ
 /// あれば marker 自身が bounce_id を覚えているため、呼び出し側が `expected_wav` を
@@ -323,7 +323,7 @@ pub fn mark_expected_metadata_consumed(
             return Ok(true);
         }
     }
-    // Keep 時の metadata-free lifecycle を、Drop 後に選ばれた current.json で完成させる。
+    // Record 時の metadata-free lifecycle を、Drop 後に選ばれた current.json で完成させる。
     // bounce_id 無しでは世代を検証できないため何もしない。
     let Some(bounce_id) = bounce_id else {
         return Ok(false);

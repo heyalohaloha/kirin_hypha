@@ -1063,7 +1063,7 @@ fn explicit_pair_choice_keeps_bypassed_runtime_visible() {
 }
 
 #[test]
-fn published_exact_unnamed_claim_is_all_keep_ready_while_runtime_is_live() {
+fn published_exact_unnamed_claim_resolves_while_runtime_is_live() {
     let root = isolated_dir();
     write_pre_for_select_with_identity(
         &root,
@@ -1462,7 +1462,7 @@ fn restored_latch_blocks_name_fallback_until_exact_current_runtime_is_proven() {
 
     assert!(
         resolve_arm_target(&root, "snare", &latched).is_none(),
-        "Keep must wait for the saved exact path instead of arming iid-other by name"
+        "Record must wait for the saved exact path instead of arming iid-other by name"
     );
     assert_eq!(
         latched.lock().unwrap().as_ref().map(|pre| pre.readiness),

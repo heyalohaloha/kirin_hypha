@@ -1,3 +1,4 @@
+#include "HyphaDisplayNumber.h"
 #include "HyphaTimeHistoryLayout.h"
 
 #include "HyphaLevelMetricContract.h"
@@ -12,7 +13,7 @@ namespace hypha::time_history
 juce::String psrDefinition (bool delta, double peak, double shortTerm)
 {
     if (delta) return "POST - PRE";
-    return "= PEAK " + juce::String (peak, 1) + " - S " + juce::String (shortTerm, 1);
+    return "= TP 3s " + hypha::display_number::fixedAscii (peak, 1) + " - S " + hypha::display_number::fixedAscii (shortTerm, 1);
 }
 
 PsrReadout psrReadout (presentation::Context presentation, juce::Rectangle<int> row, bool delta)
@@ -63,12 +64,12 @@ namespace
 {
 // TIME's own helps: what it is and how it is used, never whether a value is good (R-22). The
 // legend's M, S and TP and the PSR and PLR numbers say what LEVEL says of the same values.
-constexpr const char* psrHistoryHelp = "PSR over time: the 400 ms peak minus the 3 s loudness. It falls where "
+constexpr const char* psrHistoryHelp = "PSR is the highest True Peak minus LUFS-S, both over the same 3 seconds. It falls where "
                                        "the song is held down; compare verse and chorus.";
 constexpr const char* psrDifferenceHelp = "PSR over time: below 0 where the chain reduced the dynamics at that "
                                           "moment of the song.";
-constexpr const char* psrDefinitionHelp = "PSR is PEAK - S of one 100 ms point: the 400 ms sample peak and the "
-                                          "3 s loudness. Read which one moved.";
+constexpr const char* psrDefinitionHelp = "PSR is the highest True Peak minus LUFS-S, "
+                                          "both over the same 3 seconds. Read which one moved.";
 constexpr const char* correlationHelp = "Correlation (CORR) over 3 s: +1 alike, 0 unrelated, below 0 more SIDE "
                                         "than MID. A lilac tick marks each fall below 0; check it in mono.";
 constexpr const char* correlationDifferenceHelp = "Correlation (CORR) over 3 s: +1 alike, 0 unrelated, below 0 "

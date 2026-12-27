@@ -25,7 +25,7 @@ pub const MAX_MEASUREMENT_AUDIO_CHANNELS: usize = 6;
 pub const MAX_SUPPORTED_SAMPLE_RATE: u32 = 192_000;
 
 /// In addition to one complete maximum host callback, retain one second of producer-clocked raw
-/// audio. This covers the bounded Keep notification/ACK handoff without deriving Record data from
+/// audio. This covers the bounded Record notification/ACK handoff without deriving Record data from
 /// Watch metrics. The history remains finite and independent of bounce duration.
 pub const PRE_ROLL_NOTIFICATION_WINDOW_SECONDS: usize = 1;
 

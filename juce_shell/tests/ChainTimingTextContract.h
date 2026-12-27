@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/AtomicFile.h"
 #include "TestTemporaryDirectory.h"
 #include "../src/HyphaChainTimingPreference.h"
@@ -74,7 +75,8 @@ inline void verifyChainTimingFooterContract()
     for (const auto preset : observatory::sizePresets)
     {
         const i18n::ScopedLanguage scoped (language);
-        observatory::View view (observatory::Role::post); view.setVisible (true);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap; view.setVisible (true);
         view.setSize (preset.width, preset.height);
         if (guide) view.setGuide ("MASKING 03:18", "3150-3700 HZ", true);
         const auto requireLayout = [&] (bool value, const char* message)
@@ -111,6 +113,21 @@ inline void verifyChainTimingFooterContract()
                 output->truncate();
                 juce::PNGImageFormat().writeImageToStream (image, *output);
             }
+        // On the folded sizes the readout stays for the whole session, so no meter may lie under it.
+        for (const auto domain : { observatory::Domain::time, observatory::Domain::frequency,
+                                   observatory::Domain::space, observatory::Domain::level })
+        {
+            view.setDomain (domain);
+            view.setChainReadout ({}, false);
+            const auto whole = view.bodyBounds();
+            view.setChainReadout (chain, true);
+            const auto body = view.bodyBounds();
+            const auto strip = view.statusStripBounds();
+            requireLayout (folded ? ! strip.isEmpty() && strip.getY() >= body.getBottom()
+                                        && strip.getBottom() == whole.getBottom() && body.getTopLeft() == whole.getTopLeft()
+                                  : body == whole,
+                           "the kept chain timing has its own row below the meter");
+        }
         const auto font = monoFont (view.presentationContext(), typography::TextRole::action);
         const auto noNoticeFits = ! folded && text_style::shownWidth (font, shortest)
             <= view.sessionBounds().reduced (6, 0).getWidth();
@@ -118,7 +135,7 @@ inline void verifyChainTimingFooterContract()
                        "a chosen measurement is drawn only when the footer has room");
         // A notice stays in the footer at 150% and above. The optional chain keeps its
         // saved value and paints beside it only when the complete shortest form fits.
-        for (const auto* status : { "Keeping", "PRE changed: check PAIR, then MENU > LISTEN to compare again; POST plays "
+        for (const auto* status : { "Now recording", "PRE changed: check PAIR, then MENU > LISTEN to compare again; POST plays "
                                                "meanwhile, and the PRE you chose waits until PAIR shows it again." })
         {
             view.setFeedback (status);
@@ -193,7 +210,7 @@ inline void verifyChainTimingTextContract()
     require (lines.size() == 3
                  && lines[2] == "Counted 62.0% of blocks (PRE and POST get different block lengths)",
              "a partly counted measurement says so and why");
-    require (japanese (lines[2]) == utf8 (u8"計測できたブロック 62.0%（PREとPOSTのブロック長が違います）"),
+    require (japanese (lines[2]) == utf8 (u8"測定できたブロック 62.0%（PREとPOSTのブロック長が違います）"),
              "the reason inside the line is translated too");
 
     ChainTimingView unavailable;
@@ -208,12 +225,12 @@ inline void verifyChainTimingTextContract()
         require (lines.size() == 1 && lines[0].startsWith ("Not measured: ")
                      && lines[0].length() > 20 && ! lines[0].containsAnyOf ("0123456789"),
                  "no number stands in for a reading that was not measured");
-        require (japanese (lines[0]).startsWith (utf8 (u8"計測できません："))
+        require (japanese (lines[0]).startsWith (utf8 (u8"測定できません："))
                      && ! japanese (lines[0]).containsAnyOf ("abcdefghijklmnopqrstuvwxyz"),
                  "every reason has Japanese");
     }
     unavailable.reason = ChainTimingReason::notPlaying;
-    require (japanese (chain_timing::lines (unavailable)[0]) == utf8 (u8"計測できません：再生が止まっています"),
+    require (japanese (chain_timing::lines (unavailable)[0]) == utf8 (u8"測定できません：再生が止まっています"),
              "the reason is translated inside its sentence");
 
     lines = chain_timing::lines ({});

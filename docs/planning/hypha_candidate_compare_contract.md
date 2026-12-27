@@ -50,7 +50,7 @@ steady-state B(x) oracle. Offline output immediately after comparison may retain
 ending comparison does not reset another vendor's processor.
 
 Normal POST measurement is suspended before replacement is granted. The existing audition
-admission excludes Record, Keep and Reference Capture; an active recording is never ended or
+admission excludes Record and Reference Capture; an active recording is never ended or
 thrown away to start A/B. The normal meters, histories, captured files and Reference observation
 receive no comparison input. END restores the serial A→B path and ends the comparison; normal
 measurement resumes in a new window after downstream return. Its quarantine starts only after PRE2's final possibly replaced position has passed through
@@ -70,9 +70,8 @@ later comparisons prove their own clock positions and content as before. A retur
 deadline alone keeps observing the original ordinary source: until its marker has passed the chain,
 or that source is withdrawn or its lease expires and coherent withdrawal plus the current host
 delay bound and scheduling allowance prove drainage, and four seconds have settled, B's remaining
-comparison audio is never recorded or kept (Record and Keep do
-not start; a pressed Keep waits, says so, starts by itself after the proof and ends with its reason
-after two minutes) and is never used to learn or keep PRE's alignment. The settling count reads the
+comparison audio stays out of the recording and the alignment estimate. The observer uses
+only confirmed positions to count settled playback. It reads the
 coordinates the observer's clock proof corroborated, so an accepted loop wrap does not restart it.
 A pair change or an unrelated PRE is not proof; stop, seek, chain, delay, rate or clock changes
 restart the bounded drainage and settling count. MATCH reports the remaining verified settling/window duration.
@@ -119,7 +118,7 @@ format changes keep that mapping only while a future callback can complete the r
 The return receipt belongs to its request. A later POST can claim the same PRE2 while an earlier
 POST still drains, and neither erases the other's evidence. The project capture exclusion stays
 held until the return completes, across a format change: the POST's replacement engine receives
-the same scope, with no moment in which All Keep from another POST could start. Only final
+the same scope without a gap. Only final
 destruction releases it early. A failed BLIND preparation ends that trial only; A/B LISTEN, the
 PRE2 request and the exclusion continue, the listener is told once, and BLIND can be pressed
 again. BLIND start failure releases only a scope it acquired itself. A scope borrowed from A/B remains

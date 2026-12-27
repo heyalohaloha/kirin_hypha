@@ -285,7 +285,7 @@ Hyphaはaudio threadが公開したproject clockをworker threadで読み、Guid
 
 検証済みGuideModelには時刻と帯域が型付きで残るが、GUIはその構造をTIMEまたはFREQへ描画していない。
 
-現行不変条件はPRE targetだけを許可し、POST、Watch、Record、Keep、PairingからGuide transportを分離する。
+現行不変条件はPRE targetだけを許可し、POST、Watch、Record、PairingからGuide transportを分離する。
 
 このPRE限定は当時の画面余地に基づくproduct routeであり、transportの安全性そのものには必要ない。
 

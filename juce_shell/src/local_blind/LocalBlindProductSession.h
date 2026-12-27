@@ -86,6 +86,20 @@ public:
 
     ProductSessionView view() const noexcept;
     bool needsService() const noexcept;
+    bool ownsOutputRealtime() noexcept
+    {
+        bool owned = false;
+        if (output.withRealtimeTrial ([&] (const LocalBlindTrial& trial)
+            { owned = trial.view().phase != TrialPhase::returned; }))
+            return owned;
+        const auto phase = basePhase.load (std::memory_order_acquire);
+        return phase != ProductSessionPhase::idle && phase != ProductSessionPhase::returned
+            && phase != ProductSessionPhase::failed;
+    }
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    template <typename F> void withAppTrialControlLock (F&& f)
+    { const std::lock_guard<std::mutex> lock (controlLock); f(); }
+   #endif
     void service() noexcept;
 
     bool hasPublishedRealtime() const noexcept { return output.hasPublishedRealtime(); }
@@ -104,7 +118,8 @@ private:
     mutable std::mutex controlLock;
     LocalBlindSlot output;
     LocalBlindEpochSnapshot epochs;
-    ProductSessionPhase basePhase = ProductSessionPhase::idle;
+    static_assert (std::atomic<ProductSessionPhase>::is_always_lock_free);
+    std::atomic<ProductSessionPhase> basePhase { ProductSessionPhase::idle };
     ProductSessionFailure failure = ProductSessionFailure::none;
     PreparationFailure preparationFailure = PreparationFailure::none;
     std::uint64_t scopeEpoch = 0;

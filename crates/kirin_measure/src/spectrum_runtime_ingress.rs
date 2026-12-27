@@ -3,6 +3,7 @@ use super::{AnalysisSelection, AnalysisViewMode, Ordering, SpectrumIngressBlock,
 use crate::PresentationLatencySource;
 
 const LOCAL_CLOCK: u64 = 1 << 63;
+const LOCAL_RENDER_CLOCK: u64 = LOCAL_CLOCK | 2;
 const VERIFIED_AAX_CLOCK: u64 = 1 << 62;
 const VERIFIED_VST3_CLOCK: u64 = 1 << 61;
 const VERIFIED_AUDIO_UNIT_CLOCK: u64 = 1 << 60;
@@ -29,6 +30,10 @@ impl SpectrumClockKind {
             _ => None,
         }
     }
+}
+
+pub(super) fn definition_is_local_render(definition: u64) -> bool {
+    definition == LOCAL_RENDER_CLOCK
 }
 
 pub(super) fn definition_clock_kind(definition: u64) -> Option<SpectrumClockKind> {
@@ -95,7 +100,7 @@ impl SpectrumInputClock {
                 ))
             }
             Self::LocalProject(start) => Some((start, LOCAL_CLOCK | 1)),
-            Self::LocalRender(start) => Some((start, LOCAL_CLOCK | 2)),
+            Self::LocalRender(start) => Some((start, LOCAL_RENDER_CLOCK)),
             Self::VerifiedVst3 {
                 start_samples,
                 proof_revision,
@@ -192,6 +197,17 @@ impl SpectrumRuntime {
         } else {
             self.output_latency_unavailable.store(0, Ordering::Release);
         }
+        if interleaved.is_empty()
+            && num_channels == self.num_channels
+            && decoded.is_some_and(|selection| selection.mode == AnalysisViewMode::Spectrum)
+            && self.clock_definition.load(Ordering::Acquire) == definition
+            && self.latest_presentation_end.load(Ordering::Acquire) == presentation_start_samples
+        {
+            // No audio was expected or lost at this exact boundary. Count the
+            // rejected input without revoking the already proved FREQ window.
+            self.dropped_blocks.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
         if num_channels != self.num_channels
             || interleaved.is_empty()
             || !interleaved.len().is_multiple_of(num_channels)
@@ -210,6 +226,8 @@ impl SpectrumRuntime {
             self.note_drop();
             return false;
         };
+        let local_render = decoded.is_some_and(|s| s.mode == AnalysisViewMode::Spectrum)
+            && definition_is_local_render(definition);
         if self.clock_definition.load(Ordering::Acquire) != definition {
             // Invalidate before changing authority; no block for this intermediate generation
             // has been published. Snapshot identity checks reject every previous frame.
@@ -218,6 +236,7 @@ impl SpectrumRuntime {
             }
             let current = self.clock_revision.load(Ordering::Relaxed);
             let next = current.checked_add(1).unwrap_or(0);
+            self.local_render_pcm_selection.store(0, Ordering::Release);
             self.clock_revision.store(next, Ordering::Release);
             self.clock_definition.store(definition, Ordering::Release);
             if next == 0 {
@@ -225,8 +244,10 @@ impl SpectrumRuntime {
             }
         }
         let stream_generation = self.stream_generation.load(Ordering::Acquire);
-        self.latest_presentation_end
-            .store(presentation_end_samples, Ordering::Release);
+        if !local_render {
+            self.latest_presentation_end
+                .store(presentation_end_samples, Ordering::Release);
+        }
         // SAFETY: both rings have the one Audio Thread as their sole producer.
         let sample_producer = unsafe { &mut *self.sample_producer.get() };
         // SAFETY: same sole-producer contract.
@@ -246,8 +267,41 @@ impl SpectrumRuntime {
             selection,
             stream_generation,
         });
+        if local_render {
+            self.latest_presentation_end
+                .store(presentation_end_samples, Ordering::Release);
+            self.local_render_pcm_selection
+                .store(selection, Ordering::Release);
+        }
+        // Witness only admitted PCM, and attach it to this exact analysis selection.
+        // An explicit loss withdraws current coordinates, not this startup-only fact.
+        if decoded.is_some_and(|s| s.mode == AnalysisViewMode::Spectrum)
+            && definition_clock_kind(definition).is_some()
+            && self
+                .spectrum_clock_observed_selection
+                .load(Ordering::Relaxed)
+                != selection
+        {
+            self.spectrum_clock_observed_selection
+                .store(selection, Ordering::Release);
+        }
+        if self
+            .local_render_withdrawn_selection
+            .load(Ordering::Relaxed)
+            != 0
+        {
+            self.local_render_withdrawn_selection
+                .store(0, Ordering::Release);
+        }
         self.pushed_blocks.fetch_add(1, Ordering::Relaxed);
         true
+    }
+
+    pub(crate) fn spectrum_clock_was_observed(&self) -> bool {
+        let observed = self
+            .spectrum_clock_observed_selection
+            .load(Ordering::Acquire);
+        observed != 0 && observed == self.selection.load(Ordering::Acquire)
     }
 
     fn advance_stream_generation(&self) -> bool {
@@ -266,6 +320,19 @@ impl SpectrumRuntime {
     /// Audio Thread: a certified clock's temporary proof gap revokes facts and waits for re-arm.
     /// Host support is unchanged; Watch/Record ingress is independent.
     pub fn note_analysis_clock_drop_from_audio(&self) {
+        let selection = self.selection.load(Ordering::Acquire);
+        if selection != 0
+            && self.local_render_pcm_selection.load(Ordering::Acquire) == selection
+            && definition_is_local_render(self.clock_definition.load(Ordering::Relaxed))
+            && self.latest_presentation_end().is_some()
+        {
+            self.local_render_withdrawn_selection
+                .store(selection, Ordering::Release);
+        }
+        // The last coordinate definition (including valid legacy 0) is not
+        // proof of a present endpoint after this authority explicitly revoked it.
+        self.latest_presentation_end
+            .store(super::NO_PRESENTATION_POSITION, Ordering::Release);
         self.output_latency_unavailable.store(0, Ordering::Release);
         self.note_drop();
     }

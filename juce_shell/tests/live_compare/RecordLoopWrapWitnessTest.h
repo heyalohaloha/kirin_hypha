@@ -2,7 +2,7 @@
 #include "../../src/live_compare/RecordLoopWrapWitness.h"
 #include "LogicPpqGridTest.h"
 
-// A Keep names a later pass `loop_wrap` only when the host's own loop range names the return
+// A Record names a later pass `loop_wrap` only when the host's own loop range names the return
 // (INV-R10). Every normal wrap is one, on Logic's PPQ grid as on an exact host; a seek back, a stop
 // and restart, an edited loop or a playback without a loop never is.
 namespace record_loop_wrap

@@ -88,6 +88,13 @@ void verifyCeilingRules()
              "lowering A by the difference keeps the reference at its own level within the ceiling");
     require (closeTo (ref::referenceAttenuationToMatch (8.0), -8.0) && ref::referenceAttenuationToMatch (-3.0) == 0.0,
              "the approval asks for the whole difference, and never for a match that lowers the reference");
+    require (closeTo (ref::referenceAttenuationToMatch (60.0), -60.0) && ref::referenceAttenuationToMatch (63.0) == 0.0,
+             "what A cannot be lowered by is not offered: approved is always done");
+    {
+        ref::HeldAttenuation deepest;
+        deepest.hold (ref::referenceAttenuationToMatch (60.0));
+        require (closeTo (deepest.targetDb(), -60.0), "the deepest offer is held as it was approved");
+    }
     // 追従も下げた後の音で上限を見る：下げた A に対して +1 dB までは動き、それを超えると上限で止まって足りない量を持つ。
     using Action = ref::TrackingAction;
     const auto atCeiling = ref::trackingStep (10.0, 8.0, -2.0, -20.0, 8.0, -8.0);
@@ -132,11 +139,13 @@ void verifyCeilingRules()
     held.release();
     for (int index = 0; index < 60; ++index) run (true);
 }
+#include "HeldAttenuationUndoTest.h"
 }
 
 void testReferenceLowerA (const juce::File& sandbox)
 {
     verifyCeilingRules();
+    verifyUndoWaitsForTheRoles();
     const auto root = sandbox.getChildFile ("lower-a");
     require (root.createDirectory().wasOk(), "lower A fixture directory");
     const auto file = root.getChildFile ("quiet.wav");
@@ -404,8 +413,8 @@ void testReferenceLowerA (const juce::File& sandbox)
 
     // RETURN を B が鳴っているときに押す：B を止めてから A を上げる。B が出力を持つあいだ、出力は下げた A と B の
     // 音量を超えない（先に上げると B が自分の音量より大きく鳴る）。
-    for (int index = 0; index < 4; ++index) host();
-    require (closeTo (block.getSample (0, 479), songLevel), "B sounds at its own level before RETURN");
+    until ([&] { return sounded && closeTo (block.getSample (0, 479), songLevel); },
+           "B sounds at its own level before RETURN");
     const auto loweredNow = static_cast<float> (aLevel * std::pow (10.0, controller.heldAttenuationDb() / 20.0));
     controller.returnAToNormalLevel();
     require (controller.heldAttenuationDb() == 0.0 && ! controller.auditionHeld(), "RETURN gives up the held amount and the B selection");
@@ -461,6 +470,20 @@ void testReferenceLowerA (const juce::File& sandbox)
     }
     require (controller.snapshot().audibleComparisonSlot == 3 && closeTo (controller.heldAttenuationDb(), -4.0, levelTolerance),
              "a smaller difference at play time plays at the approved amount, never shallower");
+    // Approved deeper while A is already lowered, and macOS refuses the song before it sounds: back to where A was.
+    controller.selectA(); host(); host();
+    require (controller.requestAudition (3, -10.0, -12.0), "B plays short of a louder A");
+    controller.selectA(); host(); host();
+    const auto deeper = controller.snapshot().referenceSelection->neededAttenuationDb;
+    require (deeper < -5.0 && controller.approveLowerAAndPlay (offerFor (3, deeper)) == Approval::lowered
+                 && closeTo (controller.heldAttenuationDb(), deeper, levelTolerance), "a deeper amount is approved");
+    const auto quiet = hypha::tests::reference_control::roleFor (controller, { 3 }).visualBinding().source;
+    require (quiet != nullptr, "the song is published");
+    ref::revision_detail::service().watch (*quiet)->confirmUnavailable (ref::sourceReadBlocked);
+    controller.serviceRefusals();
+    require (closeTo (controller.heldAttenuationDb(), -4.0, levelTolerance) && ! controller.auditionHeld()
+                 && controller.snapshot().audibleComparisonSlot == 0, "only the amount approved for it is taken back");
+    ref::revision_detail::service().watch (*quiet)->unavailable.store (0, std::memory_order_release);
     controller.returnAToNormalLevel();
     for (int index = 0; index < 60; ++index) host();
     std::cout << "Reference lowers A to match a quiet reference only after approval, and RETURN restores it PASS\n";

@@ -8,24 +8,23 @@ mod presentation;
 mod analysis_clock;
 
 #[test]
-fn direct_keep_feedback_is_a_consumable_edge_not_a_persistent_error() {
+fn direct_pair_feedback_is_a_consumable_edge_not_a_persistent_error() {
     let header = read_repo("crates/kirin_hypha_ffi/include/kirin_hypha_ffi.h");
-    assert!(header.contains("kirin_hypha_drain_keep_action_notice"));
+    assert!(header.contains("kirin_hypha_drain_pair_action_notice"));
 
-    let ffi = read_repo("crates/kirin_hypha_ffi/src/lib.rs")
-        + &read_repo("crates/kirin_hypha_ffi/src/keep_entry.rs");
-    assert!(ffi.contains("keep_action_notice: Arc<RwLock<Option<String>>>"));
-    assert!(ffi.contains("pub fn drain_keep_action_notice(&self) -> Option<String>"));
+    let ffi = read_repo("crates/kirin_hypha_ffi/src/lib.rs");
+    assert!(ffi.contains("pair_action_notice: Arc<RwLock<Option<String>>>"));
+    assert!(ffi.contains("pub fn drain_pair_action_notice(&self) -> Option<String>"));
     assert!(ffi.contains("and_then(|mut notice| notice.take())"));
 
     let processor = read_repo("juce_shell/src/PluginProcessor.cpp")
         + &read_repo("juce_shell/src/PluginProcessorDisplayState.cpp");
-    assert!(processor.contains("kirin_hypha_drain_keep_action_notice"));
+    assert!(processor.contains("kirin_hypha_drain_pair_action_notice"));
     let editor = read_repo("juce_shell/src/PluginEditor.cpp")
         + &read_repo("juce_shell/src/PluginEditorMeter.cpp")
         + &read_repo("juce_shell/src/PluginEditorAnalysis.cpp");
-    assert!(editor.contains("processorRef.drainKeepActionNotice()"));
-    assert!(editor.contains("toastText = keepNotice"));
+    assert!(editor.contains("processorRef.drainPairActionNotice()"));
+    assert!(editor.contains("toastText = pairNotice"));
     assert!(editor.contains("toastUntil = now + 3.0"));
 }
 
@@ -34,17 +33,21 @@ fn juce_commits_take_start_only_after_whole_block_admission() {
     let header = read_repo("crates/kirin_hypha_ffi/include/kirin_hypha_ffi.h");
     assert!(header.contains("bool kirin_hypha_push_samples("));
 
-    let ffi = read_repo("crates/kirin_hypha_ffi/src/lib.rs");
-    let push = slice_between(
-        &ffi,
-        "pub unsafe extern \"C\" fn kirin_hypha_push_samples",
-        "/// B-125: prealloc-max",
-    );
+    // v23 [B-11575] moved the push entry out of lib.rs; lib.rs only re-exports it.
+    let lib = read_repo("crates/kirin_hypha_ffi/src/lib.rs");
+    assert!(lib.contains("mod pcm_push_ffi;"));
+    assert!(!lib.contains("fn kirin_hypha_push_samples"));
+    let ffi = read_repo("crates/kirin_hypha_ffi/src/pcm_push_ffi.rs");
+    let start = ffi
+        .find("pub unsafe extern \"C\" fn kirin_hypha_push_samples")
+        .expect("push entry must live in pcm_push_ffi.rs");
+    let push = &ffi[start..];
     assert!(push.contains(") -> bool"));
     assert!(push.contains("engine.push_samples_transaction(slice, num_channels)"));
     assert!(push.contains(".unwrap_or(false)"));
 
-    let processor = read_repo("juce_shell/src/PluginProcessor.cpp");
+    // v25 [B-11577] moved the audio callback body into ProcessorAudioCallback.h.
+    let processor = read_repo("juce_shell/src/ProcessorAudioCallback.h");
     let push_index = processor
         .find("const bool blockAccepted = feedMeasurementInput")
         .expect("JUCE must observe whole-block admission");
@@ -300,7 +303,7 @@ fn juce_wrappers_forward_host_presentation_latency_as_diagnostics() {
 
     let processor = read_repo("juce_shell/src/PluginProcessor.cpp");
     let host_clock = read_repo("juce_shell/src/PluginProcessorHostClock.cpp");
-    assert!(processor.contains("readHostProcessClock()"));
+    assert!(processor.contains("readHostProcessClock ("));
     assert!(host_clock.contains("getKirinInputPresentationLatencySamples"));
     assert!(host_clock.contains("getKirinOutputPresentationLatencySamples"));
     assert!(host_clock.contains("getKirinPresentationLatencySource"));
@@ -330,7 +333,9 @@ fn slice_between<'a>(src: &'a str, start_marker: &str, end_marker: &str) -> &'a 
 fn processor_retires_live_transport_before_releasing_runtime_identity() {
     let source = read_repo("juce_shell/src/PluginProcessorLifecycle.cpp");
     let retire = source.find("stopLiveCompareForFormatChange();").unwrap();
-    let release = source.find("kirin_hypha_destroy (hyphaHandle)").unwrap();
+    let release = source
+        .find("kirin_hypha_destroy (replaceEngine (nullptr))")
+        .unwrap();
     assert!(
         retire < release,
         "old ring must be closed before a new identity owner can publish"
@@ -359,7 +364,7 @@ fn juce_prepare_does_not_destroy_engine_while_recording() {
         .find("kirin_hypha_is_recording (hyphaHandle)")
         .expect("prepareToPlay must guard Record before engine rebuild");
     let destroy = body
-        .find("kirin_hypha_destroy (hyphaHandle)")
+        .find("kirin_hypha_destroy (replaceEngine (nullptr))")
         .expect("prepareToPlay contains the incompatible rebuild destroy path");
     assert!(
         guard < destroy,
@@ -378,7 +383,8 @@ fn vst3_component_activation_is_distinct_from_release_resources() {
     let header = read_repo("crates/kirin_hypha_ffi/include/kirin_hypha_ffi.h");
     assert!(header.contains("kirin_hypha_set_host_component_active"));
 
-    let processor_header = read_repo("juce_shell/src/PluginProcessor.h");
+    let processor_header = read_repo("juce_shell/src/PluginProcessor.h")
+        + &read_repo("juce_shell/src/PluginProcessorPersistedHostMembers.h");
     assert!(processor_header.contains("hostComponentActivationChanged (bool active) override"));
 
     let processor = read_repo("juce_shell/src/PluginProcessor.cpp");
@@ -388,7 +394,8 @@ fn vst3_component_activation_is_distinct_from_release_resources() {
         "void KirinHyphaProcessorBase::hostComponentActivationChanged",
     );
     assert!(
-        !release.contains("kirin_hypha_set_host_component_active"),
+        !release.contains("kirin_hypha_set_host_component_active")
+            && !release.contains("hostComponentActivation."),
         "generic releaseResources must not fabricate a user OFF state"
     );
     let activation = slice_between(
@@ -396,8 +403,9 @@ fn vst3_component_activation_is_distinct_from_release_resources() {
         "void KirinHyphaProcessorBase::hostComponentActivationChanged",
         "bool KirinHyphaProcessorBase::isBusesLayoutSupported",
     );
-    assert!(activation.contains("hostComponentActive = active"));
-    assert!(activation.contains("kirin_hypha_set_host_component_active"));
+    assert!(activation.contains("const juce::ScopedLock sl (handleLock)"));
+    assert!(activation.contains("hostComponentActivation.observe (active)"));
+    assert!(activation.contains("hostComponentActivation.publish (hyphaHandle, false)"));
 
     let format_unit = read_repo("juce_shell/src/PluginProcessorFormat.cpp");
     let prepare = slice_between(
@@ -406,12 +414,13 @@ fn vst3_component_activation_is_distinct_from_release_resources() {
         "void KirinHyphaProcessorBase::applyHeldFormatIfRecordReleased",
     );
     assert!(
-        prepare
-            .contains("kirin_hypha_set_host_component_active (hyphaHandle, hostComponentActive)"),
-        "a host OFF delivered before engine creation must be applied to the fresh handle"
+        prepare.contains("hostComponentActivation.publish (hyphaHandle, true)"),
+        "the same host OFF age and generation must be applied to the fresh handle"
     );
-
-    assert!(processor_header.contains("bool hostComponentActive = true"));
+    assert!(processor_header.contains("HostComponentActivation hostComponentActivation"));
+    let contract = read_repo("juce_shell/src/HyphaSignalStateContract.h");
+    assert!(contract.contains("value.offAgeNanos, restoring"));
+    assert!(!header.contains("kirin_hypha_set_host_component_activation_stamp"));
 
     let juce_patch = read_repo("juce_shell/patches/0007-vst3-host-component-activation.patch");
     assert!(juce_patch.contains("hostComponentActivationChanged (willBeActive)"));

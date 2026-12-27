@@ -1,12 +1,14 @@
 #include "HyphaMonoSumPainter.h"
-#include "HyphaStoppedHistory.h"
+#include "HyphaCurveRuns.h"
+#include "HyphaSpaceAppearance.h"
 
 #include "HyphaTheme.h"
 #include "HyphaTextStyle.h"
-#include "HyphaTimeFieldImage.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace hypha::mono_sum_curve
 {
@@ -54,31 +56,40 @@ namespace
                         juce::Rectangle<float> { left, rowTop, 28.0f, 12.0f }.toNearestInt(),
                         juce::Justification::centred);
         }
+        // The axis unit, once, at the right end; "10k" keeps clear of it.
+        const auto lastRight = xForHz (kAxisTicks.back().hz, plot) + 9.0f;
+        const auto unitLeft = juce::jmax (lastRight, plot.getRight() - 16.0f);
+        text_style::drawText (g, "Hz",
+                    juce::Rectangle<float> { unitLeft, rowTop, 16.0f, 12.0f }.toNearestInt(),
+                    juce::Justification::centredRight);
     }
 
     void drawScale (juce::Graphics& g, juce::Rectangle<float> plot, bool compact,
                     presentation::Context presentation)
     {
-        // The three lines carry their own label and weight rather than being compared back to the
-        // constants they came from: the midpoint's line is the lighter one because it divides the
-        // scale, not because its value happens to equal kMidDb.
-        struct ScaleLine
+        // Keep the dB ruler at the rim. The lighter middle mark is the scale
+        // divider; it is not part of the measured trace.
+        struct ScaleMark
         {
             float db;
             const char* label;
             float thickness;
         };
-        const std::array<ScaleLine, 3> lines {{
+        const std::array<ScaleMark, 3> lines {{
             { kTopDb, "0", 0.8f },
             { kMidDb, "-6", 0.6f },
             { kFloorDb, "-24", 0.8f },
         }};
 
+        g.setColour (COL_TEXT_TERTIARY.withAlpha (0.55f));
+        g.drawLine (plot.getX(), yForDb (kTopDb, plot), plot.getRight(), yForDb (kTopDb, plot), 1.0f);
         g.setColour (COL_MUTED.withAlpha (0.42f));
+        const auto tick = space_appearance::edgeTickLength (plot.getWidth());
         for (const auto& line : lines)
         {
             const auto y = yForDb (line.db, plot);
-            g.drawLine (plot.getX(), y, plot.getRight(), y, line.thickness);
+            g.drawLine (plot.getX(), y, plot.getX() + tick, y, line.thickness);
+            g.drawLine (plot.getRight() - tick, y, plot.getRight(), y, line.thickness);
         }
         // The smallest size shows MONO on its own, so it is the size that most needs the scale.
         // Labels are drawn at every size; only the gutter they sit in is narrower.
@@ -99,96 +110,103 @@ namespace
         }
     }
 
-    /// The boundary under which one observation holds fewer than three cycles. Marked, not hidden:
-    /// the values stay on the curve and a divider says where they stop being exact.
-    void drawApproximateBoundary (juce::Graphics& g, juce::Rectangle<float> plot,
-                                  float approximateBelowHz,
-                                  presentation::Context presentation)
+    /// Below `approximateBelowHz` one observation holds fewer than three cycles. Those bands keep
+    /// their values; only their line and fill are drawn a little fainter (the manual says why).
+    /// The change is one gradient: strips drawn side by side overlap on a screen whose scale is
+    /// not whole, and every seam shows as a bright line.
+    struct Fade
     {
-        if (! (approximateBelowHz > KIRIN_MONO_SUM_MIN_HZ)
-            || approximateBelowHz >= KIRIN_MONO_SUM_MAX_HZ)
-            return;
-
-        const auto x = xForHz (approximateBelowHz, plot);
-        g.setColour (COL_MUTED.withAlpha (0.38f));
-        g.drawLine (x, plot.getY(), x, plot.getBottom(), 0.7f);
-        if (x - plot.getX() < 10.0f)
-            return;
-
-        g.setFont (monoFont (presentation, typography::TextRole::axis,
-                             typography::Composition::visualization));
-        g.setColour (COL_TEXT_TERTIARY);
-        text_style::drawText (g, "~", juce::Rectangle<float> { plot.getX(), plot.getY() + 1.0f,
-                                                  x - plot.getX() - 2.0f, 12.0f }.toNearestInt(),
-                    juce::Justification::centredRight);
+        float start = 0.0f, end = 0.0f;
+        bool shown = false;
+        juce::ColourGradient ink (juce::Colour colour, float faint, float full) const
+        { return { colour.withAlpha (faint), start, 0.0f, colour.withAlpha (full), end, 0.0f, false }; }
+    };
+    Fade fadeBelow (float approximateBelowHz, juce::Rectangle<float> plot)
+    {
+        if (! (approximateBelowHz > KIRIN_MONO_SUM_MIN_HZ) || approximateBelowHz >= KIRIN_MONO_SUM_MAX_HZ)
+            return {};
+        const auto centre = xForHz (approximateBelowHz, plot);
+        return { centre - 15.0f, centre + 15.0f, true };
+    }
+    void setInk (juce::Graphics& g, const Fade& fade, float alpha)
+    {
+        if (fade.shown) g.setGradientFill (fade.ink (COL_SPECTRUM_POST, alpha * mono_sum_curve::approximateStrength, alpha));
+        else g.setColour (COL_SPECTRUM_POST.withAlpha (alpha));
     }
 
-    /// The six seconds behind the curve: newest along the bottom edge, rising as it ages. The row
-    /// rule is the one FREQ's field uses, so a host's own publishing cadence cannot stripe it and
-    /// a real break in the measurement stays a break.
-    void drawTimeField (juce::Graphics& g, juce::Rectangle<float> plot,
-                        const mono_sum_history::History& history,
-                        presentation::Context presentation)
+    void fillArea (juce::Graphics& g, const juce::Path& path, const Fade& fade,
+                   float top, float bottom, float startAlpha, float endAlpha)
     {
-        if (history.empty() || plot.getHeight() < 6.0f)
-            return;
-
-        const auto field = time_field::build (
-            { (int) mono_sum_history::capacity, (int) KIRIN_MONO_SUM_BAND_COUNT,
-              mono_sum_history::seconds },
-            history.size(),
-            [&history] (size_t index) { return history.ageSeconds (index); },
-            [&history] (size_t index, int column) {
-                return history.at (index).db[(size_t) column];
-            },
-            COL_SPECTRUM_POST,
-            [] (float db) { return fieldAlphaStepFor (db); });
-        time_field::draw (g, field, plot);
-
-        g.setColour (COL_MUTED.withAlpha (0.30f));
-        g.drawRect (plot, 0.5f);
-        g.setFont (monoFont (presentation, typography::TextRole::axis,
-                             typography::Composition::visualization));
-        g.setColour (COL_TEXT_TERTIARY);
-        text_style::drawText (g, "6s", juce::Rectangle<float> { plot.getX() - 29.0f, plot.getY(),
-                                                   26.0f, 11.0f }.toNearestInt(),
-                    juce::Justification::centredRight);
-        // "0s" rather than "NOW": it pairs with the "6s" above it, and it fits the gutter the
-        // dB labels already set, where "NOW" clipped.
-        text_style::drawText (g, "0s", juce::Rectangle<float> { plot.getX() - 29.0f,
-                                                   plot.getBottom() - 11.0f, 26.0f, 11.0f }
-                        .toNearestInt(),
-                    juce::Justification::centredRight);
+        if (top >= bottom) return;
+        const juce::Graphics::ScopedSaveState saved (g);
+        g.setGradientFill ({ COL_SPECTRUM_POST.withAlpha (startAlpha), 0.0f, top,
+                             COL_SPECTRUM_POST.withAlpha (endAlpha), 0.0f, bottom, false });
+        g.fillPath (path);
+        if (fade.shown)
+        {
+            // The panel laid back over the fill takes away the same share of its light.
+            const juce::Colour panel { 0xff171410 };
+            g.setGradientFill (fade.ink (panel, 1.0f - mono_sum_curve::approximateStrength, 0.0f));
+            g.fillPath (path);
+        }
     }
 
-    /// Runs of bands with a value. A band without one breaks the line rather than being drawn at
-    /// 0 dB, which is the one reading that means the band loses nothing.
+    // A narrow group occupies its measured band widths. The two fills meet at the
+    // measured contour, so both 0 dB and the display floor have a visible area.
+    void drawIsland (juce::Graphics& g, juce::Rectangle<float> plot,
+                     const std::vector<juce::Point<float>>& run, const Fade& fade, float strength)
+    {
+        const auto halfBand = 0.5f * plot.getWidth() / KIRIN_MONO_SUM_BAND_COUNT;
+        const auto left = run.front().x - halfBand, right = run.back().x + halfBand;
+        const auto contour = [&] (float edge) {
+            juce::Path path;
+            const auto corner = [=] (float y) { return juce::jlimit (-halfBand, halfBand, edge - y); };
+            path.startNewSubPath (left, edge);
+            path.lineTo (left, run.front().y + corner (run.front().y));
+            path.quadraticTo (left, run.front().y, run.front().x, run.front().y);
+            monotone_curve::appendThrough (path, run);
+            path.quadraticTo (right, run.back().y, right, run.back().y + corner (run.back().y));
+            path.lineTo (right, edge);
+            path.closeSubPath();
+            return path;
+        };
+        const auto lower = contour (plot.getBottom());
+        fillArea (g, contour (plot.getY()), fade, plot.getY(), plot.getBottom(),
+                  0.08f * strength, 0.22f * strength);
+        fillArea (g, lower, fade, lower.getBounds().getY(), plot.getBottom(),
+                  0.58f * strength, 0.08f * strength);
+    }
+
+    /// A band without a measurement breaks the contour. Choose its presentation
+    /// locally so a missing band cannot switch the whole chart to columns.
     void drawRuns (juce::Graphics& g, juce::Rectangle<float> plot,
-                   const std::array<float, KIRIN_MONO_SUM_BAND_COUNT>& values, float strokeWidth)
+                   const std::array<float, KIRIN_MONO_SUM_BAND_COUNT>& values, float strokeWidth,
+                   bool showLoss, const Fade& fade)
     {
-        juce::Path run;
-        bool open = false;
-        int pointsInRun = 0;
+        std::vector<juce::Point<float>> run;
         const auto flush = [&] {
-            if (! open)
+            if (run.empty())
                 return;
-            if (pointsInRun == 1)
-            {
-                // One band between two without a value still has to be visible, and a path of a
-                // single point strokes nothing.
-                const auto only = run.getCurrentPosition();
-                g.fillEllipse (only.x - strokeWidth, only.y - strokeWidth,
-                               strokeWidth * 2.0f, strokeWidth * 2.0f);
-            }
+            // Up to two octaves of third-octave bands would read as a short dash.
+            if (run.size() <= 6u)
+                drawIsland (g, plot, run, fade, showLoss ? 1.0f : mono_sum_curve::heldAlpha);
             else
             {
-                g.strokePath (run, juce::PathStrokeType (strokeWidth,
-                                                         juce::PathStrokeType::curved,
-                                                         juce::PathStrokeType::rounded));
+                const auto curve = curve_runs::through (run);
+                if (showLoss)
+                {
+                    // What the mono sum takes away: the area between 0 dB and the curve.
+                    auto loss = curve;
+                    const auto zero = yForDb (kTopDb, plot);
+                    loss.lineTo (run.back().x, zero);
+                    loss.lineTo (run.front().x, zero);
+                    loss.closeSubPath();
+                    fillArea (g, loss, fade, zero, plot.getBottom(), 0.16f, 0.44f);
+                }
+                g.strokePath (curve, juce::PathStrokeType (strokeWidth, juce::PathStrokeType::curved,
+                                                           juce::PathStrokeType::rounded));
             }
             run.clear();
-            open = false;
-            pointsInRun = 0;
         };
 
         for (size_t band = 0u; band < KIRIN_MONO_SUM_BAND_COUNT; ++band)
@@ -199,18 +217,7 @@ namespace
                 flush();
                 continue;
             }
-            const juce::Point<float> point { xForBand (band, plot), yForDb (value, plot) };
-            if (! open)
-            {
-                run.startNewSubPath (point);
-                open = true;
-                pointsInRun = 1;
-            }
-            else
-            {
-                run.lineTo (point);
-                ++pointsInRun;
-            }
+            run.push_back ({ xForBand (band, plot), yForDb (value, plot) });
         }
         flush();
     }
@@ -224,10 +231,11 @@ namespace
     {
         std::array<float, KIRIN_MONO_SUM_BAND_COUNT> measured {};
         std::array<float, KIRIN_MONO_SUM_BAND_COUNT> held {};
+        held.fill (std::numeric_limits<float>::quiet_NaN());
         bool anyHeld = false;
         for (size_t band = 0u; band < KIRIN_MONO_SUM_BAND_COUNT; ++band)
         {
-            measured[band] = held[band] = meter.mono_sum_db[band];
+            measured[band] = meter.mono_sum_db[band];
             if (std::isfinite (measured[band]))
                 continue;
             for (size_t index = history.size(); index-- > 0u;)
@@ -246,13 +254,14 @@ namespace
                 }
             }
         }
+        const auto fade = fadeBelow (meter.mono_sum_approximate_below_hz, plot);
         if (anyHeld)
         {
-            g.setColour (COL_SPECTRUM_POST.withAlpha (mono_sum_curve::heldAlpha));
-            drawRuns (g, plot, held, strokeWidth);
+            setInk (g, fade, mono_sum_curve::heldAlpha);
+            drawRuns (g, plot, held, strokeWidth, false, fade);
         }
-        g.setColour (COL_SPECTRUM_POST);
-        drawRuns (g, plot, measured, strokeWidth);
+        setInk (g, fade, 1.0f);
+        drawRuns (g, plot, measured, strokeWidth, true, fade);
     }
 }
 
@@ -274,28 +283,16 @@ bool hasBands (const KirinMeterSession& meter, bool available) noexcept
         && meter.mono_sum_band_count == KIRIN_MONO_SUM_BAND_COUNT;
 }
 
-juce::String stateText (const KirinMeterSession& meter, bool available)
+juce::String stateText (const KirinMeterSession& meter, bool available, bool compact)
 {
     if (! available)
         return hypha::emDash();
-    if (meter.channels != 2)
+    if (meter.channels == 1)
         return "MONO INPUT";
+    // 5.1 and other layouts are not mono: say what this chart needs instead.
+    if (meter.channels != 2)
+        return compact ? "Stereo only" : "Stereo input required";
     return hasBands (meter, available) ? juce::String ("dB") : hypha::emDash();
-}
-
-uint8_t fieldAlphaStepFor (float db) noexcept
-{
-    // No ink at all means "not measured", so a band that was measured never gets none. At 0 dB the
-    // loss is zero and the ink would be too, which would draw a band that loses nothing exactly
-    // like a band there was nothing to measure in. The floor keeps those two apart: dark is no
-    // observation, the faintest wash is an observation that lost nothing.
-    constexpr int measuredMinimum = 3;
-    if (! std::isfinite (db))
-        return 0u;
-    const juce::Rectangle<float> unit { 0.0f, 0.0f, 1.0f, 1.0f };
-    const auto position = juce::jlimit (0.0f, 1.0f, yForDb (db, unit));
-    return (uint8_t) juce::jlimit (measuredMinimum, 255,
-                                   (int) std::lround (position * 0.62f * 255.0f));
 }
 
 void paint (juce::Graphics& g,
@@ -308,16 +305,18 @@ void paint (juce::Graphics& g,
             presentation::Context presentation)
 {
     const bool bands = hasBands (meter, available);
-    const auto state = stateText (meter, available);
+    const auto state = stateText (meter, available, compact);
     if (showTitle)
     {
         auto title = area.removeFromTop (compact ? 12 : 15);
+        if (! compact) area.removeFromTop (4); // the 0 beside the top line stands clear of the title
         g.setColour (COL_TEXT_TERTIARY);
         g.setFont (monoFont (presentation, typography::TextRole::legend,
                              typography::Composition::visualization));
         text_style::drawText (g, compact ? "MONO" : "MONO SUM", title, juce::Justification::centredLeft);
         g.setColour (bands ? COL_SPECTRUM_POST : COL_MUTED);
-        text_style::drawText (g, state, title, juce::Justification::centredRight);
+        // 右上は単位の席。値が無い理由は図の中央に 1 回だけ出す（「—」を 2 つ並べない）。
+        text_style::drawText (g, state == hypha::emDash() ? juce::String ("dB") : state, title, juce::Justification::centredRight);
     }
 
     auto plot = area.reduced (0, compact ? 3 : 4).toFloat();
@@ -327,45 +326,23 @@ void paint (juce::Graphics& g,
     if (plot.getWidth() < 8.0f || plot.getHeight() < 8.0f)
         return;
 
-    // The live curve keeps the upper part and the six seconds behind it take the lower part, so
-    // the two never share one vertical axis: the curve's height is dB and the field's is time.
-    // They share the frequency axis under both, because they are the same 32 bands.
-    const bool withField = ! compact && plot.getHeight() >= 54.0f;
-    auto curvePlot = plot;
-    juce::Rectangle<float> fieldPlot;
-    if (withField)
-    {
-        fieldPlot = plot.removeFromBottom (plot.getHeight() * 0.42f);
-        curvePlot = plot.withTrimmedBottom (3.0f);
-    }
-
+    const auto curvePlot = plot;
     drawScale (g, curvePlot, compact, presentation);
-    if (compact)
-        drawFrequencyLabels (g, curvePlot, curvePlot.getBottom() + 1.0f, presentation);
+    drawFrequencyLabels (g, curvePlot, curvePlot.getBottom() + 1.0f, presentation);
     if (! bands)
     {
-        // Stopped: the six seconds already measured stay, dimmed; only the live curve goes.
-        if (withField && ! available && ! history.empty())
-        {
-            stopped_history::paintDimmed (g, [&] { drawTimeField (g, fieldPlot, history, presentation); });
-            drawFrequencyLabels (g, curvePlot, fieldPlot.getBottom() + 1.0f, presentation);
-        }
-        if (! compact)
+        // 値が無い時は線を出さない（前の線が残ると、今の値に見える）。軸は残し、値が無い理由を中央に 1 つ出す。
+        if (! compact || state == hypha::emDash())
         {
             g.setColour (COL_TEXT_SECONDARY);
             g.setFont (monoFont (presentation, typography::TextRole::status,
                                  typography::Composition::visualization));
-            text_style::drawText (g, state, curvePlot.toNearestInt(), juce::Justification::centred);
+            text_style::drawText (g, state == hypha::emDash() ? juce::String ("No input") : state,
+                                  curvePlot.toNearestInt(), juce::Justification::centred);
         }
         return;
     }
 
-    if (withField)
-        drawTimeField (g, fieldPlot, history, presentation);
-    if (! compact)
-        drawFrequencyLabels (g, curvePlot, (withField ? fieldPlot : curvePlot).getBottom() + 1.0f,
-                             presentation);
-    drawApproximateBoundary (g, curvePlot, meter.mono_sum_approximate_below_hz, presentation);
-    drawCurve (g, curvePlot, meter, history, compact ? 1.2f : 1.6f);
+    drawCurve (g, curvePlot, meter, history, compact ? 1.4f : 2.0f);
 }
 }

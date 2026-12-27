@@ -1,0 +1,110 @@
+#pragma once
+
+#include <algorithm>
+
+#include "../src/HyphaLanguage.h"
+#include "../src/HyphaObservatoryView.h"
+#include "../src/HyphaTextStyle.h"
+
+#include <cstdlib>
+#include <iostream>
+#include <limits>
+#include <memory>
+
+namespace hypha::tests
+{
+// Every number of the channel strip scale is drawn to its last figure, in each size and language.
+inline void verifyLevelStripScaleFits()
+{
+    KirinObservatoryFrame frame {};
+    frame.version = KIRIN_OBSERVATORY_FRAME_VERSION;
+    frame.signal_state = KIRIN_SIGNAL_STATE_ACTIVE;
+    frame.meter.state = KIRIN_METER_SESSION_ACTIVE;
+    frame.meter.sample_rate = 48'000;
+    frame.meter.channels = 2;
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+        for (const auto size : { juce::Point<int> { 300, 200 }, { 600, 400 }, { 900, 600 } })
+        {
+            const i18n::ScopedLanguage scoped (language);
+            const auto view = std::make_unique<observatory::View> (observatory::Role::post);
+            view->setSize (size.x, size.y);
+            view->setObservatoryFrame (frame, true);
+            view->setDomain (observatory::Domain::level);
+            juce::Image image (juce::Image::ARGB, size.x, size.y, true);
+            juce::Graphics g (image);
+            text_style::ShownTextLog log;
+            view->paintEntireComponent (g, true);
+            for (int db = 0; db >= -48; db -= 6)
+            {
+                const auto label = text_style::shownText (juce::String (db));
+                if (! log.hasOverwideLine (label) && (size.x < 900 || log.texts().contains (label))) continue;
+                std::cerr << "Level strip scale number cut or missing: " << label.toRawUTF8() << " at " << size.x << '\n';
+                std::exit (EXIT_FAILURE);
+            }
+        }
+    std::cout << "Level strip scale: 9 numbers whole at 300, 600, 900 in 2 languages\n";
+}
+
+// A figure cut at the right reads as another figure: the longest values of the LEVEL places and
+// every second of the LRA wait are drawn whole, and the place that waited shows the value.
+inline void verifyLevelValuesFit()
+{
+    int drawn = 0;
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+        for (const auto size : { juce::Point<int> { 300, 200 }, { 600, 400 }, { 900, 600 } })
+            for (int second = 0; second <= 61; ++second) // 60: the stopped wording, 61: the value after the wait
+            {
+                const i18n::ScopedLanguage scoped (language);
+                KirinObservatoryFrame frame {};
+                frame.version = KIRIN_OBSERVATORY_FRAME_VERSION;
+                const bool stopped = second == 60, ready = second == 61;
+                frame.signal_state = stopped ? KIRIN_SIGNAL_STATE_INACTIVE : KIRIN_SIGNAL_STATE_ACTIVE;
+                frame.lra_state = ready ? KIRIN_LRA_READY : KIRIN_LRA_WARMING;
+                frame.lra_elapsed_seconds = stopped ? 42 : second;
+                frame.meter.state = stopped ? KIRIN_METER_SESSION_PAUSED : KIRIN_METER_SESSION_ACTIVE;
+                frame.meter.sample_rate = 48'000;
+                frame.meter.channels = 2;
+                frame.meter.active_frames = frame.meter.observed_frames = 48'000u * (ready ? 75u : 42u);
+                frame.meter.lufs_m = frame.meter.lufs_s = frame.meter.lufs_i = -100.0;
+                frame.meter.true_peak = frame.meter.max_true_peak = -100.0;
+                frame.meter.plr = 100.0;
+                frame.meter.lra = ready ? 10.3 : std::numeric_limits<double>::quiet_NaN();
+                const auto view = std::make_unique<observatory::View> (observatory::Role::post);
+                view->setSize (size.x, size.y);
+                view->setObservatoryFrame (frame, true);
+                view->setDomain (observatory::Domain::level);
+                juce::Image image (juce::Image::ARGB, size.x, size.y, true);
+                juce::Graphics g (image);
+                text_style::ShownTextLog log;
+                view->paintEntireComponent (g, true);
+                const auto wait = text_style::shownText (ready ? juce::String ("10.3") : stopped ? juce::String ("Under 60 s")
+                                                                 : juce::String (60 - juce::jmax (1, second) + (second == 0 ? 1 : 0)) + " s left");
+                // 「図を大きく」の下の行は「LRA —  あと N 秒」と 1 つの字で描くので、含むかで見る。
+                const auto said = std::any_of (log.texts().begin(), log.texts().end(),
+                                               [&wait] (const juce::String& drawnText) { return drawnText.contains (wait); });
+                drawn += said && ! ready ? 1 : 0;
+                // 300x200 は S・I・MAX TP だけで LRA の欄が無い。欄の在る大きさでは、値も待ちの字も、描いた行の全体が収まる。
+                const bool owed = size.x == 900 || (ready && size.x > 300);
+                const bool rowCut = std::any_of (log.texts().begin(), log.texts().end(), [&] (const juce::String& drawnText) {
+                    return drawnText.contains (wait) && log.hasOverwideLine (drawnText); });
+                // Pictures for review only, when a folder is given.
+                if (const auto* folder = std::getenv ("KIRIN_LEVEL_PICTURES"); folder != nullptr && (second == 15 || second >= 60))
+                {
+                    juce::File file = juce::File (juce::String::fromUTF8 (folder)).getChildFile (
+                        "lra-" + juce::String (ready ? "value" : stopped ? "stopped" : "wait") + (language == i18n::Language::japanese ? "-ja-" : "-en-")
+                        + juce::String (size.x) + ".png");
+                    file.deleteFile();
+                    juce::FileOutputStream out (file);
+                    if (out.openedOk()) juce::PNGImageFormat().writeImageToStream (image, out);
+                }
+                for (const auto& text : { wait, juce::String ("-100.0"), juce::String ("100.0") })
+                    if (log.hasOverwideLine (text) || rowCut || (owed && text == wait && ! said))
+                    {
+                        std::cerr << "Level value cut or missing: " << text.toRawUTF8() << " at " << size.x
+                                  << " second " << second << '\n';
+                        std::exit (EXIT_FAILURE);
+                    }
+            }
+    std::cout << "Level values: longest figures and the LRA wait whole, " << drawn << " waits drawn\n";
+}
+}

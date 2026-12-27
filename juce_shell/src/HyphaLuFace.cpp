@@ -117,9 +117,10 @@ void LuFace::restore (bool luFace, lu_needle::Window window)
 
 void LuFace::setCommonFace (bool isLu, const juce::String& label, bool sharpOffered)
 {
-    const bool changed = !commonFace || luSelected != isLu || faceButton->getButtonText() != label;
+    const auto buttonLabel = label == "VU" ? hypha::i18n::tr ("Face") : label;
+    const bool changed = !commonFace || luSelected != isLu || faceButton->getButtonText() != buttonLabel;
     commonFace = true; luSelected = isLu;
-    faceButton->setButtonText (label);
+    faceButton->setButtonText (buttonLabel);
     faceButton->setTitle (hypha::i18n::tr ("Meter face"));
     faceButton->setTooltip (hypha::i18n::tr (sharpOffered ? "Choose VU / LU / PSR / CREST / SHARP" : "Choose VU / LU / PSR / CREST"));
     faceButton->setToggleState (isLu, juce::dontSendNotification);
@@ -201,8 +202,8 @@ juce::String LuFace::referenceText (std::optional<bool> metricReady, const juce:
 void LuFace::layoutReferenceStatus (juce::Rectangle<int>& row, int height, std::optional<bool> metricReady,
                                     int keptLeft, const juce::String& metricSong)
 {
-    referenceButton->setVisible (commonFace);
-    if (! commonFace) return;
+    referenceButton->setVisible (commonFace && (current.readable || current.entitled));
+    if (! referenceButton->isVisible()) return;
     referenceButton->setPresentationContext (presentation::forEditor (owner.getWidth(), owner.getHeight()));
     const bool choosable = onReferenceMenu != nullptr && current.readable;
     referenceButton->setWantsKeyboardFocus (choosable);
@@ -217,7 +218,12 @@ void LuFace::layoutReferenceStatus (juce::Rectangle<int>& row, int height, std::
     bool chevron = choosable;
     auto shown = text;
     auto width = widthOf (shown, referenceButton->textRoom (chevron));
-    const auto beside = juce::jmax (0, row.getWidth() - keptLeft);
+    const auto narrowVu = !isSong && !active() && !metricReady.has_value()
+        && current.readable && current.zero == lu_needle::Zero::noValue;
+    // Reserve the truthful short words before sharing the rest with the VU legend and notice.
+    // The caller lays out both neighbours only in the remaining row; this cannot overlap them.
+    const auto minimum = narrowVu ? juce::jmin (row.getWidth(), widthOf (i18n::tr (u8"REF —"), 8.0f)) : 0;
+    const auto beside = juce::jmax (minimum, row.getWidth() - keptLeft);
     const auto room = isSong ? juce::jmin (juce::jmax (84, row.getWidth() * 2 / 3), beside) : beside;
     const auto tight = [&] (const juce::String& last) { chevron = false; shown = last; width = widthOf (shown, 8.0f); };
     const auto hasRole = current.role.isNotEmpty() && text.startsWith ("REF " + current.role + " ");
@@ -235,14 +241,26 @@ void LuFace::layoutReferenceStatus (juce::Rectangle<int>& row, int height, std::
     else if (! isSong && width > room)
     {
         tight (text);
-        if (width > room && ! active() && ! metricReady.has_value()) tight ("REF");
+        if (width > room && ! active() && ! metricReady.has_value())
+        {
+            // The ordinary VU keeps a meaningful badge beside its other footer notices.
+            if (current.readable && current.zero == lu_needle::Zero::noValue)
+                tight (i18n::tr (u8"REF —"));
+            if (width > room) tight ("REF");
+        }
     }
     width = juce::jmin (row.getWidth(), width);
     referenceButton->setReading (isSong, chevron, requiresNativeTextFont (text), choosable);
     referenceButton->setButtonText (shown);
     referenceButton->setTitle (i18n::tr ("Reference song for the meters") + " " + text);
     const auto told = song.isEmpty() || song == text ? text : song + "\n" + text;
-    referenceButton->setTooltip (choosable ? told + "\n" + i18n::tr ("Choose the song at 0") : told);
+    auto help = choosable ? told + "\n" + i18n::tr ("Choose the song at 0") : told;
+    if (! current.readable) // one line says why the plate is grey
+        help = i18n::tr ("No songs yet. Open Kirin OS and check Reference");
+   #if KIRIN_HYPHA_PRE_DISPLAY
+    help += "\n" + i18n::tr ("Choose the reference song in POST REFERENCE.");
+   #endif
+    referenceButton->setTooltip (help);
     referenceButton->setBounds (row.removeFromRight (width).withSizeKeepingCentre (width, height));
 }
 
@@ -317,22 +335,32 @@ void LuFace::paint (juce::Graphics& g, juce::Rectangle<int> bounds, const State&
     const juce::Point<int> size (bounds.getWidth(), bounds.getHeight());
     const juce::Rectangle<int> local (0, 0, size.x, size.y);
     if (! backdrop.isValid() || backdropSize != size || backdropScale != pixelScale || backdropRole != state.role
-        || backdropPresentation != state.presentation || backdropJungle != state.jungle)
+        || backdropPresentation != state.presentation || backdropJungle != state.jungle
+        || backdropMaterial != state.material)
     {
         backdropSize = size; backdropScale = pixelScale; backdropRole = state.role;
-        backdropPresentation = state.presentation; backdropJungle = state.jungle;
+        backdropPresentation = state.presentation; backdropJungle = state.jungle; backdropMaterial = state.material;
         backdrop = juce::Image (juce::Image::ARGB, juce::jmax (1, juce::roundToInt (size.x * pixelScale)),
                                 juce::jmax (1, juce::roundToInt (size.y * pixelScale)), true);
         juce::Graphics layer (backdrop);
         layer.addTransform (juce::AffineTransform::scale (pixelScale));
-        paintStatic (layer, local, vu);
+        if (state.material == meter_material::Material::ivory)
+        {
+            paintVuStatic (layer, local, vu);
+            lu_face::paintIvoryLuScale (layer, local, vu);
+        }
+        else paintStatic (layer, local, vu);
     }
     g.drawImage (backdrop, bounds.toFloat(), juce::RectanglePlacement::stretchToFit);
     const juce::Graphics::ScopedSaveState saved (g);
     g.setOrigin (bounds.getPosition());
-    paintDynamic (g, local, vu);
     drawnText.clear();
-    lu_face::paintScale (g, local, vu, &drawnText);
+    if (state.material == meter_material::Material::ivory) paintVuDynamic (g, local, vu);
+    else
+    {
+        paintDynamic (g, local, vu);
+        lu_face::paintScale (g, local, vu, &drawnText);
+    }
     lu_face::paintLive (g, local, shown, &drawnText);
 }
 }

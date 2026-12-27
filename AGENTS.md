@@ -83,6 +83,10 @@ PRE/POST の2バイナリでマスタリングチェインの前後を計測し�
 通常のPRE/POST計測経路では、HyphaはDAW入力を生成・加工・減衰・遅延させない。A経路は0 samples latency、
 入出力bit identical（hostが64 bit floatで渡すときもdoubleのまま）を維持し、元音源と正本のPRE/POST測定・Recordを書き換えない。
 
+#### 比較試聴の契約
+
+APP比較は明示操作で選ぶ。アプリを聴取中に音が途切れた区間は無音とし、DAWへ勝手に切り替えない。初回の後も全体の音量差を裏で測り、上げは毎秒6 dB、下げは毎秒24 dBを上限として調整する。アプリの直近10秒が全体より5 LU以上大きい場合は抑え、曲の強弱を平らにしない。合わせ直し中も現在の音量で鳴らし、聴取状態を保ち、進捗は音量の行だけに示す。測定の遅れやキュー満杯で音を止めない。END・DAW・TRACKで切替が済んだ後は、floatでもdoubleでもDAW入力をビット単位で保つ。
+
 利用者の明示操作によるReferenceの比較試聴は、この禁止対象に含めない。登録済みの不変なReferenceを
 試聴用B経路で再生し、試聴コピーにだけ一時的なGain Matchを適用できる。Referenceファイル、A経路、
 正本のPRE/POST測定・Recordは変更せず、接続、読込、復元だけでBへ自動切替しない。offline render、
@@ -143,12 +147,11 @@ A の遅延分だけ遅らせて B へ渡せる。定常 gain は 1、追加 lat
 POST は通常 pair を変えずに既存 LIVE の比較相手だけを PRE2 にする。差し替えた範囲を確認できない
 POST 入力を B の聴取・MATCH に数えない。内容の確認待ちは短く区切り、Aが遅い時や確かめられない時も
 Aを時計の位置のまま鳴らして短い札で知らせ、Bへ戻さない（時計の証明は省かない）。
-通常の測定・履歴・Record・Keep・Reference Capture へ
-比較入力を混ぜず、Record／Keep 中は開始しない。END・失効で通過へ戻し、保存・復元で再開しない。
+通常の測定・履歴・Record・Reference Capture へ
+比較入力を混ぜず、Record 中は開始しない。END・失効で通過へ戻し、保存・復元で再開しない。
 END の後は、B に残る比較の音が抜けた証明（通常の入力の印が今の chain を通るか、撤回と今の host の遅延上限＋scheduling の余裕で排出を証明し、その後再生 4 秒）まで通常の測定を隔離する。
 証明が無くても END から 10 秒で隔離を終え、測定は新しい窓から始め、待たせた押下も続ける。この期限だけで終えた時は、
-元の PRE の印、または元の PRE が撤回・lease 切れの時は撤回と今の host の遅延上限＋scheduling の余裕による排出の証明と、その後の再生 4 秒が済むまでの区間を、残すデータ（Record・Keep）にも PRE の位置合わせの学び・保つ補正にも使わない（再生・測定の表示・LISTEN は 10 秒で戻す。
-押した Keep は断らずに待たせ、状態の行に待っている物を出し、証明が済んだら自分で始める。2 分待って済まなければ理由を言って終える。
+元の PRE の印、または元の PRE が撤回・lease 切れの時は撤回と今の host の遅延上限＋scheduling の余裕による排出の証明と、その後の再生 4 秒が済むまでの区間を、残すデータ（Record）にも PRE の位置合わせの学び・保つ補正にも使わない（再生・測定の表示・LISTEN は 10 秒で戻す。
 見張りの 4 秒は、時計の証明が認めたループの折り返しで数え直さない。シークでは数え直す）（時計の証明と中身の強い一致では、B に残る比較の音と
 通常の経路を見分けられない。その間の LISTEN・BLIND は K か前に確かめた補正で PRE を鳴らし、札で知らせる）。
 POST 消失時も期限で PRE2 が通過へ戻る。PRE2 の受信と公開は別領域で、Audio Thread の確保・lock・待ちは禁止。
@@ -213,7 +216,7 @@ Audio Thread が止まる = DAWの再生が止まる = 利用者の作業が全�
   CIの仮想のmacOSでは短い眠りが約10倍に伸び、手元で通る試験がCIだけで落ちる。試験の短い眠り（50 ms以下）は
   `scripts/test_sleep_budget.tsv`の記録より増やさない（軽量契約で検査し、減らしたら記録も下げる）。
   このような試験を変えたらpushの前に`bash scripts/test_slow_host.sh`（macOSのbackground QoSでCIの遅さを再現）を流す。
-- **kirin_hypha_ffi の検証ゲート**: `cargo test --workspace` の green だけでは Record/pairing を検証しない（Record finalize・PRE-POST ペアリング・plugin_data 実出力のテストは realtime で遅いため全て `#[ignore]`）。kirin_hypha_ffi を変更したら `cargo test -p kirin_hypha_ffi --test parity -- --ignored --test-threads=1`（parity.rs 20 件）と `cargo test -p kirin_hypha_ffi --test pairing_candidates -- --ignored --test-threads=1`（pairing_candidates.rs 6 件）の #[ignore] スイート（計 26 件）の pass も検証ゲートに含める。件数は `-- --ignored --list | grep -c ': test'` で実測のこと（loose grep は散文中の `#[ignore]` を誤カウントする）。これらは CI（ci.yml）では PR / workflow_dispatch / `[ci full]` 時のみ走る（通常 push は test job ごとスキップ）。
+- **kirin_hypha_ffi の検証ゲート**: `cargo test --workspace` の green だけでは Record/pairing を検証しない（Record finalize・PRE-POST ペアリング・plugin_data 実出力のテストは realtime で遅いため全て `#[ignore]`）。kirin_hypha_ffi を変更したら `cargo test -p kirin_hypha_ffi --test parity --locked --features native-test-support -- --ignored --test-threads=1`（parity.rs 20 件）と `cargo test -p kirin_hypha_ffi --test pairing_candidates --locked --features native-test-support -- --ignored --test-threads=1`（pairing_candidates.rs 6 件）の #[ignore] スイート（計 26 件）の pass も検証ゲートに含める。件数は `-- --ignored --list | grep -c ': test'` で実測のこと（loose grep は散文中の `#[ignore]` を誤カウントする）。これらは CI（ci.yml）では PR / workflow_dispatch / `[ci full]` 時のみ走る（通常 push は test job ごとスキップ）。
 - エラーログは作業前に必ず読む
 - 同じアプローチは最大2回。3回目は別手法
 - テスト: 正常系 + エラーパス + 境界値
@@ -233,7 +236,7 @@ Audio Thread が止まる = DAWの再生が止まる = 利用者の作業が全�
 - mono / stereoを基本範囲とし、機能ごとのrole / platform / host gateを維持する。
   exact 5.1（L, R, C, LFE, Ls, Rs）は計測coreにLEVEL / TIMEの計測専用modeとして残すが、
   2026-10-06からサラウンドの受入が済むまでplugin wrapperでは受け付けない（INV-S33）。
-  5.1ではRecord / Keep、Reference、local Blind、live比較、Hybrid VU、FREQ、SPACEを許可しない。
+  5.1ではRecord、Reference、local Blind、live比較、Hybrid VU、FREQ、SPACEを許可しない。
   他layoutは拒否する。AAX等の実host受入は別に検証し、計測coreの引数やlayout宣言だけから完了を推定しない。
 - macOSのPRE表示共有はatomic file、Windowsはpagefile-backed共有メモリを使う。platformごとの
   transport正本を確認し、`/tmp/`だけを全platform共通仕様として扱わない。

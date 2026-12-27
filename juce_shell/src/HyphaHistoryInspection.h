@@ -1,9 +1,15 @@
 #pragma once
+#include "HyphaDisplayNumber.h"
 
 #include "HyphaCaptureHistoryPainter.h"
+#include "HyphaDisplayDecimal.h"
+#include "HyphaSessionPresentation.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
 #include <cmath>
 #include <functional>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 #include <limits>
 
 namespace hypha::history_inspection
@@ -14,7 +20,8 @@ inline juce::String peakText (double value)
     if (! std::isfinite (value)) return "---";
     if (value > 0.0 && value < 0.005) return "+<0.01";
     if (value < 0.0 && value > -0.005) return "-<0.01";
-    return (value > 0.0 ? "+" : "") + juce::String (value, 2);
+    const auto rounded = display_decimal::rounded (value, 2);
+    return (rounded > 0.0 ? "+" : "") + hypha::display_number::fixedAscii (rounded, 2);
 }
 
 // This ABI retains the endpoint but not ProjectTimeline vs AudioRenderTimeline provenance.
@@ -160,8 +167,10 @@ private:
     {
         haveSessionCoverage = packetFrameAvailable && coverage != nullptr
             && coverage->version == 2 && coverage->struct_size == sizeof (*coverage)
-            && coverage->session.generation == generation
-            && coverage->session.measurement_epoch == epoch;
+            && coverage->summary_status <= KIRIN_SESSION_SUMMARY_PENDING_TAIL
+            && session_presentation::covers (*coverage, packetFrame.meter);
+        // Pin what covers this frame now, including an admitted 10 ms tail.
+        // No later publication can fill a gap in the pinned evidence.
         sessionCoverage = haveSessionCoverage ? *coverage : KirinMeterSessionV2 {};
     }
     void retainFrame (const KirinObservatoryFrame* frame, std::uint64_t historyCutoff)

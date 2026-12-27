@@ -58,6 +58,19 @@ impl Drop for Completion<'_> {
 }
 
 impl super::SpectrumRuntime {
+    /// Pair-display fixtures supply their own feature frames; only clock observation
+    /// comes from ordinary ingress. One short block cannot supply a feature frame.
+    #[cfg(test)]
+    pub(crate) fn observe_legacy_presentation_for_test(self: &std::sync::Arc<Self>) {
+        assert!(self.set_enabled(true));
+        assert!(self.push_block_from_audio(&[0.0; 512], 2, Some(0)));
+        assert!(self.wait_for_input_for_test(Duration::from_secs(5)));
+        assert_eq!(
+            self.spectrum_clock_kind(),
+            Some(super::SpectrumClockKind::Presentation)
+        );
+    }
+
     /// Fixture/control thread only, after push returns. The RT ingress never signals a worker.
     pub fn wake_worker_for_test(&self) {
         if let Some(worker) = self

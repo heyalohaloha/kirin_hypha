@@ -1,4 +1,4 @@
-use crate::meter_history::METER_HISTORY_CHANNELS;
+use crate::meter_history::{Mean, MeanKind, MetricMode, METER_HISTORY_CHANNELS};
 use crate::{MeterHistoryEntry, MeterHistoryRange, MeterHistoryResolution};
 
 /// A TIME export bucket cannot represent its exact observation/finite counts in the ABI.
@@ -9,35 +9,37 @@ pub struct TimeHistoryCountOverflow;
 struct RangeAggregate {
     min: Option<f64>,
     max: Option<f64>,
-    weighted_sum: f64,
-    weight: u64,
+    mean: Mean,
 }
 
 impl RangeAggregate {
-    fn push(&mut self, range: MeterHistoryRange, weight: u16) {
+    fn push(&mut self, range: MeterHistoryRange, weight: u16, kind: MeanKind) {
         if let Some(value) = range.min.filter(|value| value.is_finite()) {
             self.min = Some(self.min.map_or(value, |current| current.min(value)));
         }
         if let Some(value) = range.max.filter(|value| value.is_finite()) {
             self.max = Some(self.max.map_or(value, |current| current.max(value)));
         }
-        if let Some(value) = range.mean.filter(|value| value.is_finite()) {
-            let weight = u64::from(weight);
-            self.weighted_sum += value * weight as f64;
-            self.weight = self.weight.saturating_add(weight);
+        let selected = match kind {
+            MeanKind::Maximum => range.max,
+            _ => range.mean,
+        };
+        if let Some(value) = selected.filter(|value| value.is_finite()) {
+            self.mean.push(value, weight, kind);
         }
     }
 
-    fn finish(self) -> MeterHistoryRange {
+    fn finish(self, kind: MeanKind) -> MeterHistoryRange {
         MeterHistoryRange {
             min: self.min,
             max: self.max,
-            mean: (self.weight > 0).then(|| self.weighted_sum / self.weight as f64),
+            mean: self.mean.finish(kind),
         }
     }
 }
 
 struct EntryAggregate {
+    mode: MetricMode,
     first: MeterHistoryEntry,
     observations: u32,
     valid_count: [u16; 5],
@@ -51,8 +53,9 @@ struct EntryAggregate {
 }
 
 impl EntryAggregate {
-    fn new(point: MeterHistoryEntry, time_counts: bool) -> Self {
+    fn new(point: MeterHistoryEntry, mode: MetricMode) -> Self {
         let mut result = Self {
+            mode,
             first: point,
             observations: 0,
             valid_count: [0; 5],
@@ -64,11 +67,11 @@ impl EntryAggregate {
             correlation: RangeAggregate::default(),
             psr: RangeAggregate::default(),
         };
-        result.push(point, time_counts);
+        result.push(point);
         result
     }
 
-    fn push(&mut self, point: MeterHistoryEntry, time_counts: bool) {
+    fn push(&mut self, point: MeterHistoryEntry) {
         self.counts_overflow |= self
             .observations
             .checked_add(u32::from(point.observation_count.max(1)))
@@ -89,18 +92,18 @@ impl EntryAggregate {
             self.counts_overflow |= total.checked_add(count).is_none();
             *total = total.saturating_add(count);
         }
-        // The old poll averages retained bucket means by observation count. Only V2 TIME
-        // uses the number of finite observations for each metric's denominator.
-        let weights = if time_counts {
-            point.valid_count
-        } else {
-            [point.observation_count.max(1); 5]
-        };
-        self.lufs_m.push(point.lufs_m, weights[0]);
-        self.lufs_s.push(point.lufs_s, weights[1]);
-        self.true_peak.push(point.true_peak, weights[2]);
-        self.correlation.push(point.correlation, weights[3]);
-        self.psr.push(point.psr, weights[4]);
+        // Every metric uses its own valid count. Missing observations never
+        // borrow a denominator from another metric or an occupied slot.
+        let weights = point.valid_count;
+        self.lufs_m
+            .push(point.lufs_m, weights[0], self.mode.kinds()[0]);
+        self.lufs_s
+            .push(point.lufs_s, weights[1], self.mode.kinds()[1]);
+        self.true_peak
+            .push(point.true_peak, weights[2], self.mode.kinds()[2]);
+        self.correlation
+            .push(point.correlation, weights[3], self.mode.kinds()[3]);
+        self.psr.push(point.psr, weights[4], self.mode.kinds()[4]);
     }
 
     fn finish(mut self, resolution: MeterHistoryResolution) -> MeterHistoryEntry {
@@ -108,11 +111,11 @@ impl EntryAggregate {
         self.first.observation_count = self.observations.min(u32::from(u16::MAX)) as u16;
         self.first.clip_event_count = self.clip_event_count;
         self.first.valid_count = self.valid_count;
-        self.first.lufs_m = self.lufs_m.finish();
-        self.first.lufs_s = self.lufs_s.finish();
-        self.first.true_peak = self.true_peak.finish();
-        self.first.correlation = self.correlation.finish();
-        self.first.psr = self.psr.finish();
+        self.first.lufs_m = self.lufs_m.finish(self.mode.kinds()[0]);
+        self.first.lufs_s = self.lufs_s.finish(self.mode.kinds()[1]);
+        self.first.true_peak = self.true_peak.finish(self.mode.kinds()[2]);
+        self.first.correlation = self.correlation.finish(self.mode.kinds()[3]);
+        self.first.psr = self.psr.finish(self.mode.kinds()[4]);
         self.first
     }
 
@@ -127,24 +130,26 @@ impl EntryAggregate {
     }
 }
 
-pub(crate) fn decimate_history(
+pub(crate) fn decimate_history_mode(
     points: impl Iterator<Item = MeterHistoryEntry>,
     available: usize,
     max_output: usize,
     resolution: MeterHistoryResolution,
+    mode: MetricMode,
 ) -> Vec<MeterHistoryEntry> {
     // Legacy history keeps its established saturating-count behavior.
-    decimate_history_impl(points, available, max_output, resolution, false)
+    decimate_history_impl(points, available, max_output, resolution, false, mode)
         .expect("legacy decimation never rejects count saturation")
 }
 
-pub(crate) fn checked_decimate_history(
+pub(crate) fn checked_decimate_history_mode(
     points: impl Iterator<Item = MeterHistoryEntry>,
     available: usize,
     max_output: usize,
     resolution: MeterHistoryResolution,
+    mode: MetricMode,
 ) -> Result<Vec<MeterHistoryEntry>, TimeHistoryCountOverflow> {
-    decimate_history_impl(points, available, max_output, resolution, true)
+    decimate_history_impl(points, available, max_output, resolution, true, mode)
 }
 
 fn decimate_history_impl(
@@ -153,9 +158,19 @@ fn decimate_history_impl(
     max_output: usize,
     resolution: MeterHistoryResolution,
     checked_counts: bool,
+    mode: MetricMode,
 ) -> Result<Vec<MeterHistoryEntry>, TimeHistoryCountOverflow> {
     if max_output == 0 || available == 0 {
         return Ok(Vec::new());
+    }
+    if checked_counts && available <= max_output {
+        // The general allocator would retain every run and give every row
+        // its own bucket. Keep its exact normalization/overflow policy
+        // without a temporary copy or a scan of every run for each row.
+        return points
+            .take(available)
+            .map(|point| EntryAggregate::new(point, mode).finish_checked(resolution))
+            .collect();
     }
     let points: Vec<_> = points.take(available).collect();
     if points.is_empty() {
@@ -184,12 +199,10 @@ fn decimate_history_impl(
     // One output cannot truthfully describe two discontinuous transport runs. If the UI is
     // narrower than the number of runs, retain the newest runs rather than joining or relabelling
     // them; a shorter truthful window is preferable to a fabricated continuous one.
-    let selected_start = all_runs
-        .len()
-        .checked_sub(max_output)
-        .map_or(0, |first_run| all_runs[first_run].0);
-    let selected = &points[selected_start..];
-    let runs = run_ranges(selected, checked_counts);
+    let first_run = all_runs.len().saturating_sub(max_output);
+    // The selected suffix already starts at a verified run boundary.
+    // Reuse original indices instead of walking the same runs again.
+    let runs = &all_runs[first_run..];
 
     let mut allocations = vec![1usize; runs.len()];
     let mut remaining = max_output.saturating_sub(runs.len());
@@ -222,14 +235,14 @@ fn decimate_history_impl(
     }
 
     let mut output = Vec::with_capacity(allocations.iter().sum());
-    for ((run_start, run_end), bucket_count) in runs.into_iter().zip(allocations) {
+    for (&(run_start, run_end), bucket_count) in runs.iter().zip(allocations) {
         let length = run_end - run_start;
         for bucket in 0..bucket_count {
             let start = run_start + bucket * length / bucket_count;
             let end = run_start + (bucket + 1) * length / bucket_count;
-            let mut aggregate = EntryAggregate::new(selected[start], checked_counts);
-            for point in selected[start + 1..end].iter().copied() {
-                aggregate.push(point, checked_counts);
+            let mut aggregate = EntryAggregate::new(points[start], mode);
+            for point in points[start + 1..end].iter().copied() {
+                aggregate.push(point);
             }
             output.push(if checked_counts {
                 aggregate.finish_checked(resolution)?
@@ -244,3 +257,22 @@ fn decimate_history_impl(
 #[cfg(test)]
 #[path = "meter_history_decimation_count_tests.rs"]
 mod count_tests;
+
+#[cfg(test)]
+pub(crate) fn decimate_history(
+    points: impl Iterator<Item = MeterHistoryEntry>,
+    available: usize,
+    max_output: usize,
+    resolution: MeterHistoryResolution,
+) -> Vec<MeterHistoryEntry> {
+    decimate_history_mode(points, available, max_output, resolution, MetricMode::Delta)
+}
+#[cfg(test)]
+pub(crate) fn checked_decimate_history(
+    points: impl Iterator<Item = MeterHistoryEntry>,
+    available: usize,
+    max_output: usize,
+    resolution: MeterHistoryResolution,
+) -> Result<Vec<MeterHistoryEntry>, TimeHistoryCountOverflow> {
+    checked_decimate_history_mode(points, available, max_output, resolution, MetricMode::Delta)
+}

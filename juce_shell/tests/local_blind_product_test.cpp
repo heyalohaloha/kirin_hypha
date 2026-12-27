@@ -1,3 +1,4 @@
+#include "FixtureEngineClock.h"
 #include "ProductTestClock.h"
 #include "../src/PluginProcessor.h"
 #include "../src/HyphaLanguage.h"
@@ -47,10 +48,10 @@ struct Clock final : juce::AudioPlayHead
             info.setTimeInSamples (position);
             info.setTimeInSeconds (static_cast<double> (position) / 48000.0);
         }
-        return info;
+        return engine.name (info), info;
     }
     std::int64_t position = 0; // one audio producer; commands are applied between callbacks
-    bool playing = false;
+    bool playing = false; hypha::tests::FixtureEngineClock engine;
 };
 
 // This uses the real common processor, Rust C ABI, pair discovery, request/PCM transport,
@@ -61,6 +62,7 @@ public:
     explicit ProductContract (std::vector<float> signalIn, bool trackMono, bool aax)
         : signal (std::move (signalIn)), channelCount (trackMono ? 1 : 2)
     {
+        clock.engine.source = aax ? 3 : 1; // the clock the chosen wrapper names
         for (auto role : { Processor::Role::Pre, Processor::Role::Post })
         {
             juce::AudioProcessor::setTypeOfNextNewPlugin (aax ? juce::AudioProcessor::wrapperType_AAX
@@ -88,7 +90,6 @@ public:
         audio = std::thread ([this] { processAudio(); });
         startTimer (20);
     }
-
     ~ProductContract() override
     {
         stopTimer();
@@ -149,8 +150,8 @@ private:
             std::cout << "stage=" << stage << std::endl;
             reportedStage = stage;
         }
-        require (std::chrono::steady_clock::now() - started < std::chrono::seconds (40),
-                 "product round trip timed out");
+        // Only a hang ends here: an old Intel Mac needs over 40 s for the whole round trip.
+        require (std::chrono::steady_clock::now() - started < std::chrono::seconds (80), "product round trip timed out");
         const auto state = post->localBlindProductView();
         const bool captureEnded = stage == 3 && state.phase == Phase::failed
             && state.failure == hypha::local_blind::ProductSessionFailure::captureResult
@@ -442,13 +443,12 @@ private:
                 }
                 if (inRange) ++auditionSamples;
             }
-            if (clock.playing) clock.position += blockFrames;
+            if (clock.playing) clock.position += blockFrames;  clock.engine.advance (blockFrames);
             next += std::chrono::nanoseconds (static_cast<long long> (blockFrames) * 1'000'000'000 / 48000);
             wallClock.advanceBlock (blockFrames, 48000);
             std::this_thread::sleep_until (next);
         }
     }
-
     static constexpr int blockFrames = 2048;
     Clock clock;
     std::vector<float> signal;
@@ -471,20 +471,20 @@ private:
     bool reopened = false, pairPreviewDemanded = false;
 };
 }
-
 int main (int argc, char** argv)
 {
-    require (argc >= 2 && argc <= 4, "usage: product test S-1.wav [--track-mono] [--aax]");
+    require (argc >= 2 && argc <= 4, "usage: product test S-1.wav [--track-mono] [--aax|--prefetch]");
     bool trackMono = false, aax = false;
     for (int i = 2; i < argc; ++i)
     {
         const std::string arg (argv[i]);
         if (arg == "--track-mono" && !trackMono) trackMono = true;
         else if (arg == "--aax" && !aax) aax = true;
+        else if (arg == "--prefetch") hypha::tests::FixtureEngineClock::prefetchHost = true;
         else require (false, "unknown or repeated product fixture option");
     }
     auto signal = readFixture (argv[1]);
-    if (trackMono) std::fill (signal.begin() + 48000, signal.end(), 0.0f);
+    if (trackMono) std::fill (signal.begin() + 48000, signal.end(), 0.0f); // the lower half is silent on a mono track
     ReferenceValidationStorageSandbox sandbox;
     // macOS JUCE resolves the home without HOME; keep PRE display files out of the real Kirin OS.
     hypha::pre_display::Controller::placeUnderForTest (sandbox.directory());

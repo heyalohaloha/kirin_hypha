@@ -2,10 +2,10 @@ use super::*;
 use crate::capture_generation::CaptureGeneration;
 use crate::plugin_data::Role;
 
-/// The PRE has attached the second Keep's lane, but each finite Watch chunk takes two seconds.
+/// The PRE has attached the second Record's lane, but each finite Watch chunk takes two seconds.
 /// Inject scheduling delay through the barrier's clock; no real worker or sleep is needed.
 #[test]
-fn a_second_keep_arms_while_its_watch_tail_keeps_advancing() {
+fn a_second_record_arms_while_its_watch_tail_keeps_advancing() {
     assert_eq!(
         slow_watch_preparation(false),
         (true, Duration::from_secs(13))
@@ -48,6 +48,7 @@ fn slow_watch_preparation(stall: bool) -> (bool, Duration) {
     let origin = Instant::now();
     let elapsed = Cell::new(Duration::ZERO);
     let mut writers = Vec::new();
+    let mut progress = crate::capture_generation_tx::ready::ProducerProgress::default();
     let ready = wait_for_producers(
         TIMEOUT,
         || {
@@ -77,10 +78,7 @@ fn slow_watch_preparation(stall: bool) -> (bool, Duration) {
                     writers.push(claim);
                 }
             }
-            crate::capture_generation_tx::ready::producer_readiness_observation(
-                temp.path(),
-                &generation,
-            )
+            progress.observe(temp.path(), &generation)
         },
         2,
         || origin + elapsed.get(),

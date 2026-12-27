@@ -23,7 +23,7 @@ bool RuntimeV2Controller::selectLibraryCheck (const juce::String& id)
     notify(); return true;
 }
 
-bool RuntimeV2Controller::selectLibraryVersion (const juce::String& id)
+bool RuntimeV2Controller::selectLibraryVersion (const juce::String& id, bool automatic)
 {
     const auto parts = juce::StringArray::fromTokens (id, "/", {});
     if (parts.size() != 3 || blind.ongoing()) return false;
@@ -31,6 +31,7 @@ bool RuntimeV2Controller::selectLibraryVersion (const juce::String& id)
     {
         const juce::ScopedLock lock (stateLock);
         if (! requestedConfiguration.identity.library
+            || (automatic && reattachNeedsManualGeneration == requestedSelection.generation && reattachNeedsManualGeneration != 0)
             || std::none_of (currentSnapshot.versions.begin(), currentSnapshot.versions.end(),
                             [&] (const auto& option) { return option.id == id; })) return false;
         legacyVersionChoice.clear();

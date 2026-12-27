@@ -1,5 +1,8 @@
 # Kirin Hypha Lemon Squeezy Release Runbook
 
+> Hypha 1.1.60 uses the HP and GitHub Release only, not Lemon Squeezy.
+> Follow the [current release entry](../hypha_release_entry.md); LS stages below describe the legacy optional channel.
+
 Purpose: build the Kirin Hypha macOS installer package safely, verify it locally, let an authorized release operator upload it to Lemon Squeezy, then verify the uploaded file against local release state.
 
 Release-operator state is local-only and ignored by Git. Public artifact facts are emitted as `.json` and `.sha256` sidecars under `dist/` and published with the corresponding GitHub Release.

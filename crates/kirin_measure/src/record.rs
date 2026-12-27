@@ -91,7 +91,7 @@ impl RecordStateMachine {
         (value != i64::MIN).then_some(value)
     }
 
-    /// Keep は Record を arm するだけで、音声範囲の native 開始位置は
+    /// Record に入った時点では音声範囲を決めない。native 開始位置は
     /// 最初に実キャプチャされた process window で一度だけ確定する。
     ///
     /// 呼び出し側は「実際に Record へ入れる window か」を判定済みであること。
@@ -161,7 +161,7 @@ impl RecordStateMachine {
 
     /// Record へ遷移し、Record 要求時刻も保存する。
     ///
-    /// `started_at_ms` は POST 自身なら Keep 操作時刻、PRE なら POST が書いた
+    /// `started_at_ms` は POST 自身なら Record 操作時刻、PRE なら POST が書いた
     /// `record_signal.started_at`。Measure Thread の pre-roll 復元境界としてのみ使い、
     /// 0 以下なら従来通り復元しない。
     pub fn try_enter_record_started_at(
@@ -436,7 +436,7 @@ impl RecordStateMachine {
     /// - プラグインアンロード時のローカル終了処理
     pub fn exit_record(&self) {
         // Watch を公開して次の entrant を許可する前に、閉じる世代を固定して表示側へ伝える。
-        // state.store(WATCH) 後に self.generation() を読むと、その隙間で次の Keep が generation
+        // state.store(WATCH) 後に self.generation() を読むと、その隙間で次の Record が generation
         // を進め、新しい Live 表示を旧 Stop が閉じる ABA が成立する。
         let closing_generation = self.generation();
         self.record_started_at_ms.store(0, Ordering::Release);

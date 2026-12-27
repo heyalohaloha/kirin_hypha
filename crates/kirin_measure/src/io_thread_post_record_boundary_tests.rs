@@ -2,7 +2,7 @@ use super::*;
 use std::sync::{Arc, Mutex};
 
 #[test]
-fn a_previous_active_point_is_not_adopted_by_the_next_keep() {
+fn a_previous_active_point_is_not_adopted_by_the_next_record() {
     let mut session =
         crate::MeterSession::new(48_000, crate::channel_layout::ChannelLayout::mono()).unwrap();
     assert!(session.push_active(&vec![0.25; 4_800]));
@@ -26,7 +26,7 @@ fn a_previous_active_point_is_not_adopted_by_the_next_keep() {
     assert_eq!(
         next.psr,
         Some(-5.0),
-        "the next Keep has no exact observation yet"
+        "the next Record has no exact observation yet"
     );
     assert!(session.push_active(&vec![0.25; 4_800]));
     let mut fresh = session.time_raw_tail(1).pop().unwrap();
@@ -68,7 +68,7 @@ fn a_previous_active_point_is_not_adopted_by_the_next_keep() {
 }
 
 #[test]
-fn retained_active_exchange_history_cannot_seed_a_new_keep() {
+fn retained_active_exchange_history_cannot_seed_a_new_record() {
     let temp = tempfile::tempdir().unwrap();
     let directory = temp.path().join("project").join("pre");
     std::fs::create_dir_all(&directory).unwrap();

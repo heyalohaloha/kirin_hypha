@@ -61,7 +61,7 @@ fn stop_and_contention_keep_the_last_exact_delta_only_within_its_generation() {
     assert_eq!(next.lufs_s, Some(-7.0));
 }
 #[test]
-fn a_keep_without_exact_facts_retains_legacy_values() {
+fn a_record_without_exact_facts_retains_legacy_values() {
     let mut cache = RecordDeltaCache::default();
     let point = exact();
     let boundary = || RecordDeltaBoundary {

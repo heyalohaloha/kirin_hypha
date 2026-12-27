@@ -1,14 +1,13 @@
 //! Exercise the actual Watch tick, not only the display projection.
 use super::*;
 use crate::{ComparisonReason, ComparisonState, LatchedPreReadiness};
-use std::sync::atomic::Ordering;
 
 struct Fixture {
     directory: tempfile::TempDir,
     pre: std::path::PathBuf,
     latched: Mutex<Option<LatchedPre>>,
     delta: Arc<Mutex<DeltaResult>>,
-    signal: Arc<AtomicU8>,
+    signal: Arc<crate::SignalStateWord>,
     name: String,
 }
 
@@ -31,7 +30,7 @@ impl Fixture {
             directory,
             pre,
             delta: Arc::new(Mutex::new(DeltaResult::default())),
-            signal: Arc::new(AtomicU8::new(SignalState::Active as u8)),
+            signal: Arc::new(crate::SignalStateWord::new(SignalState::Active)),
             name: name.into(),
         };
         fixture.write_pre("active");
@@ -52,6 +51,10 @@ impl Fixture {
     }
 
     fn tick(&self) -> DeltaResult {
+        self.tick_with_latch(WatchLatch::from(&self.latched))
+    }
+
+    fn tick_with_latch(&self, latch: WatchLatch<'_>) -> DeltaResult {
         let root = self.directory.path();
         let post_dir = root.join("project").join("post");
         let exact = crate::paired_pre_instance_id(&self.latched);
@@ -80,8 +83,10 @@ impl Fixture {
             "project",
             "daw",
             false,
-            &self.latched,
+            latch,
             false,
+            None,
+            None,
         )
         .unwrap();
         self.delta.lock().unwrap().clone()
@@ -93,8 +98,7 @@ fn unnamed_exact_pair_stops_without_no_pre_and_resumes_without_reselection() {
     let f = Fixture::new("");
     assert_eq!(f.tick().comparison.state, ComparisonState::Active);
     f.write_pre("inactive");
-    f.signal
-        .store(SignalState::Inactive as u8, Ordering::Release);
+    crate::store_signal_state(&f.signal, SignalState::Inactive);
     for _ in 0..90 {
         let delta = f.tick();
         assert_ne!(delta.mode, DeltaMode::NoPre);
@@ -105,7 +109,7 @@ fn unnamed_exact_pair_stops_without_no_pre_and_resumes_without_reselection() {
         crate::paired_pre_instance_id(&f.latched).as_deref(),
         Some("pre")
     );
-    f.signal.store(SignalState::Active as u8, Ordering::Release);
+    crate::store_signal_state(&f.signal, SignalState::Active);
     f.write_pre("active"); // The real PRE publishes a new snapshot when playback resumes.
     assert_eq!(f.tick().comparison.state, ComparisonState::Active);
 }
@@ -121,7 +125,7 @@ fn pre_stop_retains_exact_pair_but_a_real_unbind_is_no_pair() {
     f.latched.lock().unwrap().take();
     fs::remove_file(&f.pre).unwrap();
     for state in [SignalState::Active, SignalState::Inactive] {
-        f.signal.store(state as u8, Ordering::Release);
+        crate::store_signal_state(&f.signal, state);
         assert_eq!(f.tick().comparison.reason, ComparisonReason::NoPair);
     }
 }
@@ -131,17 +135,42 @@ fn unresolved_name_is_not_an_exact_pair_during_stop() {
     let f = Fixture::new("missing");
     f.latched.lock().unwrap().take();
     fs::remove_file(&f.pre).unwrap();
-    f.signal
-        .store(SignalState::Inactive as u8, Ordering::Release);
+    crate::store_signal_state(&f.signal, SignalState::Inactive);
     assert_eq!(f.tick().comparison.reason, ComparisonReason::NoPair);
 }
 
 #[test]
 fn local_bypass_has_its_own_reason_and_resume_drops_it() {
     let f = Fixture::new("");
-    f.signal
-        .store(SignalState::Bypassed as u8, Ordering::Release);
+    crate::store_signal_state(&f.signal, SignalState::Bypassed);
     assert_eq!(f.tick().comparison.reason, ComparisonReason::LocalBypassed);
-    f.signal.store(SignalState::Active as u8, Ordering::Release);
+    crate::store_signal_state(&f.signal, SignalState::Active);
     assert_eq!(f.tick().comparison.reason, ComparisonReason::None);
+}
+
+#[test]
+fn local_delta_is_not_overwritten_when_the_observation_generation_moves_after_read() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let fixture = Fixture::new("mix");
+    assert_eq!(fixture.tick().comparison.state, ComparisonState::Active);
+    let path = fixture.directory.path().join("project/post/post.json");
+    let prior_json = fs::read(&path).unwrap();
+    let before = DeltaResult {
+        lufs: Some(18.0),
+        ..Default::default()
+    };
+    *fixture.delta.lock().unwrap() = before.clone();
+    let name = std::sync::RwLock::new("mix".to_owned());
+    let revision = Arc::new(AtomicU64::new(1));
+    let next_read = revision.clone();
+    let observe: crate::io_thread_post::PairBindingGenerationFn =
+        Arc::new(move || next_read.fetch_add(1, Ordering::AcqRel).min(2));
+    let latch = WatchLatch::new(&fixture.latched, &name, &observe, 1, "mix", Some("pre"));
+    let after = fixture.tick_with_latch(latch);
+    assert_eq!(after.lufs, before.lufs);
+    assert_eq!(fs::read(&path).unwrap(), prior_json);
+    assert_eq!(
+        crate::paired_pre_instance_id(&fixture.latched).as_deref(),
+        Some("pre")
+    );
 }

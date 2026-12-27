@@ -152,7 +152,7 @@ fn a_hit_that_brings_nothing_to_the_band_only_rings_on() {
 }
 
 #[test]
-fn envelope_points_keep_a_hundredth_of_a_db() {
+fn envelope_points_record_a_hundredth_of_a_db() {
     for value in [-120.0_f32, -72.0, -12.34, 0.0, 6.5] {
         assert!((dbfs_from_centi(centi_db(value)) - value).abs() <= 0.005);
     }

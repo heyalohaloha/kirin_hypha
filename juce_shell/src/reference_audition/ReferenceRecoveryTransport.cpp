@@ -1,3 +1,4 @@
+#include "../HyphaJsonText.h"
 #include "ReferenceRecoveryTransport.h"
 #include "../KirinTestStorage.h"
 #include "../AtomicFile.h"
@@ -131,7 +132,7 @@ namespace hypha::reference_audition
         bool replaceJsonAtomically (const juce::File& target, const juce::var& value,
                                     std::int64_t maximumBytes)
         {
-            const auto content = juce::JSON::toString (value, true) + "\n";
+            const auto content = hypha::json_text::toString (value, true) + "\n";
             const auto bytes = static_cast<std::int64_t> (content.getNumBytesAsUTF8());
             if (bytes < 1 || bytes > maximumBytes
                 || ! target.getParentDirectory().createDirectory())

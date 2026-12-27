@@ -1,6 +1,18 @@
+#include <memory>
 #include "ComparisonPresentationContractTest.h"
 
 #include "../src/HyphaComparisonPresentation.h"
+#include "../src/HyphaLiveCompareFooter.h"
+
+namespace {
+using MatchFooter = hypha::observatory::LiveCompareFooter;
+static_assert (MatchFooter {}.heldMatchHelp() == nullptr);
+constexpr auto heldMatchFooter = [] { MatchFooter f; f.matchHeld = true; return f; }();
+static_assert (heldMatchFooter.heldMatchHelp() != nullptr);
+constexpr auto offMatchFooter = [] { auto f = heldMatchFooter; f.matchOff = true; return f; }();
+static_assert (offMatchFooter.heldMatchHelp() == nullptr);
+}
+
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaTextStyle.h"
@@ -43,7 +55,8 @@ void verifyPollRetention()
     for (const auto scale : { 1.0, 1.25, 1.5 })
     {
         i18n::ScopedLanguage scoped (language);
-        observatory::View view (role);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+        auto& view = *viewHeap;
         view.setSize (static_cast<int> (300 * scale), static_cast<int> (200 * scale));
         view.setDomain (observatory::Domain::level);
         KirinObservatoryFrame frame {};
@@ -90,9 +103,134 @@ void verifyPollRetention()
     }
 }
 
+// W5: draw the regular LEVEL surface, not the capture size's fixed layout.
+static void verifyJoinStalledLevelAtEverySize()
+{
+    using namespace observatory;
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    for (const auto preset : sizePresets)
+    {
+        i18n::ScopedLanguage scoped (language);
+        const auto viewHeap = std::make_unique<View> (Role::post);
+        auto& view = *viewHeap;
+        view.setSize (preset.width, preset.height);
+        view.setDomain (Domain::level);
+        view.setTarget (ObservationTarget::delta);
+        KirinObservatoryFrame frame {};
+        frame.version = KIRIN_OBSERVATORY_FRAME_VERSION;
+        frame.signal_state = KIRIN_SIGNAL_STATE_ACTIVE;
+        frame.meter.state = KIRIN_METER_SESSION_ACTIVE;
+        frame.meter.generation = 1u;
+        frame.meter.measurement_epoch = 2u;
+        frame.meter.channels = 2u;
+        frame.meter.sample_rate = 48000u;
+        frame.meter.active_frames = frame.meter.observed_frames = 192000u;
+        frame.meter.lufs_m = -20.0;
+        frame.meter.lufs_s = -19.0;
+        frame.comparison_identity = 23u;
+        frame.comparison_generation = 37u;
+        frame.comparison_state = KIRIN_COMPARISON_STATE_PREPARING;
+        frame.comparison_reason = KIRIN_COMPARISON_REASON_JOIN_STALLED;
+        frame.delta.mode = KIRIN_DELTA_MODE_ACTIVE;
+        const auto render = [&] (bool expectReason)
+        {
+            view.setObservatoryFrame (frame, true);
+            juce::Image image (juce::Image::RGB, preset.width, preset.height, true);
+            juce::Graphics g (image);
+            text_style::ShownTextLog log;
+            view.paintEntireComponent (g, true);
+            // LEVEL's delta row states the condition with the next action (7cd7f7e73); where the
+            // sentence does not fit, the short reason is drawn whole (never a cut sentence).
+            const auto reason = text_style::shownText (comparison_presentation::levelCondition (
+                KIRIN_COMPARISON_STATE_PREPARING, KIRIN_COMPARISON_REASON_JOIN_STALLED, false, false));
+            const auto brief = text_style::shownText (comparison_presentation::statusText (
+                KIRIN_COMPARISON_STATE_PREPARING, KIRIN_COMPARISON_REASON_JOIN_STALLED));
+            const auto drawn = juce::jmax (log.texts().indexOf (reason), log.texts().indexOf (brief));
+            KIRIN_COMPARISON_REQUIRE ((drawn >= 0) == expectReason);
+            if (drawn >= 0)
+            {
+                KIRIN_COMPARISON_REQUIRE (! log.areas()[static_cast<size_t> (drawn)].isEmpty());
+                KIRIN_COMPARISON_REQUIRE (view.getLocalBounds().toFloat().contains (
+                    log.areas()[static_cast<size_t> (drawn)]));
+            }
+            return imageSignature (image);
+        };
+        frame.delta.lufs = 11.0; frame.delta.lufs_s = 12.0;
+        frame.delta.true_peak = 13.0; frame.delta.crest = 14.0;
+        const auto unproved = render (true);
+        // A different stale payload must not reach any of the readings beside the reason.
+        frame.delta.lufs = -11.0; frame.delta.lufs_s = -12.0;
+        frame.delta.true_peak = -13.0; frame.delta.crest = -14.0;
+        KIRIN_COMPARISON_REQUIRE (render (true) == unproved);
+        frame.delta_available = 1u;
+        frame.comparison_state = KIRIN_COMPARISON_STATE_ACTIVE;
+        frame.comparison_reason = KIRIN_COMPARISON_REASON_NONE;
+        KIRIN_COMPARISON_REQUIRE (render (false) != unproved);
+    }
+}
+
+// 同じ組の差の履歴は、いまの瞬間が比べられない間（ループの折り返し等）も消さない。
+static void verifyHistoryStaysWhileThePairIsMeasuring()
+{
+    using namespace observatory;
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
+        i18n::ScopedLanguage scoped (language);
+        const auto viewHeap = std::make_unique<View> (Role::post);
+        auto& view = *viewHeap;
+        view.setSize (900, 600);
+        view.setDomain (Domain::level);
+        view.setTarget (ObservationTarget::delta);
+        KirinObservatoryFrame frame {};
+        frame.version = KIRIN_OBSERVATORY_FRAME_VERSION;
+        frame.signal_state = KIRIN_SIGNAL_STATE_ACTIVE;
+        frame.meter.state = KIRIN_METER_SESSION_ACTIVE;
+        frame.meter.sample_rate = 48000u;
+        frame.meter.channels = 2u;
+        frame.meter.observed_frames = frame.meter.active_frames = 192000u;
+        frame.comparison_state = KIRIN_COMPARISON_STATE_PREPARING;
+        frame.comparison_reason = KIRIN_COMPARISON_REASON_AWAITING_MEASUREMENT;
+        frame.comparison_identity = 23u;
+        view.setObservatoryFrame (frame, true);
+        std::vector<KirinMeterHistoryEntry> entries (40);
+        for (std::size_t index = 0; index < entries.size(); ++index)
+        {
+            auto& entry = entries[index];
+            entry.run_id = 1u;
+            entry.first_observed_frames = entry.last_observed_frames = 4800u * (index + 1u);
+            entry.observation_count = 1u;
+            entry.lufs_m = { -6.0, -6.0, -6.0 };
+        }
+        view.setHistory (entries);
+        const auto empty = text_style::shownText ("No measured history yet");
+        const auto texts = [&]
+        {
+            text_style::ShownTextLog log;
+            KIRIN_COMPARISON_REQUIRE (view.createCaptureImage (view.getWidth(), view.getHeight()).isValid());
+            juce::Image image (juce::Image::RGB, view.getWidth(), view.getHeight(), true);
+            juce::Graphics graphics (image);
+            view.paintEntireComponent (graphics, true);
+            return log.texts();
+        };
+        KIRIN_COMPARISON_REQUIRE (! texts().contains (empty));
+        // A different pair's rows are never kept: without a pair the history is not shown.
+        frame.comparison_state = KIRIN_COMPARISON_STATE_REJECTED;
+        frame.comparison_reason = KIRIN_COMPARISON_REASON_NO_PAIR;
+        view.setObservatoryFrame (frame, true);
+        KIRIN_COMPARISON_REQUIRE (texts().contains (empty));
+        frame.comparison_state = KIRIN_COMPARISON_STATE_PREPARING;
+        frame.comparison_reason = KIRIN_COMPARISON_REASON_AWAITING_MEASUREMENT;
+        view.setObservatoryFrame (frame, true);
+        view.setHistory ({});
+        KIRIN_COMPARISON_REQUIRE (texts().contains (empty));
+    }
+}
+
 void verify()
 {
     verifyPollRetention();
+    verifyJoinStalledLevelAtEverySize();
+    verifyHistoryStaysWhileThePairIsMeasuring();
     KIRIN_COMPARISON_REQUIRE (
         comparison_presentation::statusText (
             KIRIN_COMPARISON_STATE_REJECTED,
@@ -104,7 +242,7 @@ void verify()
     KIRIN_COMPARISON_REQUIRE (
         comparison_presentation::statusText (
             KIRIN_COMPARISON_STATE_HOLDING,
-            KIRIN_COMPARISON_REASON_STALE).contains ("HOLDING"));
+            KIRIN_COMPARISON_REASON_STALE).contains ("PREVIOUS MATCHED"));
     KIRIN_COMPARISON_REQUIRE (
         comparison_presentation::notifiesExplicitAction (
             KIRIN_COMPARISON_STATE_REJECTED,
@@ -116,13 +254,14 @@ void verify()
     KIRIN_COMPARISON_REQUIRE (
         comparison_presentation::statusText (
             KIRIN_COMPARISON_STATE_REJECTED,
-            KIRIN_COMPARISON_REASON_LOCAL_INACTIVE).contains ("POST STOPPED"));
+            KIRIN_COMPARISON_REASON_LOCAL_INACTIVE).contains ("POST stopped"));
     KIRIN_COMPARISON_REQUIRE (
         ! comparison_presentation::notifiesExplicitAction (
             KIRIN_COMPARISON_STATE_REJECTED,
             KIRIN_COMPARISON_REASON_LOCAL_INACTIVE));
 
-    observatory::View post (observatory::Role::post);
+    const std::unique_ptr<observatory::View> postHeap (new observatory::View(observatory::Role::post));
+    auto& post = *postHeap;
     post.setSize (300, 200);
     const auto watchCapture = post.createCaptureImage (600, 400);
     KirinRecordDisplay record {};
@@ -198,14 +337,14 @@ void verify()
     post.setObservatoryFrame (live, true);
     KIRIN_COMPARISON_REQUIRE (post.footerStatusForTest() == "HOLD");
     live.meter_stalled = 0u;
-    // A Keep past its first pass says where its TRACE ends, also in the folded status strip.
-    KirinRecordDisplay keeping {};
-    keeping.phase = KIRIN_RECORD_DISPLAY_LIVE;
-    keeping.generation = 9u;
-    post.setRecordDisplay (keeping, true);
+    // A Record past its first pass says where its TRACE ends, also in the folded status strip.
+    KirinRecordDisplay recordingPass {};
+    recordingPass.phase = KIRIN_RECORD_DISPLAY_LIVE;
+    recordingPass.generation = 9u;
+    post.setRecordDisplay (recordingPass, true);
     post.setObservatoryFrame (live, true);
     KIRIN_COMPARISON_REQUIRE (post.footerStatusForTest() == "LIVE");
-    live.keep_first_pass_only = 1u;
+    live.record_first_pass_only = 1u;
     post.setObservatoryFrame (live, true);
     KIRIN_COMPARISON_REQUIRE (post.footerStatusForTest() == "LIVE / TRACE: FIRST PASS ONLY");
     KIRIN_COMPARISON_REQUIRE (post.footerStatus() == post.footerStatusForTest());
@@ -223,6 +362,9 @@ void verify()
             KIRIN_COMPARISON_STATE_PREPARING, KIRIN_COMPARISON_REASON_JOIN_STALLED);
         KIRIN_COMPARISON_REQUIRE (stalled.isNotEmpty() && stalled != waiting);
         KIRIN_COMPARISON_REQUIRE (! stalled.contains ("STOP AND PLAY"));
+        KIRIN_COMPARISON_REQUIRE (stalled.contains ("CHECK PATH"));
+        KIRIN_COMPARISON_REQUIRE (comparison_presentation::levelCondition (
+            KIRIN_COMPARISON_STATE_PREPARING, KIRIN_COMPARISON_REASON_JOIN_STALLED, false, false).contains ("same passage"));
         KIRIN_COMPARISON_REQUIRE ((language == i18n::Language::japanese)
                                   == (text_style::shownText (stalled) != stalled));
         for (const auto& footer : { juce::String ("LIVE / TRACE: FIRST PASS ONLY"),
@@ -230,6 +372,10 @@ void verify()
             KIRIN_COMPARISON_REQUIRE ((language == i18n::Language::japanese)
                                       == (text_style::shownText (footer) != footer));
     }
+    KIRIN_COMPARISON_REQUIRE (comparison_presentation::statusText (
+        KIRIN_COMPARISON_STATE_HOLDING, KIRIN_COMPARISON_REASON_STALE).contains ("PREVIOUS MATCHED"));
+    KIRIN_COMPARISON_REQUIRE (! comparison_presentation::statusText (
+        KIRIN_COMPARISON_STATE_PREPARING, KIRIN_COMPARISON_REASON_STALE).contains ("PREVIOUS MATCHED"));
     KIRIN_COMPARISON_REQUIRE (! comparison_presentation::notifiesExplicitAction (
         KIRIN_COMPARISON_STATE_PREPARING, KIRIN_COMPARISON_REASON_JOIN_STALLED));
     KIRIN_COMPARISON_REQUIRE (comparison_presentation::spectrumStatusText (
@@ -265,8 +411,9 @@ void verify()
         post.setObservatoryFrame (stopped, true);
         text_style::ShownTextLog unbound;
         post.createCaptureImage (600, 400);
-        KIRIN_COMPARISON_REQUIRE (unbound.texts().contains (text_style::shownText (
-            comparison_presentation::statusText (stopped.comparison_state, stopped.comparison_reason))));
+        // LEVEL's delta row names the next action for a missing PRE (7cd7f7e73).
+        KIRIN_COMPARISON_REQUIRE (unbound.texts().contains (text_style::shownText (comparison_presentation::levelCondition (
+            stopped.comparison_state, stopped.comparison_reason, stopped.meter_stalled != 0, false))));
     }
 }
 }

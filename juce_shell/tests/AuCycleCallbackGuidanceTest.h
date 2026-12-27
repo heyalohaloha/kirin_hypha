@@ -32,7 +32,7 @@ inline void verifyAuCycleCallbackGuidance()
     for (const auto role : { Processor::Role::Pre, Processor::Role::Post })
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_AudioUnit);
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         processor.setPlayHead (&clock);
         hypha::tests::prepareFixtureProcessor (processor, 48000, 256);
         for (bool cycle : { true, false })
@@ -52,6 +52,24 @@ inline void verifyAuCycleCallbackGuidance()
                      "unverified AU callback cannot audition PRE or add latency");
             clock.position += 256;
         }
+        // Ordinary host release is not DAW Stop or editor/processor destruction.
+        using Transport = Processor::HostTransportReport;
+        require (processor.hostTransportReport() == Transport::playing, "fresh AU callback reports Play");
+        processor.releaseResources();
+        require (processor.hostTransportReport() == Transport::absent, "host release revokes old transport proof");
+        processor.releaseResources();
+        require (processor.hostTransportReport() == Transport::absent, "repeated release does not fabricate Stop");
+        hypha::tests::prepareFixtureProcessor (processor, 48000, 256);
+        require (processor.hostTransportReport() == Transport::absent, "prepare alone is not fresh transport proof");
+        juce::AudioBuffer<float> resumed (2, 256);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < 256; ++i) resumed.setSample (ch, i, 0.125f);
+        juce::MidiBuffer midi;
+        processor.processBlock (resumed, midi);
+        require (processor.hostTransportReport() == Transport::playing, "fresh callback reacquires Play only");
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < 256; ++i)
+                require (resumed.getSample (ch, i) == 0.125f, "ordinary post-release audio remains unchanged");
         processor.releaseResources();
     }
 }

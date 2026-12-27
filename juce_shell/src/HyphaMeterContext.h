@@ -34,13 +34,24 @@ constexpr std::uint8_t stateValue (ScaleMode value) noexcept
     return static_cast<std::uint8_t> (value);
 }
 
-constexpr MeterContext contextFromState (std::uint8_t value) noexcept
+// Watch codes are independent of the existing project state encoding.
+constexpr std::uint8_t watchContextCode (MeterContext value) noexcept
+{
+    switch (value)
+    {
+        case MeterContext::trackStem: return 1;
+        case MeterContext::twoMix: return 2;
+    }
+    return 0;
+}
+
+constexpr MeterContext contextFromState (int value) noexcept
 {
     return value == stateValue (MeterContext::trackStem)
         ? MeterContext::trackStem : MeterContext::twoMix;
 }
 
-constexpr ScaleMode scaleFromState (std::uint8_t value) noexcept
+constexpr ScaleMode scaleFromState (int value) noexcept
 {
     return value == stateValue (ScaleMode::wide) ? ScaleMode::wide : ScaleMode::focus;
 }
@@ -60,6 +71,8 @@ constexpr double loudnessFloor (ScaleMode value) noexcept
     return value == ScaleMode::wide ? -60.0 : -36.0;
 }
 
+static_assert (contextFromState (256) == defaultContext && contextFromState (-256) == defaultContext);
+static_assert (scaleFromState (256) == defaultScale && scaleFromState (-256) == defaultScale);
 static_assert (contextFromState (99u) == defaultContext);
 static_assert (scaleFromState (99u) == defaultScale);
 static_assert (initialScaleFor (MeterContext::trackStem) == ScaleMode::wide);

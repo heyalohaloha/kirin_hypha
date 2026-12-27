@@ -1,3 +1,6 @@
+#[path = "w5_watch.rs"]
+pub mod w5;
+
 use std::hint::spin_loop;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -137,7 +140,7 @@ pub fn publish_watch_playback_pass_boundary(
     let next_pass = next_watch_playback_pass_id(current_pass);
     cutover_samples.store(cutover, Ordering::Release);
     // A transport pass does not replace the ring. Keep its sample coordinates intact:
-    // a consumer may still be draining an earlier pass or have this lane parked for Keep.
+    // a consumer may still be draining an earlier pass or have this lane parked for Record.
     write_watch_ring_cursor(
         cursor_epoch,
         cursor_pass_id,

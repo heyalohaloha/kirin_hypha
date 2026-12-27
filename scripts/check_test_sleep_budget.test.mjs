@@ -6,6 +6,7 @@ test('short sleeps are counted in every spelling and long sleeps are not', () =>
   assert.equal(countShortSleeps('std::this_thread::sleep_for (std::chrono::milliseconds (11));'), 1);
   assert.equal(countShortSleeps('std::this_thread::sleep_for(std::chrono::microseconds(500));'), 1);
   assert.equal(countShortSleeps('std::this_thread::sleep_for (5ms);'), 1);
+  assert.equal(countShortSleeps('std::this_thread::sleep_for (milliseconds (1)); sleep_for(chrono::milliseconds(5));'), 2);
   assert.equal(countShortSleeps('thread::sleep(Duration::from_millis(2));'), 1);
   assert.equal(countShortSleeps('std::thread::sleep(std::time::Duration::from_micros(10));'), 1);
   assert.equal(countShortSleeps('sleep_for (std::chrono::milliseconds (600)); thread::sleep(Duration::from_millis(250));'), 0);

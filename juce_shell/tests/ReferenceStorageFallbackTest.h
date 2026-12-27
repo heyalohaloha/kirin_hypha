@@ -4,6 +4,15 @@
 #include "ReferenceCheckSwitchTest.h"
 #include "../src/reference_audition/ReferenceVerifiedReader.h"
 #include "../src/reference_audition/ReferenceVisualAudio.h"
+#include "TestTemporaryDirectory.h"
+
+// On macOS JUCE's tempDirectory uses the user's Library/Caches, even
+// with TMPDIR set. Keep all snapshot owners in the native test root.
+inline void bindReferenceFixtureCache()
+{
+    static const auto cache = hypha::tests::temporaryParent().getChildFile ("ref-cache");
+    ref::revision_detail::snapshotRootForTest.store (&cache);
+}
 
 inline juce::File fallbackHeaderTarget;
 inline std::atomic<bool> fallbackHeaderChanged { false };
@@ -64,20 +73,27 @@ inline void testReferenceStorageFallback (const juce::File& sandbox)
 {
     namespace control = hypha::tests::reference_control;
     namespace revision = ref::revision_detail;
+    const auto cache = hypha::tests::temporaryParent().getChildFile ("ref-cache");
     for (int failure = -1; failure < 3; ++failure)
     {
+        require (revision::SnapshotLease::root() == cache, "snapshot cache stays inside the test root");
         const auto root = sandbox.getChildFile ("storage-fallback-" + juce::String (failure));
         require (root.createDirectory().wasOk(), "isolated storage fallback fixture");
         publishTwoCheckLibrary (root, 2, true, 480000);
+        const auto blockedRoot = root.getChildFile ("blocked-cache");
+        struct Reset
+        {
+            const juce::File* previous = revision::snapshotRootForTest.load();
+            ~Reset()
+            {
+                revision::snapshotFreeBytesForTest.store (-1); revision::snapshotWriteLimitForTest.store (-1);
+                revision::unchangedMetadataForTest.store (nullptr); revision::snapshotRootForTest.store (previous);
+                revision::sourceReaderOpenHookForTest.store (nullptr); revision::observeOriginalReadsForTest ({});
+            }
+        } reset;
         ref::ReferenceComparisonController c (root);
         control::stopWorkers (c); c.configure ({"storage-post", {}, 42, true}, 48000, 2);
         require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), "deterministic visual owner");
-        struct Reset { ~Reset() {
-            revision::snapshotFreeBytesForTest.store (-1); revision::snapshotWriteLimitForTest.store (-1);
-            revision::unchangedMetadataForTest.store (nullptr); revision::snapshotRootForTest.store (nullptr);
-            revision::sourceReaderOpenHookForTest.store (nullptr); revision::observeOriginalReadsForTest ({});
-        } } reset;
-        const auto blockedRoot = root.getChildFile ("blocked-cache");
         if (failure == 1)
         {
             require (hypha::storage::writeText (blockedRoot, "not a directory"), "make the fixture cache destination unwritable");
@@ -141,8 +157,12 @@ inline void testReferenceStorageFallback (const juce::File& sandbox)
             require (output.openedOk() && output.setPosition (0) && output.write (nextOriginal.getData(), nextOriginal.getSize()), "restore the next source bytes");
             output.flush(); require (output.getStatus().wasOk(), "flush the restored next source");
         }
-        for (int poll = 0; poll < 16; ++poll)
-        { control::service (c); c.servicePendingAudition (-22, -6, true); render(); }
+        control::await ([&] {
+            control::service (c); c.servicePendingAudition (-22, -6, true);
+            const auto sounded = render();
+            return runtime.snapshot().checkId.endsWith ("aaaaaaaaaaaa")
+                && sounded && std::abs (block.getSample (0, 511) - 0.5f) < 1.0e-6f;
+        }, "the requested C becomes audible through authenticated direct reads");
         require (runtime.snapshot().checkId.endsWith ("aaaaaaaaaaaa") && render()
             && std::abs (block.getSample (0, 511) - 0.5f) < 1.0e-6f, "the actual requested C switches through authenticated direct reads");
         if (failure < 0) { c.selectA(); continue; }
@@ -186,5 +206,6 @@ inline void testReferenceStorageFallback (const juce::File& sandbox)
         require (pages.render (block, target, 1.0f) && block.getSample (0, 511) == 0.5f && render(), "the held C resumes at its verified position after exact bytes return");
         c.selectA();
     }
+    require (revision::SnapshotLease::root() == cache, "storage faults restore the isolated snapshot cache");
     testSnapshotRestartCleanup (sandbox);
 }

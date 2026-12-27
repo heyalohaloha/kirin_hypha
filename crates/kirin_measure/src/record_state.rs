@@ -70,7 +70,7 @@ pub enum TransitionError {
 pub(super) struct SessionSlot {
     /// このセッションを書いた entrant の `entry_token`（0 = 所有者なし）。
     pub(super) owner_token: u64,
-    /// PRE/POST が同じ Keep/ACK から受け取った不変 Record session。
+    /// PRE/POST が同じ Record/ACK から受け取った不変 Record session。
     pub(super) session_id: Option<String>,
 }
 
@@ -114,21 +114,21 @@ pub struct RecordStateMachine {
     ///
     /// PRE は POST の `record_signal.started_at` をここへ保存する。Measure Thread は
     /// Watch→Record を遅れて観測した場合、この時刻以降の pre-roll TRACE だけを Record
-    /// に復元し、Keep 前の古い Watch 計測を混ぜない。
+    /// に復元し、Record 前の古い Watch 計測を混ぜない。
     pub(super) record_started_at_ms: AtomicI64,
     /// Host native sample position 上の Record 開始 barrier。
     ///
-    /// POST が Keep 時に `record_signal` へ保存し、PRE/POST 両方が同じ値を Record
+    /// POST が Record 時に `record_signal` へ保存し、PRE/POST 両方が同じ値を Record
     /// state に入れる。Measure Thread は取得できる場合、この値を pre-roll/timeline
     /// origin として wall-clock より優先する。
     pub(super) record_started_at_position_samples: AtomicI64,
     /// Host native sample position 上の Record 終了 barrier。
     ///
-    /// Kirin OS が expected WAV duration を Keep 前に渡せた場合、`started + duration`
+    /// Kirin OS が expected WAV duration を Record 前に渡せた場合、`started + duration`
     /// をここへ保存する。Audio Thread はこの値を capture window の上限にし、実測に入る
     /// 音声そのものをサンプル境界で切る。
     pub(super) record_expected_end_position_samples: AtomicI64,
-    /// PRE/POST が同じ Keep/ACK から受け取った不変 Record session（所有者 token と1つの
+    /// PRE/POST が同じ Record/ACK から受け取った不変 Record session（所有者 token と1つの
     /// lock 配下）。
     ///
     /// Audio Thread はこの値を読まない。IO Thread が writer を開始する直前に参照し、
@@ -155,7 +155,7 @@ pub struct RecordStateMachine {
     pub(super) record_delta_boundary:
         std::sync::Mutex<Option<(u64, super::delta_boundary::RecordDeltaBoundary)>>,
     /// Record-lane chunks the Measure Thread has drained, TRACE or not. The IO seal wait counts it
-    /// as progress, so a Keep's later passes (summary only) are never mistaken for a stall.
+    /// as progress, so a Record's later passes (summary only) are never mistaken for a stall.
     pub(super) measure_progress: AtomicU64,
 }
 

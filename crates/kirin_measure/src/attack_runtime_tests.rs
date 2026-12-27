@@ -1,5 +1,4 @@
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::*;
 
@@ -24,35 +23,57 @@ fn feed(runtime: &AttackRuntime, frames: usize, block: usize, impulse_at: Option
             Some(position as i64),
         ));
         position += count;
-        thread::sleep(Duration::from_millis(1));
+        // A queued block is not necessarily processed. Pace this non-stress fixture
+        // on the existing control-thread receipt, never the wall-clock scheduling delay.
+        runtime.wait_for_input_with_timeout_for_test(Duration::from_secs(3));
     }
+}
+
+fn wait_for_publication<T>(runtime: &AttackRuntime, mut probe: impl FnMut() -> Option<T>) -> T {
+    let mut observed = None;
+    // Receipt wakeups can mean idle or other progress. Keep the original 3-second
+    // watchdog and require the expected publication, not just a worker wakeup.
+    if !runtime
+        .test_receipt
+        .try_wait_with_timeout(Duration::from_secs(3), || {
+            if observed.is_none() {
+                observed = probe();
+            }
+            observed.is_some()
+        })
+    {
+        // A stalled test worker must not turn this watchdog into an unbounded join.
+        runtime.enabled.store(false, Ordering::Release);
+        runtime.shutdown.store(true, Ordering::Release);
+        runtime.wake.1.notify_all();
+    }
+    observed.expect("ATTACK worker did not publish the required data")
 }
 
 fn wait_for_frames(runtime: &AttackRuntime, minimum: usize) -> AttackHistory {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if let Some(history) = runtime
+    wait_for_publication(runtime, || {
+        runtime
             .try_history()
             .filter(|history| history.frames().len() >= minimum)
-        {
-            return history;
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    panic!("ATTACK worker did not publish {minimum} frames");
+    })
 }
 
 fn wait_for_frames_and_waveform(runtime: &AttackRuntime, minimum: usize) -> AttackHistory {
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if let Some(history) = runtime.try_history().filter(|history| {
+    wait_for_publication(runtime, || {
+        runtime.try_history().filter(|history| {
             history.frames().len() >= minimum && history.waveform().len() >= minimum
-        }) {
-            return history;
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    panic!("ATTACK worker did not publish {minimum} frames and waveform points");
+        })
+    })
+}
+
+fn wait_for_new_generation(runtime: &AttackRuntime, previous: u64) -> AttackHistory {
+    wait_for_publication(runtime, || {
+        runtime.try_history().filter(|history| {
+            history
+                .newest()
+                .is_some_and(|frame| frame.generation > previous)
+        })
+    })
 }
 
 #[test]
@@ -123,34 +144,28 @@ fn confirmed_runtime_event_receives_real_perceptual_detail() {
     // The body ends 130 ms after the onset and every earlier onset must be decided first.
     // Phase D settles 300 ms after the run start, so the hit comes after that.
     feed(&runtime, 28_800, 256, Some(16_000));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        // The head arrives first; wait for the complete detail.
-        if let Some(detail) = runtime.try_history().and_then(|history| {
+    // A head is not yet a complete detail.
+    let detail = wait_for_publication(&runtime, || {
+        runtime.try_history().and_then(|history| {
             history
                 .details()
                 .next_back()
                 .copied()
                 .filter(|detail| detail.features.complete)
-        }) {
-            assert!(detail.has_valid_layout());
-            assert_eq!(detail.event.channels, 2);
-            assert_eq!(detail.features.bin_frames, 48);
-            assert!(detail.features.starts_at(detail.event.event_sample));
-            assert!(detail
-                .features
-                .transient_db
-                .is_some_and(|value| value > 0.0));
-            assert!(detail.features.sharpness_acum.is_some());
-            assert_eq!(detail.shape.points.len(), ATTACK_SHAPE_POINT_CAPACITY);
-            assert!(detail.shape.points.iter().any(|value| *value > 0.0));
-            runtime.shutdown_and_join();
-            return;
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
+        })
+    });
+    assert!(detail.has_valid_layout());
+    assert_eq!(detail.event.channels, 2);
+    assert_eq!(detail.features.bin_frames, 48);
+    assert!(detail.features.starts_at(detail.event.event_sample));
+    assert!(detail
+        .features
+        .transient_db
+        .is_some_and(|value| value > 0.0));
+    assert!(detail.features.sharpness_acum.is_some());
+    assert_eq!(detail.shape.points.len(), ATTACK_SHAPE_POINT_CAPACITY);
+    assert!(detail.shape.points.iter().any(|value| *value > 0.0));
     runtime.shutdown_and_join();
-    panic!("ATTACK worker did not attach perceptual detail to the confirmed event");
 }
 
 #[test]
@@ -179,23 +194,11 @@ fn invalid_ingress_advances_generation_without_joining_old_frames() {
     assert_eq!(runtime.stats().dropped_blocks, 1);
     let samples = vec![0.0; 5_000 * 2];
     assert!(runtime.push_block_from_audio(&samples, 2, Some(0)));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if let Some(history) = runtime.try_history() {
-            if history
-                .newest()
-                .is_some_and(|frame| frame.generation > first_generation)
-            {
-                assert!(history
-                    .frames()
-                    .all(|frame| frame.generation > first_generation));
-                runtime.shutdown_and_join();
-                return;
-            }
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    panic!("ATTACK worker did not restart after ingress generation changed");
+    let history = wait_for_new_generation(&runtime, first_generation);
+    assert!(history
+        .frames()
+        .all(|frame| frame.generation > first_generation));
+    runtime.shutdown_and_join();
 }
 
 #[test]
@@ -207,23 +210,11 @@ fn backwards_transport_starts_a_new_generation() {
 
     let samples = vec![0.0; 5_000 * 2];
     assert!(runtime.push_block_from_audio(&samples, 2, Some(0)));
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < deadline {
-        if let Some(history) = runtime.try_history() {
-            if history
-                .newest()
-                .is_some_and(|frame| frame.generation > first_generation)
-            {
-                assert!(history
-                    .frames()
-                    .all(|frame| frame.generation > first_generation));
-                runtime.shutdown_and_join();
-                return;
-            }
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    panic!("ATTACK worker joined frames across backwards transport");
+    let history = wait_for_new_generation(&runtime, first_generation);
+    assert!(history
+        .frames()
+        .all(|frame| frame.generation > first_generation));
+    runtime.shutdown_and_join();
 }
 
 #[test]

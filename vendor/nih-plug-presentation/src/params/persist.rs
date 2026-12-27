@@ -84,14 +84,20 @@ impl<'a, T> PersistentField<'a, T> for std::sync::RwLock<T>
 where
     T: serde::Serialize + serde::Deserialize<'a> + Send + Sync,
 {
+    // Hypha v392k ④-1: a whole value is never torn, so a poisoned field is still the current
+    // value; saving or restoring state must not panic in the host. A full write clears it.
     fn set(&self, new_value: T) {
-        *self.write().expect("Poisoned RwLock on write") = new_value;
+        let mut guard = self
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = new_value;
+        self.clear_poison();
     }
     fn map<F, R>(&self, f: F) -> R
     where
         F: Fn(&T) -> R,
     {
-        f(&self.read().expect("Poisoned RwLock on read"))
+        f(&self.read().unwrap_or_else(|poisoned| poisoned.into_inner()))
     }
 }
 impl_persistent_arc!(std::sync::RwLock<T>, T);

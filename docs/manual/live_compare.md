@@ -5,9 +5,55 @@ for level. Where Hypha cannot confirm the timing between PRE and POST, POST play
 once the timing is confirmed. This page lists the host conditions for Pro Tools, Logic, Studio
 One / Studio Pro and REAPER.
 
+## Your first run
+
+1. Insert PRE and then POST on one track, and select that PRE in POST.
+2. Play the DAW and choose **LISTEN** in the footer or **MENU**.
+3. Press **MATCH** to even out the level.
+4. Switch between **PRE** and **POST**, then press **END**.
+
 [Back to the README](../../README.md#the-full-manual)
 
-The user decision of 2026-10-13 makes ordinary experimentation continuous: adjust intervening
+## LISTEN in one pass
+
+1. In POST, select the PRE in the same chain. While the DAW plays, explicitly choose **LISTEN** in the footer when shown, or from **MENU** when available. Seeing the control or restoring a project does not start LISTEN.
+2. Choose **PRE** or **POST**. Check which source is audible; if timing is unconfirmed, the displayed fallback is not a completed PRE listen.
+3. Use **MATCH** for level comparison and **END** to finish. LISTEN itself creates no result file.
+
+**日本語：** POSTで同じ経路のPREを選び、DAWを再生して、表示されている **LISTEN** を押します。フッターに無い場合は **MENU** を確認します。
+**PRE／POST** を選んだら、実際にどちらの音が鳴っているか確かめます。**MATCH** は音量合わせ、**END** は比較の終了です。
+プロジェクトを開いただけでは始まらず、LISTENの比較結果ファイルも作られません。
+
+## Compare with audio from another app
+
+On macOS 14.2 or later or Windows 11, open **POST → 2MIX → REFERENCE → APP**. Use
+**APP   Choose an app** (or **Choose APP** in a narrow window) to choose an app playing on this
+computer, then play the DAW as well. Choosing an app does not switch the output. Real audio must
+reach both sides. The initial match
+uses ten seconds of accepted audio from each side, not ten seconds measured from clicking APP. The
+DAW sample rate must be 44.1, 48, or 96 kHz, on macOS and on Windows.
+The goal is matching loudness with the DAW. −1 dBTP is the upper true-peak limit for the
+app monitor, not a target to raise every app to. If this limit prevents the app from
+matching the DAW, read the remaining difference before judging the comparison. Peak reduction during audition is displayed separately after a valid three-second window, not as instantaneous gain. If only one side has sound, play the other side. A prior level match does not confirm that both
+inputs are present now. Protected or inaccessible sound is not compared.
+To hear only the mix without ending the comparison, select **DAW**. To finish, choose
+**End comparison (return to DAW)** from the APP options. Confirm normal DAW output before
+rendering; switching to DAW does not in itself end the APP session. A reopened project
+needs a new choice of app. APP does not save its audio, selection, or a
+comparison result file for Kirin OS. Hypha's **Open in Kirin OS** is for saved
+MEASURE results, not an APP comparison. On Windows, cancelling the picker is different from failing to receive audio from a selected app. On Mac, ending a comparison deselects the app before the helper finishes. Confirm that normal DAW output has actually resumed. This workflow is separate
+from PRE/POST LISTEN.
+
+**日本語：** POSTの「2MIX → REFERENCE → APP」で比較するアプリを選び、DAWとアプリを再生します。
+選択と受音は別です。片方の音が途切れたときは、前回の音量合わせと今の入力を見分けられます。
+音量合わせの目標はDAWと同じラウドネスです。−1 dBTPはアプリの試聴音のピーク上限で、そこまで
+上げる設定ではありません。上限で音量が揃わなければ、残った差を確認します。試聴中の「大きい所を X.X dB 下げています。」は別の値で、3秒の確認が揃うまでは表示しません。
+APPでは音声や選択、Kirin OSで開く比較結果ファイルを保存しません。「Kirin OS で開く」は保存済みの
+MEASURE結果の操作です。書き出し前は比較を終了し、DAWの出力へ戻ったことを確認します。
+
+[日本語](watched_level_after_stop.ja.md)
+
+Ordinary experimentation is continuous: adjust intervening
 plug-ins, track faders, mute/solo or automation, edit loop ranges, and open or close windows while
 comparing. Unrelated project edits do not change the chain proof. Unverified PRE is never played;
 LISTEN and BLIND retain your choice and return automatically when fresh proof is available.
@@ -25,6 +71,9 @@ unavailable (POST)** and you keep hearing POST (Ableton Live 10 Lite's VST3 is o
 counter, calibrated against compensated project positions; its measurement clocks keep their
 own rules. [REAPER loop conditions](#reaper-listen-timing) are described below.
 
+**Cubase:** Cubase 16.0.5 on macOS (VST3) has its own timing check for cycle (loop) playback. It also
+requires PRE and POST to agree on each block before PRE is played.
+
 **Pro Tools:** use the signed AAX Native release in regular Pro Tools, with delay compensation
 enabled. PRE and POST can be true mono or stereo (multichannel) instances. A multi-mono insert
 measures each channel independently and does not offer live comparison, because Pro Tools can
@@ -39,8 +88,7 @@ the status line says so, for example **PRE 21.33 ms aligned**. Turn off **Align 
 in MENU to hear PRE where the clocks put it. LISTEN and BLIND across an I/O insert were measured on
 Pro Tools Developer 26.4.0.5 at 48 kHz with hardware buffers of 256, 512 and 1024 samples.
 
-The signed 1.1.51 release has passed PRE/POST loading, exact pairing, normal audio, Keep,
-offline bounce, and saving/reopening in regular Pro Tools Native on Intel macOS and Windows x64.
+Historical test, version 1.1.51: PRE/POST loading, exact pairing, normal audio, offline bounce and saving/reopening were checked in regular Pro Tools Native on Intel macOS and Windows x64. Those results do not verify this version, and the old recording feature exercised then is no longer offered.
 
 **Studio One / Studio Pro:** the VST3 comparison profile accepts Studio One 6–7 and Studio Pro 8
 with a readable native version. The measured profile is Studio Pro 8.1.2.113407. Separate
@@ -64,7 +112,7 @@ selection or MATCH permission.
 The first loop can establish its offset using REAPER's live `chain_pdc_actual` observation.
 The supported route is a normal two-channel track with mono/stereo inserts, exactly one PRE and
 one POST in that order in the main serial FX chain. Input/take FX, containers, parallel FX,
-oversampling, external hardware inserts, special PDC modes and unreadable identities are withheld from this new route.
+oversampling, outboard inserts, special PDC modes and unreadable identities are withheld from this new route.
 The message thread reads the public host API, binds every FX GUID and its order to the live
 project/track/process, and discards pre-playback observations even when the API reports success.
 Two agreeing observations with callback progress are required. API/identity/configuration changes,
@@ -100,16 +148,16 @@ not a guarantee for every host version. Separate signed-release checks in REAPER
 macOS verified LISTEN and BLIND output, recovery during the tested edits, END, and session reopen;
 the timing measurements above retain their own narrower scope.
 Unreported latency changes were not detected by the clocks; an independent negative test remained
-misaligned for about seven seconds until playback stopped. As required by R-12, every intervening
+misaligned for about seven seconds until playback stopped. Every intervening
 plug-in must report latency correctly and REAPER must compensate it. No clock-only rule can repair
 an unreported delay. The REAPER results do not establish native Windows REAPER acceptance or coverage of every
-rate, buffer size, delay, and plug-in configuration. [Timing contract and regression coverage](../planning/hypha_reaper_listen_timing.md).
+rate, buffer size, delay, and plug-in configuration.
 
 Some DAWs, including Logic Pro and Cakewalk (Sonar), take letter keys first. Click the Hypha window before pressing a key;
 if it still does not work, use the on-screen buttons to do the same thing instead.
 
 1. In POST, select the exact PRE pair. Before starting, use **MENU → MATCH SPAN** to choose
-   **LAST 4 s** (the default) or **ALL PLAYED**. At 200% and above, press **LISTEN** in the footer.
+   **LAST 4 s** (the default) or **ALL PLAYED**. Use the **LISTEN** footer button when shown, or **MENU → LISTEN** when available.
 2. Play the DAW and choose **PRE** or **POST**. Each switch crossfades over 5 ms. The next LISTEN
    starts on the side you chose last, saved with the project; BLIND and A/B always start on their
    own terms, and opening or restoring a project never starts LISTEN.
@@ -124,20 +172,24 @@ if it still does not work, use the on-screen buttons to do the same thing instea
    Both spans require at least three seconds of usable playback and limit the match to ±24 dB.
    A press before that waits, and matches by itself once three seconds have played. If no match can be
    made within 10 seconds the notice says why and LISTEN keeps its level; for a span that stayed too short
-   it is **No MATCH: play at least 3 seconds** (**3秒以上再生してからMATCHしてください。** in Japanese).
-   Keep playing, then press MATCH again.
+   it is **No MATCH: play at least 3 seconds** (**3秒以上再生してからMATCHします。** in Japanese).
+
+   Keep playing, then press MATCH again. A difference beyond ±24 dB is not applied, however long you play. If you see “MATCH over 24 dB. Check levels”, check the levels at PRE and POST.
    If ALL PLAYED loses some audio, the notice is **ALL PLAYED lost audio. END and restart.**
+
    Use END and start a new LISTEN rather than continuing to wait in the same session.
    The project remembers the span but does not start LISTEN when opened.
    Re-saving in an older Hypha without this setting discards the choice; the next time you open the project in a version with MATCH SPAN, it uses **LAST 4 s**.
-   The choice applies to LISTEN only. BLIND carries over an eligible, fully applied LISTEN MATCH
+   The choice applies to LISTEN only.
+
+   BLIND carries over an eligible, fully applied LISTEN MATCH
    from either span; without one it prepares a match using its usual recent window. The choice
-   does not change AUTO, Reference MATCH or A/B MATCH. The PRE control shows the
+   does not change AUTO, Reference MATCH or A/B MATCH. When space permits, the PRE control shows the
    applied gain, for example **PRE +3.2 dB**. If PRE would have to rise above the larger of −1 dBTP and
-   the measured true peaks, which is common with a loud, limited master, MATCH asks first:
-   - **Lower POST** by the whole difference and keep PRE at its own level. POST then reads, for
-     example, **POST -7.0 dB**.
-   - Or raise PRE only up to that ceiling. MATCH reads **TP LIMIT**, PRE stays quieter than POST,
+   the measured true peaks, which is common with a loud, limited master, MATCH offers two choices. The numbers below are examples.
+   - To match levels, choose **Lower POST by 7.00 dB; PRE stays at its level**. If space permits, the POST button then reads, for
+     example, **POST −7.0 dB**.
+   - To keep POST at its current level, choose **Raise PRE by +2.00 dB only (TP LIMIT)**. MATCH reads **TP LIMIT**, PRE stays quieter than POST,
      and Hypha reports the gain a full match would need.
 
    Closing the menu changes nothing. MATCH is fixed: it does not follow later level changes, so
@@ -150,14 +202,19 @@ if it still does not work, use the on-screen buttons to do the same thing instea
    the same match back on, with the same gain, ceiling and approved attenuation. If PRE now peaks
    higher, a raised PRE stops at the ceiling and MATCH reads **TP LIMIT** with the amount it needs
    (with AUTO, the status line says how far PRE stays under POST). While MATCH is
-   off, AUTO rests and BLIND makes its own match. **MATCH again** (a new measurement) and **AUTO**
+   off, AUTO rests and BLIND makes its own match.
+
+   **MATCH again** (a new measurement) and **AUTO**
    are in MENU and on the AUTO key. With AUTO, PRE follows POST:
    every second of playback Hypha measures again and moves PRE once it is 0.5 dB or more away. The
    control reads **AUTO**. AUTO never moves POST, never raises PRE above the ceiling approved at
-   MATCH and moves PRE at most 6 dB from that MATCH, except lower when the ceiling needs it. At a
+   MATCH and moves PRE at most 6 dB from that MATCH, except lower when the ceiling needs it.
+
+   At a
    limit PRE stays there, AUTO keeps following, and the status line says how far PRE is from POST.
    After a loud passage PRE stays down until the next MATCH, so the level does not pump. Silence
    changes nothing. AUTO is not available after a TP LIMIT match, and it stops at END.
+
    Hiding the editor rests AUTO at its last gain. It continues from the same MATCH when you show the
    editor again in the same LISTEN; if it cannot, the editor says it stopped. These values are
    experimental until listening tests settle them.
@@ -168,16 +225,16 @@ if it still does not work, use the on-screen buttons to do the same thing instea
    the return state during that quiet. The first audio block afterward starts on POST and uses the
    same short ramp to reach normal level; the ramp may continue across short blocks.
 6. Closing and reopening the window keeps LISTEN, MATCH and the same BLIND trial running, with its
-   answers and its RESULT.
+   answers and its **BLIND RESULT**. Open **SAVE IMAGE** again from that result if you want to save it.
    A changed pair, format or restored saved state ends the old comparison and holds approved attenuation.
    **RETURN +7.0 dB**, for example, explicitly restores normal level. Offline render, a bypass
    the DAW reports, and another audition are never attenuated. Measurements remain before this path.
-   A DAW does not tell a plug-in when a realtime bounce runs, so a realtime bounce or export while
-   LISTEN, BLIND or A/B is on records what you hear. Press **END** first. The first comparison you
-   start in each Hypha says this once.
+   Hypha cannot distinguish a realtime bounce from ordinary playback. A realtime bounce during LISTEN, BLIND or A/B records what you hear.
+   Each Hypha instance shows “Before a realtime bounce, press END and wait for the level to return” once, when you first start a comparison.
+   Press **END** and wait for normal output before exporting.
 
 Logic's cycle path relies on every intervening plug-in reporting its latency correctly and Logic
-compensating it, as required by R-12. Set Logic’s Plug-in Latency Compensation to **All**.
+compensating it. Set Logic’s Plug-in Latency Compensation to **All**.
 Off, Audio and Instrument Tracks on auxiliary/output chains, and Low Latency Mode require
 separate host acceptance; an unreported bypass or delay cannot be inferred from clock equality. Equal presentation values are accepted together with the
 render proof; they cannot distinguish zero latency from an unreported delay. A latency-changing
@@ -186,8 +243,11 @@ that missing host information. The callback proof and regression fixtures do not
 host acceptance for low-latency mode, auxiliary buses, live inputs, other buffers/rates or dynamic
 PDC changes. An unverified block plays POST; fresh proof resumes the same BLIND trial.
 
-For a DAW loop, press **LISTEN** or **BLIND** during loop playback. No Hypha LOOP button,
-LOOP-off step or per-lap approval is needed. Initial comparison needs independent timing proof:
+Start playback inside the cycle and press **LISTEN** or **BLIND**. With verified timing you can compare on the first pass. At a steady tempo, a fractional sample in the lap length does not interrupt comparison at each wrap. You do not need to approve each pass.
+
+In Logic AU, if you insert a plug-in or change the pair during playback and see “Restart playback once to compare (POST)”, leave Cycle on, stop and play again. If AU shows “Cycle under 0.25 s: use a longer range to compare (POST)”, lengthen the range. If BLIND says “Restart playback once. Press END, then start BLIND again.”, follow that sequence. In an AAX host other than Pro Tools, switch looping off if you see “Loop Playback on: turn it off to compare (POST)”.
+
+Initial comparison needs independent timing proof:
 
 - VST3: the common content-clock profile measured in Studio Pro 8.1.2.113407, enabled for
   Studio One 6–7 and Studio Pro 8. REAPER uses the separate conditions above.
@@ -247,7 +307,9 @@ closed. If lowering POST is needed, it still asks for approval when the editor i
   **Delay unmeasured** shows from the first strong window elsewhere until two windows agree;
   **Aligning PRE** shows that this check is incomplete. An EQ and a limiter between PRE and POST
   usually still confirm it, bass-heavy passages included: the rest of the spectrum shows the
-  position. Initial silence, a held tone, very heavy processing or outboard between PRE and POST
+  position.
+
+  Initial silence, a held tone, very heavy processing or outboard between PRE and POST
   may not confirm a read position: POST plays for at most one second
   of proven playback, then PRE plays where the clocks put it, as with alignment off, and the
   status line says **Delay unmeasured / Check delay compensation** until a
@@ -256,7 +318,9 @@ closed. If lowering POST is needed, it still asks for approval when the editor i
   way is read that much later, a late one is told as below. A later
   confirmed early PRE is still aligned through the usual fades. A confirmed late PRE cannot be
   read earlier, so it keeps playing where the clocks put it, and after three seconds the status
-  line says so, for example **PRE 2.31 ms late / Check delay compensation**. When PRE is early, as with a
+  line says so, for example **PRE 2.31 ms late / Check delay compensation**.
+
+  When PRE is early, as with a
   plug-in between that under-reports its latency, Hypha reads the audition's PRE that much later
   and says so, for example **PRE 2.31 ms aligned**; the amount stays through seek, stop and loop (right after one, until enough new audio has
   passed for a correction of seconds, PRE plays where the clocks put it rather than POST; a
@@ -268,22 +332,33 @@ closed. If lowering POST is needed, it still asks for approval when the editor i
   and the status line says **Delay not re-measured** until new audio confirms a position. A
   further clock-mapping change after the wait budget is spent, before its answer has played,
   drops the retained correction and uses the proven clock position from that block. Two strong
-  agreeing windows can align it again. This decision is the same for both anonymous BLIND sources.
+  agreeing windows can align it again.
+
+  This decision is the same for both anonymous BLIND sources.
   Only an actual change of K triggers this exception, not an alignment toggle or content recheck.
   It commits after clock, token and continuity checks; resending a retained correction cannot undo it. A
   different pair or format, a restored session, or a host that starts compensating that amount
-  itself (the clock mapping moves by it) drops it. An amount PRE cannot serve yet (more than a
+  itself (the clock mapping moves by it) drops it.
+
+  An amount PRE cannot serve yet (more than a
   second, right after a start) stays: PRE plays where the clocks put it with **Delay unmeasured**
   until enough audio has passed, then with that amount and **Delay not re-measured**. With **Align PRE automatically** off, or when PRE is late, the status line
   shows the difference instead (**PRE 2.31 ms early**, **late**). An intentional delay, reverb or
-  heavy processing can look the same, and silence cannot establish a position. Repeated audio uses a check of each current block, with a short notice; a nonmatching block uses POST immediately. Only the
+  heavy processing can look the same, and silence cannot establish a position. Repeated audio uses a check of each current block, with a short notice; a nonmatching block uses POST immediately.
+
+  Only the
   audition's read position moves: the clock proof, MATCH, A, the meters and Record stay as they are.
 - During a BLIND trial a new alignment waits until you switch to POST and the fade finishes.
   While PRE sounds, a seek, stop or timing interruption alone does not move it. When a delay
   changes during the trial (an effect that reports no delay was added while playing), both sources
   show **Delay unmeasured** until two windows agree and then **Delay changed: hear both sources**:
-  PRE takes the new position while you listen to the other source, so the line stays, the same for
-  both sources, until you have listened to each of them for half a second. After a seek or a
+  PRE takes the new position while you listen to the other source. The line stays for either
+  anonymous source until you switch and hear both at the new timing for half a second each.
+
+  Continuing at PRE's former position does not count; an already earned REVEAL stays available.
+  古い位置の音は聴いたことに数えません。切り替えて新しい位置で両方を0.5秒ずつ聴くと、この表示が消えます。
+  すでに REVEAL を押せる状態なら、表示が出ていても押せます。
+  After a seek or a
   restart, while PRE is still silent, the position may move to the newly confirmed one; both sources
   do this at the same block, so it does not show which one is PRE.
   When the clock mapping changes, an unverified correction uses POST until fresh content
@@ -293,9 +368,11 @@ closed. If lowering POST is needed, it still asks for approval when the editor i
   A correction confirmed before that PRE cannot serve yet (more than a second, right after a
   start) waits: PRE plays at its clock position and both sources show **Delay unmeasured** until
   enough audio has passed; then both show **Delay not re-measured**, and PRE takes that amount the
-  next time you switch away from it. A publication
+  next time you switch away from it.
+
+  A publication
   collision alone keeps the trial's fixed read position. Recheck guidance is the same for both
-  anonymous sources; neither source earns a listening receipt from substitute POST.
+  anonymous sources; hearing substitute POST does not count as hearing either of the anonymous sources.
   PRE then returns with the same selection and approved gain;
   no samples at the old, invalid position are used for a fade.
 - If a strong, unambiguous content offset changes to a difference Hypha cannot align, or shows

@@ -3,6 +3,7 @@
 use super::{NO_PRE_SECS, STALE_SECS};
 use crate::delta::{DeltaMode, DeltaResult, DeltaSnapshot};
 use crate::record_signal::SIGNALS_SUBDIR;
+use crate::watch_snapshot_lease::watch_bus::peer;
 use crate::{MeasureResult, SignalState};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -265,7 +266,9 @@ pub(super) fn compute_delta_for_pre_file(
     post: &MeasureResult,
     post_layout: &crate::plugin_data::MeasurementLayout,
 ) -> Result<(DeltaResult, Option<SignalState>), String> {
-    let content = fs::read_to_string(pre_json).map_err(|e| format!("read PRE file: {e}"))?;
+    let content = peer::pre_text(pre_json)
+        .map_or_else(|| fs::read_to_string(pre_json), Ok)
+        .map_err(|e| format!("read PRE file: {e}"))?;
     let parsed: serde_json::Value =
         serde_json::from_str(&content).map_err(|e| format!("parse PRE JSON: {e}"))?;
     let pre_identity = crate::comparison_state::ComparisonIdentity::new()
@@ -344,7 +347,9 @@ pub(super) fn compute_delta_for_pre_file(
 
     let pre_lufs = parsed["lufs_m"].as_f64();
     let pre_lufs_s = parsed["lufs_s"].as_f64();
-    let pre_psr = parsed["psr"].as_f64();
+    let pre_psr = (parsed["psr_window_ms"].as_u64() == Some(3000))
+        .then(|| parsed["psr"].as_f64())
+        .flatten();
     let pre_tp = parsed["true_peak"].as_f64();
     // (io_thread_pre.rs:856-862 / opt_f64 ではなく conditional concat)、欠落時の
     // `serde_json::Value::Null` も `as_f64() == None` で素直に Δ=None になる。

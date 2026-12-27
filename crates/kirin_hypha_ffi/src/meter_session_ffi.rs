@@ -4,10 +4,10 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use super::channel_abi::{channel_positions, widen};
 use super::{
-    opt_f64, KirinHyphaEngine, KirinMeterSession, KIRIN_BALANCE_LEFT_ONLY, KIRIN_BALANCE_NUMERIC,
-    KIRIN_BALANCE_RIGHT_ONLY, KIRIN_BALANCE_UNAVAILABLE, KIRIN_METER_SESSION_ACTIVE,
-    KIRIN_METER_SESSION_EMPTY, KIRIN_METER_SESSION_PAUSED, KIRIN_MONO_SUM_BAND_COUNT,
-    KIRIN_STEREO_FIELD_SIZE,
+    opt_f64, KirinHyphaEngine, KirinMeterRunExtra, KirinMeterSession, KIRIN_BALANCE_LEFT_ONLY,
+    KIRIN_BALANCE_NUMERIC, KIRIN_BALANCE_RIGHT_ONLY, KIRIN_BALANCE_UNAVAILABLE,
+    KIRIN_METER_SESSION_ACTIVE, KIRIN_METER_SESSION_EMPTY, KIRIN_METER_SESSION_PAUSED,
+    KIRIN_MONO_SUM_BAND_COUNT, KIRIN_STEREO_FIELD_SIZE,
 };
 
 impl KirinHyphaEngine {
@@ -38,8 +38,12 @@ impl KirinHyphaEngine {
         let Ok(mut watch_max) = self.watch_max.lock() else {
             return false;
         };
+        let Ok(published) = self.measure_result.lock() else {
+            return false;
+        };
         self.record_sm.reset_meter_session(&mut session);
-        watch_max.reset();
+        watch_max.reset_excluding(&published);
+        drop(published);
         if let Some(publication) = self.meter_session_publication.as_ref() {
             publication.publish(session.snapshot());
         }
@@ -95,11 +99,17 @@ pub(super) fn to_c_meter_session(snapshot: &MeterSessionSnapshot) -> KirinMeterS
         observed_frames: snapshot.observed_frames,
         sample_rate: snapshot.sample_rate,
         state,
-        reserved: [0; 3],
+        // [0]: a complete observation exists in the current playback run (cleared by pause/resume).
+        reserved: [u8::from(snapshot.continuous_observed_frames > 0), 0, 0],
         lufs_m: opt_f64(snapshot.current.lufs_m),
         lufs_s: opt_f64(snapshot.current.lufs_s),
         lufs_i: opt_f64(snapshot.summary.lufs_i),
-        lra: opt_f64(snapshot.summary.lra),
+        lra: opt_f64(
+            snapshot
+                .summary
+                .lra
+                .filter(|_| snapshot.active_seconds() >= 60.0),
+        ),
         true_peak: opt_f64(snapshot.current.true_peak),
         max_true_peak: opt_f64(snapshot.summary.max_true_peak),
         plr: opt_f64(snapshot.plr),
@@ -157,5 +167,11 @@ pub(super) fn to_c_meter_session(snapshot: &MeterSessionSnapshot) -> KirinMeterS
         layout_reserved: [0; 7],
         measurement_epoch: snapshot.measurement_epoch,
         song_psr: opt_f64(snapshot.song_psr),
+        tail_clip_events: widen(&snapshot.stop_tail.level_clip_events[..measured], 0),
+        run_extras: snapshot.stop_tail.runs.map(|extra| KirinMeterRunExtra {
+            run_id: extra.run_id,
+            true_peak_dbtp: opt_f64(extra.true_peak_dbtp),
+            clip_events: widen(&extra.clip_events, 0),
+        }),
     }
 }

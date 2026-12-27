@@ -1,77 +1,77 @@
 use anyhow::{bail, Result};
 
-const CI_WORKFLOW: &str = include_str!(concat!(
+const CI_WORKFLOW: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../.github/workflows/ci.yml"
-));
-const STABILITY_PLAN: &str = include_str!(concat!(
+)));
+const STABILITY_PLAN: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../docs/hypha_stability_plan_2026-06-26.md"
-));
-const RELEASE_SOURCE_GATE: &str = include_str!(concat!(
+)));
+const RELEASE_SOURCE_GATE: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../scripts/test_release_source.sh"
-));
-const PAIRING_CANDIDATES_TEST: &str = include_str!(concat!(
+)));
+const PAIRING_CANDIDATES_TEST: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../crates/kirin_hypha_ffi/tests/pairing_candidates.rs"
-));
-const PAIRING_SCOPE_TEST: &str = include_str!(concat!(
+)));
+const PAIRING_SCOPE_TEST: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../crates/kirin_measure/tests/pairing_scope_separation_test.rs"
-));
-const PAIR_OPERATION_GROUP: &str = include_str!(concat!(
+)));
+const PAIR_OPERATION_GROUP: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../crates/kirin_measure/src/pair_operation_group.rs"
-));
-const RECORD_SIGNAL_SEPARATION_TEST: &str = include_str!(concat!(
+)));
+const RECORD_SIGNAL_SEPARATION_TEST: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../crates/kirin_measure/tests/record_signal_separation_test.rs"
-));
-const PLATFORM_STORAGE: &str = include_str!(concat!(
+)));
+const PLATFORM_STORAGE: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../crates/kirin_measure/src/storage.rs"
-));
-const PLATFORM_PATHS_TEST: &str = include_str!(concat!(
+)));
+const PLATFORM_PATHS_TEST: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../crates/kirin_measure/tests/platform_paths_separation_test.rs"
-));
-const SHELL_PARITY: &str = include_str!(concat!(
+)));
+const SHELL_PARITY: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../xtask/src/shell_parity.rs"
-));
-const SHELL_PARITY_RUNTIME_TESTS: &str = include_str!(concat!(
+)));
+const SHELL_PARITY_RUNTIME_TESTS: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../xtask/src/shell_parity/runtime_tests.rs"
-));
-const RT_SAFETY: &str = include_str!(concat!(
+)));
+const RT_SAFETY: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../xtask/src/rt_safety.rs"
-));
-const WINDOWS_PREFLIGHT: &str = include_str!(concat!(
+    "/../xtask/src/rt_safety_core_tests.rs"
+)));
+const WINDOWS_PREFLIGHT: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../xtask/src/windows_preflight.rs"
-));
-const WINDOWS_PREFLIGHT_TESTS: &str = include_str!(concat!(
+)));
+const WINDOWS_PREFLIGHT_TESTS: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../xtask/src/windows_preflight/tests.rs"
-));
-const WINDOWS_VST3_LAYOUT: &str = include_str!(concat!(
+)));
+const WINDOWS_VST3_LAYOUT: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../xtask/src/windows_vst3_layout.rs"
-));
-const CI_USAGE_GUARD: &str = include_str!(concat!(
+)));
+const CI_USAGE_GUARD: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../xtask/src/ci_usage_guard.rs"
-));
-const JUCE_PATCH_VERIFY: &str = include_str!(concat!(
+)));
+const JUCE_PATCH_VERIFY: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../scripts/verify_juce_patch_state.sh"
-));
-const JUCE_PATCHES_MD: &str = include_str!(concat!(
+)));
+const JUCE_PATCHES_MD: &str = source_fixture!(include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../juce_shell/PATCHES.md"
-));
+)));
 
 pub fn run(args: Vec<String>) -> Result<()> {
     match args.as_slice() {
@@ -137,7 +137,7 @@ fn readiness_checks() -> Vec<Check> {
                 (
                     PAIRING_CANDIDATES_TEST,
                     &[
-                        "juce_candidate_abi_bridges_split_shell_claims_and_all_keep",
+                        "juce_candidate_abi_bridges_split_shell_claims",
                         "split-shell PRE choices",
                         "kirin_hypha_enumerate_pre_candidates",
                     ][..],
@@ -189,25 +189,25 @@ fn readiness_checks() -> Vec<Check> {
                     &[
                         "assert_ignored_count parity 20",
                         "assert_ignored_count pairing_candidates 6",
-                        "cargo test -p kirin_hypha_ffi --test parity --locked -- --ignored --test-threads=1",
-                        "cargo test -p kirin_hypha_ffi --test pairing_candidates --locked -- --ignored --test-threads=1",
+                        "cargo test -p kirin_hypha_ffi --test parity --locked --features native-test-support -- --ignored --test-threads=1",
+                        "cargo test -p kirin_hypha_ffi --test pairing_candidates --locked --features native-test-support -- --ignored --test-threads=1",
                     ][..],
                 ),
                 (
                     STABILITY_PLAN,
-                    &["cargo test -p kirin_hypha_ffi --test parity -- --ignored --test-threads=1"][..],
+                    &["cargo test -p kirin_hypha_ffi --test parity --locked --features native-test-support -- --ignored --test-threads=1"][..],
                 ),
             ],
         ),
         check_all(
             "shell-parity",
-            "JUCE POST exact-pair menu, Keep controls, and Observatory path have static parity tests",
+            "JUCE POST exact-pair menu, Record controls, and Observatory path have static parity tests",
             &[
                 (
                     SHELL_PARITY,
                     &[
                         "include!(\"shell_parity/runtime_tests.rs\")",
-                        "keep_controls_are_owned_by_the_menu_and_observatory_footer",
+                        "record_controls_are_owned_by_the_menu_and_observatory_footer",
                         "candidate_menu_enumerates_pre_candidates_independent_of_current_pair",
                         "candidate_selection_commits_exact_instance_and_updates_display_field",
                     ][..],
@@ -230,7 +230,7 @@ fn readiness_checks() -> Vec<Check> {
                     "audio_thread_c_abi_wrappers_remain_thin",
                 ][..],
             ), (
-                include_str!("rt_safety_aax_analysis_tests.rs"),
+                source_fixture!(include_str!("rt_safety_aax_analysis_tests.rs")),
                 &[
                     "process_block_calls_only_rt_safe_ffi_surface",
                     "aax_analysis_callees_are_rt_safe_and_consume_original_input_after_timing",

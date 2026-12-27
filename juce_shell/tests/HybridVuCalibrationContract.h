@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/AtomicFile.h"
 #include "TestTemporaryDirectory.h"
 #include "../src/HyphaHybridVuPainter.h"
@@ -133,6 +134,13 @@ inline void verifyPreference()
         vu_calibration::Preference afterFailure (root);
         require (afterFailure.read (a, 0) == -14, "reopen after failed/partial writer keeps old choice");
     }
+    const auto minusTen = vu_calibration::scopeKey ("project-vu10", "pre-vu10");
+    require (pre.set (minusTen, -10, 3000), "-10 dBFS is an explicit valid calibration");
+    vu_calibration::Preference reopenedMinusTen (root);
+    require (reopenedMinusTen.read (minusTen, 0) == -10
+            && std::abs (hybrid_vu::vuNormalized (-10.0, -10)
+                         - hybrid_vu::vuNormalized (-18.0)) < 1.0e-6f,
+             "-10 dBFS survives reopen and maps to the 0 VU mark");
     require (hypha::tests::removeFixtureDirectory (root), "dispose fixtures");
 }
 
@@ -189,7 +197,8 @@ inline void verifyRendering()
         for (const auto role : { observatory::Role::pre, observatory::Role::post })
             for (const auto preset : observatory::sizePresets)
             {
-                observatory::View view (role); view.setVisible (true);
+                const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+                auto& view = *viewHeap; view.setVisible (true);
                 view.setSize (preset.width, preset.height);
                 KirinMeterSession meter {};
                 meter.state = KIRIN_METER_SESSION_ACTIVE;
@@ -220,8 +229,9 @@ inline void verifyRendering()
                 view.setFeedback (notice);
                 auto* feedback = dynamic_cast<juce::Button*> (&view.feedbackDetailsAnchor());
                 require (feedback != nullptr && feedback->isVisible()
-                    && feedback->getButtonText() == notice && feedback->getTooltip() == notice
-                    && view.getDescription() == notice, "VU notice preserves full accessible text");
+                    // v33z268: the tooltip and the accessible text follow the visible language.
+                    && feedback->getButtonText() == notice && feedback->getTooltip() == i18n::tr (notice)
+                    && view.getDescription() == i18n::tr (notice), "VU notice preserves full accessible text");
                 require (control->getBounds() == calibrationBounds
                     && feedback->getRight() < control->getX()
                     && ! feedback->getBounds().intersects (control->getBounds())
@@ -248,7 +258,9 @@ inline void verifyRendering()
                     view.setVuCalibration (reference);
                     text_style::ShownTextLog shown;
                     const auto image = render (view);
-                    require (shown.texts().contains (vu_calibration::label (reference)), "current reference is legible");
+                    const auto exact = juce::String::fromUTF8 (u8"0 VU = −") + juce::String (-reference) + " dBFS";
+                    require (vu_calibration::label (reference) == exact && shown.texts().contains (exact),
+                             "current reference uses a display minus without changing the shared value");
                     require (view.vuCalibration() == reference, "one shared L/R reference");
                     require (difference (baseline, image, metrics) == 0, "LUFS TP and CREST pixels unchanged");
                     if (reference != -18) require (difference (baseline, image, image.getBounds()) > 12,
@@ -289,7 +301,7 @@ inline void verifyRendering()
              "Japanese help exists");
     require (i18n::hasTranslation ("VU calibration could not be saved. Previous setting retained."),
              "Japanese explicit failure exists");
-    require (i18n::hasTranslation ("Chain unavailable; previous VU setting retained."), "Japanese scope unavailable exists");
+    require (i18n::hasTranslation ("Chain changed. VU kept. Select again."), "Japanese scope unavailable exists");
 }
 
 inline void verify()

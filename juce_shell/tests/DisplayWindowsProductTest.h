@@ -9,7 +9,7 @@ inline void verifyDisplayWindowsProduct()
     namespace ref = hypha::reference_audition;
     for (const auto role : { Processor::Role::Pre, Processor::Role::Post })
     {
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         const auto save = [&]
         {
             juce::MemoryBlock bytes; processor.getStateInformation (bytes);
@@ -101,11 +101,11 @@ inline void verifyDisplayWindowsProduct()
                 auto* menu = juce::Component::getCurrentlyModalComponent();
                 require (menu != nullptr, "the real AVG menu opens from the keyboard");
                 require (menu->keyPressed (juce::KeyPress (juce::KeyPress::upKey))
-                    && menu->keyPressed (juce::KeyPress (key)), "keys select 10 S in the actual menu");
+                    && menu->keyPressed (juce::KeyPress (key)), "keys select 10 s in the actual menu");
             }), "AVG activation is dispatched");
             require (hypha::tests::afterQueuedMessages ([] {}), "menu selection is delivered");
             require (processor.spectrumAverage.get() == average::Choice::seconds10, "keyboard selection updates the project");
-            require (button->getButtonText() == "AVG 10 S" && button->getAccessibilityHandler()->getTitle() == "AVG 10 S",
+            require (button->getButtonText() == "AVG 10 s" && button->getAccessibilityHandler()->getTitle() == "AVG 10 s",
                      "the accessible label follows the choice");
             processor.getStateInformation (bytes);
             require (juce::AudioProcessor::getXmlFromBinary (bytes.getData(), static_cast<int> (bytes.getSize()))
@@ -131,7 +131,7 @@ inline void verifyDisplayWindowsProduct()
         require (spectrum->isPsbObservation() && ! button->isVisible()
             && ! hypha::tests::editor_reachability::keyboardReaches (*button), "PSB has no AVG control or Tab stop");
         togglePsb();
-        require (! spectrum->isPsbObservation() && button->isVisible() && button->getButtonText() == "AVG 10 S",
+        require (! spectrum->isPsbObservation() && button->isVisible() && button->getButtonText() == "AVG 10 s",
                  "returning from PSB restores the selected AVG action");
         editor->setSize (300, 200);
         require (! button->isVisible() && button->getBounds().isEmpty()
@@ -155,6 +155,7 @@ inline void verifyDisplayWindowsProduct()
         editor->addToDesktop (0);
         for (auto* parent = static_cast<juce::Component*> (control); parent != nullptr; parent = parent->getParentComponent())
             parent->setVisible (true);
+        control->setVisible (true); // the page lays itself out as it is shown, and this role has no window to choose
         control->choose (control->currentTarget(), Control::secondsItem);
         juce::Component::SafePointer<juce::Component> popup (juce::Component::getCurrentlyModalComponent());
         require (popup != nullptr && dynamic_cast<juce::CallOutBox*> (popup.getComponent()) != nullptr

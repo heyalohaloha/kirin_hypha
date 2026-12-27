@@ -1,4 +1,5 @@
 #include "HyphaAttackBandPainter.h"
+#include "HyphaCurveRuns.h"
 
 #include <algorithm>
 #include <cmath>
@@ -112,50 +113,50 @@ bool released (const KirinAttackBandSide& side) noexcept
         && side.release_state == KIRIN_ATTACK_BAND_RELEASE_AT;
 }
 
-// The envelope points inside the pane's window: the edge, or the body closed to the floor.
+// The envelope points inside the pane's window, as drawn coordinates.
 template <std::size_t N>
-juce::Path envelopePath (const float (&points)[N], float pointsFromMs, float pointsToMs,
-                         const Axis& axis, bool closed)
+std::vector<juce::Point<float>> envelopePoints (const float (&points)[N], float pointsFromMs,
+                                                float pointsToMs, const Axis& axis)
 {
-    juce::Path path;
+    std::vector<juce::Point<float>> drawn;
     const auto step = (pointsToMs - pointsFromMs) / static_cast<float> (N);
-    bool started = false;
-    float lastX = 0.0f;
     for (std::size_t point = 0; point < N; ++point)
     {
         const auto ms = pointsFromMs + (static_cast<float> (point) + 0.5f) * step;
-        if (ms < axis.fromMs || ms > axis.toMs)
-            continue;
-        const juce::Point<float> at { axis.x (ms), axis.y (points[point]) };
-        if (! started)
-        {
-            if (closed)
-            {
-                path.startNewSubPath (at.x, axis.plot.getBottom());
-                path.lineTo (at);
-            }
-            else
-                path.startNewSubPath (at);
-            started = true;
-        }
-        else
-            path.lineTo (at);
-        lastX = at.x;
+        if (ms >= axis.fromMs && ms <= axis.toMs)
+            drawn.push_back ({ axis.x (ms), axis.y (points[point]) });
     }
-    if (started && closed)
+    return drawn;
+}
+
+std::vector<juce::Point<float>> pointsFor (const KirinAttackBandEnvelope& envelope, bool head, const Axis& axis)
+{
+    return head ? envelopePoints (envelope.head_dbfs, attack_band::headPointsFromMs,
+                                  attack_band::headPointsToMs, axis)
+                : envelopePoints (envelope.tail_dbfs, attack_band::tailFromMs,
+                                  attack_band::tailToMs, axis);
+}
+
+// The edge, or the body closed to the floor.
+juce::Path pathFor (const KirinAttackBandEnvelope& envelope, bool head, const Axis& axis, bool closed)
+{
+    juce::Path path;
+    const auto points = pointsFor (envelope, head, axis);
+    if (points.empty()) return path;
+    if (closed)
     {
-        path.lineTo (lastX, axis.plot.getBottom());
+        path.startNewSubPath (points.front().x, axis.plot.getBottom());
+        path.lineTo (points.front());
+    }
+    else
+        path.startNewSubPath (points.front());
+    monotone_curve::appendThrough (path, points);
+    if (closed)
+    {
+        path.lineTo (points.back().x, axis.plot.getBottom());
         path.closeSubPath();
     }
     return path;
-}
-
-juce::Path pathFor (const KirinAttackBandEnvelope& envelope, bool head, const Axis& axis, bool closed)
-{
-    return head ? envelopePath (envelope.head_dbfs, attack_band::headPointsFromMs,
-                                attack_band::headPointsToMs, axis, closed)
-                : envelopePath (envelope.tail_dbfs, attack_band::tailFromMs,
-                                attack_band::tailToMs, axis, closed);
 }
 
 void paintSide (juce::Graphics& g, const KirinAttackBandEnvelope& envelope, bool head,
@@ -370,16 +371,8 @@ namespace
 // The spread of the summed hits: POST's lowest and highest point by point, as one band.
 juce::Path spreadPath (const KirinAttackBandSummary& summary, bool head, const Axis& axis)
 {
-    const auto low = pathFor (summary.post_low, head, axis, false);
-    const auto high = pathFor (summary.post_high, head, axis, false);
-    juce::Path band (high);
-    // Walk the low edge back so the two edges close one shape.
-    std::vector<juce::Point<float>> points;
-    for (juce::Path::Iterator it (low); it.next();)
-        points.emplace_back (it.x1, it.y1);
-    for (auto point = points.rbegin(); point != points.rend(); ++point)
-        band.lineTo (*point);
-    band.closeSubPath();
+    juce::Path band;
+    curve_runs::addBand (band, pointsFor (summary.post_high, head, axis), pointsFor (summary.post_low, head, axis));
     return band;
 }
 

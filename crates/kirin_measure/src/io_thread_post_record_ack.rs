@@ -4,6 +4,7 @@ use super::format_pair_label;
 use crate::plugin_data::Role as PluginDataRole;
 use crate::record::RecordStateMachine;
 use crate::record_signal::{self, SignalStatus};
+#[cfg(feature = "test-support")]
 use crate::record_writer::parse_iso8601_to_epoch_ms;
 use crate::storage::StoragePaths;
 use std::fs;
@@ -46,12 +47,14 @@ pub(super) fn poll_record_signal_ack_with_base(
     base: &Path,
     project_hash: &str,
     instance_id: &str,
-    sample_rate: u32,
+    _sample_rate: u32,
     record_sm: &Arc<RecordStateMachine>,
     pair_label: &Arc<Mutex<String>>,
     record_ingress: &crate::RecordIngress,
 ) {
-    let Some(signal) = record_signal::read_signal(base, project_hash, instance_id) else {
+    let Some(signal) =
+        crate::all_stop_signal::poll_gate::read_signal(base, project_hash, instance_id)
+    else {
         return;
     };
     if exit_if_generation_aborted(base, instance_id, record_sm, &signal, record_ingress) {
@@ -74,139 +77,159 @@ pub(super) fn poll_record_signal_ack_with_base(
         );
     }
     if !record_sm.is_recording() {
-        // A durable ACK is historical state, not permission to start a producer after an IO/DAW
-        // restart. Only the exact live preparation lease may re-arm this POST. Once a generation
-        // is committed, `preparing.json` is retired and an already-running writer continues from
-        // memory; a fresh state machine must remain in Watch.
-        if !post_ack_generation_is_authorized(base, project_hash, instance_id, &signal) {
-            return;
-        }
-        let Some(started_at_ms) = parse_iso8601_to_epoch_ms(&signal.started_at) else {
-            log::warn!(
+        #[cfg(not(feature = "test-support"))]
+        return;
+        #[cfg(feature = "test-support")]
+        {
+            if !crate::capture_generation::record_fixture::admits(&signal) {
+                return;
+            }
+            let sample_rate = _sample_rate;
+            // A durable ACK is historical state, not permission to start a producer after an IO/DAW
+            // restart. Only the exact live preparation lease may re-arm this POST. Once a generation
+            // is committed, `preparing.json` is retired and an already-running writer continues from
+            // memory; a fresh state machine must remain in Watch.
+            if !post_ack_generation_is_authorized(base, project_hash, instance_id, &signal) {
+                return;
+            }
+            let Some(started_at_ms) = parse_iso8601_to_epoch_ms(&signal.started_at) else {
+                log::warn!(
                 "[IOThread POST] ACK ignored: started_at invalid (post_iid={}, started_at={:?})",
                 instance_id,
                 signal.started_at
             );
-            return;
-        };
-        let now_ms = crate::record_writer::now_epoch_ms();
-        if now_ms < started_at_ms {
-            return;
-        }
-        if crate::record_writer::record_session_closed_for_role_instance(
-            base,
-            project_hash,
-            instance_id,
-            PluginDataRole::Post,
-            &signal.session_id,
-        ) {
-            log::warn!(
-                "[IOThread POST] ACK ignored: session already closed on disk \
-                 (session={}, post_iid={})",
-                signal.session_id,
-                instance_id
-            );
-            return;
-        }
-        if crate::record_writer_claim::writer_claim_active(
-            base,
-            project_hash,
-            &signal.session_id,
-            PluginDataRole::Post,
-            instance_id,
-        )
-        .unwrap_or(false)
-        {
-            log::warn!(
-                "[IOThread POST] ACK ignored: writer already active \
-                 (session={}, post_iid={})",
-                signal.session_id,
-                instance_id
-            );
-            return;
-        }
-        // Prepare the reusable in-memory lane before claiming this session on disk. A second Keep
-        // may arrive while the prior Record consumer is completing its drain; that transient must
-        // remain retryable and must not strand a durable entry claim.
-        let next_generation = record_sm.generation().saturating_add(1);
-        if !record_ingress.prepare_for_generation(next_generation) {
-            log::warn!(
-                "[IOThread POST] ACK ignored: Record ingest lane is not drained/prepared \
-                 (generation={}, session={}, post_iid={})",
-                next_generation,
-                signal.session_id,
-                instance_id
-            );
-            return;
-        }
-        match crate::record_entry_lock::claim_record_entry(
-            base,
-            project_hash,
-            &signal.session_id,
-            PluginDataRole::Post,
-            instance_id,
-        ) {
-            Ok(owner) => {
-                record_sm.remember_io_entry_owner(&signal.session_id, next_generation, owner);
+                return;
+            };
+            let now_ms = crate::record_writer::now_epoch_ms();
+            if now_ms < started_at_ms {
+                return;
             }
-            Err(crate::record_entry_lock::RecordEntryLockError::AlreadyActive { .. }) => {
+            if crate::record_writer::record_session_closed_for_role_instance(
+                base,
+                project_hash,
+                instance_id,
+                PluginDataRole::Post,
+                &signal.session_id,
+            ) {
                 log::warn!(
-                    "[IOThread POST] ACK ignored: record entry already owned \
-                     (session={}, post_iid={})",
+                    "[IOThread POST] ACK ignored: session already closed on disk \
+                 (session={}, post_iid={})",
                     signal.session_id,
                     instance_id
                 );
                 return;
             }
-            Err(e) => {
+            if crate::record_writer_claim::writer_claim_active(
+                base,
+                project_hash,
+                &signal.session_id,
+                PluginDataRole::Post,
+                instance_id,
+            )
+            .unwrap_or(false)
+            {
                 log::warn!(
-                    "[IOThread POST] ACK ignored: record entry claim failed \
-                     (session={}, post_iid={}): {}",
+                    "[IOThread POST] ACK ignored: writer already active \
+                 (session={}, post_iid={})",
                     signal.session_id,
-                    instance_id,
-                    e
+                    instance_id
                 );
                 return;
             }
-        }
-        match record_sm.try_enter_record_started_at_clock_window_transaction(
-            crate::License::Os,
-            started_at_ms,
-            signal.started_at_position_samples,
-            signal.expected_end_position_samples_for_sample_rate(sample_rate),
-            signal.session_id.clone(),
-        ) {
-            Ok(()) => {
-                log::info!(
+            // Prepare the reusable in-memory lane before claiming this session on disk. A second Record
+            // may arrive while the prior Record consumer is completing its drain; that transient must
+            // remain retryable and must not strand a durable entry claim.
+            let next_generation = record_sm.generation().saturating_add(1);
+            if !record_ingress.prepare_for_generation(next_generation) {
+                log::warn!(
+                    "[IOThread POST] ACK ignored: Record ingest lane is not drained/prepared \
+                 (generation={}, session={}, post_iid={})",
+                    next_generation,
+                    signal.session_id,
+                    instance_id
+                );
+                return;
+            }
+            match crate::record_entry_lock::claim_record_entry(
+                base,
+                project_hash,
+                &signal.session_id,
+                PluginDataRole::Post,
+                instance_id,
+            ) {
+                Ok(owner) => {
+                    record_sm.remember_io_entry_owner(&signal.session_id, next_generation, owner);
+                }
+                Err(crate::record_entry_lock::RecordEntryLockError::AlreadyActive { .. }) => {
+                    log::warn!(
+                        "[IOThread POST] ACK ignored: record entry already owned \
+                     (session={}, post_iid={})",
+                        signal.session_id,
+                        instance_id
+                    );
+                    return;
+                }
+                Err(e) => {
+                    log::warn!(
+                        "[IOThread POST] ACK ignored: record entry claim failed \
+                     (session={}, post_iid={}): {}",
+                        signal.session_id,
+                        instance_id,
+                        e
+                    );
+                    return;
+                }
+            }
+            match record_sm.try_enter_record_started_at_clock_window_transaction(
+                crate::License::Os,
+                started_at_ms,
+                signal.started_at_position_samples,
+                signal.expected_end_position_samples_for_sample_rate(sample_rate),
+                signal.session_id.clone(),
+            ) {
+                Ok(()) => {
+                    log::info!(
                     "[IOThread POST] ACK received; POST entered Record (session={}, post_iid={})",
                     signal.session_id,
                     instance_id
                 );
-                // The abort may have landed between the authorization above and this entry.
-                if exit_if_generation_aborted(base, instance_id, record_sm, &signal, record_ingress)
-                {
+                    // The abort may have landed between the authorization above and this entry.
+                    if exit_if_generation_aborted(
+                        base,
+                        instance_id,
+                        record_sm,
+                        &signal,
+                        record_ingress,
+                    ) {
+                        return;
+                    }
+                }
+                Err(crate::record::TransitionError::AlreadyRecording) => {
+                    if crate::cleanup::retire_failed_record_entry(
+                        record_sm,
+                        record_ingress,
+                        next_generation,
+                    ) {
+                        return;
+                    }
+                }
+                Err(e) => {
+                    crate::cleanup::retire_failed_record_entry(
+                        record_sm,
+                        record_ingress,
+                        next_generation,
+                    );
+                    log::warn!("[IOThread POST] ACK Record enter rejected: {:?}", e);
                     return;
                 }
-            }
-            Err(crate::record::TransitionError::AlreadyRecording) => {
-                if crate::cleanup::retire_failed_record_entry(
-                    record_sm,
-                    record_ingress,
-                    next_generation,
-                ) {
-                    return;
-                }
-            }
-            Err(e) => {
-                crate::cleanup::retire_failed_record_entry(
-                    record_sm,
-                    record_ingress,
-                    next_generation,
-                );
-                log::warn!("[IOThread POST] ACK Record enter rejected: {:?}", e);
-                return;
             }
         }
+    }
+    // A prior ACK must not relabel a newer Record, including while its producer is draining.
+    if !record_sm.is_recording()
+        || record_sm.record_session_id().as_deref() != Some(signal.session_id.as_str())
+    {
+        return;
     }
     publish_post_preparation(base, project_hash, instance_id, record_sm, &signal);
     let new_label = format_pair_label(&signal.paired_pre_name, &signal.target_pre_instance_id);
@@ -248,7 +271,7 @@ fn publish_post_preparation(
     }
 }
 
-/// A Keep whose producers missed the readiness deadline is aborted before it is committed. The
+/// A Record whose producers missed the readiness deadline is aborted before it is committed. The
 /// abort releases this POST's signal before writing its stop broadcast, and an originator ignores
 /// its own broadcast, so a POST that entered Record from the ACK it read just before the abort
 /// would keep recording alone. Return it to Watch, keeping the pair, from that same signal.
@@ -277,19 +300,20 @@ fn exit_if_generation_aborted(
     );
     if aborted {
         log::warn!(
-            "[IOThread POST] Keep aborted before commit; POST returns to Watch \
+            "[IOThread POST] Record aborted before commit; POST returns to Watch \
              (session={}, post_iid={})",
             signal.session_id,
             instance_id
         );
         let generation = record_sm.generation();
         crate::cleanup::exit_record_releasing_unattached_lane(record_sm, record_ingress);
-        // An aborted Keep shows no short result; the late drain cannot finalize one.
+        // An aborted Record shows no short result; the late drain cannot finalize one.
         record_sm.abandon_record_display(generation);
     }
     aborted
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn post_ack_generation_is_authorized(
     base: &Path,
     project_hash: &str,

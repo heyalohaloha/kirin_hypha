@@ -55,12 +55,12 @@ Windows には VST3 が要る。選択肢は2つ:
 
 - B3/B2 は B-203 CI で green: Windows PRE/POST VST3 build, artifact upload, pluginval pass。
 - B1 は未実装: user/global VST3 install path は `xtask windows-vst3-layout` で定義済みだが、Windows installer / LS package は未作成。
-- 次ゲートは実 Windows ホスト検証。外部テスターには `docs/windows_external_validation.md` を渡し、DAW load / Watch files / Pairing / Keep / offline bounce / audio transparency を順に確認する。
+- 次ゲートは実 Windows ホスト検証。外部テスターには `docs/windows_external_validation.md` を渡し、DAW load / Watch files / Pairing / Record / offline bounce / audio transparency を順に確認する。
 - LS upload は、実機検証と Windows 用 LS packaging/state/runbook が揃うまで blocker。
 
 ## Acceptance（第一弾 Windows VST3 の合格条件）
 
 - CI（windows-latest）で PRE/POST VST3 が緑ビルド＋ pluginval pass。
 - 実 Windows DAW でロードでき、PRE が `%TEMP%\kirin\{uuid}\{iid}\pre.json` を書き、
-  POST が発見して Keep が成立する。
+  POST が発見して Record が成立する。
 - 音声はビット同一（R-12 製造境界）。

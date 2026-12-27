@@ -45,16 +45,22 @@ fn fixed_snapshot_roundtrip_preserves_history_and_request() {
     history.push(frame(4_800, -20.0));
     history.push(frame(9_600, -18.0));
     let bytes = encode_snapshot(request_id, SpectrumClockKind::Presentation, &history);
-    assert_eq!(bytes.len(), 44 + 2 * (36 + SPECTRUM_BAND_COUNT * 4));
+    assert_eq!(bytes.len(), 52 + 2 * (36 + SPECTRUM_BAND_COUNT * 4));
     assert!(
-        44 + SPECTRUM_HISTORY_CAPACITY * (36 + SPECTRUM_BAND_COUNT * 4)
+        52 + SPECTRUM_HISTORY_CAPACITY * (36 + SPECTRUM_BAND_COUNT * 4)
             <= SNAPSHOT_MAX_BYTES as usize
     );
     let decoded = decode_snapshot(&bytes).unwrap();
     assert_eq!(decoded.request_id, request_id);
     assert_eq!(decoded.history.frames().count(), 2);
     assert_eq!(decoded.history.newest().unwrap(), &frame(9_600, -18.0));
+    assert_eq!(decoded.history.transport_lap(), history.transport_lap());
     let mut old = bytes;
+    old.truncate(old.len() - 8);
+    old[..8].copy_from_slice(b"KHSPEC05");
+    let legacy = decode_snapshot(&old).unwrap();
+    assert_eq!(legacy.history, history);
+    assert_eq!(legacy.history.transport_lap(), None);
     old[..8].copy_from_slice(b"KHSPEC03");
     assert!(decode_snapshot(&old).is_none());
 }
@@ -261,77 +267,58 @@ fn malformed_perceptual_payload_fails_closed() {
 }
 
 #[test]
-fn exactly_two_post_analysis_runtimes_are_active_per_process_lease() {
+fn eight_post_analysis_runtimes_share_the_process_lease_and_the_ninth_waits() {
     let temp = tempfile::tempdir().unwrap();
-    let lease_paths = [
-        temp.path().join("analysis.0.lease"),
-        temp.path().join("analysis.1.lease"),
+    let paths = crate::analysis_lease::analysis_slot_paths(temp.path(), "analysis");
+    let posts: [_; 9] = std::array::from_fn(|_| {
+        let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
+        let post = SpectrumCoordinator::new_with_lease(
+            48_000,
+            runtime,
+            crate::analysis_lease::AnalysisLease::at_paths(paths.clone()),
+        );
+        post.set_post_visible(true);
+        post
+    });
+    let names = [
+        "Mix", "Vocal", "Music", "Guitar", "Drum", "Bass", "FX", "Back",
     ];
-    let first_runtime =
-        SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
-    let second_runtime =
-        SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
-    let third_runtime =
-        SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
-    let first = SpectrumCoordinator::new_with_lease(
-        48_000,
-        first_runtime,
-        crate::analysis_lease::AnalysisLease::at_paths(lease_paths.clone()),
-    );
-    let second = SpectrumCoordinator::new_with_lease(
-        48_000,
-        second_runtime,
-        crate::analysis_lease::AnalysisLease::at_paths(lease_paths.clone()),
-    );
-    let third = SpectrumCoordinator::new_with_lease(
-        48_000,
-        third_runtime,
-        crate::analysis_lease::AnalysisLease::at_paths(lease_paths),
-    );
-    first.set_post_visible(true);
-    second.set_post_visible(true);
-    third.set_post_visible(true);
+    for (post, name) in posts.iter().zip(names) {
+        assert!(post.post_tick_for_owner(name, None, name));
+        assert_eq!(
+            post.try_view().unwrap().status,
+            SpectrumViewStatus::WarmingUp
+        );
+        assert!(post.runtime.is_enabled());
+    }
 
-    assert!(first.post_tick_for_owner("post-a", None, "Mix"));
-    assert!(second.post_tick_for_owner("post-b", None, "Vocal"));
-    assert!(!third.post_tick_for_owner("post-c", None, "Music"));
-    assert_eq!(
-        first.try_view().unwrap().status,
-        SpectrumViewStatus::WarmingUp
-    );
-    assert_eq!(
-        second.try_view().unwrap().status,
-        SpectrumViewStatus::WarmingUp
-    );
-    assert_eq!(third.try_view().unwrap().status, SpectrumViewStatus::InUse);
-    assert_eq!(
-        third.try_view().unwrap().analysis_owner_names,
-        ["Mix".to_string(), "Vocal".to_string()]
-    );
+    let waiting = &posts[8];
+    let expect_waiting = || {
+        assert!(!waiting.post_tick_for_owner("waiting", None, "Waiting"));
+        let view = waiting.try_view().unwrap();
+        assert_eq!(view.status, SpectrumViewStatus::InUse);
+        assert_eq!(view.analysis_occupied_slots, 8);
+        assert_eq!(view.analysis_owner_names, names.map(str::to_owned));
+        assert!(!waiting.runtime.is_enabled());
+    };
+    expect_waiting();
+    assert!(posts[0].set_post_analysis_mode(AnalysisViewMode::Perceptual));
+    expect_waiting();
+    assert!(posts[0].set_post_analysis_mode(AnalysisViewMode::Absolute));
+    expect_waiting();
 
-    // FREQ -> SHARP -> LIVE changes only the analyzer inside the first owner's existing slot.
-    // A waiting third page must not observe a release until the owner explicitly returns to
-    // METERS (set_post_visible(false)) or closes.
-    assert!(first.set_post_analysis_mode(AnalysisViewMode::Perceptual));
-    assert!(!third.post_tick_for_owner("post-c", None, "Music"));
-    assert_eq!(third.try_view().unwrap().status, SpectrumViewStatus::InUse);
-    assert_eq!(
-        third.try_view().unwrap().analysis_owner_names,
-        ["Mix".to_string(), "Vocal".to_string()]
-    );
-    assert!(first.set_post_analysis_mode(AnalysisViewMode::Absolute));
-    assert!(!third.post_tick_for_owner("post-c", None, "Music"));
-    assert_eq!(third.try_view().unwrap().status, SpectrumViewStatus::InUse);
-
-    first.set_post_visible(false);
-    assert!(third.post_tick_for_owner("post-c", None, "Music"));
-    assert_eq!(
-        third.try_view().unwrap().status,
-        SpectrumViewStatus::WarmingUp
-    );
-    third.shutdown();
-    second.shutdown();
-    first.shutdown();
+    posts[7].set_post_visible(false);
+    assert!(waiting.post_tick_for_owner("waiting", None, "Waiting"));
+    posts[7].set_post_visible(true);
+    assert!(!posts[7].post_tick_for_owner("Back", None, "Back"));
+    let reopened = posts[7].try_view().unwrap();
+    assert_eq!(reopened.analysis_occupied_slots, 8);
+    assert_eq!(reopened.analysis_owner_names[7], "Waiting");
+    waiting.shutdown();
+    assert!(posts[7].post_tick_for_owner("Back", None, "Back"));
+    for post in &posts[..8] {
+        post.shutdown();
+    }
 }
 
 #[test]
@@ -444,6 +431,7 @@ fn post_absolute_timeline_needs_no_pair_and_never_creates_a_pre_request() {
 #[test]
 fn active_spectrum_view_retains_eight_exact_differences_for_ui_recovery() {
     let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
+    runtime.observe_legacy_presentation_for_test();
     let coordinator = SpectrumCoordinator::new(48_000, Arc::clone(&runtime));
 
     for index in 1..=10 {
@@ -451,7 +439,7 @@ fn active_spectrum_view_retains_eight_exact_differences_for_ui_recovery() {
         let pre = frame(endpoint, -30.0);
         let post = frame(endpoint, -27.0);
         let difference = crate::difference_post_minus_pre(&post, &pre).unwrap();
-        coordinator.store_view(SpectrumViewStatus::Active, Some(difference), None);
+        coordinator.store_spectrum_sequence(&[difference], None, false);
     }
 
     let view = coordinator.try_view().unwrap();
@@ -474,11 +462,7 @@ fn active_spectrum_view_retains_eight_exact_differences_for_ui_recovery() {
     let conflicting_duplicate = frame(10 * 1_600, -12.0);
     let conflicting_duplicate =
         crate::difference_post_minus_pre(&conflicting_duplicate, &pre).unwrap();
-    coordinator.store_view(
-        SpectrumViewStatus::Active,
-        Some(conflicting_duplicate),
-        None,
-    );
+    coordinator.store_spectrum_sequence(&[conflicting_duplicate], None, false);
     let stable = coordinator.try_view().unwrap();
     assert!((stable.difference.unwrap().display_db[0] - 3.0).abs() < 1.0e-6);
     assert_eq!(stable.spectrum_timeline.frames().count(), 8);

@@ -59,6 +59,12 @@ export function rejectSignedArtifacts(platform, buildDir, run) {
   }
 }
 
+// nm -gU lists defined externals. Match lowercase "juce" only: _JuceAUFactory is an AU entry point.
+export function assertNoJuceExports(label, arch, output) {
+  const leaked = output.split(/\r?\n/).find(line => /juce/.test(line));
+  if (leaked) throw new Error(`${label} (${arch}) exports JUCE symbol: ${leaked.trim()}`);
+}
+
 export function verifyArtifacts({ platform, buildDir, version, formats, updatePublicKey = '' }, run) {
   return expectedArtifacts(platform, buildDir, formats).map((artifact) => {
     const stat = fs.statSync(artifact.executable, { throwIfNoEntry: false });
@@ -71,6 +77,10 @@ export function verifyArtifacts({ platform, buildDir, version, formats, updatePu
         .trim().split(/\s+/).sort();
       if (architectures.join(' ') !== 'arm64 x86_64') {
         throw new Error(`${artifact.role} ${artifact.format} is not Universal`);
+      }
+      for (const arch of architectures) {
+        const output = run('nm', ['-arch', arch, '-gU', artifact.executable], { capture: true });
+        assertNoJuceExports(`${artifact.role} ${artifact.format}`, arch, output);
       }
       const plist = path.join(artifact.bundle, 'Contents', 'Info.plist');
       verifyUpdatePlist(JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', plist], { capture: true })),

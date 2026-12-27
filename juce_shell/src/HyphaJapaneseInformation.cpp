@@ -9,7 +9,7 @@ namespace
 {
 const Entry entries[] = {
     { "MASKING  NO TIMED ITEMS", u8"MASKING  時刻指定なし" },
-    { "Measured guide retained", u8"計測済みのGuideを保持" },
+    { "Measured guide retained", u8"測定済みのGuideを保持" },
     { "MASKING  RECEIVED", u8"MASKING  受信済み" },
     { "INSPECT  RECEIVED", u8"INSPECT  受信済み" },
     { "Legacy guide", u8"旧形式のGuide" },

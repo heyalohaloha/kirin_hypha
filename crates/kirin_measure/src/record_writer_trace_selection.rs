@@ -2,6 +2,19 @@
 use super::*;
 
 pub(super) fn bake_continuous_record_timeline(ctx: &mut RecordingCtx) {
+    // Check the duration before allocating a grid; retention exhaustion is diagnostic-only.
+    if trace_duration_ms(ctx) > trace_limits::MAX_TRACE_DURATION_MS
+        || ctx
+            .writer
+            .data()
+            .integrity_reasons
+            .iter()
+            .any(|reason| reason == trace_limits::TRACE_RETENTION_LIMIT)
+    {
+        mark_trace_limit(ctx);
+        ctx.raw_trace_timeline_covers_duration = Some(false);
+        return;
+    }
     deduplicate_replayed_trace_samples(&mut ctx.trace_samples);
     let clock_observations = ctx
         .trace_samples

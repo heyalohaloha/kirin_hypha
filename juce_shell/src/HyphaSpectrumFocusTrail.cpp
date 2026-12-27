@@ -22,6 +22,15 @@ AppendResult FocusTrailHistory::append (int64_t presentationEndSamples,
                                         const DeltaBins& displayDelta,
                                         const Validity& valid) noexcept
 {
+    return append (presentationEndSamples, incomingSampleRate, displayDelta, valid, valid);
+}
+
+AppendResult FocusTrailHistory::append (int64_t presentationEndSamples,
+                                        uint32_t incomingSampleRate,
+                                        const DeltaBins& displayDelta,
+                                        const Validity& valid,
+                                        const Validity& told) noexcept
+{
     if (incomingSampleRate < static_cast<uint32_t> (ui_contract::spectrumPresentationHz)
         || ! std::all_of (displayDelta.begin(), displayDelta.end(),
                           [] (float value) { return std::isfinite (value); }))
@@ -78,6 +87,8 @@ AppendResult FocusTrailHistory::append (int64_t presentationEndSamples,
     frames[destination].presentationEndSamples = presentationEndSamples;
     frames[destination].displayDelta = displayDelta;
     frames[destination].valid = valid;
+    for (size_t band = 0; band < KIRIN_SPECTRUM_BAND_COUNT; ++band)
+        frames[destination].told[band] = told[band] != 0u;
     if (count < focusTrailCapacity)
         ++count;
     else
@@ -135,11 +146,25 @@ float FocusTrailHistory::valueAt (size_t chronologicalIndex, float normalisedBan
     const size_t lower = static_cast<size_t> (std::floor (position));
     const size_t upper = std::min (lower + 1u,
                                    static_cast<size_t> (KIRIN_SPECTRUM_BAND_COUNT - 1u));
-    const float blend = position - static_cast<float> (lower);
+    const float blend = spectrum_geometry::effectiveProbeBlend (position - static_cast<float> (lower));
     if (frame.valid[lower] == 0u
-        || (upper != lower && blend > 0.0001f && frame.valid[upper] == 0u))
+        || (upper != lower && blend != 0.0f && frame.valid[upper] == 0u))
         return std::numeric_limits<float>::quiet_NaN();
     return bins[lower] + blend * (bins[upper] - bins[lower]);
+}
+
+float FocusTrailHistory::shownAt (size_t chronologicalIndex, float normalisedBand) const noexcept
+{
+    if (empty())
+        return 0.0f;
+    const auto& told = frames[physicalIndex (chronologicalIndex)].told;
+    const float position = spectrum_geometry::bandPositionForNormalisedX (normalisedBand);
+    const size_t lower = static_cast<size_t> (std::floor (position));
+    const size_t upper = std::min (lower + 1u, static_cast<size_t> (KIRIN_SPECTRUM_BAND_COUNT - 1u));
+    const float blend = spectrum_geometry::effectiveProbeBlend (position - static_cast<float> (lower));
+    if (! told[lower] || (upper != lower && blend != 0.0f && ! told[upper]))
+        return std::numeric_limits<float>::quiet_NaN();
+    return valueAt (chronologicalIndex, normalisedBand);
 }
 
 double FocusTrailHistory::ageSecondsAt (size_t chronologicalIndex) const noexcept

@@ -123,7 +123,7 @@ fn complete_multi_project_drop_requires_and_snapshots_every_project_transaction(
 }
 
 #[test]
-fn older_closed_generation_remains_drop_authorized_after_next_keep_and_restart() {
+fn older_closed_generation_remains_drop_authorized_after_next_record_and_restart() {
     let base = isolated_dir();
     let first = generation_fixture(3);
     prepare_generation_roster(&base, &first);
@@ -137,7 +137,7 @@ fn older_closed_generation_remains_drop_authorized_after_next_keep_and_restart()
         .unwrap();
     }
 
-    let first_metadata = metadata_for_generation(&base, &first, "first-after-second-keep");
+    let first_metadata = metadata_for_generation(&base, &first, "first-after-second-generation");
     let second = generation_fixture(3);
     crate::atomic_file::write_bytes_atomic(
         &crate::capture_generation::active_generation_path(&base),
@@ -147,7 +147,7 @@ fn older_closed_generation_remains_drop_authorized_after_next_keep_and_restart()
     crate::capture_generation::archive_generation(&base, &second).unwrap();
     write_generation_drop_artifacts(&base, &first, 3, &first_metadata);
 
-    // Resolve solely from durable paths, as a restarted consumer would. The next active Keep is
+    // Resolve solely from durable paths, as a restarted consumer would. The next active Record is
     // only a discovery pointer and cannot hide or retarget the older immutable generation.
     for member in &first.members {
         let inspected = inspect_drop_commit_for_closed_pair_session(

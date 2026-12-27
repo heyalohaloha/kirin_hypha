@@ -171,10 +171,10 @@ template<class Require> void verifyCandidateCompensation (Require require)
             editor->setVisible (true);
             for (const auto size : observatory::sizePresets)
             {
-                editor->setSize (size.width, size.height); candidateTick (*editor);
+                editor->setSize (size.width, size.height); candidateTick (*editor); candidateTick (*editor); // a notice follows its cause by one tick
                 const auto namedText = text_style::shownText ("Compensation off: enable it (POST)");
                 if (language == i18n::Language::japanese)
-                    require (namedText == juce::String::fromUTF8 (u8"遅延補正（PDC）を有効にしてください（POST）"),
+                    require (namedText == juce::String::fromUTF8 (u8"遅延補正（PDC）を有効に（今はPOST）"),
                              "Japanese guidance explicitly enables delay compensation");
                 if (blind)
                 {
@@ -248,7 +248,7 @@ template<class Require> void verifyCandidateCompensation (Require require)
             editor->setVisible (true);
             for (const auto size : observatory::sizePresets)
             {
-                editor->setSize (size.width, size.height); candidateTick (*editor);
+                editor->setSize (size.width, size.height); candidateTick (*editor); candidateTick (*editor); // a notice follows its cause by one tick
                 auto* screen = candidateControl (*editor, "live-blind-screen");
                 require (screen && screen->isVisible(), "actual BLIND recovery screen remains open");
                 auto* recovery = dynamic_cast<juce::Label*> (candidateControl (*screen, "live-blind-text-5"));

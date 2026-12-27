@@ -110,9 +110,9 @@ public:
             const auto cycle = reaperCycles.observe (block, sampleRate);
             if (kValid && block.loop.active && !runtimeProof)
             {
-                if (!cycle.known || peer.anchor.loopSamples <= 0)
+                if (!cycle.known || peer.anchor.loopSamples == 0)
                     decision.loopFailure = LoopEntryFailure::reaperFirstCycle;
-                else if (cycle.samples != peer.anchor.loopSamples)
+                else if (!lapsAgree (cycle.published(), peer.anchor.loopSamples))
                     decision.loopFailure = LoopEntryFailure::clockUnavailable;
                 else if (cycle.samples <= ReaperTimingLimits::age || ringCapacityFrames <= ReaperTimingLimits::age)
                     decision.loopFailure = LoopEntryFailure::loopTooShort;
@@ -180,13 +180,22 @@ public:
             && loopJoin (ring.header, block, block.clock - k, sampleRate, verifiedBlock);
         const auto timelineStep = timeline.observe (loopVerified ? verifiedBlock : block, sampleRate,
             age > 0 && age < ringCapacityFrames ? age : 0);
+        // The chain's delay changed while the cycle plays, perhaps by one sample: no longer the PRE of this block.
+        if (loopVerified && verifiedBlock.project != block.project) places.tail();
+        const bool delayChanged = kValid && block.loop.active && ! runtimeProof
+            && (! loopVerified || verifiedBlock.project == block.project) && refutedByPlace (ring.header, block);
         decision.run = run;
-        decision.timelineChanged = timelineStep.broken || (haveRun && run != previousRun);
+        decision.timelineChanged = timelineStep.broken || (haveRun && run != previousRun) || delayChanged;
         decision.loss = timelineStep.broken ? timelineStep.cause
-            : haveRun && run != previousRun ? TimelineBreak::pcmRunChanged : TimelineBreak::none;
+            : haveRun && run != previousRun ? TimelineBreak::pcmRunChanged
+            : delayChanged ? TimelineBreak::compensationChanged : TimelineBreak::none;
         previousRun = run; haveRun = true;
         if (decision.timelineChanged)
-        { invalidate(); initialAdmission = false; }
+        {
+            invalidate(); initialAdmission = false;
+            if (block.clockAuthority == static_cast<std::uint8_t> (ClockAuthority::certifiedContent))
+                contentPublicationAtBoundary = ring.header.seq.load (std::memory_order_acquire);
+        }
         if (! block.clockValid || block.frames <= 0)
         {
             havePrevious = false;
@@ -198,10 +207,15 @@ public:
                              && block.project == previousProject + previousFrames;
         std::int64_t candidate = 0;
         std::uint32_t preReport = 0;
+        std::uint64_t prePublication = 0;
+        const bool content = block.clockAuthority == static_cast<std::uint8_t> (ClockAuthority::certifiedContent);
         // A project-time match is not unique inside a loop. Preserve an already proven K;
         // never recalibrate it onto a newer occurrence of the same project coordinate.
         if (continuous && block.playing && ! block.loop.active && ! block.positionInterpolated
-            && preparedKind != LoopEntryKind::logicPresentation && joinCandidate (ring.header, block, runStart, candidate, preReport))
+            && preparedKind != LoopEntryKind::logicPresentation
+            && joinCandidate (ring.header, block, runStart, candidate, preReport, prePublication)
+            && (!content || (prePublication && prePublication != countedContentPublication
+                && prePublication != contentPublicationAtBoundary)))
         {
             decision.candidateSeen = true;
             decision.candidate = candidate;
@@ -212,6 +226,7 @@ public:
                 decision.loss = TimelineBreak::unknown;
             }
             feed (candidate, preReport);
+            if (content) countedContentPublication = prePublication;
         }
         previousProject = block.project;
         previousFrames = block.frames;
@@ -233,6 +248,8 @@ public:
         { decision.verdict = Verdict::loopWaiting; return fill (decision); }
         if (! alignedReadStart (block.clock, k, late.at (k, align), decision.preStart))
         { decision.verdict = Verdict::notWritten; return fill (decision); }
+        const auto from = ring.provenFrom();
+        if (decision.preStart < from) { decision.verdict = Verdict::beforeRun; return fill (decision); }
         if ((block.loop.active || runtimeProof) && (! loopVerified || decision.loopFailure != LoopEntryFailure::none))
         {
             // No PRE copy or fade from an unproven boundary. A finite clamped interval may
@@ -259,6 +276,7 @@ public:
         }
         else if (runtimeProof && runtimePeer.sequence != ring.header.timing.sequence.load (std::memory_order_acquire))
             decision.verdict = Verdict::torn; // one overlapping metadata publication, not a new PCM run
+        else if (ring.provenFrom() != from) decision.verdict = Verdict::torn;
         return fill (decision);
     }
 
@@ -270,6 +288,7 @@ public:
         initialAdmission = true;
         preparedGeneration = 0;
         preparedKind = LoopEntryKind::none;
+        countedContentPublication = contentPublicationAtBoundary = 0;
         timeline.reset();
         reaperContinuity.reset();
         reaperCycles.reset();
@@ -302,7 +321,10 @@ public:
             || ring.header.ownerClosed.load (std::memory_order_acquire) != 0) return false;
         if (evidence.kind == LoopEntryKind::linear)
         {
-            if (! current.anchor.linearKnown) return false;
+            // Inside a cycle the origin is the one PRE's own first lap gave (LiveCompareRunOrigin.h), or the distance
+            // is the pair's own from before a clock went missing: each block's place is checked against it below.
+            if (! current.anchor.linearKnown && ! (block.loop.active
+                && (current.runOrigin || (evidence.resumed && current.anchor.loopKnown)))) return false;
         }
         else
         {
@@ -324,6 +346,14 @@ public:
 
 private:
     static constexpr std::int64_t noCandidate = std::numeric_limits<std::int64_t>::min();
+
+    bool refutedByPlace (const RingHeader& h, const BlockClock& block) noexcept
+    {
+        TimingSnapshot peer;
+        return readTiming (h.timing, peer) && peer.active
+            && places.refutes (preparedKind == LoopEntryKind::none ? LoopEntryKind::linear : preparedKind, k, peer.anchor,
+                               peer.block, peer.reports, block, h.sampleRate.load (std::memory_order_relaxed));
+    }
 
     TimelineBreak preparedTimingLoss (const RingHeader& h) const noexcept
     {
@@ -370,7 +400,7 @@ private:
 
     void invalidate() noexcept
     {
-        kValid = false;
+        kValid = false; places = {};
         runtimeTokenSeen = false;
         streak = 0;
         last = noCandidate;
@@ -391,59 +421,7 @@ private:
         }
     }
 
-    // A linear PRE run has one project origin, checked at EVERY publish, so one anchor is
-    // sufficient. No backwards descriptor scan, even for a long delay or a small host buffer.
-    static bool joinCandidate (const RingHeader& h, const BlockClock& block, std::int64_t runStart,
-                               std::int64_t& candidate, std::uint32_t& preReport) noexcept
-    {
-        const auto seq = h.seq.load (std::memory_order_acquire);
-        if ((seq & 1u) != 0) return false;
-        const auto flags = h.anchorFlags.load (std::memory_order_relaxed);
-        const auto project = h.runProject.load (std::memory_order_relaxed);
-        const auto end = h.writeEnd.load (std::memory_order_relaxed);
-        preReport = h.reportWord.load (std::memory_order_relaxed);
-        const auto pre = runStart + (block.project - project);
-        std::atomic_thread_fence (std::memory_order_acquire);
-        if (h.seq.load (std::memory_order_relaxed) != seq || flags != 1u
-            || pre < runStart || pre + block.frames > end || end - pre > ringCapacityFrames) return false;
-        candidate = block.clock - pre;
-        return true;
-    }
-
-    // Validate known K against the PRE run's constant-tempo loop anchor. Musical coordinates
-    // corroborate the address, never choose it. Publisher advances the run on any unexplained
-    // position change, missing data, tempo/range edit, clock reset or callback gap.
-    static bool loopJoin (const RingHeader& h, const BlockClock& block, std::int64_t start,
-                          double rate, BlockClock& verified) noexcept
-    {
-        if (! block.loop.usable (rate)) return false;
-        const auto seq = h.seq.load (std::memory_order_acquire);
-        if ((seq & 1u) != 0) return false;
-        const auto flags = h.anchorFlags.load (std::memory_order_relaxed);
-        const auto anchorClock = h.loopClock.load (std::memory_order_relaxed);
-        const auto project = h.loopProject.load (std::memory_order_relaxed);
-        const auto runStart = h.runStart.load (std::memory_order_relaxed);
-        const auto runProject = h.runProject.load (std::memory_order_relaxed);
-        const auto generation = h.timingGeneration.load (std::memory_order_relaxed);
-        const LoopContext context { true, (flags & 2u) != 0,
-            h.loopPpq.load (std::memory_order_relaxed), h.loopStart.load (std::memory_order_relaxed),
-            h.loopEnd.load (std::memory_order_relaxed), h.loopBpm.load (std::memory_order_relaxed) };
-        std::atomic_thread_fence (std::memory_order_acquire);
-        if (h.seq.load (std::memory_order_relaxed) != seq) return false;
-        LoopAnchor anchor { (flags & 1u) != 0, (flags & 2u) != 0,
-            runStart, runProject, anchorClock, project, 0, context, {} };
-        if (corroborateLoop (anchor, block, start, rate, verified)) return true;
-        // Only the exceptional boundary needs the separate clock snapshot. Normal blocks
-        // keep the cheap PCM-anchor path; the snapshot must belong to this exact PCM run.
-        TimingSnapshot timing;
-        if (! readTiming (h.timing, timing) || ! timing.active || timing.generation != generation
-            || ! timing.anchor.loopKnown || ! timing.anchor.loop.sameRange (context)) return false;
-        // Clock observation may predate the first demanded PCM. Its earlier same-generation
-        // anchor can corroborate a delayed tail without claiming those samples were written;
-        // read() still rejects every frame before the independently checked PCM runStart.
-        const bool matches = corroborateLoop (timing.anchor, block, start, rate, verified, &timing.block);
-        return matches && h.seq.load (std::memory_order_acquire) == seq;
-    }
+    #include "LiveCompareReadAnchors.h"
 
     static Verdict read (const Ring& ring, std::int64_t start, std::int32_t frames,
                          float* const* out, int outChannels, std::uint64_t* preClock = nullptr) noexcept
@@ -483,10 +461,12 @@ private:
     std::int64_t last = noCandidate;
     std::int32_t streak = 0;
     std::uint16_t countedReports = 0;
+    std::uint64_t countedContentPublication = 0, contentPublicationAtBoundary = 0;
     bool havePrevious = false;
     std::int64_t previousProject = 0;
     std::int32_t previousFrames = 0;
     LoopTimeline timeline;
+    PlaceCheck places;
     ReaperPairContinuity reaperContinuity;
     LoopCycleMeter reaperCycles;
     bool haveRun = false;

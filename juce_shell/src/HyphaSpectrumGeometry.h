@@ -31,6 +31,13 @@ namespace hypha::spectrum_geometry
                 * static_cast<float> (KIRIN_SPECTRUM_BAND_COUNT) - 0.5f);
     }
 
+    // All three displays snap the same near-centre interval to the lower bin.
+    // Never interpolate a replacement carried by an unavailable neighbour.
+    constexpr float effectiveProbeBlend (float blend) noexcept
+    {
+        return blend < 0.0001f ? 0.0f : blend;
+    }
+
     inline float visualScaleFor (juce::Rectangle<float> bounds) noexcept
     {
         return ui_contract::spectrumVisualScale (juce::roundToInt (bounds.getWidth()));
@@ -41,6 +48,10 @@ namespace hypha::spectrum_geometry
     // them, and the plot takes their rows and FREQ's right-hand absolute axis.
     inline bool viewOnly (float visualScale) noexcept { return visualScale < 1.1f; }
     constexpr float viewOnlyRightInset = 6.0f;
+    constexpr float historyClockWidth = 36.0f;
+
+    // 150%（125% を含む）は縦が短い。上下の余白を詰めて、Δ の図の高さを画面の 45% にする。
+    inline bool shortBody (float visualScale) noexcept { return ! viewOnly (visualScale) && visualScale < 1.6f; }
 
     inline juce::Rectangle<float> plotBoundsFor (juce::Rectangle<float> bounds) noexcept
     {
@@ -49,11 +60,13 @@ namespace hypha::spectrum_geometry
                                                   : (float) ui_contract::spectrumPlotRightInset;
         return bounds.withTrimmedLeft ((float) ui_contract::spectrumPlotLeftInset * scale)
                      .withTrimmedRight (rightInset * scale)
-                     .withTrimmedTop ((float) ui_contract::spectrumPlotTopInset * scale)
-                     .withTrimmedBottom ((float) ui_contract::spectrumPlotBottomInset * scale);
+                     .withTrimmedTop ((shortBody (scale) ? 2.0f : (float) ui_contract::spectrumPlotTopInset) * scale)
+                     .withTrimmedBottom ((shortBody (scale) ? 9.5f : (float) ui_contract::spectrumPlotBottomInset) * scale);
     }
 
-    inline float curveHeaderHeight (float scale) noexcept { return juce::jmax (48.0f, 46.0f * scale); }
+    // Δ の図の上は 2 段（帯域の釦の段と、AVG・RAW・SHAPE の段）。
+    inline float curveHeaderHeight (float scale) noexcept
+    { return shortBody (scale) ? 27.8f * scale : juce::jmax (33.0f, 31.0f * scale); }
 
     inline float focusTrailHeightFor (juce::Rectangle<float> bounds) noexcept
     {
@@ -73,13 +86,15 @@ namespace hypha::spectrum_geometry
     {
         const float scale = visualScaleFor (bounds);
         auto plot = plotBoundsFor (bounds);
-        if (rangeDb >= 120.0f && scale < 1.375f)
-        {
-            if (absolute) plot.removeFromLeft (14.0f * scale);
-            else if (! viewOnly (scale)) plot.removeFromRight (14.0f * scale);
-        }
+        if (rangeDb >= 120.0f && scale < 1.375f && absolute)
+            plot.removeFromLeft (14.0f * scale);
+        // 軸は左の 1 本だけ。図は右の端まで広げる。
         if (! viewOnly (scale))
-            plot.removeFromTop (curveHeaderHeight (scale));
+            plot.setRight (bounds.getRight() - 12.0f * scale);
+        if (! viewOnly (scale))
+            plot.removeFromTop (absolute // POST だけの時の釦は 1 段。図を上へ広げる。
+                ? (float) (ui_contract::spectrumChannelModeTop + ui_contract::spectrumChannelModeHeight + 5) * scale
+                : curveHeaderHeight (scale));
         if (reserveFocusTrail && scale > 1.1f)
         {
             plot.removeFromBottom (
@@ -104,16 +119,27 @@ namespace hypha::spectrum_geometry
                      .reduced (inset, 0.0f);
     }
 
+    // カーソルの読みの札は図の中に出す（上の釦と RAW・SHAPE・凡例の行に重ねない）。
+    // 指の読みの札は図の上端に置く（中ほどの線を隠さない）。指している間だけ角の凡例を覆う。
+    // POST だけの図は上の釦が 1 段なので、比べる図より高い所から始まる。
+    inline float readoutTop (float scale, bool absolute = false) noexcept
+    {
+        if (viewOnly (scale)) return 17.0f * scale;
+        return (absolute ? (float) (ui_contract::spectrumChannelModeTop + ui_contract::spectrumChannelModeHeight + 5) * scale
+                         : curveHeaderHeight (scale)) + 3.0f * scale;
+    }
+
     inline juce::Rectangle<float> readoutBoundsFor (juce::Rectangle<float> plot,
                                                      float scale,
                                                      bool expanded,
-                                                     bool focusLocked) noexcept
+                                                     bool focusLocked,
+                                                     bool absolute = false) noexcept
     {
         const int logicalWidth = expanded ? ui_contract::spectrumExpandedReadoutWidth
                                : focusLocked ? ui_contract::spectrumFocusReadoutWidth
                                              : ui_contract::spectrumHoverReadoutWidth;
         return { plot.getRight() - (float) logicalWidth * scale,
-                 plot.getY() + 17.0f * scale,
+                 plot.getY() + readoutTop (scale, absolute),
                  (float) logicalWidth * scale,
                  (float) ui_contract::spectrumHoverReadoutHeight * scale };
     }
@@ -124,21 +150,29 @@ namespace hypha::spectrum_geometry
         return readout.removeFromRight ((float) ui_contract::spectrumFocusClearWidth * scale);
     }
 
-    inline juce::Rectangle<float> averageBoundsFor (juce::Rectangle<float> outerPlot, float scale) noexcept
+    inline juce::Rectangle<float> averageBoundsFor (juce::Rectangle<float> outerPlot, float scale,
+                                                    bool absolute = false) noexcept
     {
         if (viewOnly (scale)) return {};
-        return { outerPlot.getX(), outerPlot.getY() + 32.0f * scale,
-                 82.0f * scale, (float) ui_contract::spectrumChannelModeHeight * scale };
+        if (absolute) // POST だけの時は 1 段目の右端（比べる時の MARK の所）
+            return { outerPlot.getRight() - (float) ui_contract::spectrumMarkWidth * scale,
+                     outerPlot.getY() + (float) ui_contract::spectrumChannelModeTop * scale,
+                     (float) ui_contract::spectrumMarkWidth * scale,
+                     (float) ui_contract::spectrumChannelModeHeight * scale };
+        // Δ の時は 2 段目の左の空き（右の端は「弱い帯域」の語の手前）。
+        return { outerPlot.getX(), outerPlot.getY() + (shortBody (scale) ? 13.8f : 15.0f) * scale,
+                 72.0f * scale, (shortBody (scale) ? 10.6f : 12.0f) * scale };
     }
 
     inline juce::Rectangle<float> midSideReadoutBoundsFor (juce::Rectangle<float> plot,
                                                             float scale,
-                                                            bool expanded) noexcept
+                                                            bool expanded,
+                                                            bool absolute = false) noexcept
     {
         const int logicalWidth = expanded ? ui_contract::spectrumExpandedReadoutWidth
                                           : ui_contract::spectrumMidSideCompactReadoutWidth;
         return { plot.getRight() - (float) logicalWidth * scale,
-                 plot.getY() + 17.0f * scale,
+                 plot.getY() + readoutTop (scale, absolute),
                  (float) logicalWidth * scale,
                  (float) ui_contract::spectrumHoverReadoutHeight * scale };
     }
@@ -195,7 +229,7 @@ namespace hypha::spectrum_geometry
         return { outerPlot.getRight()
                     - (float) ui_contract::spectrumDeltaModeWidth * scale,
                  outerPlot.getY()
-                    + (float) ui_contract::spectrumDeltaModeTop * scale,
+                    + (shortBody (scale) ? 14.0f : (float) ui_contract::spectrumDeltaModeTop) * scale,
                  (float) ui_contract::spectrumDeltaModeWidth * scale,
                  (float) ui_contract::spectrumLegendHeight * scale };
     }

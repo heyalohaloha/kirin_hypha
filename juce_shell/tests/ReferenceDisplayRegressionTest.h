@@ -71,6 +71,18 @@ inline void verifyReferenceDisplayRegression()
                == juce::String::fromUTF8 (u8"夜明けの音   2 / 3")
                && i18n::translate ("Custom set   2 / x", i18n::Language::japanese) == "Custom set   2 / x",
            "a name you gave and a text that only looks ranked stay as written");
+    for (const auto* authored : { "Now recording", "Choose PRE again", "Lowered 2.0 dB to avoid clipping",
+                                  "A custom song   1 / 3", "My example   NOT FOUND" })
+    {
+        reference_ui::State names;
+        names.presetId = names.checkId = names.cueId = "custom";
+        names.presetName = names.checkLabel = names.cueLabel = authored;
+        names.presets = { { "authored", authored } };
+        reference_ui::prepareDisplayNames (names, i18n::Language::japanese);
+        check (names.presetName == authored && names.checkLabel == authored && names.cueLabel == authored
+                   && names.presets.front().label == authored,
+               "exact, ranked, state-word and pattern-looking custom names stay untouched");
+    }
     reference_ui::Component component;
     for (const auto width : { 300, 375, 450, 600, 900 })
     {

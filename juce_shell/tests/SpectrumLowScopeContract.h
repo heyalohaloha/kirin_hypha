@@ -127,7 +127,8 @@ inline void verifyLowPlaybackLoad()
                         auto frame = lowFrame (336000 + acquisitions++ * 1600, false);
                         frame.channel_mode = KIRIN_SPECTRUM_CHANNEL_MID;
                         for (auto& value : frame.post_dbfs) value += 3 * std::sin (acquisitions * 0.1f);
-                        KirinSpectrumBatch batch {}; batch.count = 1; batch.frames[0] = batch.latest = frame;
+                        auto batchHeap = std::make_unique<KirinSpectrumBatch>();
+                        auto& batch = *batchHeap; batch.count = 1; batch.frames[0] = batch.latest = frame;
                         view.setBatch (batch);
                     }
                     view.presentationTickAt (clock + (draw + 1) * 1000.0 / refreshHz);
@@ -214,7 +215,8 @@ inline void verifySpectrumLowScopeContract()
             component.setLowScope (true);
             KIRIN_SPECTRUM_LOW_REQUIRE (component.isLowScope());
             const auto frame = lowFrame (64'000, paired);
-            KirinSpectrumBatch batch {};
+            auto batchHeap = std::make_unique<KirinSpectrumBatch>();
+            auto& batch = *batchHeap;
             batch.count = 1u;
             batch.frames[0] = frame;
             batch.latest = frame;
@@ -229,7 +231,8 @@ inline void verifySpectrumLowScopeContract()
                 quieter.post_dbfs[band] -= 30.0f;
                 quieter.pre_dbfs[band] -= 30.0f;
             }
-            KirinSpectrumBatch next {};
+            auto nextHeap = std::make_unique<KirinSpectrumBatch>();
+            auto& next = *nextHeap;
             next.count = 1u;
             next.frames[0] = quieter;
             next.latest = quieter;

@@ -82,7 +82,9 @@ fn capture_freezes_the_authoritative_frame_before_the_async_save_panel() {
     );
     assert!(unsupported.contains("saveFrozenObservatoryCapture (snapshot);"));
     assert!(!unsupported.contains("freezeObservatoryCapture"));
-    let controller = include_str!("../../../juce_shell/src/CaptureWorkAttachment.cpp");
+    let controller = source_fixture!(include_str!(
+        "../../../juce_shell/src/CaptureWorkAttachment.cpp"
+    ));
     let meaning = controller
         .find("if (! descriptor.v1MeaningPreserved)")
         .expect("v1 meaning validation");

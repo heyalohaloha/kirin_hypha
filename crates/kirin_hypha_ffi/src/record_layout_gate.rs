@@ -1,14 +1,15 @@
 use super::{license_from_abi, KirinHyphaEngine, LICENSE_OS, LICENSE_SENSE, LICENSE_UNKNOWN};
 use kirin_measure::channel_layout::LayoutId;
 
-const MEASUREMENT_ONLY_NOTICE: &str = "Record is available for mono / stereo only";
-
 impl KirinHyphaEngine {
-    /// Sets the entitlement used by the next Keep without stopping an already-started Keep.
+    /// License changes leave an active Record alone.
     /// 5.1 keeps this Unknown so an external PRE signal cannot bypass the measurement-only gate.
     pub fn set_license(&self, abi: u8) {
         self.license
             .store(license_from_abi(self.record_license_code(abi)));
+        if self.record_license_code(abi) != LICENSE_OS {
+            self.watch_share.set_reverse_accepts(false);
+        }
     }
 
     pub(super) fn supports_record_workflow(&self) -> bool {
@@ -28,18 +29,6 @@ impl KirinHyphaEngine {
             LICENSE_SENSE => LICENSE_SENSE,
             _ => LICENSE_UNKNOWN,
         }
-    }
-
-    pub(super) fn reject_unsupported_record_action(&self, user_initiated: bool) -> bool {
-        if self.supports_record_workflow() {
-            return false;
-        }
-        if user_initiated {
-            if let Ok(mut notice) = self.keep_action_notice.write() {
-                *notice = Some(MEASUREMENT_ONLY_NOTICE.to_string());
-            }
-        }
-        true
     }
 }
 

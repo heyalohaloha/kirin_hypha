@@ -1,4 +1,5 @@
 #pragma once
+#include "HyphaSharedReferenceSongLabel.h"
 
 #include "HyphaLuNeedle.h"
 #include "HyphaUiPreferences.h"
@@ -19,20 +20,42 @@ public:
     explicit SharedZero (juce::File directory = ui_preferences::defaultFile().getSiblingFile ("lu-reference"))
         : root (std::move (directory)) {}
 
+    ~SharedZero() { ui_write::Queue::cancel(lifetime); }
+
     // Publication requires the same retained chain lease as PSR/CREST. This
     // class never elects a second owner. Non-RT processor service only.
     void publish (const juce::String& scope, const Facts& facts, const std::shared_ptr<void>& lease,
-                  juce::int64 now = juce::Time::currentTimeMillis())
+                  juce::int64 now = juce::Time::currentTimeMillis(), bool deferred = false,
+                  bool retiring = false)
     {
         if (!lease || !validScope (scope) || now <= 0) return;
         if (scope != writtenScope) { writtenScope = scope; writtenAt = 0; }
-        if (writtenAt > 0 && now >= writtenAt && now - writtenAt < refreshMs) return;
+        if (! retiring && writtenAt > 0 && now >= writtenAt && now - writtenAt < refreshMs) return;
+        if (unchanged (scope, facts, now)) return;
         if (revision >= 999999999999999999ULL) return;
         const auto prefix = juce::String (leaseHeader) + "\n" + owner + " "
             + juce::String (++revision) + " " + juce::String (now) + "\n";
         const auto text = prefix + encoded (scope, facts, 250 - static_cast<int> (prefix.getNumBytesAsUTF8()));
+        if (deferred)
+        {
+            writtenBody = encoded (scope, facts);
+            vu_calibration::publishLeaseText(root, root.getChildFile(scope + ".txt"), text,
+                                              lifetime, lease, true, retiring);
+            writtenAt = now;
+            return;
+        }
         if (root.isSymbolicLink() || root.createDirectory().failed()) return;
-        if (vu_calibration::writeAtomicText (root.getChildFile (scope + ".txt"), text)) writtenAt = now;
+        if (vu_calibration::writeAtomicText (root.getChildFile (scope + ".txt"), text))
+        { writtenAt = now; writtenBody = encoded (scope, facts); }
+    }
+
+    // 同じ中身は書き直さない。PRE が「生きている」と読む期限（1500 ms）の半分で時刻だけ新しくする。読めない中身は
+    // 期限が切れても PRE の読みは同じ（Facts {}）なので、1 度書けば書き直さない。
+    bool unchanged (const juce::String& scope, const Facts& facts, juce::int64 now) const
+    {
+        if (scope != writtenScope || writtenAt <= 0 || now < writtenAt) return false;
+        if (encoded (scope, facts) != writtenBody) return false;
+        return ! facts.readable || now - writtenAt < keepAliveMs;
     }
 
     Facts read (const juce::String& scope, juce::int64 now = juce::Time::currentTimeMillis())
@@ -62,6 +85,9 @@ public:
         return cached;
     }
 
+    // Only the dedicated reader calls this, immediately after read().
+    juce::int64 publisherTime() const noexcept { return cachedAt; }
+
     static juce::String encoded (const juce::String& scope, const Facts& facts, int maxBytes = 250)
     {
         const auto milli = [] (double value)
@@ -72,10 +98,8 @@ public:
             + milli (ready ? facts.zeroLufs : nan) + " " + milli (ready ? facts.playedOffsetLu : nan) + " "
             + milli (facts.readable ? facts.band.lowLufs : nan) + " "
             + milli (facts.readable ? facts.band.highLufs : nan) + "\n";
-        // The whole file stays within the atomic writer's 256 bytes: a long name is cut for sharing.
-        auto name = facts.readable ? facts.song.replaceCharacters ("\r\n", "  ") : juce::String();
-        while (name.isNotEmpty() && text.getNumBytesAsUTF8() + name.getNumBytesAsUTF8() + 1 > maxBytes)
-            name = name.dropLastCharacters (1);
+        const int nameBytes = maxBytes - text.getNumBytesAsUTF8() - 1;
+        const auto name = facts.readable ? reference_ui::sharedReferenceSongLabel (facts.song, nameBytes) : juce::String();
         return text + name + "\n";
     }
 
@@ -108,13 +132,14 @@ public:
 private:
     static constexpr const char* header = "KIRIN_HYPHA_LU_ZERO_V1";
     static constexpr const char* leaseHeader = "KIRIN_HYPHA_LU_LEASE_V2";
-    static constexpr juce::int64 refreshMs = 250, leaseMs = 1500;
+    static constexpr juce::int64 refreshMs = 250, leaseMs = 1500, keepAliveMs = 750;
     static bool fresh (juce::int64 at, juce::int64 now) { return at > 0 && now >= at && now - at < leaseMs; }
     static bool validScope (const juce::String& scope)
     { return scope.length() == 64 && scope.containsOnly ("0123456789abcdef"); }
 
+    ui_write::Lifetime lifetime = ui_write::Queue::lifetime();
     juce::File root;
-    juce::String writtenScope, readScope, readOwner;
+    juce::String writtenScope, writtenBody, readScope, readOwner;
     juce::String owner = juce::Uuid().toString().removeCharacters ("-");
     std::uint64_t revision = 0;
     juce::int64 writtenAt = 0, cachedAt = 0, readRevision = 0;

@@ -103,7 +103,10 @@ inline void verifySpectrumAverageContract()
     }
     // Even a short component body leaves space to lock either end of the curve with FOCUS.
     const juce::Rectangle<float> shortBody (0, 0, 355, 129);
-    const auto focusedPlot = spectrum_geometry::dataPlotBoundsFor (shortBody, true);
+    // POST だけの形（絶対値の図・釦は 1 段目の右端）と Δ の形（釦は 2 段目の左）は、それぞれの図の位置で見る。
+    const auto focusedPlot = spectrum_geometry::dataPlotBoundsFor (shortBody, true, 96.0f, false);
+    require (! spectrum_geometry::dataPlotBoundsFor (shortBody, true, 96.0f, true).intersects (spectrum_geometry::averageBoundsFor (spectrum_geometry::plotBoundsFor (shortBody), 1.25f, true)),
+             "the POST-only average control stays clear of the focused plot");
     require (focusedPlot.getHeight() >= 15.0f, "a short focused plot keeps its hit area");
     require (! focusedPlot.intersects (spectrum_geometry::averageBoundsFor (spectrum_geometry::plotBoundsFor (shortBody), 1.25f)), "the average control stays clear of the focused plot");
     // Feed the real component, with the same source frames for all filters and channel modes.
@@ -176,7 +179,7 @@ inline void verifySpectrumAverageContract()
         std::fill (std::begin (frame.mid_dbfs), std::end (frame.mid_dbfs), -40.0f);
         std::fill (std::begin (frame.side_dbfs), std::end (frame.side_dbfs), -50.0f);
         SpectrumComponent component;
-        component.setAverageChoice (option); component.setMidSideSnapshot (frame);
+        component.setAverageChoice (option); component.setSignalActive (true); component.setMidSideSnapshot (frame);
         const auto now = component.curveUpdateTimeForTest();
         // Establish the display clock without sleeping.
         component.presentationTickAt (now);
@@ -204,6 +207,7 @@ inline void verifySpectrumAverageContract()
     {
         SpectrumComponent component;
         auto frame = lowFrame (48'000, true);
+        component.setSignalActive (true);
         component.setSnapshot (frame);
         const auto now = component.curveUpdateTimeForTest();
         const auto initial = component.displayedPostForTest (220);
@@ -228,6 +232,7 @@ inline void verifySpectrumAverageContract()
             std::fill (std::begin (frame.shape_db), std::end (frame.shape_db), 4.0f);
             std::fill (std::begin (frame.shape_valid), std::end (frame.shape_valid), 1u);
             frame.shape_valid[220] = 0;
+            component.setSignalActive (true);
             component.setSnapshot (frame);
             const auto bounds = component.getLocalBounds().toFloat();
             const auto selector = spectrum_geometry::deltaModeBoundsFor (spectrum_geometry::plotBoundsFor (bounds), spectrum_geometry::visualScaleFor (bounds));
@@ -267,6 +272,20 @@ inline void verifySpectrumAverageContract()
         }
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
+        const i18n::ScopedLanguage locale (language);
+        SpectrumComponent page;
+        page.setSize (480, 300);
+        page.setPresentationContext (presentation::forEditor (600, 400));
+        int subviews = 0, scope = 0;
+        page.onSubviewChange = [&] { ++subviews; };
+        page.onScopeChange = [&](bool) { ++scope; return true; };
+        require (page.getWantsKeyboardFocus() && page.getTitle() == i18n::tr ("Frequency display"), "FREQ is a named reachable control");
+        require (! page.keyPressed (juce::KeyPress ('p', {}, 'p')) && ! page.isPsbObservation() && subviews == 0, "P stays with the DAW");
+        require (! page.keyPressed (juce::KeyPress ('l', {}, 'l')) && ! page.isLowScope() && scope == 0, "L stays with the DAW");
+        require (! page.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)), "Space remains for DAW transport");
+    }
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
         const i18n::ScopedLanguage scoped (language);
         for (const auto& size : observatory::sizePresets)
             for (const auto option : spectrum_average::choices)
@@ -302,7 +321,11 @@ inline void verifySpectrumAverageContract()
                 }
                 if (! control.isEmpty())
                 {
-                    require (bounds.contains (control) && ! control.intersects (spectrum_geometry::dataPlotBoundsFor (bounds)), "average control keeps the plot clear");
+                    // この部品は Δ の形。Δ の図の位置（釦が 2 段）で重ならないことを見る。POST だけの形は下で同じく見る。
+                    require (bounds.contains (control) && ! control.intersects (spectrum_geometry::dataPlotBoundsFor (bounds, false, 96.0f, false)), "average control keeps the plot clear");
+                    const auto absoluteControl = spectrum_geometry::averageBoundsFor (outer, scale, true);
+                    require (bounds.contains (absoluteControl) && ! absoluteControl.intersects (spectrum_geometry::dataPlotBoundsFor (bounds, false, 96.0f, true)),
+                             "the POST-only average control keeps the plot clear");
                     require (! control.intersects (spectrum_geometry::deltaModeBoundsFor (outer, scale)), "RAW and SHAPE stay separate");
                     require (log.texts().contains (label), "the whole average label is drawn in both languages");
                     const auto font = monoFont (presentation::forEditor (size.width, size.height), typography::TextRole::navigation, typography::Composition::visualization);

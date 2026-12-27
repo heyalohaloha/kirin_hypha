@@ -9,7 +9,7 @@ inline const char* reaperRestrictionText (ReaperChainRestriction reason) noexcep
     switch (reason)
     {
         case ReaperChainRestriction::channels: return "Loop needs 2 track channels (POST)";
-        case ReaperChainRestriction::inputFx: return "Loop cannot verify input FX (POST)";
+        case ReaperChainRestriction::inputFx: return "Input FX: try loop off (POST)";
         case ReaperChainRestriction::pdcMode: return "Loop needs default PDC mode (POST)";
         case ReaperChainRestriction::routing: return "Loop needs a plain serial chain (POST)";
         case ReaperChainRestriction::unavailable: return "Track setup cannot verify the loop; turn loop off (POST)";

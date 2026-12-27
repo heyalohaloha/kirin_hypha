@@ -20,6 +20,9 @@ namespace hypha::mono_sum_curve
 inline constexpr double holdSeconds = 1.0;
 inline constexpr float heldAlpha = 0.38f;
 
+/// Line and fill strength of the bands whose value is approximate (too few cycles observed).
+inline constexpr float approximateStrength = 0.55f;
+
 /// Height of one band value on the split scale. Values outside the scale stop at its edge.
 float yForDb (float db, juce::Rectangle<float> plot) noexcept;
 
@@ -33,10 +36,6 @@ void paint (juce::Graphics&,
             bool compact,
             bool showTitle,
             presentation::Context);
-
-/// Ink for one band of the six-second field: none at 0 dB, most at the display floor. The split
-/// scale decides it, so a value's weight in the field matches its height on the curve above.
-uint8_t fieldAlphaStepFor (float db) noexcept;
 
 /// What the readout says beside the title: the unit when bands are measured, and why not when
 /// they are not.

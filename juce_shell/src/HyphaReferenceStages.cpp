@@ -34,11 +34,11 @@ const std::array<Stage, stageCount> stages { {
     { K::unable, W::none, "NO SOURCE FOR %1 / CHOOSE A SOURCE IN KIRIN OS", "", "Choose a source in Kirin OS",
       "Choose a source for %1 in Kirin OS", "Choose a source in Kirin OS to compare its section with A." },
     // playDaw
-    { K::waiting, W::none, "%1 WAITS FOR THE DAW / PLAY A TO AUDITION", "", "Ready when the DAW plays",
+    { K::waiting, W::none, "%1 WAITS FOR THE DAW / PLAY A TO AUDITION", "", "Play the song to compare",
       "Play the song in your DAW", "B: Reference song / C: Check source / V: another Version of this song" },
     // aligning（30 秒再生しても合わないときは、黙って待たせず何が起きているかと直し方を言う。段は待機のまま：
     // 合えば選び直し無しで鳴る）
-    { K::waiting, W::alignmentPlay, "ALIGNING VERSION V / KEEP PLAYING", "NO MATCH IN 30 S OF PLAY / CHOOSE THE VERSION AGAIN",
+    { K::waiting, W::alignmentPlay, "ALIGNING VERSION V / KEEP PLAYING", "NO MATCH IN 30 s OF PLAY / CHOOSE THE VERSION AGAIN",
       "Aligning with A. Keep playing", "Aligning V with A", "Keep playing. V must be a Version of the song you are playing." },
     // noMatchingPassage
     { K::unable, W::none, "NO VERIFIED MATCH / CHECK VERSION V", "", "No verified match here; check Version",
@@ -81,6 +81,10 @@ const std::array<Stage, stageCount> stages { {
     // sourceUnopenable
     { K::unable, W::none, "SOURCE COULD NOT BE OPENED / CHECK THE SOURCE IN KIRIN OS", "", "Check the source in Kirin OS",
       "%1's source could not be opened", "Check the source file in Kirin OS. A stays live." },
+    // sourceReadBlocked：macOS が DAW にファイルの読み込みを許していない。待っても直らず、直すのはシステム設定だけ。
+    { K::unable, W::none, "MACOS BLOCKS THE FILE / ALLOW THE DAW IN SYSTEM SETTINGS", "", "Allow the DAW in System Settings",
+      "macOS blocks %1's audio file",
+      "System Settings > Privacy & Security > Files & Folders: allow your DAW. A stays live." },
     // sourceUnavailable
     { K::unable, W::none, "SOURCE UNAVAILABLE / CHECK THE SOURCE IN KIRIN OS", "", "Check the source in Kirin OS", "%1's source is unavailable",
       "Check the source file in Kirin OS. A stays live." },
@@ -93,7 +97,7 @@ const std::array<Stage, stageCount> stages { {
     { K::waiting, W::pages, "REFERENCE COPY FAILED / CHECK TEMPORARY STORAGE", "REFERENCE COPY FAILED / CHECK TEMPORARY STORAGE", "Check temporary storage",
       "Reference copy failed", "Check that temporary storage is writable. The selection retries automatically." },
     // savedChoiceUnavailable
-    { K::unable, W::none, "SAVED CHOICE UNAVAILABLE / CHOOSE AGAIN", "", "Choose again", "The saved choice for %1 is gone",
+    { K::unable, W::none, "SAVED CHOICE UNAVAILABLE / CHOOSE AGAIN", "", "Choose again", "Saved choice for %1 unavailable",
       "Choose the source again. A stays live." },
     // channelsDiffer（2026-10-19：mono の音源は stereo の track でも左右に写して鳴らす。stereo の音源を mono の
     // track では混ぜずに断る）
@@ -114,9 +118,30 @@ const std::array<Stage, stageCount> stages { {
       "A is past the end of %1's song", "FOLLOW A plays the song at A's position. Move A back into the song, or choose LOOP." },
     { K::waiting, W::none, "%1 BEFORE SONG START, A PLAYING / KEEP PLAYING", "", "Before the song's start; keep playing",
       "A is before the start of %1's song", "The offset moves the song after A. It starts when A reaches it." },
+    // reattachChooseSource: a retained V needs an explicit choice, not another publication.
+    { K::unable, W::none, "A STAYS LIVE / CHOOSE THE SOURCE AGAIN", "", "Choose again", "Choose again",
+      "A stays live. Choose the source again." },
+    { K::unable, W::none, "LEVEL NOT MATCHED / Play another passage", "", "Play another passage",
+      "LEVEL NOT MATCHED", "Play another passage" },
+    { K::unable, W::none, "Source measurements are missing. / Prepare this source again in Kirin OS.", "", "Prepare the source again in Kirin OS",
+      "Prepare the source again in Kirin OS", "Source measurements are missing. Prepare this source again in Kirin OS." },
+    { K::unable, W::none, "SOURCE READ DEFERRED / OPEN REFERENCE IN HYPHA", "", "Open REFERENCE in Hypha",
+      "Open REFERENCE in Hypha", "The selection is kept. Open this view to prepare the source." },
+    // sourceDecodeFailed
+    { K::unable, W::none, "AUDIO COULD NOT BE DECODED / CHECK THE AUDIO FILE IN KIRIN OS", "", "Check the audio file in Kirin OS",
+      "Cannot decode %1's audio", "Choose readable audio in Kirin OS." },
+    // sourceRateDiffers
+    { K::unable, W::none, "SOURCE RATE DIFFERS / SELECT AUDIO AT THE DAW RATE", "", "Choose audio at the DAW rate",
+      "Sample rate differs for %1", "Choose audio at the DAW sample rate." },
+    // sourceEmpty
+    { K::unable, W::none, "SOURCE HAS NO AUDIO / CHOOSE ANOTHER SOURCE", "", "Choose another audio file",
+      "%1's file has no audio samples", "Choose a file with audio in Kirin OS." },
+    // sourceLengthUnsupported
+    { K::unable, W::none, "SOURCE LENGTH NOT SUPPORTED / CHOOSE A SHORTER FILE", "", "Choose a shorter audio file",
+      "%1's file length is not supported", "Choose a shorter source file in Kirin OS." },
     // attention：Hypha に文の無い理由。直し方を推測せず、案内に理由のコードを残す（2026-10-18）
-    { K::unable, W::none, "SOURCE NOT USABLE IN HYPHA / SEE THE REASON CODE", "", "Not usable in Hypha",
-      "%1's source is not usable in Hypha", "Hypha has no message for this reason. A stays live." },
+    { K::unable, W::none, "SOURCE NOT USABLE IN HYPHA / CHOOSE ANOTHER SOURCE", "", "Not usable in Hypha",
+      "%1's source is not usable in Hypha", "A stays live. Choose another source." },
 } };
 }
 
@@ -154,7 +179,9 @@ juce::String cueSubstituteLine (CueSubstitute substitute)
     switch (substitute)
     {
         case CueSubstitute::wholeSong: return "C COMPARED OVER THE WHOLE SONG / MEASURE ITS CUE IN KIRIN OS";
+        case CueSubstitute::cueRateMismatch: return "Cue and analysis sample rates differ. Select the matching Version and remeasure the Cue in Kirin OS.";
         case CueSubstitute::noSpectrum: return "C SPECTRUM WAITS FOR ITS CUE VALUES / MEASURE ITS CUE IN KIRIN OS";
+        case CueSubstitute::lengthDiffers: return "C SPECTRUM NOT SHOWN / THE FILE'S REAL LENGTH DIFFERS / VERIFY IN KIRIN OS";
         case CueSubstitute::none: break;
     }
     return {};

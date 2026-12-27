@@ -69,6 +69,7 @@ bool expire (Component& component, double nowMs) noexcept
     component.facts.current.state = KIRIN_TIME_CURRENT_EXPIRED;
     component.facts.current.finite_mask = 0u;
     component.facts.current.remaining_ms = 0.0;
+    component.facts.history_hold = static_cast<std::uint8_t> (! component.history.empty());
     return true;
 }
 
@@ -138,8 +139,12 @@ bool Presentation::apply (const KirinTimeSnapshotV2& packet,
     auto psr = showPsr ? adopt (packet.psr, std::move (psrHistory),
                                 havePacket && showPsrLane ? &psrComponent : nullptr, pollStartedMs)
                       : Component {};
-    if (knownInactive)
+    const bool packetStopped = packet.main.current.state == KIRIN_TIME_CURRENT_STOPPED
+        && (!showPsr || packet.psr.current.state == KIRIN_TIME_CURRENT_STOPPED);
+    if (knownInactive || packetStopped)
     {
+        // The typed TIME packet can arrive before the separate input poll.
+        // Either source can fence the old cutoff, but neither can revive it.
         stoppedCutoff = haveStopFence && sameSpan (stoppedSource, packet.post_span)
             ? std::max (stoppedCutoff, packet.local_cutoff) : packet.local_cutoff;
         stoppedSource = packet.post_span;
@@ -218,10 +223,41 @@ double Presentation::normalizedX (std::uint64_t observed) const noexcept
          / static_cast<double> (accepted.local_cutoff - accepted.range_start);
 }
 
+std::uint64_t Presentation::historyCutoff (const Component& component) const noexcept
+{
+    const auto& facts = component.facts;
+    const auto& current = facts.current;
+    const bool heldAbsolute = facts.history_hold && current.target != KIRIN_TIME_DELTA
+        && (current.state == KIRIN_TIME_CURRENT_STOPPED || current.state == KIRIN_TIME_CURRENT_EXPIRED);
+    // A stopped main component may have no current scalar or cutoff even
+    // though its same-span history was verified when the packet was built.
+    // Never use a local cutoff for a stale/missing joined PRE/POST comparison.
+    return heldAbsolute ? accepted.local_cutoff : std::min (current.cutoff, accepted.local_cutoff);
+}
+double Presentation::heldMainValue (Metric metric) const noexcept
+{
+    const auto& c = mainComponent;
+    const auto stopped = c.facts.current.state == KIRIN_TIME_CURRENT_STOPPED;
+    if (havePacket && stopped && c.facts.history_hold && metric <= Metric::truePeak)
+        for (auto it = c.history.rbegin(); it != c.history.rend(); ++it)
+            if (it->first_observed >= accepted.range_start && it->last_observed <= historyCutoff (c))
+            {
+                const auto i = rangeIndex (metric);
+                if (it->valid_count[i] && std::isfinite (it->ranges[i].mean)) return it->ranges[i].mean;
+                break; // don't silently mix earlier windows into the final history row
+            }
+    return std::numeric_limits<double>::quiet_NaN();
+}
 unsigned rangeIndex (Metric metric) noexcept
 {
-    return metric == Metric::psr ? 4u : metric == Metric::correlation ? 3u
-        : static_cast<unsigned> (metric);
+    // The live/current packet contains PLR, but the history ABI contains no PLR lane.
+    switch (metric)
+    {
+        case Metric::momentary: return 0u; case Metric::shortTerm: return 1u;
+        case Metric::truePeak: return 2u; case Metric::correlation: return 3u;
+        case Metric::psr: return 4u; case Metric::plr: return 5u;
+    }
+    return 5u;
 }
 
 bool connects (const KirinTimeHistoryEntryV2& previous,

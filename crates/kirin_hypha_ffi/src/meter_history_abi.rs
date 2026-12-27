@@ -37,7 +37,7 @@ pub struct KirinMeterHistoryEntry {
     pub lufs_s: KirinMeterHistoryRange,
     pub true_peak: KirinMeterHistoryRange,
     pub correlation: KirinMeterHistoryRange,
-    /// 400 ms のサンプルピーク − LUFS-S。曲の中で動く。
+    /// 同じ3秒の最大True Peak − LUFS-S。曲の中で動く。
     pub psr: KirinMeterHistoryRange,
 }
 

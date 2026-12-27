@@ -1,4 +1,4 @@
-//! The live engine behind the Watch and Keep displays measures one continuous 48 kHz stream at
+//! The live engine behind the Watch and Record displays measures one continuous 48 kHz stream at
 //! every native rate. A TRACE pass end restarts only Phase D's own resampler: the live true peak of
 //! a steady tone stays where it was, while restarting the live stream itself would move it.
 use super::*;

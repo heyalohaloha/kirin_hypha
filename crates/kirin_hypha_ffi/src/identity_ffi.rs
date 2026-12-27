@@ -24,6 +24,7 @@ pub(crate) struct IdentityState {
     // can temporarily share it, but watchdog generations never acquire or replace this claim.
     runtime_claim: Option<Arc<instance_identity_lease::InstanceIdentityLease>>,
     claim_failed: bool,
+    pending_clone: Option<Arc<instance_identity_lease::PendingClone>>,
 }
 
 impl IdentityState {
@@ -36,8 +37,25 @@ impl IdentityState {
     }
 
     fn claim_at(&mut self, root: &std::path::Path, role: &str) -> bool {
-        match instance_identity_lease::InstanceIdentityLease::acquire(root, role, &self.instance_id)
-        {
+        use instance_identity_lease::{ClaimProgress, InstanceIdentityLease};
+        let result = if let Some(pending) = self.pending_clone.as_ref() {
+            let Some(result) = pending.take_result() else {
+                return false;
+            };
+            self.pending_clone.take();
+            result
+        } else {
+            match InstanceIdentityLease::begin_claim(root, role, &self.instance_id) {
+                Ok(ClaimProgress::Claimed(claim)) => Ok(claim),
+                Ok(ClaimProgress::Pending(pending)) => {
+                    self.pending_clone = Some(pending);
+                    self.claim_failed = true;
+                    return false;
+                }
+                Err(e) => Err(e),
+            }
+        };
+        match result {
             Ok((id, claim)) => {
                 self.instance_id = id;
                 self.runtime_claim = Some(Arc::new(claim));
@@ -127,6 +145,48 @@ pub unsafe extern "C" fn kirin_hypha_get_identity_v2(
     .unwrap_or(false)
 }
 
+/// Snapshot the claimed locator atomically; never derive the project from a display name.
+/// 0: no locator to show. 1: read. 2: another thread is using the identity right now.
+///
+/// # Safety
+/// A live handle and two distinct writable 65-byte arrays are required.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_signal_identity_read(
+    handle: *mut KirinHyphaEngine,
+    project: *mut [u8; 65],
+    instance: *mut [u8; 65],
+) -> u32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Some(h) = (unsafe { handle.as_ref() }) else {
+            return 0;
+        };
+        let id = match h.identity.try_lock() {
+            Ok(id) => id,
+            Err(std::sync::TryLockError::WouldBlock) => return 2,
+            Err(std::sync::TryLockError::Poisoned(_)) => return 0,
+        };
+        if project.is_null()
+            || instance.is_null()
+            || project == instance
+            || id.claim_failed
+            || id.runtime_claim.is_none()
+            || id.project_hash.len() > 64
+            || id.instance_id.len() > 64
+            || !kirin_measure::is_path_safe_component(&id.project_hash)
+            || !kirin_measure::is_path_safe_component(&id.instance_id)
+        {
+            return 0;
+        }
+        for (target, source) in [(project, &id.project_hash), (instance, &id.instance_id)] {
+            let mut raw = [0u8; 65];
+            raw[..source.len()].copy_from_slice(source.as_bytes());
+            unsafe { target.write(raw) };
+        }
+        1
+    }))
+    .unwrap_or(0)
+}
+
 impl KirinHyphaEngine {
     /// Restore host state before enabling PRE or POST writes.
     ///
@@ -166,6 +226,9 @@ impl KirinHyphaEngine {
                 "ffi.set_identity.daw_session_uuid",
                 event_tag,
             );
+            if identity.instance_id != instance_id {
+                identity.pending_clone.take();
+            }
             identity.instance_id = instance_id;
             identity.name = name;
         }
@@ -175,8 +238,21 @@ impl KirinHyphaEngine {
     pub(crate) fn identity_snapshot(&self) -> IdentityState {
         self.identity
             .lock()
-            .map(|identity| identity.clone())
+            .map(|identity| {
+                let mut snapshot = identity.clone();
+                // A snapshot never owns a worker or advertises the unclaimed restored ID.
+                if snapshot.pending_clone.take().is_some() {
+                    snapshot.instance_id.clear();
+                }
+                snapshot
+            })
             .unwrap_or_default()
+    }
+
+    pub(crate) fn identity_registration_pending(&self) -> bool {
+        self.identity
+            .lock()
+            .map_or(true, |identity| identity.pending_clone.is_some())
     }
 }
 
@@ -330,7 +406,15 @@ mod tests {
             "session".into(),
             "name".into(),
         );
-        assert!(engine.identity.lock().unwrap().claim_at(root.path(), "pre"));
+        assert!(!engine.identity.lock().unwrap().claim_at(root.path(), "pre"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2400);
+        loop {
+            if engine.identity.lock().unwrap().claim_at(root.path(), "pre") {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let claimed = engine.identity_snapshot();
         assert_ne!(claimed.instance_id, "copied-id");
         let handle = &engine as *const super::KirinHyphaEngine as *mut super::KirinHyphaEngine;
@@ -371,3 +455,7 @@ mod tests {
         drop(original);
     }
 }
+
+#[cfg(test)]
+#[path = "identity_clone_pending_tests.rs"]
+mod clone_pending_tests;

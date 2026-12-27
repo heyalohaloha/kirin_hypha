@@ -1,6 +1,8 @@
 #pragma once
 
+#include "HyphaDisplayNumber.h"
 #include "HyphaReferenceComponent.h"
+#include "HyphaReferencePendingUI.h"
 #include "HyphaReferenceRuntimeView.h"
 
 #include <algorithm>
@@ -13,18 +15,47 @@ namespace hypha::reference_ui::notice
 inline juce::String roleUnavailable (int slot, SourceStep step, reference_audition::MatchFailure failure,
                                      const juce::String& rejectionCode = {})
 {
-    if (const auto text = runtime_view::matchFailureText (failure); text.isNotEmpty()) return text;
     const juce::String letter (roleLetter (slot));
+    if (step == SourceStep::sourceReadBlocked) return letter + ": " + stepText (step); // before an older MATCH failure
+    if (const auto text = runtime_view::matchFailureText (failure); text.isNotEmpty()) return text;
+    if (slot == 1 && rejectionCode == "reference_reattach_choose_source")
+        return letter + ": " + stepText (SourceStep::reattachChooseSource);
     if (step == SourceStep::attention && rejectionCode.isNotEmpty())  // 文の無い理由はコードで言う（2026-10-18）
         return letter + ": " + juce::String ("Not usable in Hypha (%1)").replace ("%1", rejectionCode);
     return step == SourceStep::ready ? letter + " could not switch at this playhead. A remains live; retry when " + letter + " is ready."
                                      : letter + ": " + stepText (step);
 }
 
+// A press that had been waiting was answered with its own reason; the role may be ready again by now.
+inline juce::String answeredPress (const reference_audition::PendingAuditionView& answer, int slot, const juce::String& otherwise)
+{
+    if (answer.slot != slot || answer.waiting()) return otherwise;
+    const auto letter = juce::String (roleLetter (slot)) + ": ";
+    if (answer.reasonCode == reference_audition::sourceReadBlocked) return letter + stepText (SourceStep::sourceReadBlocked);
+    if (answer.reasonCode == reference_audition::sourceReadInterrupted)
+        return letter + "macOS blocked the file for a moment. Press " + juce::String (roleLetter (slot)) + " again.";
+    return answer.reasonCode == "reference_selection_changed"
+        ? letter + "the song changed while the press waited. Press " + juce::String (roleLetter (slot)) + " again." : otherwise;
+}
+inline juce::String answeredPress (const reference_audition::Snapshot& state, int slot, const juce::String& otherwise)
+{
+    const auto aside = state.refusedAside.slot == slot ? refusedAsideText (state.refusedAside) : juce::String();
+    return aside.isNotEmpty() ? aside : answeredPress (state.pendingAudition, slot, otherwise);
+}
+
+// BLIND が始まらなかった訳。macOS に断られた時はその理由、ほかは今までの文。
+inline juce::String blindNotStarted (const reference_audition::Snapshot& state)
+{
+    for (const auto* answer : { &state.refusedAside, &state.pendingAudition })
+        if (answer->blind && ! answer->waiting())
+            if (const auto why = refusedAsideText (*answer); why.isNotEmpty()) return why;
+    return "Blind not started. Check both sources";
+}
+
 // 申し出のボタンの文。足りない量は状態の行が言う。
 inline juce::String lowerAOfferAction (double neededAttenuationDb)
 {
-    return "LOWER A " + juce::String (-neededAttenuationDb, 1) + " DB";
+    return "LOWER A " + hypha::display_number::fixedAscii (-neededAttenuationDb, 1) + " dB";
 }
 
 // Kirin OS の項目を外した：最初の名前と数、なぜ（名前の字）と直し方（Kirin OS で名前を直す。ほかは準備し直す）。
@@ -45,16 +76,4 @@ inline juce::String librarySkipped (const std::vector<reference_audition::Runtim
                  : name + " and " + more + " more were not read. Prepare them again in Kirin OS.";
 }
 
-// 300% 未満で C を押して、その画面を開いた。
-inline juce::String pageOpened (int slot, bool playable)
-{
-    const juce::String letter (roleLetter (slot));
-    return playable ? letter + " opened at 300%. Press " + letter + " to listen." : letter + " opened at 300%.";
-}
-
-// C を押して広げた窓が元に戻ったときは、今の事実と次の手を言う。
-inline juce::String roomRequired()
-{
-    return "C opens at 300%. Choose 300% from the size menu.";
-}
 }

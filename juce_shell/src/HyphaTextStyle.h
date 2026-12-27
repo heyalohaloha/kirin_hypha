@@ -32,7 +32,7 @@ void draw (juce::Graphics&, const juce::String&, juce::Rectangle<int>,
 void drawEllipsized (juce::Graphics&, const juce::String&, juce::Rectangle<int>,
                      juce::Justification);
 void drawEllipsizedKeepingVersion (juce::Graphics&, const juce::String&, juce::Rectangle<int>,
-                                   juce::Justification);
+                                   juce::Justification, LabelPolicy = LabelPolicy::localized);
 // The lines Japanese `shown` breaks into at `width` in `font`: a line never starts with closing
 // punctuation or a small kana, never ends with an opening bracket, and keeps phrases and fixed terms whole.
 juce::StringArray japaneseLines (const juce::String& shown, const juce::Font&, float width);
@@ -43,6 +43,7 @@ float wrappedHeight (const juce::String& shown, const juce::Font&, int width);
 // The height drawLines gives `text` at `width`: in the current language, and in the native font
 // when that is Japanese.
 float shownWrappedHeight (const juce::String& text, const juce::Font&, int width, LabelPolicy = LabelPolicy::localized);
+int shownWrappedLineCount (const juce::String& text, const juce::Font&, int width, LabelPolicy = LabelPolicy::localized);
 // Up to `maximumLines` lines, wrapped at spaces (or anywhere in Japanese) and never compressed.
 void drawLines (juce::Graphics&, const juce::String&, juce::Rectangle<int>,
                 juce::Justification, int maximumLines, LabelPolicy = LabelPolicy::localized);
@@ -56,6 +57,18 @@ void drawText (juce::Graphics&, const juce::String&, juce::Rectangle<float>,
 void drawText (juce::Graphics&, const juce::String&, int x, int y, int width, int height,
                juce::Justification, bool useEllipsesIfTooLong = true);
 
+// A user name already fitted in a chosen font. Keep the same face and exact rectangle,
+// including the original integer or fractional placement; do not translate or refit it.
+void drawMeasured (juce::Graphics&, const juce::String&, juce::Rectangle<int>,
+                   const juce::Font&, juce::Justification);
+void drawMeasured (juce::Graphics&, const juce::String&, juce::Rectangle<float>,
+                   const juce::Font&, juce::Justification);
+
+// Record one actual tabular paint after its glyphs are drawn, without painting
+// or translating a second string. Use the drawn run bounds, not a model value.
+void noteOverwideTabularText (const juce::String&); // test log only
+void observePaintedTabularText (juce::Graphics&, const juce::String&, juce::Rectangle<float> ink);
+
 // What the screen said, for tests: while a log lives on this thread, every call above that draws
 // appends the text it drew (in the current language, after any ellipsis), in drawing order, and the
 // area it was drawn in (in the coordinates of that call; empty when a caller adds text itself).
@@ -64,14 +77,42 @@ class ShownTextLog final
 public:
     ShownTextLog() noexcept;
     ~ShownTextLog();
+    struct NativeTextMetric
+    {
+        juce::String requested, sentToPaint, family, style, resolvedFamily, resolvedStyle;
+        juce::Rectangle<float> area, clip;
+        float required {}, sentWidth {}, height {}, ascent {}, descent {}, kerning {};
+    };
+    const auto& nativeMetrics() const noexcept { return measured; }
+    void enableNativeMetrics() noexcept { captureNative = true; }
+    void captureNativeMetric (juce::Graphics& g, const juce::String& painted,
+                              juce::Rectangle<float> area, const juce::String& requested)
+    {
+        if (! captureNative) return;
+        const auto& source = requested.isEmpty() ? painted : requested;
+        if (! requiresJapaneseGlyphs (source)) return;
+        const auto font = g.getCurrentFont();
+        const auto face = font.getTypefacePtr();
+        measured.push_back ({ source, painted, font.getTypefaceName(), font.getTypefaceStyle(),
+                              face != nullptr ? face->getName() : juce::String {},
+                              face != nullptr ? face->getStyle() : juce::String {},
+                              area, g.getClipBounds().toFloat(),
+                              font.getStringWidthFloat (source), font.getStringWidthFloat (painted),
+                              font.getHeight(), font.getAscent(), font.getDescent(), font.getExtraKerningFactor() });
+    }
     const juce::StringArray& texts() const noexcept { return entries; }
     const std::vector<juce::Rectangle<float>>& areas() const noexcept { return placed; }
-    void clear() noexcept { entries.clearQuick(); placed.clear(); }
+    void clear() noexcept { entries.clearQuick(); placed.clear(); overwide.clearQuick(); measured.clear(); }
+    // Text and area logged before JUCE draws are not proof the glyphs fit.
+    void noteOverwideLine (const juce::String& value) { overwide.addIfNotAlreadyThere (value); }
+    bool hasOverwideLine (const juce::String& value) const { return overwide.contains (value); }
     void add (const juce::String& text, juce::Rectangle<float> area = {}) { entries.add (text); placed.push_back (area); }
 
 private:
-    juce::StringArray entries;
+    juce::StringArray entries, overwide;
     std::vector<juce::Rectangle<float>> placed;
+    bool captureNative = false;
+    std::vector<NativeTextMetric> measured;
     ShownTextLog* outer = nullptr;
     JUCE_DECLARE_NON_COPYABLE (ShownTextLog)
 };

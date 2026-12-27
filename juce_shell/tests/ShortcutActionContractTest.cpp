@@ -158,7 +158,7 @@ void verifyShortcutEditorActions()
             throw std::runtime_error ("Local Blind refusal was not visible");
     };
     (editor.get()->*shortcutMember (ShortcutBlindSource {})) (1);
-    requireLocalNotice ("SOURCE COULD NOT BE SELECTED");
+    requireLocalNotice ("SWITCH FAILED. CHOOSE AGAIN");
     (editor.get()->*shortcutMember (ShortcutBlindReveal {}))();
     requireLocalNotice ("CHOOSE AN ANSWER AFTER BOTH PASSES");
     view.onDomainChange (observatory::Domain::time);
@@ -188,10 +188,14 @@ void verifyShortcutEditorActions()
         throw std::runtime_error ("Domain menu choice after BLIND began was not refused on the BLIND screen");
    #endif
     if (i18n::translate ("Reset Meter Session?", i18n::Language::japanese)
-        != juce::String::fromUTF8 (u8"Meter Sessionをリセットしますか"))
+        != juce::String::fromUTF8 (u8"メーターの集計をリセットしますか"))
         throw std::runtime_error ("RESET Japanese lookup failed");
+    if (i18n::translate ("Starts a new Meter Session and clears I, LRA, MAX, SONG and history. Saved results are unchanged.",
+                         i18n::Language::japanese)
+        != juce::String::fromUTF8 (u8"新しい集計を開始し、I・LRA・MAX・SONG・履歴を消去します。保存済みの結果は変更しません。"))
+        throw std::runtime_error ("RESET localization must distinguish meter totals from saved results");
     if (i18n::translate ("Press Return to choose a PRE", i18n::Language::japanese)
-        != juce::String::fromUTF8 (u8"Returnを押してPREを選びます"))
+        != juce::String::fromUTF8 (u8"Returnを押してPREを選択します"))
         throw std::runtime_error ("PAIR Japanese lookup failed");
     auto& watchPresent = editor.get()->*shortcutMember (ShortcutWatchPresent {});
     watchPresent = true;
@@ -282,7 +286,7 @@ void verifyShortcutEditorActions()
         throw std::runtime_error ("Reference or PRE/POST BLIND action unavailable");
     reference_ui::State versionChosen;
     versionChosen.separateComparisons = versionChosen.libraryReceived = versionChosen.aAvailable = true;
-    versionChosen.versionReady = true;
+    versionChosen.versionReady = versionChosen.versionArmable = true;
     versionChosen.osAccess = os_access::State::ready;
     versionChosen.comparisonSlot = 1;
     versionChosen.versionId = "v1";

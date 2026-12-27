@@ -1,6 +1,6 @@
 // Read-only reconciliation of retained LS downloads and current API metadata.
 import { digest, fileFact, readJson, resolveInput, safeStatePath, validateReport } from './hypha_release_contract.mjs';
-import { artifactPaths } from './hypha_release_local.mjs';
+import { artifactPaths, pkgVerificationFile, pkgVerificationTargets } from './hypha_release_local.mjs';
 import { loadMacShipBundleManifest } from './kirin_hypha_ship_bundles.mjs';
 import { loadMacAaxBundleManifest } from './kirin_hypha_aax_bundles.mjs';
 
@@ -32,6 +32,17 @@ export async function verifyRetainedLs(state, run) {
 
 // Inspect the retained LS preparation without rewriting the operator's state file.
 export async function verifyPreparedLs(state, run) {
+  if (!state.inputs.lsState) {
+    // No Lemon Squeezy: re-check the retained PKG verification state for this candidate.
+    const file = pkgVerificationFile(state), retained = readJson(file), expected = pkgVerificationTargets(state);
+    if (digest(retained.artifacts) !== digest(expected.artifacts)
+        || digest(retained.expectedPayloads) !== digest(expected.expectedPayloads)) {
+      throw new Error('Retained PKG verification differs from this candidate');
+    }
+    await run('node', ['scripts/ls_release/kirin_hypha_ls_dry_run.mjs', '--state', file, '--with-apple-verification',
+      '--without-ls-targets'], { capture: true });
+    return fileFact(file);
+  }
   const file = safeStatePath(state.root, resolveInput(state, state.inputs.lsState));
   const ls = readJson(file), pkgFile = artifactPaths(state)[0], pkg = readJson(`${pkgFile}.json`);
   if (ls.product?.version !== state.candidate.version || !ls.lemonSqueezy?.products?.length

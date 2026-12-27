@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaMaterialCache.h"
 #include "../src/HyphaObservatoryResizeContract.h"
@@ -72,7 +73,8 @@ inline void verifyMagnifiedInspectionBudget()
     KIRIN_MAGNIFIED_REQUIRE (observatory::displayViewport (1800, 1200).scale == 2.0f);
 
     material_cache::Lifetime editorMaterial;
-    observatory::View shell (observatory::Role::post);
+    const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+    auto& shell = *shellHeap;
     shell.setSize (900, 600);
     shell.setObservatoryFrame (compact_review::frame(), true);
     shell.setWatchDisplay (compact_review::watch(), true);
@@ -94,6 +96,7 @@ inline void verifyMagnifiedInspectionBudget()
         { "LEVEL", viewPage (observatory::Domain::level) },
         { "TIME", viewPage (observatory::Domain::time) },
         { "SPACE", viewPage (observatory::Domain::space) },
+        { "MEASURE", viewPage (observatory::Domain::measure) },
         { "FREQ landscape", [&shell, &landscape] (juce::Graphics& g) {
               if (shell.domain() != observatory::Domain::frequency)
                   shell.setDomain (observatory::Domain::frequency);

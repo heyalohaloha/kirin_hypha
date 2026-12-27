@@ -3,9 +3,13 @@
 #include "TestTemporaryDirectory.h"
 #include "AtomicFile.h"
 #include "HyphaMetricSharedZero.h"
+#include "HyphaSharedZeroReader.h"
+#include <chrono>
 #include "HyphaMetricChainDemand.h"
 #include <iostream>
 #include <stdexcept>
+#include <cstdlib>
+#include <thread>
 
 using namespace hypha::metric_needle;
 namespace
@@ -142,6 +146,151 @@ struct Fixture
     juce::File file (Face face) const
     { return root.getChildFile (scope + "-" + juce::String (static_cast<int> (face)) + ".txt"); }
 };
+void readerLifecycle()
+{
+    Fixture fixture;
+    require(fixture.root.createDirectory().wasOk(),"isolated fixture");
+    juce::WaitableEvent entered,release;
+    std::atomic<bool> first{true};
+    auto path=[&](const juce::String& key){return fixture.root.getChildFile(key+"-"+juce::String(static_cast<int>(Face::psr))+".txt");};
+    auto write=[&](const juce::String& key,juce::int64 time){
+        require((! path(key).exists() || path(key).deleteFile()) && path(key).appendText(SharedMetricZero::encoded(key,owner,example(),time)),"write fixture");
+    };
+    write(scope,juce::Time::currentTimeMillis());
+    {
+        hypha::shared_zero::Reader reader(fixture.root,fixture.root,[&]{
+            if(first.exchange(false)){entered.signal(); require(release.wait(15000),"fixture gate");}
+        });
+        reader.metric(scope,Face::psr,48000,2,true);
+        require(entered.wait(5000),"reader entered");
+        for(int i=0;i<100;++i) {
+            auto then=std::chrono::steady_clock::now();
+            auto got=reader.metric(otherScope,Face::psr,48000,2,true);
+            require(got.status==Status::unavailable,"old scope unavailable");
+            require(std::chrono::steady_clock::now()-then<std::chrono::milliseconds(100),"UI not blocked");
+            juce::Thread::sleep(100);
+        }
+        // A same-named reference belonging to the new chain is not the old one.
+        write(otherScope,juce::Time::currentTimeMillis());
+        release.signal();
+        bool ready=false;
+        for(const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(1);
+            std::chrono::steady_clock::now()<until;) {
+            auto got=reader.metric(otherScope,Face::psr,48000,2,true);
+            if(got.status==Status::ready){ready=true;break;}
+            std::this_thread::yield();
+        }
+        require(ready,"new chain reads after delayed old result retired");
+        // The original publication time, not the polling time, bounds the lease.
+        juce::Thread::sleep(1600);
+        require(reader.metric(otherScope,Face::psr,48000,2,true).status==Status::unavailable,"expired");
+        write(otherScope,juce::Time::currentTimeMillis()+10000);
+        juce::Thread::sleep(300);
+        require(reader.metric(otherScope,Face::psr,48000,2,true).status==Status::unavailable,"future stamp");
+    } // no background read survives module/processor owner.
+}
+
+void deferredDemandRead()
+{
+    using namespace std::chrono;
+    Fixture fixture; ChainDemand pre(fixture.root);
+    const demand_read::Key key{scope,48000,2}, other{otherScope,48000,2};
+    const auto publish=[&]{pre.request(scope,48000,2,true);};
+    publish();
+    std::atomic<unsigned> reads{};
+    std::atomic<bool> slow{},entered{},release{};
+    demand_read::Reader reader(fixture.root,[&]{
+        ++reads;
+        if(slow.load()) {
+            entered=true;
+            while(!release.load())std::this_thread::sleep_for(milliseconds(1));
+        }
+    });
+    struct ReleaseOnExit {std::atomic<bool>& release;~ReleaseOnExit(){release=true;}} guard{release};
+    // A slow machine may need long to read again; what must never come is watched for 2 s.
+    auto wait=[&](const auto& k,bool renew){
+        const auto until=steady_clock::now()+seconds(renew?20:2);
+        while(steady_clock::now()<until){
+            if(renew)publish();
+            if(reader.wanted(k))return true;
+            std::this_thread::sleep_for(milliseconds(10));
+        }
+        return false;
+    };
+    require(wait(key,true),"N1867 selected peer reread permits current demand");
+    require(!reader.wanted(other),"N1867 no inherited scope result");
+    require(wait(key,true),"N1867 original scope recovers");
+    require(!reader.wanted(key,juce::Time::currentTimeMillis()-10000),"N1867 backward clock invalidates receipt");
+    require(wait(key,true),"N1867 current clock recovers");
+    pre.withdraw();
+    // An accepted receipt is trusted for 250 ms at most; after that a removed request is not wanted.
+    std::this_thread::sleep_for(milliseconds(300));
+    require(!wait(key,false),"N1867 deletion/expiry cannot persist");
+    publish();
+    require(wait(key,true),"N1867 current lease recovers");
+    // Delay genuinely blocks worker I/O; 10 s test opt-in on supervisor native machine.
+    slow=true;reader.invalidate();
+    const auto limit=steady_clock::now()+seconds(2);
+    while(!entered && steady_clock::now()<limit){(void)reader.wanted(key);std::this_thread::sleep_for(milliseconds(10));}
+    require(entered.load(),"N1867 worker delay entered");
+    const auto begin=steady_clock::now();
+    const auto hold=std::getenv("KIRIN_N1867_SLOW_READ")? seconds(10):milliseconds(150);
+    const auto end=begin+hold;
+    double peak=0;
+    while(steady_clock::now()<end) {
+        const auto at=steady_clock::now();
+        require(!reader.wanted(other),"N1867 switch during old read must fail closed");
+        peak=std::max(peak,duration<double,std::milli>(steady_clock::now()-at).count());
+        std::this_thread::sleep_for(milliseconds(10));
+    }
+    release=true; slow=false;
+    std::cout<<"N1867 deferred reader UI peak ms "<<peak<<'\n';
+    require(peak<50.,"N1867 no 10s wait on UI");
+    require(!wait(other,false),"N1867 late old result cannot create new scope lease");
+    publish();require(wait(key,true),"N1867 module still serves original after cancelled result");
+}
+
+void deferredDemandDisappearingSelectedPeer()
+{
+    using namespace std::chrono;
+    for (bool replace : {false,true}) {
+        Fixture fixture; ChainDemand old(fixture.root), successor(fixture.root);
+        const demand_read::Key key{scope,48000,2};
+        std::atomic<bool> slow{}, entered{}, release{};
+        demand_read::Reader reader(fixture.root,[&]{
+            if(slow.load()){entered=true;while(!release.load())std::this_thread::sleep_for(milliseconds(1));}
+        });
+        struct ReleaseOnExit{std::atomic<bool>& flag;~ReleaseOnExit(){flag=true;}} guard{release};
+        const auto publish=[&](ChainDemand& peer){peer.request(scope,48000,2,true);};
+        auto wait=[&](ChainDemand& peer){
+            const auto until=steady_clock::now()+seconds(20);
+            while(steady_clock::now()<until){publish(peer);if(reader.wanted(key))return true;std::this_thread::sleep_for(milliseconds(10));}
+            return false;
+        };
+        require(wait(old),"N1867 selected peer genuinely accepted before delay");
+        slow=true;
+        const auto ready=steady_clock::now()+seconds(2);
+        while(!entered && steady_clock::now()<ready){(void)reader.wanted(key);std::this_thread::sleep_for(milliseconds(10));}
+        require(entered.load(),"N1867 reader blocked before peer change");
+        old.withdraw();
+        if(replace)publish(successor);
+        // The permitted snapshot age is 250ms; no new admission once expired.
+        std::this_thread::sleep_for(milliseconds(251));
+        const auto end=steady_clock::now()+(std::getenv("KIRIN_N1867_SLOW_READ")?seconds(10):milliseconds(150));
+        unsigned starts=0,attempts=0;
+        while(steady_clock::now()<end) {
+            if(replace)publish(successor);
+            ++attempts;if(reader.wanted(key))++starts;
+            std::this_thread::sleep_for(milliseconds(10));
+        }
+        release=true;slow=false;
+        std::cout<<"N1867 selected-peer "<<(replace?"replaced":"deleted")<<" attempts "<<attempts<<" old accepted "<<starts<<'\n';
+        require(attempts>0 && starts==0,"N1867 stale accepted-start count must be zero");
+        if(replace)require(wait(successor),"N1867 only newly read successor can start");
+        else {std::this_thread::sleep_for(milliseconds(300));require(!reader.wanted(key),"N1867 missing peer remains unavailable");}
+    }
+}
+
 void chainDemand()
 {
     Fixture fixture;
@@ -245,6 +394,44 @@ void scopeOwnerRelease()
     require (selected.selectionOwnership (scope, true, true) != nullptr, "demand can resume on another selected POST");
     require (!unselected.selectionOwnership (otherScope, true, false), "idle POST never reserves another scope");
 }
+void deferredScopeOwnerRelease()
+{
+    Fixture fixture;
+    {
+        ChainDemand first(fixture.root), second(fixture.root);
+        auto waitForOwner=[](ChainDemand& d,const juce::String& s)
+        {
+            const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+            do
+            {
+                if (auto owner=d.deferredSelectionOwnership(s,true,true)) return owner;
+                std::this_thread::yield();
+            } while (std::chrono::steady_clock::now()<deadline);
+            return std::shared_ptr<void>{};
+        };
+        require(!first.deferredSelectionOwnership(scope,true,true),"first request never claims synchronously");
+        auto lease=waitForOwner(first,scope);
+        require(lease!=nullptr,"deferred owner received");
+        require(!second.deferredSelectionOwnership(scope,true,true),"second request pending");
+        require(!first.deferredSelectionOwnership(otherScope,false,false),"release old processor lease");
+        require(!second.deferredSelectionOwnership(scope,true,true),"old worker lease prevents second ownership");
+        lease.reset();
+        auto successor=waitForOwner(second,scope);
+        require(successor!=nullptr,"handoff follows real release");
+        successor.reset();
+        require(!second.deferredSelectionOwnership(otherScope,false,false),"second releases");
+    }
+    auto fence=hypha::ui_write::Queue::shared().submit("fixture-fence","",true,{},
+        [](const hypha::ui_write::Queue::Guard&){return true;});
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    while(!hypha::ui_write::Queue::finished(fence) && std::chrono::steady_clock::now()<deadline)
+        std::this_thread::yield();
+    require(hypha::ui_write::Queue::persisted(fence),"all deferred fixture work drained");
+    hypha::tests::recordPathsBeforeRemoval(fixture.root);
+}
+
+#include "MetricSharedZeroSlowClearPart.h"
+
 void transport()
 {
     Fixture fixture;
@@ -293,6 +480,6 @@ void transport()
 }
 int main()
 {
-    try { wire(); reasons(); transport(); chainDemand(); scopeOwnerRelease(); leasePublicationEpoch(); staleDemandPopulation(); std::cout << "Metric shared zero passed\n"; return 0; }
+    try { wire(); reasons(); readerLifecycle(); transport(); chainDemand(); deferredDemandRead(); deferredDemandDisappearingSelectedPeer(); scopeOwnerRelease(); deferredScopeOwnerRelease(); slowClearSurvivesDeselection(); leasePublicationEpoch(); staleDemandPopulation(); std::cout << "Metric shared zero passed\n"; return 0; }
     catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

@@ -1,0 +1,14 @@
+"Choose an app" = "アプリを選びます";
+"Select" = "選ぶ";
+"Cancel" = "キャンセル";
+"No apps available" = "選べるアプリがありません";
+"Audio output active" = "音声出力あり（受信は未確認）";
+"Could not list apps. Reopen the picker." = "一覧を取得できません。選択画面を開き直します。";
+
+"Scroll to see more apps" = "スクロールで他のアプリを表示";
+
+"Protected or external audio may be unavailable." = "保護された音声や外部機器への再生は比較できない場合があります。";
+
+"Unnamed app (%d)" = "名称不明のアプリ (%d)";
+
+"That app has quit. Choose another app." = "このアプリは終了しました。別のアプリを選びます。";

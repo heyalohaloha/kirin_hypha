@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaMainFrame.h"
 #include "../src/HyphaObservatoryView.h"
@@ -83,7 +84,8 @@ inline void verifyColdWarmAndMovedOrigins()
         juce::Component root, component;
         root.setSize (width, height);
         root.getProperties().set (key_light::rootProperty, true);
-        observatory::View shell (observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize (width, height);
         shell.setDomain (observatory::Domain::frequency);
         const auto body = shell.analysisBodyBounds();

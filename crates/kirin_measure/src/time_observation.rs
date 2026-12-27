@@ -1,9 +1,11 @@
 //! Original, unaggregated TIME facts. Owned only by the non-RT Meter Session.
 use std::collections::VecDeque;
+use std::num::NonZeroU8;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::pass_facts::{PassFacts, PassPoint};
 use serde::{Deserialize, Serialize};
 
 pub const TIME_RAW_CAPACITY: usize = 64;
@@ -12,6 +14,15 @@ pub const TIME_CURRENT_TTL: Duration = Duration::from_millis(400);
 pub const TIME_COMPARISON_TTL: Duration = Duration::from_millis(1000);
 pub const TIME_VALUE_COUNT: usize = 6;
 pub const TIME_PSR: usize = 3;
+
+#[path = "pair_timing.rs"]
+pub mod pair_timing;
+pub use pair_timing::PairTiming;
+
+/// Measurement thread only: the timing evidence of one complete cell.
+pub(super) fn pair_timing(interleaved: &[f64], channels: usize) -> PairTiming {
+    PairTiming::measure(interleaved, channels)
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TimeSourceSpan {
@@ -34,6 +45,47 @@ impl TimeSourceSpan {
     }
 }
 
+/// Optional continuous endpoint in the internal TIME exchange, not Watch v2/link.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TimeAuxiliaryClock {
+    endpoint: i64,
+    source: NonZeroU8,
+}
+
+const _: () = assert!(std::mem::size_of::<Option<TimeAuxiliaryClock>>() <= 16);
+
+impl TimeAuxiliaryClock {
+    pub(crate) fn new(source: crate::AuxiliaryClockSource, endpoint: i64) -> Option<Self> {
+        Some(Self {
+            endpoint,
+            source: NonZeroU8::new(source as u8)?,
+        })
+    }
+
+    fn offset_from(self, pre: Self) -> Option<i128> {
+        (self.source == pre.source).then_some(i128::from(self.endpoint) - i128::from(pre.endpoint))
+    }
+}
+
+fn decode_time_auxiliary<'de, D>(input: D) -> Result<Option<TimeAuxiliaryClock>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // Treat a missing or unrecognized source as absent, not as authority for a join.
+    #[derive(Deserialize)]
+    struct Wire {
+        endpoint: i64,
+        source: u8,
+    }
+    let raw = Option::<Wire>::deserialize(input)?;
+    Ok(raw.and_then(|raw| {
+        TimeAuxiliaryClock::new(
+            crate::AuxiliaryClockSource::from_abi(raw.source),
+            raw.endpoint,
+        )
+    }))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TimeWirePoint {
     pub span: TimeSourceSpan,
@@ -42,6 +94,12 @@ pub struct TimeWirePoint {
     pub endpoint: Option<i64>,
     pub clock: u8,
     pub usable: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "decode_time_auxiliary"
+    )]
+    pub auxiliary: Option<TimeAuxiliaryClock>,
     /// Complete input coverage in this clock run; absent older publications cannot prove windows.
     #[serde(default)]
     pub continuous_frames: u64,
@@ -57,6 +115,13 @@ pub struct TimeWirePoint {
     /// LEVEL CREST at the same 400 ms aperture; not an extra TIME ABI value.
     #[serde(default)]
     pub crest: Option<f64>,
+    /// Which passage of the audio this is. Absent from an older PRE and from an offline render.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass: Option<PassFacts>,
+    /// 5 ms level steps and the peak position inside this cell. Evidence for an unreported
+    /// PRE/POST delay only; a point without it cannot prove or disprove one.
+    #[serde(default, skip_serializing_if = "PairTiming::is_absent")]
+    pub timing: PairTiming,
     /// M, S, TP, PSR, PLR, CORR, all at this complete 100 ms boundary.
     pub values: [Option<f64>; TIME_VALUE_COUNT],
 }
@@ -69,23 +134,41 @@ impl TimeWirePoint {
             && self.observed != 0
             && self.values.into_iter().flatten().all(f64::is_finite)
             && self.crest.is_none_or(f64::is_finite)
+            && self.timing.valid()
             && self.clock <= 2
             && (!self.usable || self.clock == 0 || self.endpoint.is_some())
     }
 
-    pub fn window_proven(self, metric: usize) -> bool {
+    /// The whole audio window behind one value, in frames. `None`: not a windowed value.
+    pub(crate) fn window_frames(self, metric: usize) -> Option<u64> {
         let milliseconds = match metric {
             0 | 2 => 400,
             1 | 3 | 5 => 3000,
-            _ => return false,
+            _ => return None,
         };
+        (self.span.sample_rate != 0)
+            .then(|| (u64::from(self.span.sample_rate) * milliseconds).div_ceil(1000))
+    }
+
+    pub fn window_proven(self, metric: usize) -> bool {
         // LEVEL/TIME retain the host-clock pairing contract even when the optional
         // presentation-latency callback is absent. Aperture coverage is still mandatory.
-        self.continuous_frames >= (u64::from(self.span.sample_rate) * milliseconds).div_ceil(1000)
+        self.window_frames(metric)
+            .is_some_and(|frames| self.continuous_frames >= frames)
     }
 
     pub fn exact_key(self) -> Option<(u8, i64)> {
         (self.usable && matches!(self.clock, 1 | 2)).then_some((self.clock, self.endpoint?))
+    }
+
+    pub(crate) fn auxiliary_source(self) -> Option<u8> {
+        self.auxiliary.map(|clock| clock.source.get())
+    }
+
+    pub(crate) fn auxiliary_offset_from(self, pre: Self) -> Option<i128> {
+        self.auxiliary
+            .zip(pre.auxiliary)
+            .and_then(|(post, pre)| post.offset_from(pre))
     }
 
     pub(crate) fn comparison_clock_proven(self, other: Self) -> bool {
@@ -125,6 +208,9 @@ pub(super) struct TimeObservations {
     points: VecDeque<TimeRawPoint>,
     clock_definition: Option<(crate::CaptureClockSource, crate::PresentationLatencySamples)>,
     clock_origin: Option<i64>,
+    /// Unlike `points`, these outlive a position jump: a late publication still names its lap.
+    passes: VecDeque<PassPoint>,
+    heard: u64,
 }
 
 impl TimeObservations {
@@ -134,7 +220,42 @@ impl TimeObservations {
             points: VecDeque::with_capacity(TIME_RAW_CAPACITY),
             clock_definition: None,
             clock_origin: None,
+            passes: VecDeque::with_capacity(TIME_RAW_CAPACITY),
+            heard: 0,
         }
+    }
+
+    /// Every observation, complete or not. `observed` is its endpoint on the session's own count.
+    pub(super) fn note_passage(
+        &mut self,
+        observed: u64,
+        clock: &crate::meter_clock::MeterObservationClock,
+    ) -> Option<PassFacts> {
+        self.heard = self.heard.saturating_add(clock.frames);
+        let facts = PassFacts {
+            at: clock.heard?.ns,
+            run: clock.continuous_frames,
+            heard: self.heard,
+            returned: clock.returned,
+        };
+        if self.passes.len() == TIME_RAW_CAPACITY {
+            self.passes.pop_front();
+        }
+        self.passes.push_back(PassPoint { observed, facts });
+        Some(facts)
+    }
+
+    pub(super) fn passes(&self) -> Vec<PassPoint> {
+        self.passes.iter().copied().collect()
+    }
+
+    /// Input was lost: no window may reach across it.
+    pub(super) fn cut_heard(&mut self) {
+        self.heard = 0;
+    }
+
+    pub(super) fn latest(&self) -> Option<&TimeRawPoint> {
+        self.points.back()
     }
 
     pub(super) fn push(&mut self, wire: TimeWirePoint, completed: Instant) {
@@ -162,6 +283,8 @@ impl TimeObservations {
     pub(super) fn reset(&mut self) {
         self.token.store(next_token(), Ordering::Release);
         self.points.clear();
+        self.passes.clear();
+        self.heard = 0;
     }
 
     pub(super) fn tail(&self, capacity: usize) -> Vec<TimeRawPoint> {

@@ -374,8 +374,16 @@ export function loadPrivateReaperConfig(file, repository = path.resolve(path.dir
   catch { throw new Error('Invalid private config'); }
 }
 
-async function recordOperationsGuided(config) {
+function checkOperationStart(config) {
+  if (config.scope === 'host' && (config.candidate?.version === '1.1.60'
+      || /(?:^|-)1\.1\.60(?:-|$)/.test(config.candidate?.id))) {
+    throw new Error('1.1.60 cannot start a Record. See docs/release/presign_smoke.md for manual host evidence before freeze.');
+  }
   if (config.scope === 'host') checkCaptureSource(config);
+}
+
+async function recordOperationsGuided(config) {
+  checkOperationStart(config);
   initOperationLog(config.operationsLog, config.candidate, config.bindingSha256, config.capture);
   const input = createInterface({ input: process.stdin, terminal: false });
   let index = 0;
@@ -400,7 +408,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       process.stdout.write('Operation log complete\n');
     } else if (args[0] === '--init-operations' && args.length === 2) {
       const config = loadPrivateReaperConfig(args[1]);
-      if (config.scope === 'host') checkCaptureSource(config);
+      checkOperationStart(config);
       initOperationLog(config.operationsLog, config.candidate, config.bindingSha256, config.capture);
       process.stdout.write('Operation log initialized\n');
     } else if (args[0] === '--event' && args.length === 3) {

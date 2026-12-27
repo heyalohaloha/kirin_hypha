@@ -271,15 +271,9 @@ fn absolute_mode_retains_short_forward_gap_but_clears_backwards_and_mode_change(
 
     let backwards = vec![0.125_f32; 4_800 * 2];
     assert!(runtime.push_block_from_audio(&backwards, 2, Some(0)));
-    let backwards_deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < backwards_deadline
-        && runtime.try_absolute_history().is_none_or(|history| {
-            history.frames().len() != 1
-                || history.newest().map(|frame| frame.presentation_end_samples) != Some(4_800)
-        })
-    {
-        thread::sleep(Duration::from_millis(2));
-    }
+    // The worker acknowledges this audio after handling its timeline. The
+    // acknowledgement does not prove the restarted history fields checked below.
+    assert!(runtime.wait_for_input_for_test(Duration::from_secs(3)));
     let restarted = runtime.try_absolute_history().unwrap();
     assert_eq!(restarted.frames().len(), 1);
     assert_eq!(restarted.newest().unwrap().presentation_end_samples, 4_800);

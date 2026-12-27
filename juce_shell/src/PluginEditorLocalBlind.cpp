@@ -38,7 +38,7 @@ void KirinHyphaEditor::configureLocalBlindProduct()
     {
         const auto reason = processorRef.localBlindCaptureAvailability();
         if (reason == hypha::local_blind::CaptureAdmission::pairRequired) showCandidateMenu();
-        else if (reason == hypha::local_blind::CaptureAdmission::keepBusy) closeLocalBlindProduct();
+        else if (reason == hypha::local_blind::CaptureAdmission::recordBusy) closeLocalBlindProduct();
     };
     localBlindView.onStart = [this] (bool approveLowerPost)
     {
@@ -62,7 +62,7 @@ void KirinHyphaEditor::configureLocalBlindProduct()
     localBlindView.onSelectStimulus = [this] (int stimulus)
     {
         if (! processorRef.selectLocalBlindProductStimulus (stimulus))
-            localBlindView.setActionNotice ("SOURCE COULD NOT BE SELECTED");
+            localBlindView.setActionNotice ("SWITCH FAILED. CHOOSE AGAIN");
         refreshLocalBlindProduct();
     };
     localBlindView.onAnswer = [this] (hypha::local_blind::TrialAnswer answer)
@@ -109,10 +109,11 @@ void KirinHyphaEditor::openLocalBlindProduct()
     {
         localBlindPreflight = false;
         localBlindOpen = true;
+        publishWatchWindow (isVisible() && (getPeer() == nullptr || isShowing()));
         refreshLocalBlindProduct();
         return;
     }
-    // 動いている比較・Blind（開くと LISTEN を止める）は、開く前に言う。Keep・組・再生・Reference の下げと試聴は、
+    // 動いている比較・Blind（開くと LISTEN を止める）は、開く前に言う。Record・組・再生・Reference の下げと試聴は、
     // 開いた画面が直し方と一緒に言う（localBlindCaptureAvailability）。
     using hypha::output_owner::State;
     const auto owner = processorRef.outputDecision (hypha::output_owner::Activity::localBlind);
@@ -120,7 +121,7 @@ void KirinHyphaEditor::openLocalBlindProduct()
                             || owner.cause == State::liveFinishing || owner.cause == State::liveSessionLowered
                             || owner.cause == State::liveHeld || owner.cause == State::liveBlind))
     {
-        showToast (hypha::output_owner::refusalText (owner.reason));
+        showRefusal (hypha::output_owner::refusalText (owner.reason));
         return;
     }
     processorRef.stopLiveCompare(); // one comparison at a time; Blind starts from POST
@@ -128,6 +129,7 @@ void KirinHyphaEditor::openLocalBlindProduct()
     localBlindPreflight = true;
     localBlindView.setMeterContext (processorRef.meterContextPreference());
     localBlindOpen = true;
+    publishWatchWindow (isVisible() && (getPeer() == nullptr || isShowing()));
     localBlindView.clearActionNotice();
     refreshLocalBlindProduct();
     if (localBlindView.isShowing()) localBlindView.grabKeyboardFocus();
@@ -178,11 +180,14 @@ void KirinHyphaEditor::returnToHeldSize (juce::Point<int>& held)
         return;
     hypha::observatory::EditorSize size { held.x, held.y };
     held = {};
-    const auto stored = hypha::observatory::unpackEditorSize (
-        processorRef.observatoryEditorSizePreference());
-    if ((stored.width != editorSizeWritten.width || stored.height != editorSizeWritten.height)
+    const auto sizeStamp = processorRef.observatoryEditorSizePreference();
+    const auto stored = hypha::observatory::unpackEditorSize (sizeStamp);
+    if (sizeStamp != editorSizeStoredStamp
         && hypha::observatory::validEditorSize (stored.width, stored.height))
-        size = sizeConstrainer.allowedSize (stored);
+    {
+        applyObservedEditorSize (sizeStamp, sizeConstrainer.allowedSize (stored));
+        return;
+    }
     setSize (size.width, size.height);
 }
 
@@ -226,17 +231,37 @@ void KirinHyphaEditor::refreshLocalBlindProduct()
 
 void KirinHyphaEditor::layoutLocalBlindProduct()
 {
-    const auto referenceBlind = processorRef.referenceAuditionSnapshot().blindPhase
-        != hypha::reference_audition::BlindPhase::inactive;
-    if ((localBlindOpen || referenceBlind) && (getWidth() < 900 || getHeight() < 600))
+    using SI = hypha::reference_audition::ReferenceStartIntent;
+    const auto shortOfRoom = [this] { return getWidth() < 900 || getHeight() < 600; };
+    if (restoringBlindRoom && shortOfRoom()) return;
+    auto request = processorRef.referenceStartView();
+    const auto waiting = [&] {
+        return request.kind == SI::Kind::versionBlind && request.phase == SI::Phase::waiting
+            && request.id == displayedBlindId;
+    };
+    if (waiting() && shortOfRoom())
     {
-        if (localBlindOpen && localBlindReturnSize.isOrigin()) localBlindReturnSize = { getWidth(), getHeight() };
-        else if (! localBlindOpen && referenceReturnSize.isOrigin())
+        const auto id = request.id;
+        if (blindRoomRequestedId != id)
         {
-            referenceReturnSize = { getWidth(), getHeight() };
-            referenceReturnOnBlindEnd = referenceBlindSeen = true;
+            blindRoomRequestedId = id; // setSize may synchronously re-enter layout.
+            const juce::ScopedValueSetter<bool> restoring (restoringBlindRoom, true);
+            setSize (900, 600);
         }
-        referenceHeldSize = { 900, 600 };
+        request = processorRef.referenceStartView();
+        if ((getWidth() < 300 || getHeight() < 200) && request.id == id && waiting())
+        {
+            processorRef.endReferenceBlind (id);
+            request = processorRef.referenceStartView();
+            if (request.id == 0)
+                showRefusal ("This display cannot fit the Reference controls. Move the window to a larger display.");
+        }
+    }
+    const bool referenceBlind = request.kind == SI::Kind::versionBlind
+        || processorRef.referenceAuditionSnapshot().blindPhase != hypha::reference_audition::BlindPhase::inactive;
+    if (localBlindOpen && (getWidth() < 900 || getHeight() < 600))
+    {
+        if (localBlindReturnSize.isOrigin()) localBlindReturnSize = { getWidth(), getHeight() };
         setSize (900, 600);
     }
     releaseReferenceRoom (referenceBlind);
@@ -252,8 +277,10 @@ void KirinHyphaEditor::layoutLocalBlindProduct()
     versionBlindView.setBounds (scaleRoot.getLocalBounds());
     versionBlindView.setVisible (versionBlindShown);
     setLocalBlindIsolation (localBlindOpen || liveBlindOpen || versionBlindShown);
-    if (liveBlindOpen) raiseCoveringScreen (*this, liveBlindView);
-    if (versionBlindShown)
+    refreshKeysList(); // close a list from the previous context before raising any covering screen
+    const bool keysOnTop = keysPanel.isVisible();
+    if (liveBlindOpen && !keysOnTop) raiseCoveringScreen (*this, liveBlindView);
+    if (versionBlindShown && !keysOnTop)
     {
         versionBlindView.toFront (false);  // REF の更新が前に出しても、Blind の画面がいつも上
         if (! versionBlindWasShown && versionBlindView.isShowing()) versionBlindView.grabKeyboardFocus();
@@ -261,8 +288,17 @@ void KirinHyphaEditor::layoutLocalBlindProduct()
     syncAnalysisDemand();
     if (localBlindOpen)
     {
-        raiseCoveringScreen (*this, localBlindView);
+        if (!keysOnTop) raiseCoveringScreen (*this, localBlindView);
         localBlindView.setAccessible (true);
+    }
+    if (keysOnTop)
+    {
+        keysPanel.setBounds (scaleRoot.getLocalBounds());
+        keysPanel.toFront (false); // resize must neither cover KEYS nor leave its focused child
+        if (auto* screen = activeBlindScreen(); screen != nullptr
+            && (keysFocusReturn == nullptr || (keysFocusReturn.getComponent() != screen
+                && !screen->isParentOf (keysFocusReturn.getComponent()))))
+            keysFocusReturn = screen;
     }
 }
 
@@ -274,8 +310,8 @@ void KirinHyphaEditor::setLocalBlindIsolation (bool active)
         for (int index = 0; index < scaleRoot.getNumChildComponents(); ++index)
         {
             auto* component = scaleRoot.getChildComponent (index);
-            if (component == &localBlindView || component == &liveBlindView || component == &versionBlindView)
-                continue;
+            if (component == &localBlindView || component == &liveBlindView || component == &versionBlindView
+                || component == &keysPanel) continue; // only the Blind-scoped shortcut list may cover it
             // Descendants inherit isolation; keep their own accessibility flags untouched.
             localBlindUnderlyingStates.push_back (
                 { component, component->isAccessible(), component->isEnabled(), true });

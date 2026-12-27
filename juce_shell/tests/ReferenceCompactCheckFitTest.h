@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "ReferenceAWindowTest.h"
 #include "ReferenceOverlayTest.h"
 #include "ReferenceComparisonLayoutContract.h"
@@ -16,7 +17,8 @@ inline void verifyVersion()
     for (const bool longNotice : { false, true })
     {
         const i18n::ScopedLanguage scoped (language);
-        observatory::View shell (observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize (300, 200); shell.setDomain (observatory::Domain::reference);
         shell.setExternalAnalysisBodyActive (true); shell.setCompactReferenceNotices (true);
         shell.setFeedback (longNotice ? record_ui::wavWaiting : "Capture saved");
@@ -79,7 +81,8 @@ inline void verifyWrappedCheckNotice()
     for (const int width : { 375, 450 })
     {
         const i18n::ScopedLanguage scoped (language);
-        observatory::View shell (observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize (width, width * 2 / 3); shell.setDomain (observatory::Domain::reference);
         shell.setExternalAnalysisBodyActive (true);
         const auto context = presentation::forEditor (width, width * 2 / 3);
@@ -131,7 +134,8 @@ inline void verify()
     for (const bool longNotice : { false, true })
     {
         const i18n::ScopedLanguage scoped (language);
-        observatory::View shell (observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize (width, width * 2 / 3);
         shell.setDomain (observatory::Domain::reference);
         shell.setExternalAnalysisBodyActive (true);
@@ -190,6 +194,9 @@ inline void verify()
                         && (a.intersects (c->getBounds().toFloat()) || b.intersects (c->getBounds().toFloat())))
                         failures.add (tag + " metric overlaps " + id);
         }
+        const auto lead = language == i18n::Language::japanese ? juce::String::fromUTF8 (u8"次のC：") : juce::String ("Next on C: ");
+        const auto paintedNow = std::any_of (log.texts().begin(), log.texts().end(), [&lead] (const auto& line) { return line.startsWith (lead); });
+        if (width != 300 && ! paintedNow) failures.add (tag + " C playback summary missing");
         if (width == 300)
         {
             for (const auto* id : { "reference-preset", "reference-check", "reference-match", "reference-check-details" })
@@ -206,18 +213,18 @@ inline void verify()
             for (size_t i = 0; i < primary.size(); ++i)
                 for (size_t j = i + 1; j < primary.size(); ++j)
                     if (primary[i].intersects (primary[j])) failures.add (tag + " primary controls overlap");
-            if (log.texts().contains (text_style::shownText ("C: A vs Kirin OS song and cue")))
+            if (paintedNow || ! panel.checkNowCandidates().isEmpty())
                 failures.add (tag + " extra purpose line");
             if (! panel.footerStatusStrip().isVisible() || panel.footerStatusStrip().getHeight() < 12)
                 failures.add (tag + " status missing");
             auto* details = dynamic_cast<juce::Button*> (panel.findChildWithID ("reference-check-details"));
             if (details && details->isVisible())
             {
-                int played = 0, enlarged = 0;
+                int played = 0;
+                const auto originalBounds = panel.getBounds();
                 panel.onSelectC = [&played] { ++played; };
-                panel.onOpenLarge = [&enlarged] (int) { ++enlarged; };
                 details->onClick();
-                if (played != 0 || enlarged != 0) failures.add (tag + " details changed audition or size");
+                if (played != 0 || panel.getBounds() != originalBounds) failures.add (tag + " details changed audition or size");
                 std::vector<juce::Rectangle<int>> controls;
                 for (const auto* id : { "reference-loop", "reference-follow-a", "reference-compare", "reference-cue" })
                 {
@@ -267,13 +274,13 @@ inline void verify()
                 }
                 details->onClick();
                 panel.requestRole (2);
-                if (played != 1 || enlarged != 0) failures.add (tag + " C press should play without resizing");
+                if (played != 1 || panel.getBounds() != originalBounds) failures.add (tag + " C press should play without resizing");
                 auto approval = state;
                 approval.bSelected = approval.audibleHeard = true; approval.audibleComparisonSlot = 2;
                 approval.tracking = reference_audition::TrackingState::fixed;
                 approval.appliedGainDb = 3.3; approval.peakShortfallDb = 5.8;
                 approval.action = { reference_ui::ActionKind::lowerAAndPlay, { 2, -9.1, "fixture", 1, 1 } };
-                approval.actionText = "LOWER A 9.1 DB";
+                approval.actionText = "LOWER A 9.1 dB";
                 panel.setState (approval);
                 auto* action = dynamic_cast<juce::Button*> (panel.footerStatusStrip().findChildWithID ("reference-action"));
                 if (! action || ! action->isVisible() || panel.footerStatusStrip().getHeight() != 36)
@@ -285,7 +292,7 @@ inline void verify()
                     if (text_style::shownWidth (font, action->getButtonText()) > action->getWidth())
                         failures.add (tag + " approval button text is cut");
                     const auto statusLayout = panel.statusTextLayout (panel.footerStatusStrip().getLocalBounds());
-                    if (statusLayout.line.text != "C LIMIT +3.3 DB / 5.8 DB BELOW A" || panel.statusLineWhole().isEmpty())
+                    if (statusLayout.line.text != "C LIMIT +3.3 dB / 5.8 dB BELOW A" || panel.statusLineWhole().isEmpty())
                         failures.add (tag + " approval status or full explanation is missing");
                     juce::Image approvalImage (juce::Image::ARGB, width, width * 2 / 3, true);
                     juce::Graphics g (approvalImage); text_style::ShownTextLog approvalLog;

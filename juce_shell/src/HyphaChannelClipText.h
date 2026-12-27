@@ -8,6 +8,12 @@
 
 namespace hypha::channel_clip
 {
+// LEVEL の回数。停止中は、まだ点にも回数にも入っていない端の分を表示で足す（再生中の端は 0）。
+inline std::uint64_t shown (const KirinMeterSession& meter, std::size_t channel) noexcept
+{
+    return meter.clip_events[channel] + meter.tail_clip_events[channel];
+}
+
 inline std::size_t count (const KirinMeterSession* meter) noexcept
 {
     return meter != nullptr && meter->channels > 0

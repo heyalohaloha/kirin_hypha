@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaAttackComponent.h"
 #include "../src/HyphaAnalysisUiText.h"
 #include "../src/HyphaSpectrumTerrain.h"
@@ -37,6 +38,7 @@ inline void verifyReferenceStatusPaint (const char* lang)
         panel.setSize (width, width * 2 / 3);
         reference_ui::State state;
         state.separateComparisons = state.bSelected = state.transportPlaying = true;
+        state.audibleHeard = true;
         state.osAccess = os_access::State::ready;
         state.readiness = reference_ui::Readiness::ready;
         state.libraryReceived = state.auditionBuffered = true;
@@ -89,10 +91,19 @@ inline void verifyPaint()
                      "a third DRUM view paints occupied owners before its first accepted snapshot");
             savePreview (image, juce::String (lang) + "-drum-in-use-" + juce::String (width));
 
-            observatory::View footer (observatory::Role::post);
+            const std::unique_ptr<observatory::View> footerHeap (new observatory::View(observatory::Role::post));
+            auto& footer = *footerHeap;
             footer.setSize (width, width * 2 / 3);
+            const auto visibleCurrent = [&] {
+                for (auto* child : footer.getChildren())
+                    if (const auto* button = dynamic_cast<juce::Button*> (child); button && button->isVisible()
+                        && (button->getButtonText() == "CURRENT" || button->getButtonText() == "MAX")) return true;
+                return false;
+            };
+            if (width == 375) require (visibleCurrent(), "normal LEVEL at 125% owns CURRENT/MAX");
             KirinRecordDisplay record {}; record.phase = KIRIN_RECORD_DISPLAY_UNAVAILABLE;
             footer.setRecordDisplay (record, true);
+            require (! visibleCurrent(), "the record facts have no ordinary LEVEL selector over MAX TP");
             // Force a genuinely narrow rail, without truncating the status before the real painter.
             const bool railShown = ! rail (footer, {}).isEmpty();
             if (railShown) rail (footer, {}).setWidth (36);
@@ -103,6 +114,8 @@ inline void verifyPaint()
                 require (log.texts().joinIntoString (" ").contains (juce::String::fromUTF8 (u8"…")),
                          "a visible narrow footer paints an ellipsis instead of hiding its status");
             savePreview (image, juce::String (lang) + "-footer-" + juce::String (width));
+            footer.setRecordDisplay ({}, false);
+            if (width == 375) require (visibleCurrent(), "returning to normal LEVEL restores CURRENT/MAX");
         }
         for (const int width : { 600, 750, 900 })
         {
@@ -111,13 +124,11 @@ inline void verifyPaint()
             text_style::ShownTextLog log;
             { juce::Graphics g (image); spectrum_terrain::paintInstrumentNotes (g, image.getBounds().toFloat(),
                 spectrum, true, presentation::forEditor (width, width * 2 / 3), true); }
-            const auto shape = log.texts().joinIntoString (" ");
-            require (shape.contains ("SHAPE") && ! shape.startsWith (hypha::delta()), "SHAPE annotation describes the level offset");
-            savePreview (image, juce::String (lang) + "-shape-notes-" + juce::String (width));
-            log.clear();
-            { juce::Graphics g (image); spectrum_terrain::paintInstrumentNotes (g, image.getBounds().toFloat(),
-                spectrum, true, presentation::forEditor (width, width * 2 / 3), false); }
-            require (! log.texts().joinIntoString (" ").contains ("SHAPE"), "RAW keeps its original delta formula");
+            // 2026-12-25: 式は図の上に書かず、指の説明で読む。
+            require (log.texts().isEmpty(), "no formula or FFT facts are written over the FREQ plot");
+            const auto shape = spectrum_terrain::analysisFacts (spectrum, true, true);
+            require (shape.contains ("SHAPE") && shape.contains ("LEVEL OFFSET"), "SHAPE annotation describes the level offset");
+            require (! spectrum_terrain::analysisFacts (spectrum, true, false).contains ("SHAPE"), "RAW keeps its original delta formula");
         }
         verifyDrumPaint (lang);
         verifyReferenceStatusPaint (lang);

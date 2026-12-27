@@ -22,8 +22,12 @@ function Get-HyphaPluginResolution {
     if (!(Test-Path -LiteralPath $root.path -PathType Container)) { continue }
     foreach ($role in @("PRE", "POST")) {
       $name = "Kirin Hypha $role$($root.suffix)"
-      $bundles = @(Get-ChildItem -LiteralPath $root.path -Directory -Recurse -Filter $name -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -eq $name })
+      try {
+        $bundles = @(Get-ChildItem -LiteralPath $root.path -Directory -Recurse -Filter $name -ErrorAction Stop |
+          Where-Object { $_.Name -eq $name })
+      } catch {
+        throw "Could not complete the $($root.token) scan for $name; duplicate resolution is unknown: $($_.Exception.Message)"
+      }
       foreach ($bundle in $bundles) {
         $binary = Join-Path $bundle.FullName (Join-Path $root.binary $name)
         $relative = $bundle.FullName.Substring($root.path.Length).TrimStart('\')
@@ -83,6 +87,7 @@ function Invoke-HyphaSetup([string]$Path, [string]$Scope, [string]$LogPath) {
   if (Test-Path -LiteralPath $LogPath -PathType Leaf) {
     Get-Content -LiteralPath $LogPath | Where-Object { $_ -match 'Kirin Hypha:' } | ForEach-Object { Write-Host "[setup] $_" }
   }
+  Write-Host "[hypha-upgrade] setup scope=$Scope exit=$($process.ExitCode)"
   return $process.ExitCode
 }
 
@@ -94,6 +99,7 @@ function Invoke-HyphaRegisteredUninstall($Entry, [string]$Label) {
     throw "${Label}: registration points outside the Hypha install folders: $uninstaller"
   }
   $process = Start-Process -FilePath $uninstaller -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART") -Wait -PassThru
+  Write-Host "[hypha-upgrade] $Label exit=$($process.ExitCode)"
   if ($process.ExitCode -ne 0) { throw "${Label}: uninstaller exit code $($process.ExitCode)" }
   for ($attempt = 0; $attempt -lt 60 -and (Test-Path -LiteralPath $Entry.key); $attempt += 1) { Start-Sleep -Milliseconds 500 }
   if (Test-Path -LiteralPath $Entry.key) { throw "${Label}: uninstaller left its registration" }
@@ -115,14 +121,23 @@ function Remove-HyphaScenarioState {
 # names also begin with "Kirin Hypha", the per-user settings/records Hypha and Kirin OS write, and
 # DAW projects.
 function New-HyphaPreservedSet {
+  param([string]$PluginScope = "", [switch]$IncludeAax)
   $id = [Guid]::NewGuid().ToString("N")
   $files = @()
   foreach ($root in Get-HyphaPluginRoots) {
+    # Fresh current-user tests must not create anything in the all-user
+    # install directories. Existing cross-scope upgrade tests use default.
+    if ($PluginScope -and ($root.scope -ne $PluginScope -or ($root.format -eq "AAX" -and !$IncludeAax))) { continue }
     $files += Join-Path $root.path "kirin-hypha-preserve-$id.txt"
     $diagnostic = if ($root.format -eq "AAX") { "Kirin Hypha Diagnostic QA-$id.aaxplugin" } else { "Kirin Hypha PDC Validation Delay 4096 QA-$id.vst3" }
     $files += Join-Path $root.path "$diagnostic\Contents\fixture.txt"
   }
   $files += Join-Path $env:APPDATA "Kirin\Kirin Hypha\installer-qa-$id.txt"
+  # Unique fixtures, not the user's files. Real media may be kept under a separately chosen folder.
+  $files += Join-Path $env:APPDATA "Kirin\Kirin Hypha\Installer QA $id\ui-preferences.txt"
+  $saved = Join-Path ([Environment]::GetFolderPath("MyDocuments")) "Kirin Hypha preservation QA-$id"
+  $files += Join-Path $saved "Record\kept take.hypharecord"
+  $files += Join-Path $saved "Reference\test source.wav"
   $files += Join-Path $env:APPDATA "Kirin Hypha\UpdateCheck\v1\installer-qa-$id.txt"
   $files += Join-Path $env:LOCALAPPDATA "Kirin OS\plugin_data\installer-qa-$id.txt"
   $files += Join-Path $env:APPDATA "Kirin OS\installer-qa-$id.txt"
@@ -156,8 +171,9 @@ function Remove-HyphaPreservedSet($Set) {
   foreach ($item in $items) {
     Remove-Item -LiteralPath $item.file -Force -ErrorAction SilentlyContinue
     foreach ($dir in $item.directories) {
-      if ((Test-Path -LiteralPath $dir) -and @(Get-ChildItem -LiteralPath $dir -Force -Recurse -File).Count -eq 0) {
-        Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+      if ((Test-Path -LiteralPath $dir -PathType Container) -and @(Get-ChildItem -LiteralPath $dir -Force).Count -eq 0) {
+        # The fixture owns only this empty original-absent directory; never recurse into new children.
+        Remove-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
       }
     }
   }
@@ -176,11 +192,23 @@ function Install-HyphaPreviousRelease($Installer, [string]$Scope, [string]$Path,
   return [ordered]@{ version = $Installer.version; scope = $actualScope; installer_sha256 = $Installer.sha256 }
 }
 
+# Only the two prior product directories, not plug-ins from another vendor.
+function Get-HyphaPriorVst3Inventory([string]$Root) {
+  foreach ($role in @("PRE", "POST")) {
+    $bundle = Join-Path $Root "Kirin Hypha $role.vst3"
+    if (!(Test-Path -LiteralPath $bundle -PathType Container)) { throw "Missing prior role: $role" }
+    Get-ChildItem -LiteralPath $bundle -Recurse -Force -File -ErrorAction Stop | ForEach-Object {
+      [pscustomobject]@{ file = $_.FullName; sha256 = Get-Sha256 $_.FullName }
+    }
+  }
+}
+
 function Invoke-HyphaUpgradeScenario($Scenario, $Fixture, [string]$PreviousDir, [string]$Installer,
     [string]$Version, $Hashes, [bool]$withAax, [string]$LogDir) {
   Assert-HyphaInstallerEnvironment | Out-Null
   $preserved = New-HyphaPreservedSet
   $lock = $null
+  $scenarioVerified = $false
   try {
     $previous = @()
     $step = 0
@@ -192,10 +220,14 @@ function Invoke-HyphaUpgradeScenario($Scenario, $Fixture, [string]$PreviousDir, 
       $step += 1
       $previous += Install-HyphaPreviousRelease $entry[0] $request.scope $path (Join-Path $LogDir "$($Scenario.id)-previous-$step.log")
     }
+    $recovery = Join-Path $env:LOCALAPPDATA "Programs\Common\Kirin Hypha Setup Recovery"
+    if (Test-Path -LiteralPath $recovery -ErrorAction Stop) {
+      throw "Scenario $($Scenario.id): Setup Recovery already exists; review it without deleting it"
+    }
     $before = @(Get-HyphaPluginResolution)
     # The elevated Setup must neither run nor delete files in the user-writable per-user install folder.
     $userUninstallDir = Join-Path $env:LOCALAPPDATA "Programs\Kirin Mastering\Kirin Hypha"
-    $userUninstaller = @(if (Test-Path -LiteralPath $userUninstallDir -PathType Container) {
+    $userUninstaller = @(if ($Scenario.new_scope -eq "all-users" -and (Test-Path -LiteralPath $userUninstallDir -PathType Container)) {
       Get-ChildItem -LiteralPath $userUninstallDir -File | ForEach-Object { [pscustomobject]@{ file = $_.FullName; sha256 = Get-Sha256 $_.FullName } }
     })
     $result = [ordered]@{ id = $Scenario.id; previous = $previous; new_scope = $Scenario.new_scope
@@ -219,8 +251,7 @@ function Invoke-HyphaUpgradeScenario($Scenario, $Fixture, [string]$PreviousDir, 
         $userVst3 = Join-Path $env:LOCALAPPDATA "Programs\Common\VST3"
         $heldRole = [string]$Scenario.lock_role
         if ($heldRole -cnotin @("PRE", "POST")) { throw "Scenario $($Scenario.id) names no lock_role" }
-        $olderCopy = @(Get-ChildItem -LiteralPath $userVst3 -Recurse -Force -File | Where-Object { $_.FullName -match '\\Kirin Hypha (PRE|POST)\.vst3\\' } |
-          ForEach-Object { [pscustomobject]@{ file = $_.FullName; sha256 = Get-Sha256 $_.FullName } })
+        $olderCopy = @(Get-HyphaPriorVst3Inventory $userVst3)
         if ($olderCopy.Count -eq 0) { throw "Scenario $($Scenario.id): no older current-user copy to hold" }
         $locked = Join-Path $userVst3 "Kirin Hypha $heldRole.vst3\Contents\x86_64-win\Kirin Hypha $heldRole.vst3"
         $lock = [System.IO.File]::Open($locked, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
@@ -230,6 +261,11 @@ function Invoke-HyphaUpgradeScenario($Scenario, $Fixture, [string]$PreviousDir, 
         if ($exitCode -ne 7) { throw "Scenario $($Scenario.id): a locked current-user copy must stop Setup with exit code 7, got $exitCode" }
         if (@(Get-HyphaPluginResolution | Where-Object { $_.scope -eq "all-users" -and $_.format -eq "VST3" }).Count -ne 0) {
           throw "Scenario $($Scenario.id): Setup installed the all-users copy while the current-user copy remained"
+        }
+        $afterCopy = @(Get-HyphaPriorVst3Inventory $userVst3)
+        if ($afterCopy.Count -ne $olderCopy.Count -or
+            @(Compare-Object -CaseSensitive -ReferenceObject @($olderCopy.file) -DifferenceObject @($afterCopy.file)).Count -ne 0) {
+          throw "Scenario $($Scenario.id): refused Setup changed the prior PRE/POST file list"
         }
         Assert-HyphaPreservedSet $olderCopy "Scenario $($Scenario.id) refused (older current-user copy left intact)"
         if (@(Get-ChildItem -LiteralPath $userVst3 -Force | Where-Object { $_.Name -like "*.kirin-hypha-removing" }).Count -ne 0) {
@@ -244,6 +280,9 @@ function Invoke-HyphaUpgradeScenario($Scenario, $Fixture, [string]$PreviousDir, 
       foreach ($pass in 1..2) {
         $exitCode = Invoke-HyphaSetup $Installer $Scenario.new_scope (Join-Path $LogDir "$($Scenario.id)-new-$pass.log")
         if ($exitCode -ne 0) { throw "Scenario $($Scenario.id) pass ${pass}: Setup exit code $exitCode" }
+        if (Test-Path -LiteralPath $recovery -ErrorAction Stop) {
+          throw "Scenario $($Scenario.id) pass ${pass}: migration left Setup Recovery; keep it for review"
+        }
         $resolved = Assert-HyphaResolvedPayload $Hashes $newScope "Scenario $($Scenario.id) pass $pass"
         $registration = Assert-HyphaRegistration $newScope $Version "Scenario $($Scenario.id) pass $pass"
         Assert-HyphaPreservedSet $preserved "Scenario $($Scenario.id) pass $pass"
@@ -263,12 +302,17 @@ function Invoke-HyphaUpgradeScenario($Scenario, $Fixture, [string]$PreviousDir, 
     }
     Assert-HyphaPreservedSet $preserved "Scenario $($Scenario.id)"
     $result.status = "passed"
+    $scenarioVerified = $true
     return $result
   }
   finally {
     if ($null -ne $lock) { $lock.Dispose() }
-    Remove-HyphaScenarioState
-    Remove-HyphaPreservedSet $preserved
+    if ($scenarioVerified) {
+      Remove-HyphaScenarioState
+      Remove-HyphaPreservedSet $preserved
+    } else {
+      Write-Warning "Upgrade scenario failed; leave the runner state and samples intact for review."
+    }
   }
 }
 
@@ -291,15 +335,25 @@ function Invoke-HyphaUpgradeMatrix([string]$FixturePath, [string]$PreviousDir, [
   $logDir = Join-Path ([System.IO.Path]::GetTempPath()) ("kirin-hypha-upgrade-" + [Guid]::NewGuid().ToString("N"))
   New-Item -ItemType Directory -Path $logDir | Out-Null
   $results = @()
+  $matrixVerified = $false
   try {
     foreach ($scenario in $fixture.scenarios) {
       if ($scenario.vst3_only_installer -and $withAax) { continue }
       Write-Host "[hypha-upgrade] scenario $($scenario.id)"
       $results += Invoke-HyphaUpgradeScenario $scenario $fixture $PreviousDir $Installer $Version $hashes $withAax $logDir
     }
+    $required = @($fixture.required_for_release)
+    if (!$withAax) { $required += @($fixture.scenarios | Where-Object { $_.vst3_only_installer } | ForEach-Object { $_.id }) }
+    $missing = @($required | Where-Object { $_ -notin @($results | ForEach-Object { $_.id }) })
+    if ($missing.Count -gt 0) { throw "Required upgrade scenarios did not run: $($missing -join ', ')" }
+    $matrixVerified = $true
   }
-  finally { Remove-Item -LiteralPath $logDir -Recurse -Force -ErrorAction SilentlyContinue }
-  $missing = @($fixture.required_for_release | Where-Object { $_ -notin @($results | ForEach-Object { $_.id }) })
-  if ($missing.Count -gt 0) { throw "Required upgrade scenarios did not run: $($missing -join ', ')" }
+  finally {
+    if ($matrixVerified) {
+      Remove-Item -LiteralPath $logDir -Recurse -Force -ErrorAction SilentlyContinue
+    } else {
+      Write-Warning "Upgrade verification did not finish; this disposable runner retains its local logs."
+    }
+  }
   return [ordered]@{ fixture_sha256 = $fixtureSha256; scenarios = @($results) }
 }

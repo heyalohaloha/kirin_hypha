@@ -20,7 +20,10 @@ pub struct KirinLiveMatchSpanFacts {
 
 impl KirinLiveMatchSpan {
     pub fn new(rate: u32, channels: u32) -> Option<Self> {
-        if !matches!(channels, 1 | 2) || !(8_000..=384_000).contains(&rate) {
+        if !crate::engine::metric_rate_supported(rate, crate::engine::RateMetric::Psr)
+            || !matches!(channels, 1 | 2)
+            || !(8_000..=384_000).contains(&rate)
+        {
             return None;
         }
         let mode = Mode::I | Mode::TRUE_PEAK | Mode::HISTOGRAM;
@@ -71,11 +74,15 @@ impl KirinLiveMatchSpan {
             return None;
         }
         let peak = |meter: &EbuR128| {
+            if !crate::engine::true_peak_rate_supported(meter.rate()) {
+                return None;
+            }
             meter
                 .true_peak_at_cutoff()
                 .ok()
-                .filter(|p| *p > 0.0)
+                .filter(|p| p.is_finite() && *p > 0.0)
                 .map(|p| 20.0 * p.log10())
+                .filter(|db| db.is_finite())
         };
         Some(KirinLiveMatchSpanFacts {
             pre_lufs,
@@ -98,6 +105,27 @@ mod tests {
         assert_eq!(meter.frames, 0);
         assert!(meter.feed(&malformed[..2], &malformed[..2]));
         assert_eq!(meter.frames, 1);
+    }
+
+    #[test]
+    fn a_nonfinite_observation_invalidates_the_exact_match_span() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut meter = KirinLiveMatchSpan::new(48_000, 2).unwrap();
+            let ordinary: Vec<_> = [0.25, -0.25, -0.25, 0.25]
+                .into_iter()
+                .cycle()
+                .take(48_000 * 2 * 4)
+                .collect();
+            assert!(meter.feed(&ordinary, &ordinary));
+            assert!(meter.measure().is_some());
+            let mut malformed = ordinary[..256].to_vec();
+            malformed[1] = bad;
+            assert!(!meter.feed(&ordinary[..256], &malformed));
+            assert!(meter.measure().is_none());
+            assert!(!meter.cut());
+            assert!(!meter.feed(&ordinary, &ordinary));
+            assert!(meter.measure().is_none());
+        }
     }
 
     #[test]

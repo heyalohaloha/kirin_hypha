@@ -1,4 +1,5 @@
 #include "ReferenceRuntimeV2Controller.h"
+#include "../HyphaThreadName.h"
 #include "ReferenceSourceRevisionService.h"
 #include <algorithm>
 #include <chrono>
@@ -15,6 +16,7 @@ namespace
 {
 constexpr std::int64_t matchRetryMs = 100, preloadRetryMs = 5000, preloadScanMs = 1000;
 constexpr std::int64_t switchRetireLimitMs = 500;  // 音声 callback が止まっていても前の面を持ち続けない
+bool refusedFile (const RuntimeSource& source) { return revision_detail::service().watch (source)->mayNotBegin(); }
 const RuntimeCandidate* findSong (const RuntimeWorkspace& workspace, const juce::String& id)
 {
     const auto parts = juce::StringArray::fromTokens (id, "/", {});
@@ -72,13 +74,17 @@ RuntimeV2Controller::SongSwitch RuntimeV2Controller::switchAudibleSong (Workspac
     }
     const juce::ScopedLock lock (stateLock);
     if (requestedSelection.generation != prepared.selection.generation) return SongSwitch::waiting;
+    // A confirmed refusal is the answer to this choice. The last look alone is waited out, on the old song.
+    using Begin = revision_detail::Authority::Begin;
+    if (const auto begin = revision_detail::service().watch (*prepared.source)->begin(); begin != Begin::may)
+        return begin == Begin::refused ? SongSwitch::refused : SongSwitch::waiting;
     if (! audible()) return SongSwitch::notAudible;
     if (followA.load (std::memory_order_acquire) != follow) { prepared.matchRetryAtMs = nowMs; return SongSwitch::waiting; }
     pendingSourceFailureSinceMs = 0; pendingSourceFailureReason.clear();
     match.auditionEpoch = auditionEpoch.load (std::memory_order_acquire);
     match.selectionGeneration = prepared.selection.generation;
     auto completed = std::move (prepared);
-    clearPreparedWorkspace();
+    clearPreparedWorkspace (true);
     finishWorkspaceSelection (std::move (completed), &match);
     return SongSwitch::switched;
 }
@@ -131,7 +137,8 @@ void RuntimeV2Controller::serviceSongPreload()
         preload.source.reset(); preload.nextScanMs = 0;
     }
     if (nowMs < preload.nextScanMs || workspace == nullptr || preparedWorkspace || sourceVerification.check.valid()
-        || appliedSelectionGeneration.load (std::memory_order_acquire) != requestedGeneration()) return;
+        || appliedSelectionGeneration.load (std::memory_order_acquire) != requestedGeneration()
+        || sourceChecksInFlight() != 0) return;
     std::vector<juce::String> wanted;
     { const juce::ScopedLock lock (stateLock); wanted = songPreloadWanted; }
     startSongPreload (wanted, nowMs);
@@ -149,9 +156,20 @@ void RuntimeV2Controller::startSongPreload (const std::vector<juce::String>& wan
         if (const auto* song = findSong (*workspace, id); song != nullptr && song->prepared && songs.size() < preloadSongLimit)
         {
             keys.insert (song->sourceArtifact.sha256); songs.push_back (song);
-            if (preload.held.count (song->sourceArtifact.sha256) != 0) readyIds.push_back (id);
+            // Loaded earlier is not READY while macOS refuses the file, also when only the last look was told so.
+            if (const auto held = preload.held.find (song->sourceArtifact.sha256); held != preload.held.end()
+                && ! refusedFile (*held->second)) readyIds.push_back (id);
         }
     { const juce::ScopedLock lock (stateLock); songPreloadReady = std::move (readyIds); }
+    // Retry entries are only useful for the current bounded preload batch.
+    // Browsing new batches must not retain every failed or over-budget source.
+    for (auto entry = preload.retryAtMs.begin(); entry != preload.retryAtMs.end();)
+    {
+        if (keys.count (entry->first) == 0 || nowMs >= entry->second)
+            entry = preload.retryAtMs.erase (entry);
+        else
+            ++entry;
+    }
     for (auto entry = preload.held.begin(); entry != preload.held.end();)
     {
         if (keys.count (entry->first) != 0) { ++entry; continue; }
@@ -171,7 +189,7 @@ void RuntimeV2Controller::startSongPreload (const std::vector<juce::String>& wan
         {
             preload.source = loaded.source; preload.key = key;
             preload.check = std::async (stagedSearchLaunch, [repository = sourceRepository, source = preload.source]
-                { return repository.verifySourceFile (*source, false); });
+                { ::hypha::nameThisThread ("hypha-ref-load"); return repository.verifySourceFile (*source, false); });
         }
         catch (const std::system_error&) { preload.source.reset(); preload.retryAtMs[key] = nowMs + preloadRetryMs; }
         return;

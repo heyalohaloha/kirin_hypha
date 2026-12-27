@@ -4,26 +4,20 @@
 
 namespace hypha::note_dialog
 {
-std::unique_ptr<juce::AlertWindow> create (juce::Component& owner, juce::LookAndFeel& lookAndFeel,
-                                           const presentation::Context& context)
+std::unique_ptr<juce::AlertWindow> create (juce::Component& owner, const presentation::Context& context)
 {
-    // Built in the language shown; its buttons measure and draw through the editor's LookAndFeel,
-    // and a note may be typed in Japanese, which the native font carries.
-    auto dialog = std::make_unique<juce::AlertWindow> (
-        "NOTE", i18n::tr ("Attach a note to the current sample position."),
-        juce::MessageBoxIconType::NoIcon, &owner);
-    dialog->setLookAndFeel (&lookAndFeel);
-    dialog->addTextEditor ("memo", {}, "NOTE");
-    if (auto* editor = dialog->getTextEditor ("memo"))
+    // Built in the language shown; a note may be typed in Japanese, which the native font carries.
+    auto window = std::make_unique<dialog::Window> ("NOTE", i18n::tr ("Attach a note to the current sample position."), &owner);
+    window->addTextEditor ("memo", {}, "NOTE");
+    if (auto* editor = window->getTextEditor ("memo"))
     {
         editor->setInputRestrictions (240);
         editor->setFont (nativeTextFont (context, typography::TextRole::body));
     }
-    dialog->addButton ("ADD", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    dialog->addButton ("CANCEL", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    // Centre it at the size JUCE laid it out for (title, text, memo and buttons); resizing it afterwards
-    // does not move the buttons.
-    dialog->centreAroundComponent (&owner, dialog->getWidth(), dialog->getHeight());
-    return dialog;
+    window->add ("ADD", 1, dialog::Kind::primary, juce::KeyPress (juce::KeyPress::returnKey));
+    window->add ("CANCEL", 0, dialog::Kind::plain, juce::KeyPress (juce::KeyPress::escapeKey));
+    // Centre it at the size JUCE laid it out for (title, text, memo and buttons).
+    dialog::centre (*window, owner);
+    return window;
 }
 }

@@ -150,14 +150,15 @@ pub(crate) fn pending_record_marks_for_generation(
         .unwrap_or_default()
 }
 
-pub(crate) fn acknowledge_record_marks(queue: &RecordMarkQueue, ids: &[String]) {
+pub(crate) fn acknowledge_record_marks(queue: &RecordMarkQueue, generation: u64, ids: &[String]) {
     if ids.is_empty() {
         return;
     }
     if let Ok(mut pending) = queue.lock() {
         pending.retain(|mark| {
             let id = mark.annotation.mark.as_ref().map(|mark| mark.id.as_str());
-            !id.is_some_and(|id| ids.iter().any(|acked| acked == id))
+            mark.generation != generation
+                || !id.is_some_and(|id| ids.iter().any(|acked| acked == id))
         });
     }
 }
@@ -263,7 +264,7 @@ mod tests {
         let first = enqueue_record_mark(&sm, &tracker, &queue, "Good").unwrap();
         let second = enqueue_record_mark(&sm, &tracker, &queue, "Hold").unwrap();
         let first_id = first.annotation.mark.unwrap().id;
-        acknowledge_record_marks(&queue, &[first_id]);
+        acknowledge_record_marks(&queue, sm.generation(), &[first_id]);
         let remaining = pending_record_marks_for_generation(&queue, sm.generation());
         assert_eq!(remaining, vec![second]);
     }

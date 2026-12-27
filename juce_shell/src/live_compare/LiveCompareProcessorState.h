@@ -1,4 +1,7 @@
 #pragma once
+#include <array>
+#include <algorithm>
+#include "../local_blind/CountedPublicationSlot.h"
 
 #include <mutex>
 
@@ -8,13 +11,16 @@
 #include "LiveCompareClock.h"
 #include "LiveCompareMatch.h"
 #include "LiveCompareOffset.h"
+#ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
 #include "LiveComparePinResult.h"
+#endif
 #include "LiveComparePreAlign.h"
 #include "LiveCompareSession.h"
 #include "LiveCompareSharedRing.h"
 #include "LiveCompareCompletion.h"
 #include "LiveBlindSession.h"
 #include "LiveBlindHearing.h"
+#include "LiveBlindReaperDelay.h"
 #include "LiveCompareAuthority.h"
 #include "LiveCompareTimingPreparation.h"
 #include "LiveCompareReentry.h"
@@ -23,7 +29,8 @@
 #include "LiveBlindPreparation.h"
 #include "LiveCompareContentHold.h"
 #include "LiveCompareWaitNotice.h"
-#include "CertifiedProjectAnalysisClock.h"
+#include "W5WatchLane.h"
+#include "ReaperWatchFlush.h"
 #include "LiveCompareLoopGuidance.h"
 #include "RecordLoopWrapWitness.h"
 #include "ReaperChainStatus.h"
@@ -36,6 +43,26 @@ namespace hypha::live_blind_ui { struct TrialMemory; }
 namespace hypha::live_compare
 {
 enum class BlindStage { idle, preparing, approval, settling, active, invalidated, finishing, failed };
+// The format the measured results belong to (AUTO list, SIGNAL file). The number moves only when
+// rate, channel order or block size differ from the prepare before. Never touched by the audio thread.
+struct ResultFormat
+{
+    std::atomic<std::uint64_t> number { 0 };
+    double rate = 0;
+    int block = 0;
+    std::array<std::uint8_t, 16> roles {};
+    std::size_t channels = 0;
+    template <class Roles> void prepared (double newRate, const Roles& newRoles, int newBlock) noexcept
+    {
+        const auto count = std::min (newRoles.size(), roles.size());
+        if (number.load (std::memory_order_relaxed) != 0 && newRate == rate && newBlock == block && newRoles.size() == channels
+            && std::equal (newRoles.begin(), newRoles.begin() + count, roles.begin())) return;
+        rate = newRate, block = newBlock, channels = newRoles.size();
+        std::copy_n (newRoles.begin(), count, roles.begin());
+        number.fetch_add (1, std::memory_order_release);
+    }
+};
+
 struct LiveBlindStatus
 {
     BlindStage stage = BlindStage::idle;
@@ -96,6 +123,7 @@ struct Status
 struct MatchToggle
 {
     bool turned = false;
+    bool needsFreshPeak = false;
     double gainDb = 0.0, shortDb = 0.0, peakDbtp = 0.0;
 };
 
@@ -107,7 +135,7 @@ struct ProcessorState
     std::unique_ptr<chain_trace::Recorder> trace = chain_trace::Recorder::fromEnvironment();
     Authority authority;
     CandidateProcessorState candidate;
-    std::uint64_t restoreServiced = 0; // message thread retires the revoked session
+    std::atomic<std::uint64_t> restoreServiced { 0 }; // message thread retires the revoked session
     std::shared_ptr<live_blind_ui::TrialMemory> blindTrialMemory; // message thread only, never saved
     std::atomic<std::uint64_t> pairRevocationGeneration { 0 };
     Completion completion;
@@ -163,10 +191,12 @@ struct ProcessorState
     RecoveryReason blindPreparationReason = RecoveryReason::none;
     MatchFailure blindWaiting = MatchFailure::notProven;
     MatchPlan blindPlan;
-    std::uint64_t blindPreparation = 0, blindScope = 0, finishServiced = 0;
+    std::uint64_t blindPreparation = 0, finishServiced = 0;
+    static_assert (std::atomic<std::uint64_t>::is_always_lock_free);
+    std::atomic<std::uint64_t> blindScope { 0 };
     std::int64_t blindMeasuredEnd = 0;
     // BLIND's own MATCH may wait for 30 s of playback (as the Reference alignment does); stopped time is
-    // the user's to take. playedFrames: POST frames the host called playing (Audio Thread); blindPlayedFrom:
+    // the user's to take. playedFrames: non-offline playing POST frames (Audio Thread); blindPlayedFrom:
     // that count as the trial began (message thread).
     std::atomic<std::uint64_t> playedFrames { 0 };
     std::uint64_t blindPlayedFrom = 0;
@@ -174,18 +204,24 @@ struct ProcessorState
     std::atomic<std::uint64_t> timelineGeneration { 0 };
     std::atomic<std::uint64_t> matchGeneration { 0 };
     std::uint64_t blindApprovalTimeline = 0;
-    local_blind::RtPublicationSlot<SharedRingMapping> ring;
+    local_blind::CountedPublicationSlot<SharedRingMapping> ring;
+    std::atomic<bool> preRingMissing { false }; // PRE wants a ring that could not be published
+    double preRingRetryAtMs = 0.0;              // handleLock
     PreFeeder feeder;
     PairedAnalysisClock analysisClock;
     CertifiedProjectAnalysisClock projectAnalysisClock;
+    W5WatchLane w5Watch;
+    W5CallbackFacts w5Facts; // Audio Thread only
     PostRenderer renderer;
     ContinuousClock clock;
     AaxChunkPosition chunkPosition; // Audio Thread only
     std::atomic<std::uint64_t> formatGeneration { 0 }; // each prepare; a chunk proof ends with its format
+    ResultFormat resultFormat; // kept by a prepare of the same format
     std::uint64_t formatSeen = 0;                      // Audio Thread only
     GapDetector gaps;
     ReaperCallbackContinuity reaperContinuity;
-    std::uint8_t clockAuthority = 0;       // prepareToPlay, host suspends Audio Thread
+    ReaperWatchFlush watchFlush;
+    std::atomic<std::uint8_t> clockAuthority { 0 }; // prepareToPlay also races the W5 message-thread poll
     std::uint32_t maximumDelaySamples = 0; // certified host bound, never a measured guess
     TimingPreparation preparation;
     ChainTimingMeter chain; // POST, display only: the host work between PRE's callback and its own
@@ -202,9 +238,11 @@ struct ProcessorState
     std::atomic<float> ceilingLinear { 1.0f }; // PRE guard fixed at MATCH, 10^(C/20)
     std::atomic<bool> guardTripped { false };
     // Message-thread request survives editor closure; output authority is never serialized.
-    bool namedMatchPending = false, namedMatchReady = false, namedMatchApplied = false;
+    bool namedMatchPending = false, namedMatchReady = false, namedMatchApplied = false, namedMatchConfirm = false;
     std::uint64_t namedMatchNext = 0, namedMatchAuthority = 0, namedMatchSince = 0, blindMatchSince = 0;
     MatchFailure namedMatchWaiting = MatchFailure::none;
+    SignalHint namedMatchSignalHint = SignalHint::unknown;
+    std::uint64_t namedMatchSignalHintGeneration = 0;
     MatchPlan namedMatchPlan;
     OffsetMonitor contentMonitor;
     OffsetMonitor::Step contentStep;
@@ -219,6 +257,15 @@ struct ProcessorState
     hypha::live_compare::PreAlignState preAlign;
     hypha::live_compare::BlindHeardBoth blindHeard; // message thread
     hypha::live_compare::BlindHearingFrames blindHearing; // actual audio receipts, tied to request generations
+    hypha::live_compare::BlindReaperDelay blindReaperDelay;
+    hypha::live_compare::BlindAnswerPosition blindAnswerPosition (std::uint64_t heardCorrection) const noexcept
+    {
+        const auto& clock = renderer.alignState().readiness;
+        const bool pending = clock.hearingProofPending();
+        return { clock.hearingPosition(), blindReaperDelay.correction (heardCorrection), pending || clock.hearingProofPending() };
+    }
+    hypha::live_compare::BlindAnswerPosition blindAnswerPosition() const noexcept
+    { return blindAnswerPosition (blindHearing.generation()); }
     std::atomic<std::uint64_t> alignConditions { 0 }; // Audio Thread: the A/B host conditions' fingerprint
     std::int64_t offsetCenter = 0;                // message thread: where the fine search looks (INV-LC7)
     std::uint64_t wideSearchNext = 0;             // message thread: at most one wide search a second
@@ -235,7 +282,7 @@ struct ProcessorState
     AlignContext alignServiced;                  // message thread: the monitor's pair and format
     std::uint64_t alignPreferenceSeen = 0;
     AlignContext alignContext() const noexcept
-    { const auto* mapping = ring.control(); return alignContext (mapping != nullptr ? mapping->ring() : nullptr); }
+    { const auto mapping = ring.borrowControl(); return alignContext (mapping != nullptr ? mapping->ring() : nullptr); }
     AlignContext alignContext (const Ring* source) const noexcept
     {
         const AlignContext context { authority.ticket(), alignFormat.load (std::memory_order_acquire) };
@@ -250,7 +297,7 @@ struct ProcessorState
     bool compensationWasOff = false;              // Audio Thread only
     // Shared callback result for analysis, LISTEN and BLIND; never persisted.
     std::atomic<LoopPairingBlock> loopBlock { LoopPairingBlock::none };
-    RecordLoopWrapWitness keepLoopWrap; // Audio Thread: a captured callback begins the host's LOOP wrap
+    RecordLoopWrapWitness recordLoopWrap; // Audio Thread: a captured callback begins the host's LOOP wrap
     // Host capability, for guidance only and never a proof: whether any callback of this instance
     // carried a continuous clock, and whether the host ever reported its output presentation
     // latency (the read path in PluginProcessorHostClock.cpp). A host that supplies neither

@@ -1,0 +1,15 @@
+ctest_id	name	raw_lines	actual	class	candidate	remaining
+98	automatic_pair_product	273281-273289	21.41s; eligible 3294ms; POST claims97ms budget exhausted; not paired	測定/試験deadlineの誤り＋製品scan未判定	H737 fixture eligible start; no scan limit change	actual new same 501 shelf fixture, fresh paired/no wrong owner
+99	automatic_pair_contention	273292-273299	13.42s; eligible4699ms; paired at deadline read=1	試験deadlineの起点誤り	H737 fixture eligible start	actual contention after release, no wrong owner
+330	ui_render_contract	273346-273365	184.87s; 8 BUSYSWITCH failures	試験fixtureの対象札誤り	92317c25c delay card	native same UI 2 languages mouse/key/AX
+333	p07_notice_language_contract	273366-273369	0.23s; other formatting and unrounded nonzero facts unchanged	試験/表示の丸め誤り候補	6c12380d0; f7c5f501a	repeat precise nonzero/round-zero tests
+334	p07_notice_footer_contract	273372-273375	0.23s; same formatting assertion	試験/表示の丸め誤り候補	6c12380d0; f7c5f501a	same candidate native
+377	reference_audition_runtime	273394-273459	638.05s; identical ceiling decision	試験浮動丸め完全一致	16effee4e / a87b33aed; reported newMac 810.91s pass only	Intel same candidate native, actual ceiling threshold retained
+381	reference_audition_component	273468-273546	47.79s; SONG Cue gold warmth 18.0613 vs 11.348	製品の表示または画面fixture未判定	未同定。旧gold契約を緩めない	same candidate render image & exact pixels / mode
+394	shell_repair_ui	273557-273558	0.23s; same formatting assertion	試験/表示の丸め誤り候補	6c12380d0	same candidate native
+451	reference_source_repairs	273675-273685	221.70s; identical ceiling decision	試験浮動丸め完全一致	16effee4e / a87b33aed; reported fix native source_repairs not yet confirmed	same candidate all prior cases
+453	reference_page_switch	273690-273697	60.53s; 3 subcases progressing	外部60s不足候補、機械依存未判定	no product or assertion change	same Intel per-case progress/duration, separately measure fixture setup
+454	reference_page_first	273700-273708	61.30s; 4 subcases progressing	外部60s不足候補、機械依存未判定	no product or assertion change	same Intel per-case progress/duration
+456	reference_page_range	273713-273721	60.03s; before alignment wait	外部60s不足候補、機械依存未判定	no product or assertion change	same Intel before/after alignment and output rights
+457	reference_page_wait	273727-273736	60.67s; three-seconds/read-failed/source-withdrawn cases	外部60s不足候補、機械依存未判定	no product or assertion change	same Intel per-case progress, no timeout silencing
+642	native_path_budget_cleanup	273781	120.29s timeout	test ledger spread/scale defect reproduced separately; same cause未確定	H689 Set ported H737	prior ledger file/entry count and elapsed CPU/IO; guard fail closed

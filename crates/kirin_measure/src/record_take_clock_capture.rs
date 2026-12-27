@@ -24,12 +24,23 @@ impl RecordTakeTracker {
             .store(host_loop_wrap, Ordering::Release);
     }
 
+    /// Called only for an explicitly rejected, nonempty producer transaction.
+    /// Consume at the first subsequent accepted span, never at an idle heartbeat.
+    pub fn stage_missing_audio(&self) {
+        self.staged_missing_audio.store(true, Ordering::Release);
+    }
+
     pub(super) fn capture_span_for_epoch(&self, epoch: u64) -> Option<CaptureClockSpan> {
         if epoch == 0 {
             return None;
         }
         let index = epoch as usize % self.capture_clock_slots.len();
         self.capture_clock_slots[index].read(epoch)
+    }
+
+    /// Sole Audio producer, after it has committed the non-empty window.
+    pub fn admitted_capture_epoch(&self) -> u64 {
+        self.capture_last_span_sequence.load(Ordering::Acquire)
     }
 
     /// Full callback-local clock transaction. Auxiliary samples remain raw host evidence; they
@@ -126,8 +137,10 @@ impl RecordTakeTracker {
         let mapping_contiguous = audio_mapping_contiguous && auxiliary_contiguous;
         // Consumed by this callback whether or not it starts a span: a LOOP wrap never continues.
         let host_loop_wrap = self.staged_host_loop_wrap.swap(false, Ordering::AcqRel);
+        let missing_before = self.staged_missing_audio.swap(false, Ordering::AcqRel);
+        let force_new_epoch = force_new_epoch || missing_before;
 
-        // Some hosts enter the offline render before PRE has acknowledged the Keep generation.
+        // Some hosts enter the offline render before PRE has acknowledged the Record generation.
         // The audio is already the first WAV audio in that interval, but it is still tagged as
         // Watch (generation zero). Force a fresh epoch at the offline edge so no ordinary Watch
         // history can precede it. When the first armed Record callback is exactly contiguous in
@@ -149,6 +162,8 @@ impl RecordTakeTracker {
             && previous_generation == 0
             && previous_sequence > 0
             && watch_candidate == previous_sequence
+            // ACK may override its own forced edge; an explicit host LOOP may not.
+            && !host_loop_wrap && !missing_before
             && mapping_contiguous;
 
         let extended = if promote_watch_offline {
@@ -191,6 +206,7 @@ impl RecordTakeTracker {
                     && !force_watch_offline_epoch,
                 offline: capture_block_offline,
                 host_loop_wrap,
+                missing_before,
                 epoch: sequence,
                 generation: capture_generation,
                 capture_start_frame,
@@ -390,8 +406,8 @@ impl RecordTakeTracker {
     }
 
     /// Both spans belong to one Record generation and began in realtime callbacks. A realtime
-    /// Keep continues through its later passes (LOOP wrap, seek, restart after a stop); an offline
-    /// bounce take, or a pass after it, never qualifies. A long Keep outlives the capture ring,
+    /// Record continues through its later passes (LOOP wrap, seek, restart after a stop); an offline
+    /// bounce take, or a pass after it, never qualifies. A long Record outlives the capture ring,
     /// so the selected take's span is read from the retained Record audio mapping as well.
     pub(crate) fn capture_epochs_are_realtime_passes(&self, selected: u64, candidate: u64) -> bool {
         let (Some(selected), Some(candidate)) = (

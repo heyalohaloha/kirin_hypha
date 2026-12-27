@@ -6,7 +6,8 @@
 namespace hypha::reference_audition
 {
     bool RuntimeV2Controller::requestSelection (const juce::String& kind,
-                                                const juce::String& id)
+                                                const juce::String& id, const juce::String& expectedRevision,
+                                               std::int64_t expectedManifest)
     {
         if (id.isEmpty())
             return false;
@@ -16,7 +17,14 @@ namespace hypha::reference_audition
             juce::String* selectedId = nullptr;
             if (kind == "preset") selectedId = &requestedSelection.presetId;
             else if (kind == "check") selectedId = &requestedSelection.checkId;
-            else if (kind == "candidate") selectedId = &requestedSelection.candidateId;
+            else if (kind == "candidate")
+            {
+                if (expectedManifest >= 0 && currentSnapshot.manifestRevision != expectedManifest) return false;
+                const auto found = std::find_if (currentSnapshot.candidates.begin(), currentSnapshot.candidates.end(),
+                    [&] (const auto& item) { return item.id == id && (expectedRevision.isEmpty() || item.revisionId == expectedRevision); });
+                if (found == currentSnapshot.candidates.end()) return false;
+                selectedId = &requestedSelection.candidateId;
+            }
             else if (kind == "cue") selectedId = &requestedSelection.cueId;
             else return false;
             if (*selectedId == id && currentSnapshot.state == RuntimeState::ready

@@ -12,7 +12,15 @@ class ContentHold
 public:
     std::uint64_t generation() const noexcept { return stops.load (std::memory_order_acquire); }
     void hold (std::uint64_t measuredGeneration) noexcept
-    { heldAt.store (measuredGeneration, std::memory_order_release); }
+    {
+        // A delayed result must not erase a notice already published for a newer run.
+        auto previous = heldAt.load (std::memory_order_acquire);
+        while (measuredGeneration != 0 && measuredGeneration == generation()
+               && previous != measuredGeneration)
+            if (heldAt.compare_exchange_weak (previous, measuredGeneration,
+                                               std::memory_order_acq_rel))
+                break;
+    }
     void clear (std::uint64_t measuredGeneration) noexcept
     { heldAt.compare_exchange_strong (measuredGeneration, 0, std::memory_order_acq_rel); }
     void stopped() noexcept { stops.fetch_add (1, std::memory_order_acq_rel); }

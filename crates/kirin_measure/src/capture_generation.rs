@@ -1,8 +1,8 @@
-//! Capture-generation identity shared by one Keep / All Keep operation.
+//! Capture-generation identity shared by one Record operation.
 //!
 //! A generation is the producer-owned transaction key.  Kirin OS must never
 //! reconstruct a Drop set from names, wall-clock windows, or all open sessions.
-//! Every project shelf participating in one All Keep receives the same immutable
+//! Every project shelf participating in one Record receives the same immutable
 //! identity before any Record signal is armed.
 
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,7 @@ pub const CAPTURE_GENERATION_CURRENT: &str = "current.json";
 pub const CAPTURE_GENERATION_PREPARING: &str = "preparing.json";
 pub const CAPTURE_GENERATION_SCHEMA: &str = "capture_generation.v1";
 pub const CAPTURE_GENERATION_ARCHIVE_SUBDIR: &str = "by_generation";
-/// One immutable Keep generation is the exact producer roster consumed by Kirin OS.
+/// One immutable Record generation is the exact producer roster consumed by Kirin OS.
 /// Keep this equal to the installation pairing cap so a successful producer action can never
 /// create a roster the consumer must reject wholesale.
 pub const MAX_CAPTURE_GENERATION_MEMBERS: usize = crate::capture_contract::MAX_CAPTURE_PAIRS;
@@ -58,7 +58,7 @@ pub struct CaptureGeneration {
     pub daw_session_id: String,
     pub host_process_id: u32,
     pub started_at_ms: i64,
-    /// Immutable All Keep roster. Drop is publishable only when every member
+    /// Immutable Record roster. Drop is publishable only when every member
     /// produced exactly one closed pair session in this generation.
     pub members: Vec<CaptureGenerationMember>,
     /// Additive v1 metadata. Empty is accepted only for captures produced before this contract.
@@ -256,7 +256,7 @@ pub fn current_generation_path(base_dir: &Path, project_hash: &str) -> PathBuf {
     generation_dir(base_dir, project_hash).join(CAPTURE_GENERATION_CURRENT)
 }
 
-/// Installation-wide pointer to the one generation currently owned by Keep/All Keep.
+/// Installation-wide pointer to the one generation currently owned by Record.
 /// Kirin OS reads this exact file on Drop, then follows the immutable member roster. It
 /// never needs to discover projects by walking `/tmp/kirin` or plugin-data history.
 pub fn active_generation_path(base_dir: &Path) -> PathBuf {
@@ -275,7 +275,7 @@ pub fn preparing_generation_path(base_dir: &Path) -> PathBuf {
 }
 
 /// Immutable roster address. `active/current.json` is only a discovery pointer and may advance
-/// to the next Keep before an earlier WAV is Dropped.
+/// to the next Record before an earlier WAV is Dropped.
 pub fn archived_generation_path(
     base_dir: &Path,
     capture_generation_id: &str,
@@ -390,7 +390,7 @@ pub fn read_stop_target_generation(
 /// Resolves one project member against the producer-only preparation barrier. This is the only
 /// start authorization used by PRE/POST workers: project-local or active consumer roster data is
 /// never enough. Once every writer is ready, promotion removes `preparing.json`; the retained
-/// active pointer belongs exclusively to Drop/TRACE and cannot replay an old Keep after an IO
+/// active pointer belongs exclusively to Drop/TRACE and cannot replay an old Record after an IO
 /// restart, cache expiry, or upgrade from an older build without terminal markers.
 pub fn read_producer_authorized_generation(
     base_dir: &Path,
@@ -483,3 +483,7 @@ impl From<serde_json::Error> for CaptureGenerationError {
 #[cfg(test)]
 #[path = "capture_generation_tests.rs"]
 mod tests;
+
+#[cfg(feature = "test-support")]
+#[path = "record_fixture.rs"]
+pub mod record_fixture;

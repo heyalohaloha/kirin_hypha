@@ -16,6 +16,15 @@ test('typed multiline font calls and non-compressing labels pass', () => {
   assert.deepEqual(findTypographyViolations(source), []);
 });
 
+test('minimum size and exact glyph use the contracted font factories', () => {
+  assert.deepEqual(findTypographyViolations(`
+    g.setFont (minimumLabelFont (context, typography::TextRole::axis, typography::Composition::visualization));
+    g.setFont (minimumLabelFont (monoFont (context, typography::TextRole::axis, typography::Composition::visualization), 12.0f));
+    g.setFont (symbolFontLike (numberFont, boundCodepoint));
+  `), []);
+  assert.match(findTypographyViolations('g.setFont (minimumLabelFont (context));')[0]?.reason ?? '', /requires presentation context/);
+});
+
 test('comments and strings do not create false positives', () => {
   const source = `
     // monoFont (8.0f)
@@ -118,4 +127,27 @@ test('untracked source files are included by the filesystem walk', () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+import {readFileSync} from "node:fs";
+
+
+test("live language switch recomputes a pending feedback key and its accessibility text", () => {
+    { const x=readFileSync(new URL("../juce_shell/src/PluginEditorLanguage.cpp",import.meta.url),"utf8"); for (const s of ["appliedLanguageRevision = hypha::i18n::revision()", "observatoryView.refreshFeedbackLanguage();", "layOut (*this);"]) assert.ok(x.includes(s), s); }
+    { const x=readFileSync(new URL("../juce_shell/src/HyphaObservatoryViewState.cpp",import.meta.url),"utf8"); for (const s of ["const auto visibleText = i18n::tr (feedbackText);", "setDescription (visibleText);", "statusButton.setTooltip (visibleText);"]) assert.ok(x.includes(s), s); }
+    { const x=readFileSync(new URL("../juce_shell/src/PluginEditorOperations.cpp",import.meta.url),"utf8"); for (const s of ["showActionRefusal (\"SIGNAL plan changed. Reopen the menu for the current plan.\")"]) assert.ok(x.includes(s), s); }
+    { const x=readFileSync(new URL("../juce_shell/src/PluginEditorFeedback.cpp",import.meta.url),"utf8"); for (const s of ["toastText = msg"]) assert.ok(x.includes(s), s); }
+});
+
+
+test("N1048 numeric placeholders and rounded zero stay render-only", () => {
+    { const x=fs.readFileSync(new URL("../juce_shell/src/HyphaDisplayNumber.h",import.meta.url),"utf8"); for (const s of ["Display only", "withMinus (text)"]) assert.ok(x.includes(s), s); }
+});
+
+
+test("N1050 updated observatory keeps existing text, surface and LED vocabulary", () => {
+    { const x=fs.readFileSync(new URL("../juce_shell/src/HyphaObservatoryView.cpp",import.meta.url),"utf8"); for (const s of ["surface_material::paintPanel", "COL_LED_BLUE", "paintFooter"]) assert.ok(x.includes(s), s); }
+    { const x=fs.readFileSync(new URL("../juce_shell/src/HyphaObservatoryViewFooter.cpp",import.meta.url),"utf8"); for (const s of ["text_style::shownWidth", "surface_material::paintPanel"]) assert.ok(x.includes(s), s); }
+    { const x=fs.readFileSync(new URL("../juce_shell/src/HyphaObservatoryViewLayout.cpp",import.meta.url),"utf8"); for (const s of ["getLocalBounds()"]) assert.ok(x.includes(s), s); }
+    assert.doesNotMatch(fs.readFileSync(new URL("../juce_shell/src/HyphaObservatoryView.cpp",import.meta.url),"utf8"), /backdrop-filter/i);
 });

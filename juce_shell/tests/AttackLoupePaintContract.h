@@ -138,8 +138,8 @@ inline bool verify()
                            "PRE envelope uses opaque ivory", preset.width, dpi);
                     check (pre && std::abs (pre->path.getBounds().getHeight() - 1.8f) < 0.01f,
                            "PRE envelope is 1.8 logical pixels", preset.width, dpi);
-                    check (pre && runs (pre->path) > 10 && minimumGap (pre->path) >= 3.0f,
-                           "PRE envelope has visible gaps over the solid POST", preset.width, dpi);
+                    check (pre && runs (pre->path) == 1,
+                           "PRE envelope is continuous", preset.width, dpi);
                 }
                 else check (!pre, "absent PRE has no envelope", preset.width, dpi);
                 if (sides & 2)

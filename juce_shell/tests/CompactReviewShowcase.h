@@ -3,6 +3,7 @@
 #include "../src/HyphaAbsoluteComponent.h"
 #include "../src/HyphaAttackComponent.h"
 #include "../src/HyphaLanguage.h"
+#include "../src/HyphaMeasureLocalFile.h"
 #include "LanguageMisses.h"
 #include "../src/HyphaMaterialCache.h"
 #include "../src/HyphaObservatoryView.h"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <memory>
+#include <iostream>
 #include <vector>
 
 // Look review renders of every page as the editor composes it, with steady data, at DPI 2: the
@@ -315,7 +317,8 @@ inline bool writeCompactReview()
             const auto prefix = juce::String (width) + "_";
             for (const auto role : { observatory::Role::pre, observatory::Role::post })
             {
-                observatory::View shell (role);
+                const std::unique_ptr<observatory::View> shellHeap (new observatory::View(role));
+                auto& shell = *shellHeap;
                 shell.setSize (width, height);
                 shell.setObservatoryFrame (frame(), true);
                 shell.setWatchDisplay (watch(), true);
@@ -383,19 +386,109 @@ inline bool writeCompactReview()
                 }
             }
             // The status and feedback lines, which share the cycle's row where the footer folds.
-            observatory::View waiting (observatory::Role::post);
+            const std::unique_ptr<observatory::View> waitingHeap (new observatory::View(observatory::Role::post));
+            auto& waiting = *waitingHeap;
             waiting.setSize (width, height);
             write (prefix + "post_waiting", renderShell (waiting));
             waiting.setObservatoryFrame (frame(), true);
             waiting.setFeedback ("Jungle Mode changed for this session only");
             write (prefix + "post_feedback", renderShell (waiting));
-            // A Keep in progress adds STOP beside VU and MENU.
+            // A Record in progress adds STOP beside VU and MENU.
             waiting.setFeedback ({});
-            waiting.setKeepActive (true);
-            write (prefix + "post_keep", renderShell (waiting));
+            waiting.setRecordActive (true);
+            write (prefix + "post_record", renderShell (waiting));
         }
     }
     language_misses::report ("pages");
     return written;
 }
+
+inline void verifyAutoFileLabels (void (*check) (bool, const char*, int))
+{
+#define HYPHA_AUTOFILE_REQUIRE(expr) check ((expr), #expr, __LINE__)
+    // The reason this snapshot shows: N555 (v28) replaced the old "Measurement is not ready" caption.
+    const juce::String reason (measure_face::MeasureLayout::blockText ("BLOCKED ADMISSION"));
+    for (const auto lang : { i18n::Language::english, i18n::Language::japanese })
+    {
+        i18n::ScopedLanguage language (lang);
+        for (int width : { 300, 600, 900 })
+        {
+            const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+            auto& view = *viewHeap;
+            view.setSize (width, width * 2 / 3);
+            view.setVisible (true);
+            view.setDomain (observatory::Domain::measure);
+            view.restoreMeasureMode (0);
+            view.setMeasurePath (true, false, true);
+            measure_face::AutoSnapshot a;
+            a.run = 81; a.revision = 1; a.fileToken = 71; a.stage = measure_face::SessionStage::stopped;
+            a.status = "PARTIAL 5"; a.measured = 1; a.decided = 6;
+            for (int i=0; i<6; ++i) a.rows.push_back ({ measure_face::MeasureLayout::inventoryTitle (i), {}, {}, {}, {} });
+            view.setAutoSnapshot (a);
+            view.setMeasureFilePresentation (71);
+            auto* run = view.findChildWithID ("measure-auto-run");
+            auto* save = view.findChildWithID ("measure-save-result");
+            HYPHA_AUTOFILE_REQUIRE (run && run->isVisible() && save && save->isVisible() && save->isEnabled());
+            HYPHA_AUTOFILE_REQUIRE (! run->getBounds().intersects (save->getBounds()));
+            text_style::ShownTextLog painted;
+            const auto image = view.createComponentSnapshot (view.getLocalBounds());
+            HYPHA_AUTOFILE_REQUIRE (image.isValid());
+            const auto reviewDir = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_AUTOBLOCK_REVIEW_DIR", {});
+            if (reviewDir.isNotEmpty() && image.isValid())
+            {
+                const juce::File out (reviewDir);
+                out.createDirectory();
+                juce::PNGImageFormat png;
+                juce::FileOutputStream stream (out.getChildFile ("autoblock-" + juce::String (lang == i18n::Language::japanese ? "ja-" : "en-")
+                                                                 + juce::String (width) + ".png"));
+                if (stream.openedOk()) { stream.setPosition (0); stream.truncate(); png.writeImageToStream (image, stream); }
+            }
+            HYPHA_AUTOFILE_REQUIRE (painted.texts().contains (i18n::tr ("AUTO MEASURE")));
+            // Beside the pager in the 600 px right column the short word is shown whole.
+            const auto word = static_cast<juce::Button*> (save)->getButtonText();
+            HYPHA_AUTOFILE_REQUIRE (word == (width == 600 ? "Save" : "Save result") && painted.texts().contains (i18n::tr (word)));
+            {
+                const auto expected = i18n::tr (reason).removeCharacters (" \n");
+                const auto full = painted.texts().joinIntoString ({}).removeCharacters (" \n").contains (expected);
+                if (! full) std::cerr << width << " / " << expected << ": " << painted.texts().joinIntoString (" | ") << '\n';
+                HYPHA_AUTOFILE_REQUIRE (full);
+                if (width >= 600)
+                {
+                    const auto content = view.autoContentBounds();
+                    const auto layout = measure_face::MeasureLayout (content).inventory (a.rows.size());
+                    juce::StringArray reasonBand;
+                    juce::StringArray scale;
+                    for (int i = 0; i < painted.texts().size(); ++i)
+                    {
+                        const auto& rect = painted.areas()[std::size_t (i)];
+                        const auto& text = painted.texts()[i];
+                        if (rect.getY() >= run->getBottom() && rect.getBottom() <= content.getY() + 1)
+                            reasonBand.add (text);
+                        if (rect.getCentreX() < layout.chart.getCentreX() && rect.getY() >= layout.chart.getY() - 10)
+                            scale.add (text.replace (juce::String::fromUTF8 (u8"−"), "-"));
+                    }
+                    HYPHA_AUTOFILE_REQUIRE (reasonBand.joinIntoString ({}).removeCharacters (" \n").contains (expected));
+                    // A short result is drawn as the measured response, centred on 0 dB.
+                    HYPHA_AUTOFILE_REQUIRE (scale.contains ("+3") && scale.contains ("0") && scale.contains ("-3"));
+                    if (width == 900) HYPHA_AUTOFILE_REQUIRE (layout.pageSize() == 6);
+                }
+            }
+            if (width == 900)
+            {
+                const auto* notice = measure_file::writeNotice (KIRIN_MEASURE_FILE_JSON_ONLY, true);
+                HYPHA_AUTOFILE_REQUIRE (juce::String (notice) == "JSON saved. CSV could not be saved.");
+                HYPHA_AUTOFILE_REQUIRE (i18n::tr (notice) == (lang == i18n::Language::japanese
+                    ? juce::String::fromUTF8 (u8"JSONは保存しました。CSVは保存できませんでした。") : juce::String (notice)));
+                view.setFeedback (notice);
+                painted.clear();
+                HYPHA_AUTOFILE_REQUIRE (view.createComponentSnapshot (view.getLocalBounds()).isValid());
+                HYPHA_AUTOFILE_REQUIRE (painted.texts().contains (i18n::tr (notice)));
+            }
+        }
+    }
+#undef HYPHA_AUTOFILE_REQUIRE
 }
+}
+
+#include "GlancePictures.h"
+#include "TimefigPictures.h"

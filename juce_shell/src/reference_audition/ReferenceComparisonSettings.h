@@ -1,4 +1,5 @@
 #pragma once
+#include "../HyphaRestoreInteger.h"
 #include "ReferenceAuditionProtocol.h"
 #include "ReferenceVisualPreferences.h"
 #include "ReferenceMeasuredTarget.h"
@@ -18,6 +19,16 @@ struct ReferenceChoice
     }
     juce::String target() const { return presetId + "/" + checkId + "/" + candidateId; }
 };
+
+// A saved B choice is a control preference, never a prepared source or permission.
+inline ReferenceChoice referenceSongChoiceForTarget (const juce::String& target)
+{
+    if (target.isEmpty()) return {};
+    const auto parts = juce::StringArray::fromTokens (target, "/", {});
+    if (parts.size() != 3) return {};
+    const ReferenceChoice result { parts[0], parts[1], parts[2], {} };
+    return result.valid() && result.candidateId.isNotEmpty() && result.target() == target ? result : ReferenceChoice {};
+}
 
 struct ReferenceComparisonSettings
 {
@@ -57,7 +68,7 @@ struct ReferenceComparisonSettings
         ReferenceComparisonSettings result;
         result.targets = TargetCollection::read (parent);
         const auto* xml = parent.getChildByName ("ReferenceChoices");
-        if (xml == nullptr || xml->getIntAttribute ("version") != 1) return result;
+        if (xml == nullptr || hypha::state_restore::savedInteger (xml->getStringAttribute ("version").toStdString()).value_or (0) != 1) return result;
         const auto readChoice = [xml] (const char* name) {
             ReferenceChoice choice;
             if (const auto* child = xml->getChildByName (name))
@@ -75,7 +86,7 @@ struct ReferenceComparisonSettings
         if (result.reference.candidateId.isEmpty()) result.reference = {};
         if (const auto* songs = xml->getChildByName ("REF"))
             if (safeId (songs->getStringAttribute ("set"))) result.songSetId = songs->getStringAttribute ("set");
-        const auto viewed = xml->getIntAttribute ("viewed_slot", 2);
+        const auto viewed = hypha::state_restore::savedInteger (xml->getStringAttribute ("viewed_slot").toStdString()).value_or (2);
         result.viewedSlot = viewed == 1 || viewed == 3 ? viewed : 2;
         result.followA = xml->getStringAttribute ("playback") == "follow_a";  // 前の版の state と知らない値は LOOP
         result.checkSong = xml->getStringAttribute ("check_values") == "song";  // 前の版の state と知らない値は CUE

@@ -24,6 +24,7 @@
 #endif
 #include "TestProcessorStorage.h"
 #include "PrecisionProcessorBenchmark.h"
+#include "AudioCostBenchmark.h"
 #if JUCE_MAC
 void initialiseBlindProductHostApplication();
 #endif
@@ -398,6 +399,21 @@ private:
 
 int main (int argc, char** argv)
 {
+    // 普段は動かない：本数を多く挿した時の processBlock の CPU 時間を測る台。
+    if (argc >= 3 && std::strcmp (argv[1], "--audio-cost") == 0)
+    {
+        const juce::String mode (argv[2]);
+        require (mode == "pre" || mode == "post" || mode == "pair", "audio cost mode is pre, post or pair");
+        ReferenceValidationStorageSandbox costSandbox;
+        hypha::pre_display::Controller::placeUnderForTest (costSandbox.directory());
+       #if JUCE_MAC
+        initialiseBlindProductHostApplication();
+       #endif
+        juce::ScopedJuceInitialiser_GUI costInit;
+        hypha::tests::AudioCostRunner runner (mode, argc > 3 ? std::max (1, std::atoi (argv[3])) : 20);
+        juce::MessageManager::getInstance()->runDispatchLoop();
+        return runner.passed ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     require (hypha::test::exactPcmControls(), "runtime exact PCM oracle controls");
     require (argc >= 2 && argc <= 4,
              "usage: full processor benchmark 64|128|256|512 [--cpu-split --audio-qos | --precision-only]");

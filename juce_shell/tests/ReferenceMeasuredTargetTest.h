@@ -2,10 +2,14 @@
 #include "../src/reference_audition/ReferenceTargetService.h"
 #include "../src/reference_audition/ReferenceTargetCapture.h"
 #include "ReferenceTargetBoundaryTest.h"
+#include "ReferenceTargetStateTest.h"
 #include <clocale>
+#include "../src/reference_audition/ReferenceDecodedLength.h"
+
 
 namespace
 {
+#include "ReferenceDecodedLengthTest.h"
 void testTargetWindowBoundary (const juce::File& sandbox)
 {
     namespace target = hypha::reference_audition;
@@ -165,12 +169,14 @@ void testTargetPublicationCrossing (const juce::File& file, const hypha::referen
         service.setBeforePublishForTest ([&] { reached.signal(); release.wait (-1); });
         require (service.importFiles ({ file.getFullPathName() }) && reached.wait (30000),
                  "the real worker holds completed measurements immediately before publication");
+        require (service.importFiles ({ file.getFullPathName() }) && service.snapshot().waiting == 1,
+                 "a second drop during a measurement waits behind it");
         if (restore) service.restore (restored); else service.cancel();
         release.signal();
         require (service.waitUntilIdle (30000), "the cancelled worker has physically finished publishing");
         service.setBeforePublishForTest ({});
         const auto result = service.snapshot();
-        require (! result.measuring && result.collection.items.size() == restored.items.size()
+        require (! result.measuring && result.waiting == 0 && result.collection.items.size() == restored.items.size()
             && result.collection.selected == restored.selected && result.issue.isEmpty(),
             "completed stale results cannot enter the project after cancel or restore");
     }
@@ -221,8 +227,26 @@ void testWholeTargetFile (const juce::File& sandbox)
 void testMeasuredTargets (const juce::File& sandbox)
 {
     namespace target = hypha::reference_audition;
+    for (const int hz : { 22050, 32000, 44100, 48000, 96000 })
+    {
+        const auto path = sandbox.getChildFile ("rate-" + juce::String (hz) + ".wav");
+        juce::AudioBuffer<float> samples (1, hz);
+        for (int n = 0; n < hz; ++n)
+            samples.setSample (0, n, 0.25f * static_cast<float> (std::sin (6.283185307179586 * 1000.0 * n / hz)));
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> output (wav.createWriterFor (path.createOutputStream().release(), hz, 1, 24, {}, 0));
+        require (output && output->writeFromAudioSampleBuffer (samples, 0, hz), "write sample-rate boundary fixture");
+        output.reset();
+        const auto result = target::measureTargetFile (path, [] { return false; });
+        if (hz < 40000)
+            require (result.issue == "SAMPLE RATE" && ! result.target.valid(), "no relabelling of low-rate bands as a 20 kHz target");
+        else
+            require (result.issue.isEmpty() && result.target.valid() && result.target.spectrum.centersHz.back() == 20000.0,
+                     "supported file retains the complete target axis");
+    }
     testTargetLoudnessComposition();
     testTargetLoudnessBoundaries (sandbox);
+    testEstimatedLengthBoundary();
     testTargetWindowBoundary (sandbox);
     testTargetPeakBoundaries (sandbox);
     testTargetPeakRecovery();
@@ -291,6 +315,84 @@ void testMeasuredTargets (const juce::File& sandbox)
     const auto aiffTarget = target::measureTargetFile (aiffFile, [] { return false; });
     require (aiffTarget.target.valid() && aiffTarget.target.spectrum.medianDb == measured.target.spectrum.medianDb,
              "AIFF and WAV targets use the same decoded samples and meter");
+    const auto testLossless = [&] (juce::AudioFormat& other, const juce::String& name, int depth)
+    {
+        const auto encoded = sandbox.getChildFile (name);
+        std::unique_ptr<juce::AudioFormatWriter> out (other.createWriterFor (encoded.createOutputStream().release(), rate, 2, depth, {}, 0));
+        require (out && out->writeFromAudioSampleBuffer (audio, 0, frames), "converted lossless fixture writes");
+        out.reset();
+        const auto result = target::measureTargetFile (encoded, [] { return false; });
+        require (result.issue.isEmpty() && result.target.valid() && result.target.duration == measured.target.duration
+            && std::abs (result.target.integrated - measured.target.integrated) <= 0.1
+            && std::abs (result.target.maximumTruePeak - measured.target.maximumTruePeak) <= 0.1,
+            "reference lossless decoded duration, Integrated and True Peak remain within the documented tolerance");
+    };
+    testLossless (format, "target-16.wav", 16);
+    testLossless (aiff, "target-16.aiff", 16);
+#if JUCE_USE_FLAC
+    juce::FlacAudioFormat flac;
+    testLossless (flac, "target-16.flac", 16);
+    testLossless (flac, "target-24.flac", 24);
+#endif
+    std::vector<juce::File> losslessSources { file, aiffFile };
+   #if JUCE_USE_FLAC
+    losslessSources.push_back (sandbox.getChildFile ("target-24.flac"));
+   #endif
+    for (const auto& source : losslessSources)
+    {
+        juce::MemoryBlock raw;
+        require (source.loadFileAsData (raw) && raw.getSize() > 48001, "original exact lossless fixture");
+        for (const auto n : { size_t(16), raw.getSize()/2, raw.getSize() - (source.hasFileExtension("flac") ? 1u : 6u) })
+        {
+            const auto truncated = sandbox.getChildFile ("truncated-" + juce::String (static_cast<juce::int64>(n)) + "-" + source.getFileName());
+            require ((! truncated.exists() || truncated.deleteFile()) && truncated.appendData (raw.getData(), n), "write truncated TEST ONLY");
+            const auto failed = target::measureTargetFile (truncated, [] { return false; });
+            require (!failed.target.valid(), "short physical read cannot publish padded target");
+            require (failed.issue == "The file ends early. Export it again.", "explicit incomplete-file reason");
+        }
+    }
+    // Exact PCM frame reads are independent of the 100 ms target aperture.
+    // Check all lossless encodings at one frame, one packet-sized 4096 block,
+    // and a second, without mistaking a genuine short file for corruption.
+    for (const auto sr : { 44100, 48000, 96000 }) for (const auto ch : { 1, 2 })
+        for (const auto n : { 1, 4096, sr }) for (int mode = 0; mode < 5; ++mode)
+        {
+           #if !JUCE_USE_FLAC
+            if (mode == 4) continue;
+           #endif
+            juce::AudioBuffer<float> pcm (ch, n);
+            for (int channel = 0; channel < ch; ++channel)
+                for (int f = 0; f < n; ++f) pcm.setSample(channel,f,channel ? -0.125f : 0.125f);
+            const auto extension = mode == 3 ? ".aiff" : mode == 4 ? ".flac" : ".wav";
+            const auto path = sandbox.getChildFile ("exact-" + juce::String(sr) + "-" + juce::String(ch)
+                + "-" + juce::String(n) + "-" + juce::String(mode) + extension);
+            if (mode == 2) // Explicit IEEE float format tag (not a 32-bit integer WAV).
+            {
+                juce::MemoryOutputStream wav;
+                const int bytes = n*ch*4;
+                wav.write("RIFF",4); wav.writeInt(bytes+36); wav.write("WAVEfmt ",8);
+                wav.writeInt(16); wav.writeShort(3); wav.writeShort(static_cast<short>(ch));
+                wav.writeInt(sr); wav.writeInt(sr*ch*4); wav.writeShort(static_cast<short>(ch*4));
+                wav.writeShort(32); wav.write("data",4); wav.writeInt(bytes);
+                for (int f=0;f<n;++f) for(int c=0;c<ch;++c) wav.writeFloat(pcm.getSample(c,f));
+                require ((! path.exists() || path.deleteFile()) && path.appendData(wav.getData(),wav.getDataSize()), "valid float WAV");
+            }
+            else
+            {
+                juce::AudioFormat* chosen = mode == 3 ? static_cast<juce::AudioFormat*>(&aiff) : &format;
+               #if JUCE_USE_FLAC
+                if (mode == 4) chosen = &flac;
+               #endif
+                std::unique_ptr<juce::AudioFormatWriter> w (chosen->createWriterFor(path.createOutputStream().release(),sr,ch,mode==0?16:24,{},0));
+                require (w && w->writeFromAudioSampleBuffer(pcm,0,n), "valid lossless exact-size fixture");
+            }
+            auto exact = target::exactPcmReader (formats, path);
+            juce::AudioBuffer<float> readback (ch,n);
+            require (exact && exact->lengthInSamples==n && exact->read(&readback,0,n,0,true,ch==2)
+                && !target::exactPcmEndedEarly(*exact), "normal declared PCM is never a truncation");
+            for (int c=0;c<ch;++c) for(int f=0;f<n;++f)
+                require (std::abs(readback.getSample(c,f)-pcm.getSample(c,f)) < 0.00004f, "decoded valid sample");
+        }
     target::TargetCollection collection;
     collection.items = { measured.target }; collection.selected = measured.target.id;
     juce::XmlElement state ("KirinHyphaState"); collection.write (state);
@@ -319,26 +421,24 @@ void testMeasuredTargets (const juce::File& sandbox)
         auto copy = measured.target; copy.id = "target-" + juce::String::toHexString (i);
         require (service.add (copy), "sixteen targets fit");
     }
-    require (! service.add (captured) && service.snapshot().issue == "1 NOT ADDED: 16 TARGETS MAX / REMOVE ONE TO MAKE ROOM",
-             "a full collection keeps every target and says how to make room");
-    require (! service.importFiles ({ file.getFullPathName(), file.getFullPathName(), file.getFullPathName() })
-        && service.snapshot().collection.items.size() == capacity
-        && service.snapshot().issue == "3 NOT ADDED: 16 TARGETS MAX / REMOVE ONE TO MAKE ROOM",
-        "a drop on a full collection measures nothing and says how many were not added");
-    {
-        // The saved form stays version 1 in the order added: a Hypha that kept eight reads the first eight.
-        juce::XmlElement full ("KirinHyphaState");
-        auto collection = service.snapshot().collection;
-        collection.selected = collection.items.back().id;
-        collection.write (full);
-        const auto* saved = full.getChildByName ("MeasuredTargets");
-        require (saved != nullptr && saved->getIntAttribute ("version") == 1 && saved->getNumChildElements() == capacity
-            && saved->getChildElement (0)->getStringAttribute ("id") == collection.items.front().id,
-            "sixteen targets save in the order added under the same version");
-        const auto restored = target::TargetCollection::read (full);
-        require (restored.items.size() == static_cast<size_t> (capacity) && restored.selected == collection.selected
-            && restored.items.back().id == collection.items.back().id, "sixteen targets and the chosen one restore");
-    }
+    const auto fullBefore = service.snapshot();
+    testFullTargetQueue (fullBefore.collection, captured, file);
+    require (service.add (captured) && service.snapshot().waiting == 1
+             && service.snapshot().collection.find (captured.id) == nullptr, "a full list retains the press without replacement");
+    require (service.remove (fullBefore.collection.items.front().id) && service.waitUntilIdle (30000),
+             "removing one resumes the saved A window");
+    const auto resumed = service.snapshot();
+    require (resumed.waiting == 0 && resumed.collection.items.size() == capacity
+             && resumed.collection.items.back().id == captured.id
+             && resumed.collection.items.back().spectrum.medianDb == captured.spectrum.medianDb,
+             "the queued window is the original measurement");
+    service.restore (fullBefore.collection);
+    require (service.importFiles ({ file.getFullPathName(), file.getFullPathName(), file.getFullPathName() })
+        && service.snapshot().collection.items.size() == capacity && ! service.snapshot().measuring
+        && service.snapshot().waiting == 3 && service.snapshot().issue == "3 QUEUED / REMOVE A TARGET TO CONTINUE",
+        "a full drop queues all files without starting a decoder");
+    require (service.cancel() && service.snapshot().waiting == 0, "cancel discards the waiting list");
+    verifySavedTargetOrder (service.snapshot().collection, capacity);
     for (const int occupied : { 0, 12 })
     {
         target::TargetCollection prior;
@@ -353,8 +453,11 @@ void testMeasuredTargets (const juce::File& sandbox)
         const auto filled = service.snapshot();
         const auto excess = 20 - (capacity - occupied);
         require (filled.collection.items.size() == static_cast<size_t> (capacity)
-            && filled.issue == juce::String (excess) + " NOT ADDED: 16 TARGETS MAX / REMOVE ONE TO MAKE ROOM",
-            "an oversized drop fills every empty slot in drop order and says how many were not added");
+            && filled.waiting == excess && filled.issue == juce::String (excess) + " QUEUED / REMOVE A TARGET TO CONTINUE",
+            "an oversized drop fills all slots and retains the exact excess");
+        require (service.remove (filled.collection.items.back().id) && service.waitUntilIdle (30000)
+                 && service.snapshot().waiting == excess - 1 && service.snapshot().collection.items.size() == capacity,
+                 "one released slot automatically admits exactly one more file");
         if (occupied > 0) require (filled.collection.items.front().id == prior.items.front().id, "existing targets survive an oversized drop");
     }
     service.restore ({});
@@ -362,19 +465,19 @@ void testMeasuredTargets (const juce::File& sandbox)
         && service.snapshot().collection.items.size() == 1, "real asynchronous file import completes");
     const auto unreadable = sandbox.getChildFile ("invalid-target.wav");
     require (hypha::storage::writeText (unreadable, "not audio"), "unreadable fixture");
+    testDeferredTargetFailure (fullBefore.collection, unreadable, file);
+    service.restore (fullBefore.collection);
+    require (service.importFiles ({ unreadable.getFullPathName(), file.getFullPathName() })
+             && service.remove (fullBefore.collection.items.front().id) && service.waitUntilIdle (30000)
+             && service.snapshot().collection.items.size() == capacity && service.snapshot().waiting == 0
+             && service.snapshot().issue == "FILE UNREADABLE", "a failed file leaves the slot to the next drop");
+    service.restore (round);
     require (service.importFiles ({ unreadable.getFullPathName() }) && service.waitUntilIdle (30000)
         && service.snapshot().collection.items.size() == 1 && service.snapshot().issue == "FILE UNREADABLE",
         "a bad import keeps existing targets and reports a short label");
     require (service.select (service.snapshot().collection.items.front().id) && service.snapshot().issue.isEmpty(),
              "the next target choice dismisses an import failure");
-    double now = 1000.0;
-    target::TargetService timed ({}, {}, [&] { return now; });
-    timed.report ("FILE UNREADABLE");
-    require (timed.snapshot().issue == "FILE UNREADABLE", "an explicit failure is initially visible");
-    now += 4999.0;
-    require (timed.snapshot().issue.isNotEmpty(), "the failure remains readable before its deadline");
-    now += 1.0;
-    require (timed.snapshot().issue.isEmpty(), "the failure expires without a sleep or another user action");
+    verifyTargetNoticeExpiry();
     bool cancel = false;
     const auto cancelled = target::measureTargetFile (file, [&] { return cancel; }, [&] (double progress) { cancel = progress >= 0.25; });
     require (cancel && ! cancelled.target.valid() && cancelled.issue.isEmpty(), "cancellation during decoding publishes no target");

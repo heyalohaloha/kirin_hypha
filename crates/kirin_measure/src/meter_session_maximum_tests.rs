@@ -50,8 +50,8 @@ fn song_psr_reads_the_loudest_part_and_ignores_a_sudden_drop() {
     let song = loud.song_psr.unwrap();
     // A steady loud part: the song's PSR is the PSR heard there.
     assert!((song - steady).abs() < 0.05, "song {song} steady {steady}");
-    // The drop: the 400 ms peak falls before the 3 s loudness does, so PSR of the moment dips far
-    // below anything the song held. The song's figure stays where the loud part put it.
+    // Both the peak and S use the same 3 s window; there must be no spurious
+    // dip when a 400 ms peak would previously have left that shorter window.
     let mut lowest_now = f64::INFINITY;
     for _ in 0..30 {
         feed(&mut session, 0.05, 1);
@@ -61,8 +61,8 @@ fn song_psr_reads_the_loudest_part_and_ignores_a_sudden_drop() {
     }
     let after = session.snapshot().song_psr.unwrap();
     assert!(
-        lowest_now < song - 3.0,
-        "the drop dips: {lowest_now} vs {song}"
+        lowest_now >= song - 0.1,
+        "no mismatched-window dip: {lowest_now} vs {song}"
     );
     assert!(
         (after - song).abs() < 0.05,
@@ -75,10 +75,10 @@ fn song_psr_reads_the_loudest_part_and_ignores_a_sudden_drop() {
 }
 
 #[test]
-fn song_psr_counts_a_peak_too_quiet_for_loudness() {
+fn song_psr_does_not_mix_a_peak_outside_the_loudest_s_window() {
     let mut session = MeterSession::new(48_000, ChannelLayout::stereo()).unwrap();
-    // One sample at -74 dBFS in silence: below the loudness floor, so neither S nor PSR exists,
-    // yet it is the highest peak of this quiet piece.
+    // One sample at -74 dBFS in silence: below the loudness floor, neither S nor PSR exists.
+    // It must not be combined with the later loudest complete S window.
     let impulse = 2.0e-4;
     let mut spike = vec![0.0; 4_800 * 2];
     spike[100] = impulse;
@@ -91,16 +91,10 @@ fn song_psr_counts_a_peak_too_quiet_for_loudness() {
     feed(&mut session, 1.0e-4, 40);
     let snapshot = session.snapshot();
     assert!(snapshot.current.psr.is_some());
-    let loudest = snapshot.maximum.lufs_s.unwrap();
     let song = snapshot.song_psr.unwrap();
-    let expected = 20.0 * impulse.log10() - loudest;
-    let from_the_steady_part = 20.0 * 1.0e-4_f64.log10() - loudest;
+    let current = snapshot.current.psr.unwrap();
     assert!(
-        (song - expected).abs() < 0.05,
-        "song {song} expected {expected}"
-    );
-    assert!(
-        song > from_the_steady_part + 5.0,
-        "the impulse, not the steady part, sets the peak"
+        (song - current).abs() < 0.05,
+        "same qualified window {song} vs {current}"
     );
 }

@@ -387,3 +387,64 @@ fn concurrent_thirteenth_attempts_never_exceed_twelve() {
         "枠数は 12 を超えない・over-cap も leak も無い"
     );
 }
+
+#[test]
+fn sweep_uses_marker_only_for_legacy_reservations() {
+    use crate::plugin_data::{PluginDataWriter, WriterPaths};
+    let base = isolated_dir();
+    let old = Utc::now() - chrono::Duration::seconds(RESERVATION_TTL_SECS + 10);
+    reserve_pairing_at(&base, "ph", "pre-a", "post-a", old).unwrap();
+    let path = reservation_path(&base, "ph", "pre-a");
+    let mut frame = read_frame(&path).unwrap();
+    assert_eq!(frame.lease_version, 2);
+    let age = || {
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_times(FileTimes::new().set_modified(old.into()))
+            .unwrap();
+    };
+    age();
+    let stamp = "2026-01-01T00:00:00Z";
+    let paths = WriterPaths::build(&base, "ph", "post-a", PluginDataRole::Post, stamp);
+    let mut writer = PluginDataWriter::create(
+        paths,
+        "installation".into(),
+        "ph".into(),
+        "post-a".into(),
+        PluginDataRole::Post,
+        None,
+        48_000,
+        Some("pre-a".into()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    writer.flush().unwrap();
+    let now = Utc::now();
+    assert!(pairing_has_fresh_marker(
+        &base, "ph", "pre-a", "post-a", now
+    ));
+    assert_eq!(sweep_stale_reservations_in(&base, now), 1);
+    assert!(!path.exists());
+
+    reserve_pairing_at(&base, "ph", "pre-a", "post-a", now).unwrap();
+    assert!(refresh_pairing_at(
+        &base,
+        "ph",
+        "pre-a",
+        "post-a",
+        now.into()
+    ));
+    assert_eq!(sweep_stale_reservations_in(&base, now), 0);
+    assert!(path.exists());
+
+    // The same heartbeat protects the older format, but only while it is fresh.
+    frame.lease_version = 1;
+    fs::write(&path, serde_json::to_vec(&frame).unwrap()).unwrap();
+    age();
+    assert_eq!(sweep_stale_reservations_in(&base, now), 0);
+    assert!(path.exists());
+    let later = now + chrono::Duration::seconds(RESERVATION_TTL_SECS + 10);
+    assert_eq!(sweep_stale_reservations_in(&base, later), 1);
+    assert!(!path.exists());
+}

@@ -12,7 +12,7 @@ inline juce::String failureText (const local_blind::ProductSessionView& state,
     if (state.failure == Failure::captureRequest)
         return "The exact range could not be scheduled. Keep playback running and try again.";
     if (state.failure == Failure::captureResult)
-        return "The exact PRE and POST range was not completed.";
+        return "PRE and POST did not capture the same full range. Return to playback and capture again.";
     if (state.failure == Failure::preparation)
     {
         if (state.preparationFailure == local_blind::PreparationFailure::gainUnavailable)
@@ -22,7 +22,7 @@ inline juce::String failureText (const local_blind::ProductSessionView& state,
         return "The comparison could not be prepared. Capture again.";
     }
     if (state.failure == Failure::publication)
-        return "The prepared comparison could not be made available.";
+        return "The prepared comparison could not open. Return to playback and capture again.";
     switch (state.trial.failure)
     {
         case local_blind::TrialFailure::format:
@@ -30,7 +30,7 @@ inline juce::String failureText (const local_blind::ProductSessionView& state,
         case local_blind::TrialFailure::transport:
             return "Playback stopped, bypassed, or entered offline render.";
         case local_blind::TrialFailure::epochs:
-            return "The comparison ownership changed.";
+            return "Another audition took the output.";
         case local_blind::TrialFailure::discontinuity:
             return "Playback jumped outside the exact captured sequence.";
         case local_blind::TrialFailure::range:

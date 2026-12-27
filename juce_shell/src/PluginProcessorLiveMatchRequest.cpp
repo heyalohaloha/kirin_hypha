@@ -1,24 +1,22 @@
 #include "PluginProcessor.h"
+#include "kirin_hypha_display_ffi.h"
+#include "live_compare/NamedMatchDeadline.h"
 #include <cmath>
-
-namespace
-{
-// A MATCH that cannot measure tries again for 10 s from the press, as a waiting press does. Then it
-// ends with its reason, and LISTEN goes on at the levels it had, without another press.
-constexpr std::uint64_t namedMatchLimitNanos = 10'000'000'000ull;
-}
 
 // Message thread. An explicit MATCH stays with its processor when the editor closes. A plan
 // that would lower POST still needs the existing explicit approval after the editor reopens.
-void KirinHyphaProcessorBase::requestLiveCompareMatch()
+void KirinHyphaProcessorBase::requestLiveCompareMatch (bool confirmEveryPlan)
 {
     const auto state = liveCompareStatus();
     if (!state.active || state.finishing || liveCompare.blindStage != hypha::live_compare::BlindStage::idle) return;
     liveCompare.namedMatchPending = true;
     liveCompare.namedMatchReady = false;
+    liveCompare.namedMatchConfirm = confirmEveryPlan;
     liveCompare.namedMatchNext = 0;
     liveCompare.namedMatchSince = hypha::live_compare::callbackWallNanos();
     liveCompare.namedMatchWaiting = hypha::live_compare::MatchFailure::none;
+    liveCompare.namedMatchSignalHint = hypha::live_compare::SignalHint::unknown;
+    liveCompare.namedMatchSignalHintGeneration = 0;
     liveCompare.namedMatchAuthority = liveCompare.authority.ticket();
     requestServiceTimer();
 }
@@ -34,30 +32,51 @@ void KirinHyphaProcessorBase::serviceLiveCompareMatch()
     { liveCompare.namedMatchPending = liveCompare.namedMatchReady = false; return; }
     if (!liveCompare.namedMatchPending) return;
     const auto now = callbackWallNanos();
+    const auto since = liveCompare.namedMatchSince;
+    const auto finishWithoutApproval = [&] (MatchFailure reason)
+    {
+        liveCompare.namedMatchPlan = {};
+        liveCompare.namedMatchPlan.failure = reason != MatchFailure::none ? reason : MatchFailure::stale;
+        if (reason == MatchFailure::notEnoughSignal)
+        {
+            liveCompare.namedMatchPlan.signalHint = liveCompare.namedMatchSignalHint;
+            liveCompare.namedMatchPlan.signalHintGeneration = liveCompare.namedMatchSignalHintGeneration;
+        }
+        liveCompare.namedMatchApplied = liveCompare.namedMatchPending = false;
+        liveCompare.namedMatchReady = true;
+    };
+    if (!namedMatchWindowOpen (since, now))
+    {
+        finishWithoutApproval (liveCompare.namedMatchWaiting);
+        return;
+    }
     if (now < liveCompare.namedMatchNext) return;
     liveCompare.namedMatchNext = now + 500'000'000;
     const auto measured = measureLiveCompare(true);
     liveCompare.namedMatchWaiting = measured.failure;
-    const auto since = liveCompare.namedMatchSince;
-    const bool expired = since != 0 && now >= since && now - since >= namedMatchLimitNanos;
+    const bool namedProof = measured.failure == MatchFailure::notEnoughSignal && measured.generationBound
+        && ! candidateCompareActive() && activelyProcessingPlayback();
+    liveCompare.namedMatchSignalHint = namedProof ? measured.signalHint : SignalHint::unknown;
+    liveCompare.namedMatchSignalHintGeneration = namedProof ? measured.generation : 0;
+    if (!namedMatchWindowOpen (since, callbackWallNanos()))
+    {
+        finishWithoutApproval (measured.failure);
+        return;
+    }
     if (!measured.ok())
     {
         if (measured.failure == MatchFailure::outOfRange || measured.failure == MatchFailure::invalidPlan
-            || measured.failure == MatchFailure::wholeSpanLost || expired)
-        {
-            liveCompare.namedMatchPlan = {};
-            liveCompare.namedMatchPlan.failure = measured.failure;
-            liveCompare.namedMatchApplied = liveCompare.namedMatchPending = false;
-            liveCompare.namedMatchReady = true;
-        }
-        return; // retries end at the deadline; no stale window becomes an approval
+            || measured.failure == MatchFailure::wholeSpanLost)
+            finishWithoutApproval (measured.failure);
+        return;
     }
     auto plan = planMatch (measured, state.postTarget > 0 ? 20.0 * std::log10 (state.postTarget) : 0.0);
     liveCompare.namedMatchApplied = false;
-    if (plan.failure == MatchFailure::none && !plan.needsApproval)
+    plan.remeasured = liveCompare.namedMatchConfirm;
+    if (plan.failure == MatchFailure::none && !plan.needsApproval && !plan.remeasured)
     {
         const auto application = applyLiveCompareMatch (plan, MatchChoice::basis);
-        if (application.failure == MatchFailure::stale && !expired) return;
+        if (application.failure == MatchFailure::stale) return;
         plan.failure = application.failure;
         liveCompare.namedMatchApplied = static_cast<bool> (application);
     }
@@ -71,14 +90,20 @@ bool KirinHyphaProcessorBase::takeLiveCompareMatch (hypha::live_compare::MatchPl
     serviceLiveCompareMatch();
     if (!liveCompare.namedMatchReady) return false;
     const auto state = liveCompareStatus();
-    if (!liveCompare.namedMatchApplied && liveCompare.namedMatchPlan.generationBound
+    if (liveCompare.namedMatchPlan.generationBound
         && liveCompare.namedMatchPlan.generation != state.sessionGeneration)
     {
         liveCompare.namedMatchReady = false;
-        if (!liveCompare.namedMatchApplied) liveCompare.namedMatchPending = true;
-        return false; // a renewed timeline never inherits a pending POST-lowering plan
+        // An unapplied request can measure again within its original deadline.
+        // Already applied is a result from the former run, never an AUTO basis
+        // or an acknowledgement for the new run.
+        liveCompare.namedMatchPending = ! liveCompare.namedMatchApplied;
+        return false;
     }
     plan = liveCompare.namedMatchPlan;
+    if (!plan.signalHintGeneration || plan.signalHintGeneration != state.sessionGeneration
+        || candidateCompareActive() || ! activelyProcessingPlayback())
+        plan.signalHint = hypha::live_compare::SignalHint::unknown;
     applied = liveCompare.namedMatchApplied;
     liveCompare.namedMatchReady = false;
     return true;
@@ -105,6 +130,7 @@ hypha::live_compare::MatchResult KirinHyphaProcessorBase::measureWholeLiveMatch(
 {
     using namespace hypha::live_compare;
     MatchResult result;
+    if (! kirin_hypha_metric_rate_supported (rate, 2)) { result.failure = MatchFailure::unsupportedRate; return result; }
     auto& span = liveCompare.renderer.wholeMatch;
     const auto target = span.snapshot();
     const auto owner = gainIdentity(ring, liveCompare.authority.ticket());

@@ -11,3 +11,12 @@ test('the keys and LISTEN guides explain host-first shortcuts and the button alt
     assert.match(text, /(?:buttons?|controls?)[^.]*\b(?:instead|same)\b/i);
   }
 });
+
+test('Windows key combinations stay with the OS in both guides and the release copy', () => {
+  const read = path => readFileSync(path,'utf8');
+  assert.match(read('docs/manual/screen_and_keys.md'), /Windows\+V[^.]*not handled by Hypha/);
+  assert.match(read('docs/manual/watched_level_after_stop.ja.md'), /Windows\+V[^。]*ショートカットになりません/);
+  const notes=read('docs/release/1.1.60-notes-draft.md');
+  assert.match(notes,/Windowsキー[^。]*使いません/);
+  assert.match(notes,/does not claim combinations that use the Windows key/);
+});

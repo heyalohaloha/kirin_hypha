@@ -1,25 +1,25 @@
 //! Whether the Record TRACE covers and densely measures the span it must describe.
 use super::*;
 
-/// The samples the TRACE must cover: the record's duration, or only the TRACE pass of a Keep
+/// The samples the TRACE must cover: the record's duration, or only the TRACE pass of a Record
 /// whose listed later passes explain the rest of the record (INV-R10).
 pub(super) fn trace_duration_samples(ctx: &RecordingCtx) -> u64 {
     let data = ctx.writer.data();
     crate::record_take::trace_span_samples(
-        &data.keep_passes,
+        &data.record_passes,
         record_duration_samples(ctx),
         data.sample_rate,
     )
 }
 
 /// The length the lifecycle-fragment rule judges: the record's duration, or every realtime frame
-/// of a Keep that went on into later passes. A Keep pressed just before the loop end has a short
+/// of a Record that went on into later passes. A Record pressed just before the loop end has a short
 /// take (its TRACE pass) but played on; it is no fragment (INV-R10).
-pub(super) fn keep_duration_ms(ctx: &RecordingCtx) -> u64 {
+pub(super) fn lifecycle_duration_ms(ctx: &RecordingCtx) -> u64 {
     let duration_ms = record_duration_ms(ctx);
     let data = ctx.writer.data();
     let sample_rate = u64::from(data.sample_rate);
-    match crate::record_take::realtime_keep_frames(&data.keep_passes) {
+    match crate::record_take::realtime_record_frames(&data.record_passes) {
         Some(frames) if sample_rate > 0 => {
             duration_ms.max(frames.saturating_mul(1_000) / sample_rate)
         }

@@ -23,7 +23,7 @@
 //! ```
 //!
 //! `t` は status の更新時刻、`started_at` は Record 開始の wall-clock barrier。
-//! 通常の Keep はここにクリック時点の再生位置を入れず、Record を arm するだけにする。
+//! 通常の Record はここにクリック時点の再生位置を入れず、Record を arm するだけにする。
 //! 音声範囲の実開始位置は PRE/POST の Audio Thread が最初にキャプチャした
 //! process window から確定する。`started_at_position_samples` は、Kirin OS/host から
 //! 明示的な bounce/range 開始が渡された場合だけ shared native clock barrier として使う。
@@ -38,21 +38,20 @@
 //! POST canonical 1 ファイルだけを読む。project/history directory scan は行わない。
 //!
 //! # POST 側 ライフサイクル
-//! 1. POST「Keep」→ 排他 OK → [`write_pending`] で自身の post_instance_id 用 signal 配置
+//! 1. POST「Record」→ 排他 OK → [`write_pending`] で自身の post_instance_id 用 signal 配置
 //! 2. PRE が ack → [`mark_acknowledged`]
 //! 3. POST「Stop」→ [`mark_released_with_reason`] → 30 秒後に自動 [`delete_signal`]
 //!
 //! # ペアリング距離（G-50-35）
 //! PRE 候補の走査・距離選択は [`crate::pre_candidates`] が所有する。
 
+use crate::record_expected::ExpectedWavMetadata;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
-
-use crate::record_expected::ExpectedWavMetadata;
 
 mod stale_pending;
 
@@ -128,7 +127,7 @@ pub struct RecordSignal {
     /// 旧 schema からの読込で欠落している場合は空文字で defaulted。
     #[serde(default)]
     pub daw_session_id: String,
-    /// POST Keep 1 回ごとの Record session UUID。
+    /// POST Record 1 回ごとの Record session UUID。
     ///
     /// PRE / POST plugin_data に同じ値を焼き、後段が pair 単位で同じ録音か検証する。
     /// 旧 schema では空文字に default し、started_at + paired_* による互換経路を維持する。
@@ -148,7 +147,7 @@ pub struct RecordSignal {
     pub started_at: String,
     /// Host native sample position 上の明示 Record 開始 barrier。
     ///
-    /// 通常の Keep はクリック位置をここに保存しない。Record に入った後、最初に
+    /// 通常の Record はクリック位置をここに保存しない。Record に入った後、最初に
     /// 実キャプチャされた process window の先頭位置を各インスタンスがラッチする。
     /// 明示 bounce/range 開始が事前に渡された場合だけ、この値を timeline の
     /// origin として優先する。旧 schema / transport position 不明時は None。
@@ -162,7 +161,7 @@ pub struct RecordSignal {
     /// `status=released` の停止理由。None は cleanup / 旧 schema の released marker。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_reason: Option<ReleaseReason>,
-    /// Legacy explicit pre-bound WAV metadata. Normal Keep leaves this absent so a previous
+    /// Legacy explicit pre-bound WAV metadata. Normal Record leaves this absent so a previous
     /// `current.json` generation can never arm a new Record; Drop-time reconciliation owns the
     /// current contract.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -497,7 +496,7 @@ pub fn write_pending_claiming_expected_and_clock_for_generation(
         signal.generation_started_at_ms,
     ) {
         log::warn!(
-            "[record_signal] session lifecycle marker write failed; Keep continues: {}",
+            "[record_signal] session lifecycle marker write failed; Record continues: {}",
             e
         );
     }
@@ -569,14 +568,15 @@ pub fn read_signal(
 }
 
 /// Read the one inbox owned by this PRE. The payload must name the same PRE and a non-empty
-/// canonical POST key; corrupt/stale cross-target files are ignored without falling back to a
-/// directory inventory.
-pub fn read_target_signal(
-    base_dir: &Path,
-    pre_instance_id: &str,
-) -> Option<(String, String, RecordSignal)> {
+/// canonical POST key; other files are ignored without falling back to a directory inventory.
+pub fn read_target_signal(base_dir: &Path, pre_instance_id: &str) -> Option<TargetedSignal> {
     let bytes = fs::read(target_signal_path(base_dir, pre_instance_id)).ok()?;
-    let target: TargetRecordSignal = serde_json::from_slice(&bytes).ok()?;
+    parse_target_signal(&bytes, pre_instance_id)
+}
+
+pub(crate) type TargetedSignal = (String, String, RecordSignal);
+pub(crate) fn parse_target_signal(bytes: &[u8], pre_instance_id: &str) -> Option<TargetedSignal> {
+    let target: TargetRecordSignal = serde_json::from_slice(bytes).ok()?;
     let signal = target.signal;
     if signal.target_pre_instance_id != pre_instance_id || signal.requested_by.trim().is_empty() {
         return None;
@@ -691,7 +691,7 @@ pub fn mark_released_with_reason(
 }
 
 /// Compare-and-release used by delayed IO/worker callbacks. The canonical path may already belong
-/// to the next Keep; in that case the old callback has no mutation authority.
+/// to the next Record; in that case the old callback has no mutation authority.
 pub fn mark_released_with_reason_if_current(
     base_dir: &Path,
     project_hash: &str,

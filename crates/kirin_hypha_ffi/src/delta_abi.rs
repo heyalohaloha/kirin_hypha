@@ -35,3 +35,30 @@ pub(crate) fn to_c_delta(d: &DeltaResult) -> KirinDelta {
         psb_bark: opt_arr20(d.psb_bark),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{channel_abi::ChannelLayout, kirin_hypha_poll_delta, KirinHyphaEngine};
+    use std::sync::Arc;
+
+    #[test]
+    fn ffi_delta_poll_does_not_write_the_poisoned_measurement() {
+        let mut engine = Box::new(KirinHyphaEngine::new(48_000, ChannelLayout::stereo()));
+        let result = Arc::clone(&engine.delta_result);
+        *result.lock().unwrap() = DeltaResult {
+            lufs: Some(1.0),
+            ..DeltaResult::default()
+        };
+        let _ = std::panic::catch_unwind(|| {
+            let _held = result.lock().unwrap();
+            panic!("intentional local result fixture");
+        });
+        let mut out = to_c_delta(&DeltaResult {
+            lufs: Some(99.0),
+            ..DeltaResult::default()
+        });
+        assert!(!unsafe { kirin_hypha_poll_delta(engine.as_mut(), &mut out) });
+        assert_eq!(out.lufs, 99.0);
+    }
+}

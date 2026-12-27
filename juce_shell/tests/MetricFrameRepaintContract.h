@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaObservatoryView.h"
 #include "MetricFrameUpdateContract.h"
 
@@ -10,7 +11,8 @@ void verifyWatchOnlyRepaint (const metric_needle::Frame& frame, const KirinMeter
     Render render, Difference differences, Check check)
 {
     using namespace observatory;
-    View view (frame.ownIsPre ? Role::pre : Role::post, mid);
+    const auto viewHeap = std::make_unique<View> (frame.ownIsPre ? Role::pre : Role::post, mid);
+    auto& view = *viewHeap;
     view.setSize (300, 200);
     const auto previousDomain = frame.ownIsPre ? Domain::time : Domain::frequency;
     view.setDomain (previousDomain);

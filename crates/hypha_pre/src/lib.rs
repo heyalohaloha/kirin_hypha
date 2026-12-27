@@ -1,6 +1,5 @@
 mod editor;
 mod vst3_identity;
-
 use kirin_measure::{
     add_watch_ring_cursor_samples, daw_session_id, ensure_legacy_cleanup_done,
     identity_instance_attach, identity_instance_detach, live_window, load_license_safe,
@@ -15,12 +14,11 @@ use kirin_measure::{
 };
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
 use uuid::Uuid;
-
 /// Kirin Hypha PRE — upstream measurement plugin.
 ///
 /// # 4層隔離
@@ -66,7 +64,7 @@ pub struct HyphaPre {
     watchdog_handle: Option<JoinHandle<()>>,
     measure_alive: Arc<AtomicBool>,
 
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<kirin_measure::SignalStateWord>,
     heartbeat: Arc<AtomicU32>,
     process_mode_offline: AtomicBool,
     /// Audio-thread-local host mode edge. Unlike Record state, this survives the PRE notification
@@ -143,6 +141,18 @@ struct HyphaPreParams {
     pub name: Arc<RwLock<String>>,
 }
 
+impl HyphaPreParams {
+    fn normalize_restored_name(&self) {
+        // 読取り後に錠を取り直すと、GUI で確定した新しい名前を上書きできる。
+        if let Ok(mut name) = self.name.write() {
+            let sanitized = sanitize_name(&name);
+            if sanitized != *name {
+                *name = sanitized;
+            }
+        }
+    }
+}
+
 impl Default for HyphaPreParams {
     fn default() -> Self {
         Self {
@@ -196,7 +206,7 @@ impl Default for HyphaPre {
             watchdog_shutdown: Arc::new(AtomicBool::new(false)),
             watchdog_handle: None,
             measure_alive: Arc::new(AtomicBool::new(true)),
-            signal_state: Arc::new(AtomicU8::new(SignalState::Inactive as u8)),
+            signal_state: Arc::new(kirin_measure::SignalStateWord::new(SignalState::Inactive)),
             heartbeat,
             process_mode_offline: AtomicBool::new(false),
             capture_last_offline: false,
@@ -358,21 +368,9 @@ impl Plugin for HyphaPre {
         // 経路 2 が担う。本ブロックは「永続化されている値自体を正規化済に
         // 保つ」念のための片付けで、initialize() 後に 1 度だけ書き戻す。
         // R-28 機能的沈黙: 違反値の検出で UI エラーを出さない。
-        let restored_name = self
-            .params
-            .name
-            .read()
-            .ok()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-        let sanitized = sanitize_name(&restored_name);
-        if sanitized != restored_name {
-            if let Ok(mut g) = self.params.name.write() {
-                *g = sanitized;
-            }
-        }
+        self.params.normalize_restored_name();
 
-        // B-334: initialize() is not Stop authority while Record/KEEP is armed.
+        // B-334: initialize() is not Stop authority while Record is armed.
         // Host re-initialization must not tear down the PRE writer before POST All Stop.
         if self.record_sm.is_recording() {
             return true;
@@ -474,6 +472,7 @@ impl Plugin for HyphaPre {
             Arc::clone(&oversized_drop), // B-125: egui は常に 0（per-sample で overflow に計上済）
             None, // Spectrum is JUCE-shell-only; preserve the legacy egui IO surface.
             None, // Observatory Meter History exchange is JUCE-shell-only.
+            None, // Local Watch display is JUCE-shell-only.
         );
 
         let restart_io = {
@@ -518,6 +517,7 @@ impl Plugin for HyphaPre {
                     Arc::clone(&oversized_drop), // B-125: egui は常に 0
                     None, // Spectrum is JUCE-shell-only; preserve the legacy egui IO surface.
                     None, // Observatory Meter History exchange is JUCE-shell-only.
+                    None, // Local Watch display is JUCE-shell-only.
                 )
             }
         };

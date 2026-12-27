@@ -5,8 +5,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use kirin_measure::{
     current_host_process_id, enumerate_live_pre_pair_choices_for_post_project_in_session,
-    enumerate_owned_post_pair_candidates_for_operation_group,
-    enumerate_ready_post_pair_candidates_for_operation_group, License, PlatformPaths,
+    enumerate_owned_post_pair_candidates_for_operation_group, PlatformPaths,
 };
 
 #[path = "pair_preview_ffi.rs"]
@@ -14,6 +13,9 @@ mod pair_preview_ffi;
 #[path = "pair_candidates_v2.rs"]
 mod v2;
 pub use v2::*;
+#[path = "pre_track_names_ffi.rs"]
+mod track_names;
+pub use track_names::*;
 
 use super::identity_registry::read_shared_id;
 use super::{write_c_buf, KirinHyphaEngine, ID_BUF_LEN};
@@ -26,7 +28,7 @@ pub struct KirinPreCandidate {
     pub has_name: u8,
 }
 
-/// One POST pair claim used to derive Keep readiness without mutating pair state.
+/// One POST pair claim for the read-only selector.
 #[repr(C)]
 pub struct KirinPostPairClaim {
     pub instance_id: [c_char; ID_BUF_LEN],
@@ -52,23 +54,6 @@ impl KirinHyphaEngine {
         .collect()
     }
 
-    /// Count licensed POST claims ready for All Keep in the same explicit-pair operation group.
-    pub fn count_keep_ready(&self) -> usize {
-        if self.current_license() != License::Os {
-            return 0;
-        }
-        let kirin_root = PlatformPaths::current_kirin_tmp_root();
-        let project_hash = read_shared_id(&self.project_hash_cell);
-        let daw_session_id = read_shared_id(&self.daw_session_id_cell);
-        enumerate_ready_post_pair_candidates_for_operation_group(
-            &kirin_root,
-            &project_hash,
-            &daw_session_id,
-            current_host_process_id(),
-        )
-        .len()
-    }
-
     /// Enumerate owned POST claims in the same operation group as the ready count.
     pub fn enumerate_post_pair_claims(&self) -> Vec<(String, Option<String>, Option<String>)> {
         let kirin_root = PlatformPaths::current_kirin_tmp_root();
@@ -90,21 +75,6 @@ impl KirinHyphaEngine {
         })
         .collect()
     }
-}
-
-/// Return the number of POST claims ready for All Keep. A null handle returns zero.
-///
-/// # Safety
-/// `handle` must be null or a live engine pointer.
-#[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_count_keep_ready(handle: *mut KirinHyphaEngine) -> usize {
-    catch_unwind(AssertUnwindSafe(|| {
-        if handle.is_null() {
-            return 0;
-        }
-        unsafe { (*handle).count_keep_ready() }
-    }))
-    .unwrap_or(0)
 }
 
 /// Write at most `cap` POST pair claims to caller-owned storage and return the written count.
@@ -197,8 +167,8 @@ pub unsafe extern "C" fn kirin_hypha_enumerate_pre_candidates(
 #[cfg(test)]
 mod tests {
     use super::{
-        kirin_hypha_count_keep_ready, kirin_hypha_enumerate_post_pair_claims,
-        kirin_hypha_enumerate_pre_candidates, KirinPostPairClaim, KirinPreCandidate, ID_BUF_LEN,
+        kirin_hypha_enumerate_post_pair_claims, kirin_hypha_enumerate_pre_candidates,
+        KirinPostPairClaim, KirinPreCandidate, ID_BUF_LEN,
     };
 
     #[test]
@@ -237,7 +207,6 @@ mod tests {
     #[test]
     fn null_candidate_calls_fail_closed() {
         unsafe {
-            assert_eq!(kirin_hypha_count_keep_ready(std::ptr::null_mut()), 0);
             assert_eq!(
                 kirin_hypha_enumerate_pre_candidates(std::ptr::null_mut(), std::ptr::null_mut(), 1,),
                 0

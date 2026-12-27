@@ -1,4 +1,7 @@
 #include "HyphaAbsolutePainter.h"
+#include "HyphaCurveRuns.h"
+#include "HyphaDisplayNumber.h"
+#include "HyphaDisplayDecimal.h"
 #include "HyphaStoppedHistory.h"
 #include "HyphaHostAvailability.h"
 
@@ -23,7 +26,8 @@ juce::String factValueText (double measuredValue, int decimals)
 {
     // Keep the unavailable token ASCII-only. A raw em dash passed to juce::String's narrow-char
     // constructor follows the Windows system code page and becomes mojibake in Studio One.
-    return std::isfinite (measuredValue) ? juce::String (measuredValue, decimals) : "--";
+    return std::isfinite (measuredValue) ? hypha::display_number::fixedAscii (display_decimal::rounded (measuredValue, decimals), decimals)
+                                         : "--";
 }
 
 namespace
@@ -74,10 +78,10 @@ namespace
     }
 
     juce::String factText (const char* compact, const char* full,
-                           double value, int decimals, float scale)
+                           double value, int decimals, float scale, bool held)
     {
         const auto label = scale > 1.1f ? full : compact;
-        return juce::String (label) + " " + factValueText (value, decimals);
+        return juce::String (label) + " " + (held ? juce::String ("---") : factValueText (value, decimals));
     }
 
     void paintHeader (juce::Graphics& g, juce::Rectangle<float> area,
@@ -92,7 +96,7 @@ namespace
             g.setFont (monoFont (state.presentation, typography::TextRole::readout,
                                  typography::Composition::visualization));
             g.setColour (COL_SPECTRUM_POST.withAlpha (0.98f));
-            text_style::drawText (g, juce::String (label) + factValueText (value, 2) + " acum",
+            text_style::drawText (g, juce::String (label) + (state.warmingHeld ? juce::String ("---") : factValueText (value, 2)) + " acum",
                         area, juce::Justification::centred);
             return;
         }
@@ -108,9 +112,9 @@ namespace
             COL_SPECTRUM_POST, COL_SPECTRUM_DELTA, COL_SHARPNESS
         };
         const std::array<juce::String, 3> text {
-            factText ("M", "LUFS-M", latest.lufs_m, 1, scale),
-            factText ("TP", "TRUE PEAK", latest.true_peak, 1, scale),
-            factText ("SH", "SHARPNESS", latest.sharpness, 2, scale)
+            factText ("M", "LUFS-M", latest.lufs_m, 1, scale, state.warmingHeld),
+            factText ("TP", "TRUE PEAK", latest.true_peak, 1, scale, state.warmingHeld),
+            factText ("SH", "SHARPNESS", latest.sharpness, 2, scale, state.warmingHeld)
         };
         for (size_t index = 0u; index < text.size(); ++index)
         {
@@ -123,34 +127,34 @@ namespace
     }
 
     void paintAxes (juce::Graphics& g, juce::Rectangle<float> plot, float scale,
-                    bool sharpnessOnly, presentation::Context presentation)
+                    bool sharpnessOnly, presentation::Context presentation, bool live)
     {
         for (float proportion : { 0.25f, 0.5f, 0.75f })
         {
             g.setColour (COL_MUTED.withAlpha (0.12f));
-            g.drawHorizontalLine (juce::roundToInt (plot.getY() + proportion * plot.getHeight()),
-                                  plot.getX(), plot.getRight());
+            const float y = plot.getY() + proportion * plot.getHeight();
+            g.drawLine (plot.getX(), y, plot.getX() + 4.0f * scale, y, 1.0f);
         }
         for (double seconds : { 3.0, 6.0 })
         {
             const float x = plot.getRight()
                           - static_cast<float> (seconds / historySeconds) * plot.getWidth();
             g.setColour (COL_MUTED.withAlpha (0.14f));
-            g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
+            g.drawLine (x, plot.getBottom() - 4.0f * scale, x, plot.getBottom(), 1.0f);
         }
         g.setFont (monoFont (presentation, typography::TextRole::axis,
                              typography::Composition::visualization));
-        g.setColour (COL_MUTED.withAlpha (0.82f));
+        g.setColour (COL_TEXT_TERTIARY);
         const int y = juce::roundToInt (plot.getBottom());
         const int labelWidth = juce::roundToInt (30.0f * scale);
         const int labelHeight = juce::roundToInt (10.0f * scale);
-        text_style::drawText (g, "-6s", juce::roundToInt (plot.getX()), y,
+        text_style::drawText (g, juce::String::fromUTF8 (u8"−6s"), juce::roundToInt (plot.getX()), y,
                     labelWidth, labelHeight,
                     juce::Justification::centredLeft);
-        text_style::drawText (g, "-3", juce::roundToInt (plot.getCentreX()) - labelWidth / 2, y,
+        text_style::drawText (g, juce::String::fromUTF8 (u8"−3s"), juce::roundToInt (plot.getCentreX()) - labelWidth / 2, y,
                     labelWidth, labelHeight,
                     juce::Justification::centred);
-        text_style::drawText (g, "NOW", juce::roundToInt (plot.getRight()) - labelWidth, y,
+        text_style::drawText (g, live ? "NOW" : "LAST", juce::roundToInt (plot.getRight()) - labelWidth, y,
                     labelWidth, labelHeight,
                     juce::Justification::centredRight);
         if (sharpnessOnly)
@@ -177,11 +181,23 @@ namespace
         if (batch.count == 0u)
             return;
         const auto band = valueBand (plot, bandTop, bandBottom);
-        juce::Path path;
-        juce::Point<float> newestPoint;
-        bool pathStarted = false;
+        curve_runs::Trace path;
+        juce::Point<float> lastPoint;
+        unsigned pointsInRun = 0;
         const auto newest = batch.latest.presentation_end_samples;
         const auto rate = static_cast<double> (batch.latest.sample_rate);
+        const auto paintIsolatedPoint = [&]
+        {
+            if (pointsInRun != 1u) return;
+            const float glowDiameter = 5.2f * scale;
+            const float coreDiameter = 2.4f * scale;
+            g.setColour (colour.withAlpha (0.20f));
+            g.fillEllipse (lastPoint.x - glowDiameter * 0.5f, lastPoint.y - glowDiameter * 0.5f,
+                           glowDiameter, glowDiameter);
+            g.setColour (colour.withAlpha (0.96f));
+            g.fillEllipse (lastPoint.x - coreDiameter * 0.5f, lastPoint.y - coreDiameter * 0.5f,
+                           coreDiameter, coreDiameter);
+        };
         for (uint32_t index = 0u; index < batch.count; ++index)
         {
             const auto& frame = batch.frames[index];
@@ -190,35 +206,24 @@ namespace
             const float x = plot.getRight()
                           - static_cast<float> (age / historySeconds) * plot.getWidth();
             const juce::Point<float> point { x, yFor (value, minimum, maximum, band) };
-            newestPoint = point;
-            // JUCE deliberately reports a move-only Path as empty because it has no drawable
-            // segment. Using Path::isEmpty() as the start sentinel therefore emits another
-            // moveTo for every history point and the complete multi-point LIVE curve vanishes.
-            // Track the first point explicitly so every later verified point becomes a line.
-            if (pathStarted)
-                path.lineTo (point);
-            else
+            if (index > 0u)
             {
-                path.startNewSubPath (point);
-                pathStarted = true;
+                const auto& last = batch.frames[index - 1u];
+                if (frame.presentation_end_samples - last.presentation_end_samples != frame.aperture_samples
+                    || frame.state_epoch_samples != last.state_epoch_samples || frame.generation != last.generation)
+                {
+                    paintIsolatedPoint();
+                    path.gap();
+                    pointsInRun = 0;
+                }
             }
+            path.add (point);
+            ++pointsInRun;
+            lastPoint = point;
         }
-        if (batch.count == 1u)
-        {
-            const float glowDiameter = 5.2f * scale;
-            const float coreDiameter = 2.4f * scale;
-            g.setColour (colour.withAlpha (0.20f));
-            g.fillEllipse (newestPoint.x - glowDiameter * 0.5f,
-                           newestPoint.y - glowDiameter * 0.5f,
-                           glowDiameter, glowDiameter);
-            g.setColour (colour.withAlpha (0.96f));
-            g.fillEllipse (newestPoint.x - coreDiameter * 0.5f,
-                           newestPoint.y - coreDiameter * 0.5f,
-                           coreDiameter, coreDiameter);
-            return;
-        }
+        paintIsolatedPoint();
         g.setColour (colour.withAlpha (0.94f));
-        g.strokePath (path, juce::PathStrokeType (1.15f * scale,
+        g.strokePath (path.path(), juce::PathStrokeType (1.15f * scale,
                                                   juce::PathStrokeType::curved,
                                                   juce::PathStrokeType::rounded));
     }
@@ -260,22 +265,31 @@ void paint (juce::Graphics& g, juce::Rectangle<float> bounds, const PaintState& 
     auto plot = outer;
     plot.removeFromBottom (10.0f * scale);
     surface_material::paintObservationWell (g, plot);
-    paintAxes (g, plot, scale, state.sharpnessOnly, state.presentation);
+    paintAxes (g, plot, scale, state.sharpnessOnly, state.presentation, state.signalActive && ! state.waitingForFresh && ! state.warmingHeld);
 
-    if (! state.signalActive || ! state.haveBatch || state.batch.count == 0u)
+    const bool held = ! state.signalActive || state.waitingForFresh || state.warmingHeld;
+    if (held || ! state.haveBatch || state.batch.count == 0u)
     {
-        // Stopped: the six seconds already measured stay, dimmed, under the status.
-        if (! state.signalActive && state.haveBatch && state.batch.count > 0u)
+        // Retain already measured history beneath the stopped or waiting status.
+        const bool kept = held && state.haveBatch && state.batch.count > 0u;
+        if (kept)
             stopped_history::paintDimmed (g, [&] { paintTimeline (g, plot, scale, state); });
         const auto inactive = state.sharpnessOnly ? "INACTIVE / POST SHARPNESS"
                                                   : "INACTIVE / POST ABSOLUTE";
-        const auto status = ! state.signalActive ? juce::String (inactive) : state.haveBatch
-                              ? statusText (state.batch.latest.status,
-                                            state.analysisOwnerNames)
-                                            : juce::String ("PREPARING ANALYSIS");
+        const auto status = ! state.signalActive ? juce::String (inactive)
+            : state.warmingHeld ? juce::String ("LAST MEASUREMENT HELD")
+            : state.waitingForFresh && state.batch.latest.status == KIRIN_SPECTRUM_ACTIVE
+                  ? juce::String ("PREPARING ANALYSIS")
+            : state.haveBatch ? statusText (state.batch.latest.status, state.analysisOwnerNames)
+                              : juce::String ("PREPARING ANALYSIS");
+        if (kept)
+        {
+            stopped_history::paintNote (g, plot, state.presentation, status, state.signalActive);
+            return;
+        }
         g.setFont (monoFont (state.presentation, typography::TextRole::status,
                              typography::Composition::visualization));
-        g.setColour (COL_MUTED.withAlpha (0.84f));
+        g.setColour (COL_TEXT_TERTIARY);
         text_style::draw (g, status, plot.toNearestInt(), state.presentation,
                           typography::TextRole::status, juce::Justification::centred,
                           2, typography::Composition::visualization);

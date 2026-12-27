@@ -33,7 +33,7 @@ public:
     void paintButton (juce::Graphics& g, bool highlighted, bool down) override
     {
         const bool active = isEnabled() && (highlighted || down || hasKeyboardFocus (true));
-        const auto colour = active ? COL_NORMAL : COL_MUTED.withAlpha (0.78f);
+        const auto colour = active ? COL_NORMAL : COL_TEXT_TERTIARY;
         g.setColour (colour);
         const auto area = getLocalBounds().reduced (2, 0).toFloat();
         const auto legendText = getButtonText();

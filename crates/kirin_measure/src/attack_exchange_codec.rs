@@ -27,7 +27,7 @@ const HEADER_BYTES: usize = 92;
 const FRAME_BYTES: usize = 12;
 const WAVEFORM_BYTES: usize = 24;
 const DETAIL_BYTES: usize = 460;
-pub(super) const ATTACK_SNAPSHOT_MAX_BYTES: u64 = 262_144;
+pub(super) use crate::analysis_exchange_transport::ATTACK_SNAPSHOT_MAX_BYTES;
 /// Every history at its bounds, with a full band section, fits: the reader never refuses a
 /// snapshot the writer produced, however dense the hits.
 pub(super) const ATTACK_SNAPSHOT_WORST_CASE_BYTES: usize = HEADER_BYTES
@@ -42,10 +42,11 @@ const _: () = assert!(ATTACK_SNAPSHOT_WORST_CASE_BYTES as u64 <= ATTACK_SNAPSHOT
 mod band;
 #[path = "attack_exchange_codec_observation.rs"]
 mod observation;
-const _: () = assert!(
-    ATTACK_SNAPSHOT_WORST_CASE_BYTES + observation::EXTENSION_MAX_BYTES
-        <= ATTACK_SNAPSHOT_MAX_BYTES as usize
-);
+// Compile-time agreement between the maximum encoded v5 packet and the single shared
+// transport/decoder limit, including all observation events and records.
+pub(super) const ATTACK_OBSERVATION_WORST_CASE_BYTES: usize =
+    ATTACK_SNAPSHOT_WORST_CASE_BYTES + observation::EXTENSION_MAX_BYTES;
+const _: () = assert!(ATTACK_OBSERVATION_WORST_CASE_BYTES <= ATTACK_SNAPSHOT_MAX_BYTES as usize);
 
 pub(super) struct DecodedAttackSnapshot {
     pub(super) request_id: Uuid,

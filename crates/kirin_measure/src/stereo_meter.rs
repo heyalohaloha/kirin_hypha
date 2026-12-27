@@ -8,6 +8,10 @@ use crate::channel_layout::{ChannelLayout, MAX_ABI_CHANNELS};
 use std::collections::VecDeque;
 
 use ebur128::{EbuR128, Mode};
+#[path = "stereo_meter_stop_tail.rs"]
+mod stop_tail;
+#[path = "stereo_meter_vu_rectifier.rs"]
+mod vu_rectifier;
 
 use crate::mono_sum::{MonoSumAnalyzer, MonoSumBands, MONO_SUM_BAND_COUNT};
 
@@ -32,6 +36,8 @@ pub struct StereoMeterSnapshot {
     pub sample_peak_dbfs: [Option<f64>; MAX_ABI_CHANNELS],
     pub sample_peak_hold_dbfs: [Option<f64>; MAX_ABI_CHANNELS],
     pub true_peak_dbtp: [Option<f64>; MAX_ABI_CHANNELS],
+    /// All four recent observations have exactly one-tenth second of samples.
+    pub true_peak_full_400ms: bool,
     /// True Peak of the latest exact 100 ms observation. The 400 ms `true_peak_dbtp` value
     /// remains available for the conventional level strips.
     pub instant_true_peak_dbtp: [Option<f64>; MAX_ABI_CHANNELS],
@@ -83,10 +89,11 @@ pub struct StereoMeter {
     channels: usize,
     sample_peak: [f64; MAX_ABI_CHANNELS],
     sample_peak_hold: [f64; MAX_ABI_CHANNELS],
-    true_peak_window: VecDeque<[f64; MAX_ABI_CHANNELS]>,
+    true_peak_window: VecDeque<([f64; MAX_ABI_CHANNELS], usize)>,
     max_true_peak: [f64; MAX_ABI_CHANNELS],
     vu_window: VecDeque<VuObservation>,
     vu_sum: VuObservation,
+    rectifiers: [vu_rectifier::Rectifier; MAX_ABI_CHANNELS],
     clip_latched: [bool; MAX_ABI_CHANNELS],
     session_clip_events: [u64; MAX_ABI_CHANNELS],
     session_clip_open: [bool; MAX_ABI_CHANNELS],
@@ -104,12 +111,15 @@ pub struct StereoMeter {
 impl StereoMeter {
     /// Channel-local facts occupy the complete public ABI width. Stereo-only facts remain
     /// unavailable outside the exact two-channel layout instead of being inferred from the first
-    /// two channels. The explicit loudness map is always applied.
+    /// two channels.
     pub fn new(sample_rate: u32, layout: ChannelLayout) -> Result<Self, String> {
         let channels = layout.channel_count();
         let mut ebu = EbuR128::new(channels as u32, sample_rate, Mode::TRUE_PEAK)
             .map_err(|error| format!("EbuR128::new: {error:?}"))?;
-        ebu.set_channel_map(&layout.loudness_map())
+        // Peak だけを読むので、48 kHz 超の低域通過（ラウドネス用）は通さない。
+        ebu.drop_loudness_lowpass();
+        // K の重みも通さない。Peak は channel の役に関わらず元の標本から出る。
+        ebu.set_channel_map(&vec![ebur128::Channel::Unused; channels])
             .map_err(|error| format!("set_channel_map: {error:?}"))?;
         Ok(Self {
             ebu,
@@ -123,6 +133,7 @@ impl StereoMeter {
             max_true_peak: [0.0; MAX_ABI_CHANNELS],
             vu_window: VecDeque::with_capacity(OBSERVATIONS_PER_VU_WINDOW + 1),
             vu_sum: VuObservation::default(),
+            rectifiers: [vu_rectifier::Rectifier::new(sample_rate); MAX_ABI_CHANNELS],
             clip_latched: [false; MAX_ABI_CHANNELS],
             session_clip_events: [0; MAX_ABI_CHANNELS],
             session_clip_open: [false; MAX_ABI_CHANNELS],
@@ -138,6 +149,9 @@ impl StereoMeter {
             || !interleaved.len().is_multiple_of(self.channels)
             || interleaved.iter().any(|sample| !sample.is_finite())
         {
+            for r in &mut self.rectifiers {
+                r.reset();
+            }
             return false;
         }
 
@@ -159,7 +173,7 @@ impl StereoMeter {
             for channel in 0..self.channels {
                 let magnitude = frame[channel].abs();
                 peak[channel] = peak[channel].max(magnitude);
-                vu.rectified[channel] += magnitude;
+                vu.rectified[channel] += self.rectifiers[channel].push(frame[channel]);
                 let clipped = magnitude >= 1.0;
                 if clipped {
                     clip_latched[channel] = true;
@@ -199,38 +213,44 @@ impl StereoMeter {
             *value = self.ebu.prev_true_peak(channel as u32).unwrap_or(0.0);
             self.max_true_peak[channel] = self.max_true_peak[channel].max(*value);
         }
-        self.true_peak_window.push_back(true_peak);
+        self.true_peak_window.push_back((true_peak, frame_count));
         while self.true_peak_window.len() > OBSERVATIONS_PER_TP_WINDOW {
             self.true_peak_window.pop_front();
         }
         vu.frames = frame_count as u64;
         self.vu_window.push_back(vu);
-        for channel in 0..self.channels {
-            self.vu_sum.rectified[channel] += vu.rectified[channel];
-        }
-        self.vu_sum.frames = self.vu_sum.frames.saturating_add(vu.frames);
         while self.vu_window.len() > OBSERVATIONS_PER_VU_WINDOW {
-            if let Some(expired) = self.vu_window.pop_front() {
-                for channel in 0..self.channels {
-                    self.vu_sum.rectified[channel] =
-                        (self.vu_sum.rectified[channel] - expired.rectified[channel]).max(0.0);
-                }
-                self.vu_sum.frames = self.vu_sum.frames.saturating_sub(expired.frames);
-            }
+            self.vu_window.pop_front();
         }
+        // Three totals only: subtractive cancellation can leave a false
+        // non-zero VU after all non-zero observations have expired.
+        self.vu_sum = self
+            .vu_window
+            .iter()
+            .fold(VuObservation::default(), |mut sum, present| {
+                for channel in 0..self.channels {
+                    sum.rectified[channel] += present.rectified[channel];
+                }
+                sum.frames = sum.frames.saturating_add(present.frames);
+                sum
+            });
 
         if self.channels == 2 {
             self.energy_window.push_back(energy);
-            self.energy_sum.left += energy.left;
-            self.energy_sum.right += energy.right;
-            self.energy_sum.cross += energy.cross;
-            while self.energy_window.len() > OBSERVATIONS_PER_THREE_SECONDS {
-                if let Some(expired) = self.energy_window.pop_front() {
-                    self.energy_sum.left = (self.energy_sum.left - expired.left).max(0.0);
-                    self.energy_sum.right = (self.energy_sum.right - expired.right).max(0.0);
-                    self.energy_sum.cross -= expired.cross;
-                }
+            if self.energy_window.len() > OBSERVATIONS_PER_THREE_SECONDS {
+                self.energy_window.pop_front();
             }
+            // Recompute only 30 interval totals, not audio samples. Subtracting
+            // expired totals leaves positive residue on a now-silent channel.
+            self.energy_sum =
+                self.energy_window
+                    .iter()
+                    .fold(EnergyObservation::default(), |mut sum, present| {
+                        sum.left += present.left;
+                        sum.right += present.right;
+                        sum.cross += present.cross;
+                        sum
+                    });
             self.update_mono_sum(interleaved, frame_count);
             for (sum, value) in self.field_sum.iter_mut().zip(field.bins.iter().copied()) {
                 *sum = sum.saturating_add(u32::from(value));
@@ -248,6 +268,25 @@ impl StereoMeter {
         true
     }
 
+    /// Drop only local windows across a missing span; keep session holds and maxima.
+    pub(crate) fn cut_meter_gap(&mut self) {
+        self.ebu.cut_preserving_measurements();
+        self.sample_peak = [0.0; MAX_ABI_CHANNELS];
+        self.true_peak_window.clear();
+        self.vu_window.clear();
+        // No input before a missing span belongs to the new rectified window.
+        for r in &mut self.rectifiers {
+            r.reset();
+        }
+        self.vu_sum = VuObservation::default();
+        self.session_clip_open = [false; MAX_ABI_CHANNELS];
+        self.energy_window.clear();
+        self.energy_sum = EnergyObservation::default();
+        self.field_window.clear();
+        self.field_sum = [0; STEREO_FIELD_BINS];
+        self.mono_sum_db = [None; MONO_SUM_BAND_COUNT];
+    }
+
     pub fn reset(&mut self) {
         self.ebu.reset();
         self.sample_peak = [0.0; MAX_ABI_CHANNELS];
@@ -255,6 +294,9 @@ impl StereoMeter {
         self.true_peak_window.clear();
         self.max_true_peak = [0.0; MAX_ABI_CHANNELS];
         self.vu_window.clear();
+        for r in &mut self.rectifiers {
+            r.reset();
+        }
         self.vu_sum = VuObservation::default();
         self.clip_latched = [false; MAX_ABI_CHANNELS];
         self.session_clip_events = [0; MAX_ABI_CHANNELS];
@@ -298,27 +340,47 @@ impl StereoMeter {
         let sample_peak_dbfs = self.map_channels(self.sample_peak, linear_to_db);
         let sample_peak_hold_dbfs = self.map_channels(self.sample_peak_hold, linear_to_db);
         let mut recent_true_peak = [0.0_f64; MAX_ABI_CHANNELS];
-        for observation in &self.true_peak_window {
+        for (observation, _) in &self.true_peak_window {
             for (channel, value) in recent_true_peak.iter_mut().enumerate().take(self.channels) {
                 *value = (*value).max(observation[channel]);
             }
         }
-        let true_peak_dbtp = self.map_channels(recent_true_peak, linear_to_db);
-        let instant_true_peak_dbtp = self.map_channels(
-            self.true_peak_window
-                .back()
-                .copied()
-                .unwrap_or([0.0; MAX_ABI_CHANNELS]),
-            linear_to_db,
-        );
+        let tp_supported = crate::engine::true_peak_rate_supported(self.sample_rate);
+        let true_peak_dbtp = if tp_supported {
+            self.map_channels(recent_true_peak, linear_to_db)
+        } else {
+            [None; MAX_ABI_CHANNELS]
+        };
+        let instant_true_peak_dbtp = if tp_supported {
+            self.map_channels(
+                self.true_peak_window
+                    .back()
+                    .map(|(values, _)| *values)
+                    .unwrap_or([0.0; MAX_ABI_CHANNELS]),
+                linear_to_db,
+            )
+        } else {
+            [None; MAX_ABI_CHANNELS]
+        };
         let vu_dbfs = self.vu_levels();
-        let max_true_peak_dbtp = self.map_channels(self.max_true_peak, linear_to_db);
+        let max_true_peak_dbtp = if tp_supported {
+            self.map_channels(self.max_true_peak, linear_to_db)
+        } else {
+            [None; MAX_ABI_CHANNELS]
+        };
         let (balance_db, balance_state, correlation) = self.stereo_window_facts();
         StereoMeterSnapshot {
             channels: self.channels as u8,
             sample_peak_dbfs,
             sample_peak_hold_dbfs,
             true_peak_dbtp,
+            true_peak_full_400ms: tp_supported
+                && self.true_peak_window.len() == OBSERVATIONS_PER_TP_WINDOW
+                && self.sample_rate.is_multiple_of(10)
+                && self
+                    .true_peak_window
+                    .iter()
+                    .all(|(_, frames)| *frames == self.sample_rate as usize / 10),
             instant_true_peak_dbtp,
             max_true_peak_dbtp,
             vu_dbfs,

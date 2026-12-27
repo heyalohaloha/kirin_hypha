@@ -27,6 +27,30 @@ fn push_spectrum_audio(runtime: &SpectrumRuntime) {
     assert!(runtime.try_history().is_some());
 }
 
+// A watchdog only keeps a regression from hanging the suite. Success instead
+// requires an actual return while the original publisher is still paused;
+// the elapsed time is not an asserted product scheduling budget.
+#[cfg(not(windows))]
+fn completes_while_publisher_is_paused(
+    pause: &AtomicWritePause,
+    label: &str,
+    probe: impl FnOnce() -> bool + Send + 'static,
+) {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let worker = thread::spawn(move || {
+        let _ = tx.send(probe());
+    });
+    match rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(true) => worker.join().unwrap(),
+        outcome => {
+            pause.release();
+            // A regression or stalled machine must not strand the initial publisher.
+            let _ = worker.join();
+            panic!("{label} did not succeed before the publisher was released: {outcome:?}");
+        }
+    }
+}
+
 #[test]
 #[cfg(not(windows))]
 fn filesystem_stalls_never_hold_post_or_pre_session_locks() {
@@ -46,13 +70,15 @@ fn filesystem_stalls_never_hold_post_or_pre_session_locks() {
     request_pause.wait_until_entered();
     assert!(post.post_session.try_lock().is_ok());
     thread::sleep(REQUEST_RENEW_INTERVAL + Duration::from_millis(25));
-    let rescue_started = Instant::now();
-    assert!(post.post_tick("post", Some(target.clone())));
-    assert!(rescue_started.elapsed() < Duration::from_millis(250));
-    assert!(validated_request(&pre_dir, "pre", 48_000, unix_ms_now()).is_some());
-    let close_started = Instant::now();
-    post.set_post_visible(false);
-    assert!(close_started.elapsed() < Duration::from_millis(250));
+    let rescued_post = Arc::clone(&post);
+    let rescue_target = target.clone();
+    let rescue_dir = pre_dir.clone();
+    completes_while_publisher_is_paused(&request_pause, "POST renew/close", move || {
+        let renewed = rescued_post.post_tick("post", Some(rescue_target))
+            && validated_request(&rescue_dir, "pre", 48_000, unix_ms_now()).is_some();
+        rescued_post.set_post_visible(false);
+        renewed
+    });
     request_pause.release();
     assert!(!post_tick.join().unwrap());
     drop(request_pause);
@@ -90,12 +116,20 @@ fn filesystem_stalls_never_hold_post_or_pre_session_locks() {
     assert!(pre.pre_session.try_lock().is_ok());
     thread::sleep(REQUEST_RENEW_INTERVAL + Duration::from_millis(25));
     assert!(post_for_pre.post_tick("post-for-pre", Some(target)));
-    let rescue_started = Instant::now();
-    assert!(pre.pre_tick("pre", &pre_dir));
-    assert!(rescue_started.elapsed() < Duration::from_millis(250));
-    assert!(read_snapshot(&pre_dir).is_some());
+    let rescued_pre = Arc::clone(&pre);
+    let rescue_dir = pre_dir.clone();
+    completes_while_publisher_is_paused(&snapshot_pause, "PRE already publishing", move || {
+        rescued_pre.pre_tick("pre", &rescue_dir)
+    });
+    assert!(
+        read_snapshot(&pre_dir).is_none(),
+        "a second PRE writer must not publish around the first"
+    );
+    // 送出は 1 つの専用 publisher だけが書く（B-11024）。止まった書込みの間、補助の tick は
+    // 待たずに戻り、同じ file を書き直さない。正しい証拠は止めた書込みが済んだ後に届く。
     snapshot_pause.release();
     assert!(pre_tick.join().unwrap());
+    assert!(read_snapshot(&pre_dir).is_some());
     drop(snapshot_pause);
 
     pre.shutdown();

@@ -18,7 +18,7 @@ pub const STALE_PENDING_SECS: i64 = ACK_TIMEOUT_SECONDS * 4;
 /// かつ age(`now` - `t`) > `stale_secs` のファイルだけを削除する（起動時 dead-pending 掃除）。
 ///
 /// 保守条件: **Pending のみ**（Acknowledged / Released は対象外）かつ **`stale_secs` 超過のみ**
-/// （fresh Pending = 進行中の Keep は保持）。`t` が parse 不能なものは安全側で保持。戻り = 削除件数。
+/// （fresh Pending = 進行中の Record は保持）。`t` が parse 不能なものは安全側で保持。戻り = 削除件数。
 /// テスト容易性のため `plugin_data_root` / `now` を注入する純粋ロジック版。
 pub fn sweep_stale_pending_in(
     plugin_data_root: &Path,

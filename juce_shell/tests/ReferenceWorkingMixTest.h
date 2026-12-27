@@ -35,6 +35,7 @@ inline void testReferenceWorkingMix (const juce::File& sandbox, bool stableProof
             require (c.renderSelectedB (input, at, true, true, true),
                      "a working mix with different PCM keeps playing its selected Version");
         control::service (c); c.servicePendingAudition (-22, -6, true);
+        control::waitBehindWorkerFor (control::roleFor (c, {1}), {});
         if (at == 192000 - 256)
         {
             confirmedMap = control::roleFor (c, {1}).visualBinding().key;
@@ -62,5 +63,17 @@ inline void testReferenceWorkingMix (const juce::File& sandbox, bool stableProof
              "a seek in a working mix retains its established timeline correspondence");
     require (c.snapshot().selectedVersionId == id,
              "a working-mix seek never clears the explicit Version choice");
+    for (const int frames : { 8193, 16384, 32768 })
+    {
+        juce::AudioBuffer<float> large (2, frames);
+        for (int ch = 0; ch < 2; ++ch)
+            for (int i = 0; i < frames; ++i)
+                large.setSample (ch, i, liveSample (base.audio.getSample (ch, i), ch));
+        c.observeTransport (0, true, true);
+        control::service (c);
+        c.observeAInput (large, 0, true, true, true);
+        require (c.renderSelectedB (large, 0, true, true, true) && c.outputSlot() == 1,
+                 "a prepared Version remains audible for long host callbacks");
+    }
     c.selectA();
 }

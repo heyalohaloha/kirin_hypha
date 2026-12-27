@@ -58,6 +58,26 @@ bool samePsb (const std::array<double, 20>& left,
 
 void SpectrumComponent::setPsbSnapshot (const KirinPsbView& frame)
 {
+    setPsbSnapshotAt (frame, juce::Time::getMillisecondCounterHiRes());
+}
+
+bool SpectrumComponent::expirePsb (double nowMs)
+{
+    if (! psbMotion.expire (nowMs)) return false;
+    absolutePsbAvailable = false;
+    psbStatus = KIRIN_SPECTRUM_WARMING_UP;
+    return true;
+}
+
+void SpectrumComponent::setPsbSnapshotAt (const KirinPsbView& frame, double nowMs)
+{
+    // A delayed worker response must not remove PsbMotion's stop fence.
+    if (! signalActive && frame.has_data != 0u) return;
+    if (psbMotion.waitForRun (frame, nowMs))
+    {
+        if (expirePsb (nowMs) && psbObservation) repaint();
+        return;
+    }
     const auto values = copyPsb (frame.shares);
     const auto nextAbsolute = frame.is_delta == 0 ? values : std::array<double, 20> {};
     const auto nextDelta = frame.is_delta != 0 ? values : std::array<double, 20> {};
@@ -68,9 +88,11 @@ void SpectrumComponent::setPsbSnapshot (const KirinPsbView& frame)
         && frame.presentation_end_samples > frame.state_epoch_samples
         && frame.presentation_end_samples % frame.aperture_samples == 0
         && frame.state_epoch_samples % frame.aperture_samples == 0;
-    const bool nextAbsoluteAvailable = ready && frame.is_delta == 0 && validAbsolutePsb (nextAbsolute);
-    const bool nextDeltaAvailable = ready && frame.is_delta != 0 && validDeltaPsb (nextDelta);
-    psbMotion.accept (frame, nextAbsoluteAvailable || nextDeltaAvailable, juce::Time::getMillisecondCounterHiRes());
+    const bool validShares = frame.is_delta == 0 ? validAbsolutePsb (nextAbsolute) : validDeltaPsb (nextDelta);
+    if (ready && validShares && psbMotion.olderThanLatest (frame)) return;
+    const bool available = psbMotion.accept (frame, ready && validShares, nowMs);
+    const bool nextAbsoluteAvailable = available && frame.is_delta == 0;
+    const bool nextDeltaAvailable = available && frame.is_delta != 0;
     if (samePsb (absolutePsb, nextAbsolute) && samePsb (deltaPsb, nextDelta)
         && absolutePsbAvailable == nextAbsoluteAvailable
         && deltaPsbAvailable == nextDeltaAvailable && psbStatus == frame.status)
@@ -83,12 +105,23 @@ void SpectrumComponent::setPsbSnapshot (const KirinPsbView& frame)
     if (psbObservation) repaint();
 }
 
+bool SpectrumComponent::canSharePsbDelta() const noexcept
+{
+    return isShowing() && psbObservation && ! absoluteObservation
+        && signalActive && deltaPsbAvailable && ! comparisonBlocked();
+}
+
 void SpectrumComponent::setSignalActive (bool active)
 {
     if (signalActive == active) return;
     signalActive = active;
     frames.setEnabled (active && animationVisible);
-    if (! active) { curveDirty = false; resumeCurve = true; }
+    if (! active)
+    {
+        curveDirty = numericDirty = false; resumeCurve = true;
+        psbMotion.stop();
+        absolutePsbAvailable = deltaPsbAvailable = false;
+    }
     // Stopped: the slow PEAK line keeps its values and its clock stands still until sound returns.
     if (active) peakFall.resume (juce::Time::getMillisecondCounterHiRes());
     else peakFall.pause (displayedPost, juce::Time::getMillisecondCounterHiRes());
@@ -105,7 +138,8 @@ juce::String SpectrumComponent::psbStatusText() const
         : ! signalActive ? "INACTIVE"
         : ! absoluteObservation && *pairing_loop_text::analysisStatus (psbStatus, pairingLoopBlock) != 0
             ? pairing_loop_text::analysisStatus (psbStatus, pairingLoopBlock)
-        : psbStatus == KIRIN_SPECTRUM_UNAVAILABLE ? "PSB UNAVAILABLE" : "PSB WARMING";
+        : psbStatus == KIRIN_SPECTRUM_UNAVAILABLE
+            ? (absoluteObservation ? "No PSB. Play again" : "No PSB. Check PRE and play again") : "PSB WARMING";
 }
 
 void SpectrumComponent::paint (juce::Graphics& g)
@@ -116,25 +150,24 @@ void SpectrumComponent::paint (juce::Graphics& g)
         const auto& values = absoluteObservation ? absolutePsb : deltaPsb;
         psb_painter::paint (g, getLocalBounds().toFloat(), {
             values, signalActive && (absoluteObservation ? absolutePsbAvailable
-                : deltaPsbAvailable && pairingLoopBlock != live_compare::LoopPairingBlock::auCycle),
-            ! absoluteObservation, psbHoverBand, psbStatusText(), presentationContext, &psbMotion.shown, psbMotion.ceiling });
+                : deltaPsbAvailable && ! comparisonBlocked()),
+            ! absoluteObservation, psbHoverBand, psbStatusText(), presentationContext, &psbMotion.shown, psbMotion.ceiling,
+            signalActive && absoluteObservation && psbMotion.held() });
     }
     else
     {
         const spectrum_chrome::PaintState state {
             snapshot, displayedPre, displayedPost, displayedDelta, displayedDeltaValid,
             readoutPre, readoutPost, readoutDelta, readoutDeltaValid,
-            markedDelta, markedDeltaValid,
+            markedDelta, markedToldValid,
             focusTrail.get(), modeActionNotice, comparisonStatus, analysisOwnerNames, guideOverlay,
             &absoluteHistory, displaySettings.slowPeak() ? peakFall.values() : absoluteHistory.peakHold(), absoluteObservation,
             midSideObservation, shapeObservation,
-            haveSnapshot, signalActive && currentSnapshotValid()
-                && (absoluteObservation || pairingLoopBlock != live_compare::LoopPairingBlock::auCycle),
-            haveMark, hoverNormalisedX, focusFrequencyHz, channelMode, inputChannels, signalActive,
-            presentationContext, pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
-                ? pairingLoopBlock : live_compare::LoopPairingBlock::none,
-            signalActive && currentPostSnapshotValid(), lowScope, average, displaySettings,
-            &peakReadout.peaks, &backdrop, &spectrumPaths
+            haveSnapshot, signalActive && ! resumeCurve && currentSnapshotValid(),
+            haveMark, hoverNormalisedX, focusFrequencyHz, channelMode, controlInputChannels(), signalActive,
+            presentationContext, pairingLoopBlock,
+            lowScope, average, displaySettings,
+            &peakReadout.peaks, &backdrop, &spectrumPaths, resumeCurve
         };
         spectrum_chrome::paint (g, getLocalBounds().toFloat(), state);
     }

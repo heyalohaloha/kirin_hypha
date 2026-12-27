@@ -14,8 +14,8 @@ G2後の実host観測に対する責務と再受入を固定する。G3、本人
 |A06 LRA文字|state文字を自身のvalue boundsへfit/clip|全桁、待機/有効/停止/欠測、全size、両OS DPI、英日、PRE/POST|
 |A07 Facts桁|同じdoubleへ往復する最短decimalの共通formatter|小数/整数/極小/大値/interval/非有限/欠測、単位、英日|
 |A08 Facts入口|既存action fontと既存クリック枠を使用|全文とpointer、全size/DPI、ALL/BAND、英日、値と図の非干渉|
-|A09 Keep結果|完了状態は最下部。保持した結果factはLEVEL、TIME/FREQ/SPACEは選択面を維持|開始/停止/保存成功/失敗、長文/連続操作、tab/VU基準/右button/LRの非干渉|
-|A10 TRACE欠落|主時計/presentation/source/既知latencyが連続する補助時計cutをRecord音声継続として扱い、比較epochは切る|producer/Measure受理/expected slot/drain/spool、正式WAV/Keep/plugin_data/work.json、真の欠落/seek/force cutの拒否|
+|A09 Record結果|完了状態は最下部。保持した結果factはLEVEL、TIME/FREQ/SPACEは選択面を維持|開始/停止/保存成功/失敗、長文/連続操作、tab/VU基準/右button/LRの非干渉|
+|A10 TRACE欠落|主時計/presentation/source/既知latencyが連続する補助時計cutをRecord音声継続として扱い、比較epochは切る|producer/Measure受理/expected slot/drain/spool、正式WAV/Record/plugin_data/work.json、真の欠落/seek/force cutの拒否|
 |A11 VU基準文字|既存legend枠で全文とpointerを保持|5基準、英日、mono/stereo、PRE/POST、全size/DPI、共有/保存/reopen/破損/保存失敗/scope競合|
 
 ## 時計・保存の境界
@@ -28,11 +28,11 @@ Recordの補助時計cut例外はproducerで主時計と既知latencyの連続�
 
 補助時計cutが繰り返されてpair ringが周回しても、連続する主時計と同一latencyのRecord範囲を現在・直前の選択takeの2枠に保持する。Audio Threadの固定容量atomic証拠だけを延長し、pairの過去epochは復活させない。真のcut以後にprefixを延長・復活しない。異なるlatency間の対応は既存の隣接epoch検証へ渡す。
 
-確定出力では、最初のepochとの一致だけでなく、producerが保持したRecord prefixのgeneration、連続epoch範囲、source、既知latency、raw/presentation対応と端点を確認した観測だけを採用する。元の比較epochとraw観測は書き換えない。実PRE/POST Keepの12秒・512 samples/callback・補助時計の反復cutを使い、両roleの120 slot、100 ms間隔、missing 0を実JSONで確認する。WAV未結合はexpected_wav_ready=falseで保持する。既存契約どおり、producerがsample数と全TRACEを証明したrender-clock takeはsample_count_ready/completeを独立して判定し、証拠がないtakeのfallbackを維持する。
+確定出力では、最初のepochとの一致だけでなく、producerが保持したRecord prefixのgeneration、連続epoch範囲、source、既知latency、raw/presentation対応と端点を確認した観測だけを採用する。元の比較epochとraw観測は書き換えない。実PRE/POST Recordの12秒・512 samples/callback・補助時計の反復cutを使い、両roleの120 slot、100 ms間隔、missing 0を実JSONで確認する。WAV未結合はexpected_wav_ready=falseで保持する。既存契約どおり、producerがsample数と全TRACEを証明したrender-clock takeはsample_count_ready/completeを独立して判定し、証拠がないtakeのfallbackを維持する。
 
 ## 表示・性能の境界
 
-FREQは6秒の奥への流れ、全観測内容、12 Hz曲線/2 Hz数値を維持する。地形scratchは既存bounded storeを使い、blend/coverageの順を変えない。非表示editorの表示取得を止めても通常計測、Record、Session、IOは独立して進む。AUTOは非表示になった最初のtimerで停止し、承認済みPRE gainとPOST減衰を保持する。停止通知は再表示後にfooterへ出し、AUTOを自動再開しない。先に出たKeep／Capture等の操作通知は上書きせず、表示が終わってから停止通知を出す。Keep完了とCaptureのWork添付結果のeditor通知も非表示中は消費せず、再表示時まで遅れる。Audio Threadへ仕事を移さない。
+FREQは6秒の奥への流れ、全観測内容、12 Hz曲線/2 Hz数値を維持する。地形scratchは既存bounded storeを使い、blend/coverageの順を変えない。非表示editorの表示取得を止めても通常計測、Record、Session、IOは独立して進む。AUTOは非表示になった最初のtimerで停止し、承認済みPRE gainとPOST減衰を保持する。停止通知は再表示後にfooterへ出し、AUTOを自動再開しない。先に出たRecord／Capture等の操作通知は上書きせず、表示が終わってから停止通知を出す。Record完了とCaptureのWork添付結果のeditor通知も非表示中は消費せず、再表示時まで遅れる。Audio Threadへ仕事を移さない。
 
 Reference変換の係数cacheは1つの非RT変換jobの内部だけに保持し、同じ小数位置のbit精度を保つ。512種類を超えたら未登録係数は従来の式で計算する。rate/source間で共有せず、PCM、tap順、境界、gainを変えない。44.1/48/96 kHz source、5出力rate、mono/stereo、先頭/中間/末尾、上限後を独立した旧式oracleとbit比較する。
 
@@ -42,7 +42,7 @@ DRUM主面は値と図、全体値がなければ「—」。部分値・分類�
 
 対象Rust/native試験で正常・競合・欠損・再起動・境界を確認し、workspace test、clippy、実測inventoryの全ignored parity/pairing、release-source gateを通す。新しいlive製品試験を足す場合は正規inventoryとrelease-source regex/countを同時に更新する。retry条件は広げない。
 
-Keep表示のshipping editor試験はFREQ/TIME各面/SPACE/LEVELの6面とFinalizing/ResultHold/Unavailableを確認する。既存material cacheの初回direct paintと再利用rasterの境界を温め、同じ描画の再現を先に確認してから許容差0で比較する。LEVEL以外ではfooter外に変化がなく、保持結果の数値を変えても本文とCapture v1を置き換えない。LEVELの結果数値は本文とCaptureへ反映される。旧来の全domainへ結果を重ねる期待値は受入根拠に使わない。
+Record表示のshipping editor試験はFREQ/TIME各面/SPACE/LEVELの6面とFinalizing/ResultHold/Unavailableを確認する。既存material cacheの初回direct paintと再利用rasterの境界を温め、同じ描画の再現を先に確認してから許容差0で比較する。LEVEL以外ではfooter外に変化がなく、保持結果の数値を変えても本文とCapture v1を置き換えない。LEVELの結果数値は本文とCaptureへ反映される。旧来の全domainへ結果を重ねる期待値は受入根拠に使わない。
 
 Windowsの全owned native targetは製品targetと同じUTF-8指定を継承する。CP932で日本語commentが行継続として解釈される試験targetのコンパイル失敗を、製品sourceの括弧変更や試験除外で隠さない。
 
@@ -76,9 +76,9 @@ FactsのAudio endedはfinish／reasonとも「入力終了」。同じ意味のf
 
 PRE選択／解除とstate復元で安全性のために保持するLISTEN退役原因を、動作中の比較状態へ投影していたため、LISTEN未使用でも案内が常駐した。現在の常設remedyはactive session・content hold・RT return待ち・保持減衰に限定する。実LISTENの終端遷移は一度の3秒通知とし、接続／復元のみでは通知しない。MENUと全文storyも同じ現在状態を使う。RT revocation、初回原因の保持、再選択guard、承認gain、A経路は変えない。
 
-idle Keep完了はpersistent Record errorへの書込みを止め、既存pair releaseの一度だけ消費するslotへ渡す。出荷FFIではengineのbounded action noticeを共有し、IO worker再起動でslotを作り直さない。旧Rust呼出引数とC ABI形、Record終端・writer・serialized outputは維持する。PRE競合で実際に選択が解除された理由も同じbounded railで通知する。
+idle Record完了はpersistent Record errorへの書込みを止め、既存pair releaseの一度だけ消費するslotへ渡す。出荷FFIではengineのbounded action noticeを共有し、IO worker再起動でslotを作り直さない。旧Rust呼出引数とC ABI形、Record終端・writer・serialized outputは維持する。PRE競合で実際に選択が解除された理由も同じbounded railで通知する。
 
-再受入は、実PRE探索／選択／解除、LISTEN未使用、state restore、停止再開、hidden／visible、editor再open、実LISTEN中断／明示END／再選択、全size・domain・日英・VUと、一度のCapture／Keep結果通知の消去後の再出現を対象とする。現在のWAIT・content hold・RT return・実際／targetの保持減衰は過去理由全種と組み合わせて検証する。実paired Keepの5秒試験閾値auto-stopを通常workspace suiteで動かし、通知1回・persistent error無し・Watch／再openで復活無しを確認する。10分defaultは変更しない。fixture結果は実REAPER等のloaded module受入を代用しない。
+再受入は、実PRE探索／選択／解除、LISTEN未使用、state restore、停止再開、hidden／visible、editor再open、実LISTEN中断／明示END／再選択、全size・domain・日英・VUと、一度のCapture／Record結果通知の消去後の再出現を対象とする。現在のWAIT・content hold・RT return・実際／targetの保持減衰は過去理由全種と組み合わせて検証する。実paired Recordの5秒試験閾値auto-stopを通常workspace suiteで動かし、通知1回・persistent error無し・Watch／再openで復活無しを確認する。10分defaultは変更しない。fixture結果は実REAPER等のloaded module受入を代用しない。
 
 追加監査で、非表示AUTO停止通知が先行toast待ちの間のAUTO再開や比較終了後にも出る経路を確認した。再開の明示commandはpendingを退役し、timerも現在の比較存続・追従・新faultから古いpendingを破棄する。既存のinactive UI fixtureは不成立sessionで通知しないことを確認し、実PRE探索／LISTEN／MATCHを使うfixtureで現在の停止通知1回、Capture失敗の優先、AUTO再開後の古い通知無し、pair中断後の復活無しを確認する。音声／gain／RUST／ABIは変更しない。
 

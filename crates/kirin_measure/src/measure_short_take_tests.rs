@@ -1,5 +1,5 @@
 use super::*;
-use crate::record_take::{KeepChunk, RecordTakeBlock};
+use crate::record_take::{RecordChunk, RecordTakeBlock};
 
 fn callback(tracker: &RecordTakeTracker, position: i64, frames: u64) {
     tracker.note_block(RecordTakeBlock {
@@ -22,7 +22,7 @@ fn a_short_first_pass_yields_only_once_per_generation_even_for_subsecond_loops()
     let tracker = RecordTakeTracker::new();
     callback(&tracker, 37_440, 960);
     let selected = tracker.selected_capture_epoch(1);
-    tracker.note_keep_chunk(KeepChunk {
+    tracker.note_record_chunk(RecordChunk {
         generation: 1,
         raw_host_start: Some(37_440),
         frames: 960,
@@ -38,7 +38,7 @@ fn a_short_first_pass_yields_only_once_per_generation_even_for_subsecond_loops()
         &tracker,
         1,
         48_000,
-        RecordChunkRoute::KeepPass,
+        RecordChunkRoute::RecordPass,
         selected,
         candidate
     ));
@@ -47,16 +47,16 @@ fn a_short_first_pass_yields_only_once_per_generation_even_for_subsecond_loops()
         &tracker,
         1,
         48_000,
-        RecordChunkRoute::KeepPass,
+        RecordChunkRoute::RecordPass,
         selected,
         candidate
     ));
     callback(&tracker, 4_800, 33_600);
     assert_eq!(tracker.selected_capture_epoch(1), candidate);
     let reason = tracker.trace_replacement_reason(candidate.unwrap());
-    assert_eq!(reason, crate::record_take::KEEP_PASS_SHORT_TRACE_REPLACED);
+    assert_eq!(reason, crate::record_take::RECORD_PASS_SHORT_TRACE_REPLACED);
     tracker.replace_trace_pass(1, reason);
-    tracker.note_keep_chunk(KeepChunk {
+    tracker.note_record_chunk(RecordChunk {
         generation: 1,
         raw_host_start: Some(0),
         frames: 38_400,
@@ -72,16 +72,16 @@ fn a_short_first_pass_yields_only_once_per_generation_even_for_subsecond_loops()
         &tracker,
         1,
         48_000,
-        RecordChunkRoute::KeepPass,
+        RecordChunkRoute::RecordPass,
         candidate,
         next
     ));
     assert_eq!(tracker.snapshot(1).unwrap().duration_samples, 38_400);
-    let passes = tracker.keep_passes(1);
+    let passes = tracker.record_passes(1);
     assert_eq!(passes.iter().filter(|pass| pass.in_trace).count(), 1);
     assert_eq!(
         passes[0].trace_excluded_reason.as_deref(),
-        Some(crate::record_take::KEEP_PASS_SHORT_TRACE_REPLACED)
+        Some(crate::record_take::RECORD_PASS_SHORT_TRACE_REPLACED)
     );
 }
 
@@ -91,7 +91,7 @@ fn a_first_pass_of_one_second_or_longer_keeps_its_original_take() {
         let tracker = RecordTakeTracker::new();
         callback(&tracker, 0, frames);
         let selected = tracker.selected_capture_epoch(1);
-        tracker.note_keep_chunk(KeepChunk {
+        tracker.note_record_chunk(RecordChunk {
             generation: 1,
             raw_host_start: Some(0),
             frames,
@@ -107,7 +107,7 @@ fn a_first_pass_of_one_second_or_longer_keeps_its_original_take() {
             &tracker,
             1,
             48_000,
-            RecordChunkRoute::KeepPass,
+            RecordChunkRoute::RecordPass,
             selected,
             next
         ));
@@ -120,7 +120,7 @@ fn a_stale_route_is_retried_after_the_producer_finishes_promotion() {
     let tracker = RecordTakeTracker::new();
     callback(&tracker, 37_440, 960);
     let selected = tracker.selected_capture_epoch(1);
-    tracker.note_keep_chunk(KeepChunk {
+    tracker.note_record_chunk(RecordChunk {
         generation: 1,
         raw_host_start: Some(37_440),
         frames: 960,
@@ -136,7 +136,7 @@ fn a_stale_route_is_retried_after_the_producer_finishes_promotion() {
         &tracker,
         1,
         48_000,
-        RecordChunkRoute::KeepPass,
+        RecordChunkRoute::RecordPass,
         selected,
         candidate
     ));
@@ -147,7 +147,7 @@ fn a_stale_route_is_retried_after_the_producer_finishes_promotion() {
             &tracker,
             1,
             48_000,
-            RecordChunkRoute::KeepPass,
+            RecordChunkRoute::RecordPass,
             selected,
             candidate
         ),

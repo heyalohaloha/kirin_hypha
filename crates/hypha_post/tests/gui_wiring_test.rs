@@ -162,7 +162,7 @@ fn editor_rs_calls_draw_proposals_block_from_draw_post() {
     // draw_proposals_block 呼出が rel 5967 byte → 文字列終端 6003 byte で
     // 6000 window から 3 byte はみ出す (contains 不成立)。1000 byte 余裕を確保。
     // window 7000 → 9000: W-283 / G-115-251 で draw_post 直下 pair_pre_name
-    // snapshot + Active arm 内 pair_empty wrap + Keep gate (UTF-8 注釈付) を追加
+    // snapshot + Active arm 内 pair_empty wrap + Record gate (UTF-8 注釈付) を追加
     // して body が ~845 byte 増 (Python rb 計測 rel 7845 byte / 余裕含み 9000)。
     // UTF-8 char boundary を跨がないよう boundary まで walk-back する
     // (Japanese comments が raw byte index 上で multi-byte char の途中に当たる)。
@@ -278,14 +278,13 @@ fn lib_rs_wires_pair_label_to_editor() {
 ///
 /// G-115-64 構造的修正: clear_pair_label の定義は `kirin_measure::cleanup` に
 /// 集約された (editor 側 / IO Thread 側で同一関数を共有 / 構造的契約一点生成).
-/// editor.rs では Stop 経路で `exit_record_preserve_pair` を呼び、
-/// Keep 失敗など pair 自体を破棄すべき経路だけ `exit_record_full` を呼ぶ。
+/// Stop は Record だけを閉じる。
 /// `clear_pair_label` は test mod から `use kirin_measure::clear_pair_label;` で
 /// 取り込む (本ファイルでも assert).
 #[test]
 fn editor_rs_has_pair_label_helpers() {
     let src = read("src/editor.rs");
-    // set_pair_label は editor 固有 (Record 開始時の format_pair_label 経由).
+    // 旧 editor のラベル試験も共通の format_pair_label を使う。
     assert!(
         src.contains("fn set_pair_label"),
         "editor.rs must define helper `fn set_pair_label` (B-023 段階 4 pair_label pair)"
@@ -299,11 +298,6 @@ fn editor_rs_has_pair_label_helpers() {
     assert!(
         src.contains("exit_record_preserve_pair"),
         "editor.rs must use kirin_measure::exit_record_preserve_pair for Stop without unpair"
-    );
-    // Keep 失敗など pair 自体を破棄すべき経路には exit_record_full を残す。
-    assert!(
-        src.contains("exit_record_full"),
-        "editor.rs must keep kirin_measure::exit_record_full for failed Keep/unpair cleanup"
     );
     // G-115-64: test mod から clear_pair_label を kirin_measure 経由で取り込むこと.
     assert!(
@@ -333,9 +327,9 @@ fn editor_rs_wraps_combo_entries_with_push_id() {
         .find("fn draw_pair_pre_combo(")
         .expect("draw_pair_pre_combo must exist (B-027 段階 3-A)");
     let combo_end = src[combo_fn_idx..]
-        .find("fn all_keep_dropdown_label(")
+        .find("enum CandidatePairStatus")
         .map(|idx| combo_fn_idx + idx)
-        .expect("draw_pair_pre_combo should be followed by all_keep_dropdown_label");
+        .expect("candidate status follows the pair combo");
     let body = &src[combo_fn_idx..combo_end];
     assert!(
         body.contains("ui.push_id(&cand.path"),
@@ -355,7 +349,7 @@ fn editor_rs_wraps_combo_entries_with_push_id() {
     );
 }
 
-/// ペア状態は Keep 中だけでなく Watch 中もタイトル行へ常時表示する。
+/// タイトル行で選択状態を常に示す。
 /// 色だけに依存せず、shared indicator の記号と文言も同時に描画する。
 #[test]
 fn editor_rs_always_draws_pair_status_in_title_row() {
@@ -371,39 +365,7 @@ fn editor_rs_always_draws_pair_status_in_title_row() {
         .expect("signal grid branch must exist");
     assert!(
         title < signal_grid,
-        "pair status must be outside recording/signal branches so Watch and Keep share it"
-    );
-}
-
-#[test]
-fn editor_rs_keep_uses_authoritative_reservation_cap() {
-    let src = read("src/editor.rs");
-    let start = src
-        .find("pub(crate) fn trigger_keep_internal(")
-        .expect("trigger_keep_internal must exist");
-    let end = src[start..]
-        .find("fn trigger_all_keep_broadcast(")
-        .map(|idx| start + idx)
-        .expect("trigger_all_keep_broadcast must follow trigger_keep_internal");
-    let body = &src[start..end];
-
-    assert!(
-        !body.contains("reservation::sweep_stale_reservations"),
-        "Keep must delegate bounded current-project recovery to reserve_pairing, never sweep all projects"
-    );
-    assert!(
-        !body.contains("check_record_exclusion"),
-        "Keep must not pre-check >=12 before reserving; reserve->count>MAX is authoritative"
-    );
-    assert!(
-        body.contains("reservation::reserve_pairing"),
-        "Keep must reserve the concrete PRE/POST pairing before cap enforcement"
-    );
-    assert!(
-        body.contains(
-            "count_distinct_pairings(&plugin_data_dir, project_hash) > MAX_ACTIVE_PER_PROJECT"
-        ),
-        "Keep must reject only after the concrete reservation makes the count exceed MAX"
+        "pair status must be outside recording/signal branches so Watch and Record share it"
     );
 }
 
@@ -426,7 +388,7 @@ fn editor_rs_trigger_stop_marks_released_without_deleting_signal() {
 }
 
 /// Stop は Record session だけを閉じる。pair_label / paired_pre_target は保持し、
-/// Keep 失敗用の full cleanup と混線させない。
+/// ペアの解除とは分けて扱う。
 #[test]
 fn editor_rs_trigger_stop_preserves_pair_selection() {
     let src = read("src/editor.rs");
@@ -446,30 +408,6 @@ fn editor_rs_trigger_stop_preserves_pair_selection() {
     assert!(
         !body.contains("exit_record_full("),
         "trigger_stop_internal must not clear pair_label or paired_pre_target"
-    );
-}
-
-/// 統合点 #2 broadcast (B-027 段階 3-B α-7-4-D / Step 12-A): trigger_stop 内で
-/// mark_released_with_reason の **後** に delete_broadcast が呼ばれる。
-/// record_signal は残し、all_keep broadcast だけを掃除する。
-#[test]
-fn editor_rs_trigger_stop_calls_delete_broadcast_after_mark_released() {
-    let src = read("src/editor.rs");
-    let mark_idx = src
-        .find("mark_released_with_reason(")
-        .expect("trigger_stop must call mark_released_with_reason");
-    let delete_broadcast_idx = src
-        .find("delete_broadcast(&plugin_data_dir, project_hash, instance_id)")
-        .expect("trigger_stop must call delete_broadcast (Step 12-A 統合点 #2 broadcast)");
-    assert!(
-        mark_idx < delete_broadcast_idx,
-        "delete_broadcast must be called AFTER mark_released_with_reason in trigger_stop \
-         (mark={mark_idx}, delete_broadcast={delete_broadcast_idx})"
-    );
-    // 失敗時は warn のみ (panic 禁止 / 設計判断 #8)
-    assert!(
-        src.contains("[POST cleanup #2 broadcast] delete_broadcast failed"),
-        "trigger_stop delete_broadcast failure must log warn only (no panic)"
     );
 }
 
@@ -702,7 +640,7 @@ fn editor_rs_pair_widgets_wrapped_in_add_enabled_ui_not_is_playing() {
         ),
         "editor.rs must declare PAIR_LOCKED_TOOLTIP with approved string"
     );
-    // ComboBox 全体を add_enabled_ui で囲っていないこと (判断 2 / All Stop / All Keep 保護)。
+    // ComboBox 全体を add_enabled_ui で囲っていないこと (判断 2 / All Stop 保護)。
     // ComboBox::from_id_salt の直前行に add_enabled_ui がないことの簡易チェック。
     let combo_idx = src
         .find("ComboBox::from_id_salt(\"hypha_post_pair_pre_dropdown\")")
@@ -713,7 +651,7 @@ fn editor_rs_pair_widgets_wrapped_in_add_enabled_ui_not_is_playing() {
     assert!(
         !before_window.contains("add_enabled_ui"),
         "W-280 invariant: ComboBox 全体は add_enabled_ui で囲ってはならない \
-         (判断 2 / All Stop / All Keep 機能保護)"
+         (判断 2 / All Stop 機能保護)"
     );
 }
 
@@ -783,19 +721,19 @@ fn io_thread_post_release_block_clears_delta_result() {
     );
     // release 経路の起点 = pair_release_notice.write() = Some("PRE already in use")
     let release_idx = src
-        .find(r#"*notice = Some("PRE already in use".to_string());"#)
+        .find(r#"*notice = Some("PRE already in use".into())"#)
         .expect("W-281 C-4 release marker not found");
     // 当該 release write から 1000 byte 以内に回復lock + DeltaResult::default()
     // (UTF-8 Japanese 注釈 byte 膨張を考慮)。
     let window = &src[release_idx..release_idx + 1000.min(src.len() - release_idx)];
     assert!(
-        window.contains("sync_recovery::lock_recover")
+        window.contains("sync_recovery::try_lock_recover")
             && window.contains("DeltaResult::default()"),
         "W-282 A-1: IO Thread C-4 release block に delta_result = DeltaResult::default() の reset がない"
     );
 }
 
-// ── W-283 / G-115-251: pair_pre_name="" 時 GUI draw 強制 absolute + Keep gate 配線テスト
+// ── pair_pre_name="" 時 GUI draw 強制 absolute + Record gate 配線テスト
 // (W-282 で IO Thread の delta_result clear を実装したが、次 tick の pass-through Δ
 // 再計算で last_active が復活する根本問題が残った。GUI draw 分岐で pair_pre_name=""
 // を直接判定して構造的に解決する。配線が落ちると pair 解放後も Δ 凍結値が残る regression)。
@@ -829,21 +767,6 @@ fn editor_rs_pair_empty_draws_watch_absolute_not_delta_frozen() {
     assert!(
         !true_branch.contains("draw_delta_grid("),
         "W-283 W-2: pair_empty=true 真枝に draw_delta_grid (Active/Stale 表示) が混入 (Δ 表示残り regression)"
-    );
-}
-
-/// Pair状態が変わってもKEEPの位置を動かさず、未選択時はdisabledにする。
-#[test]
-fn editor_rs_keep_button_has_fixed_slot_and_pair_status_gate() {
-    let src = read("src/editor.rs");
-    assert!(
-        src.contains("draw_button_row(ui, recording, license, state, m, now, pair_status)"),
-        "draw_post must allocate the common button row independently of signal/pair branches"
-    );
-    assert!(
-        src.contains("pair_status != PairStatus::Unpaired")
-            && src.contains("egui::Button::new(\"Keep\").min_size"),
-        "fixed KEEP must be disabled, not hidden, while Unpaired"
     );
 }
 
@@ -902,7 +825,7 @@ fn editor_rs_dropdown_supports_unnamed_pre_by_exact_instance() {
 }
 
 #[test]
-fn editor_rs_pair_dropdown_distinguishes_keep_from_pair_choices() {
+fn editor_rs_pair_dropdown_distinguishes_owners_and_choices() {
     let src = read("src/editor.rs");
     let combo_fn_idx = src
         .find("fn draw_pair_pre_combo(")
@@ -914,12 +837,8 @@ fn editor_rs_pair_dropdown_distinguishes_keep_from_pair_choices() {
     let body = &src[combo_fn_idx..safe_end];
 
     assert!(
-        body.contains("all_keep_dropdown_label(n_ready)"),
-        "All Keep row must use a label that names ready POST count"
-    );
-    assert!(
-        body.contains("Pair choices (not Keep targets)"),
-        "pair candidate section must be visually separated from Keep actions"
+        body.contains("Pair choices"),
+        "pair candidates have a separate heading"
     );
     assert!(
         body.contains("All Stop: recording POSTs"),
@@ -935,18 +854,18 @@ fn editor_rs_pair_dropdown_distinguishes_keep_from_pair_choices() {
     );
     assert!(
         src.contains("format!(\"{prefix}: {name_part}\")") && !src.contains("#{id_prefix}"),
-        "PRE candidate rows must carry explicit keepability status without exposing instance_id"
+        "PRE candidate rows must carry explicit ownership status without exposing instance_id"
     );
     assert!(
-        src.contains("CandidateKeepStatus::KeepReady")
-            && src.contains("CandidateKeepStatus::InUseByOther")
-            && src.contains("CandidateKeepStatus::Available")
-            && !src.contains("CandidateKeepStatus::DuplicateName"),
+        src.contains("CandidatePairStatus::Selected")
+            && src.contains("CandidatePairStatus::InUseByOther")
+            && src.contains("CandidatePairStatus::Available")
+            && !src.contains("CandidatePairStatus::DuplicateName"),
         "pair dropdown must use exact IDs so duplicate display names remain selectable"
     );
     assert!(
         body.contains(
-            "let row_enabled = !matches!(keep_status, CandidateKeepStatus::InUseByOther)"
+            "let row_enabled = !matches!(pair_status, CandidatePairStatus::InUseByOther)"
         ),
         "only the exact PRE claimed by another POST should be disabled"
     );

@@ -4,12 +4,14 @@ use sources::read_repo;
 
 #[test]
 fn vu_calibration_is_a_shared_display_choice_outside_audio_and_measurement() {
-    let processor = read_repo("juce_shell/src/PluginProcessorDisplayState.cpp");
+    // H758 moved the VU calibration functions beside the meter ones.
+    let processor = read_repo("juce_shell/src/PluginProcessorMeter.cpp");
     assert!(processor.contains("kirin_hypha_get_vu_calibration_locator"));
     assert!(processor.contains("std::array<char, 65> project {}, instance {}"));
     assert!(processor.contains("scope == expectedScope"));
     assert!(processor.contains("isThisTheMessageThread()"));
-    let realtime = read_repo("juce_shell/src/PluginProcessor.cpp");
+    // The audio unit itself: read_repo would add the extracted message-thread units.
+    let realtime = include_str!("../../../juce_shell/src/PluginProcessor.cpp");
     assert!(!realtime.contains("refreshHybridVuCalibration"));
     assert!(!realtime.contains("setHybridVuCalibration"));
     let state = read_repo("juce_shell/src/PluginProcessorState.cpp");
@@ -58,9 +60,10 @@ fn vu_calibration_controls_only_its_existing_legend_and_has_translated_failures(
     assert!(control.contains("typography::TextRole::legend"));
     assert!(control.contains("isEnabled() &&"));
     let choices = read_repo("juce_shell/src/HyphaVuCalibration.h");
-    assert!(choices.contains("{ -12, -14, -16, -18, -20 }"));
+    assert!(choices.contains("{ -10, -12, -14, -16, -18, -20 }"));
     assert!(choices.contains("defaultDbfs = -18"));
-    let japanese = read_repo("juce_shell/src/HyphaJapaneseObservatory.cpp");
-    assert!(japanese.contains("Chain unavailable; previous VU setting retained."));
+    let japanese = read_repo("juce_shell/src/HyphaJapaneseObservatory.cpp")
+        + &read_repo("juce_shell/src/HyphaJapaneseObservatoryPairEntries.h");
+    assert!(japanese.contains("Chain changed. VU kept. Select again."));
     assert!(japanese.contains("VU calibration could not be saved. Previous setting retained."));
 }

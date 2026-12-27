@@ -22,7 +22,6 @@ inline void verifyNoteDialog()
         std::cerr << "NOTE dialog: " << message << '\n';
         std::exit (EXIT_FAILURE);
     };
-    TextLookAndFeel lookAndFeel;
     int checked = 0;
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
@@ -34,7 +33,7 @@ inline void verifyNoteDialog()
                 owner.setSize (size.width, size.height);
                 owner.setTransform (juce::AffineTransform::scale (scale));  // a host's display scale
                 const auto context = presentation::forEditor (size.width, size.height);
-                auto dialog = note_dialog::create (owner, lookAndFeel, context);
+                auto dialog = note_dialog::create (owner, context);
                 const auto where = juce::String (size.width) + "x" + juce::String (size.height) + " @" + juce::String (scale)
                                  + (language == i18n::Language::japanese ? " ja" : " en");
                 require (dialog->getNumButtons() == 2, "ADD and CANCEL: " + where);

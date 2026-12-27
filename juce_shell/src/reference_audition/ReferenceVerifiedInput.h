@@ -21,6 +21,10 @@ public:
         opened = file.revision (current) && sameObject (current, expected);
         if (!opened) { failed.store (true); ++failures; }
     }
+   #if JUCE_MAC
+    // Installed before the decoder is handed to the standby refill thread.
+    std::function<std::shared_ptr<DeviceIO>()> standbyInput;
+   #endif
     bool available() const { return opened; }
     bool takeReadFailure() { return failed.exchange (false); }
     std::uint64_t failureCount() const noexcept { return failures.load(); }

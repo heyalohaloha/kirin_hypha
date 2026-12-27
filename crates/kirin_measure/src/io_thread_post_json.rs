@@ -110,7 +110,7 @@ pub(super) fn serialize_post_json_with_daw_owner_and_pair_instance(
     let paired_pre_instance_id_json =
         serde_json::to_string(paired_pre_instance_id).unwrap_or_else(|_| "\"\"".to_string());
     format!(
-        r#"{{"v":2,"role":"POST","instance_id":{instance_id_json},"daw_session_id":{daw_session_id},"host_process_id":{host_process_id},"watch_owner_id":{watch_owner_id},"signal_state":"{signal_state}","pre_signal_state":{pre_signal_state},"t":"{t}","pair_pre_name":{pair_pre_name},"paired_pre_instance_id":{paired_pre_instance_id},"pair_claimed_at":{pair_claimed_at},"lufs_m":{lufs_m},"lufs_s":{lufs_s},"true_peak":{true_peak},"crest":{crest},"psr":{psr}{phase_d}}}"#,
+        r#"{{"v":2,"role":"POST","instance_id":{instance_id_json},"daw_session_id":{daw_session_id},"host_process_id":{host_process_id},"watch_owner_id":{watch_owner_id},"signal_state":"{signal_state}","pre_signal_state":{pre_signal_state},"t":"{t}","pair_pre_name":{pair_pre_name},"paired_pre_instance_id":{paired_pre_instance_id},"pair_claimed_at":{pair_claimed_at},"lufs_m":{lufs_m},"lufs_s":{lufs_s},"true_peak":{true_peak},"crest":{crest},"psr":{psr},"psr_window_ms":3000{phase_d}}}"#,
         instance_id_json = instance_id_json,
         daw_session_id = daw_session_id_json,
         host_process_id = host_process_id,
@@ -133,7 +133,7 @@ pub(super) fn serialize_post_json_with_daw_owner_and_pair_instance(
 /// Bypassed / Inactive 時の最小 POST JSON。
 ///
 /// B-027 段階 3-B α-7-1: `pair_pre_name` field を追加 (Bypassed/Inactive でも候補化
-/// される / All Keep N 計算で参照されるため filter 照合に必要)。
+/// される / ペア一覧で参照されるため filter 照合に必要)。
 /// W-281 / G-115-249: `pair_claimed_at` field 追加 (後着優先 self check 判定軸)。
 #[cfg(test)]
 pub(super) fn serialize_post_json_minimal(
@@ -221,9 +221,13 @@ pub(super) fn serialize_post_json_minimal_with_daw_owner_and_pair_instance(
 
 fn opt_f64(v: Option<f64>) -> String {
     match v {
-        Some(x) => format!("{:.3}", x),
-        None => "null".to_string(),
+        Some(x) if x.is_finite() => format!("{:.3}", x),
+        _ => "null".to_string(),
     }
 }
 
 use crate::measure_json::phase_d_fragment;
+
+#[cfg(test)]
+#[path = "psr_basis_wire_tests.rs"]
+mod psr_basis_wire_tests;

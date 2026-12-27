@@ -66,7 +66,7 @@ template<class Require> void verifyCandidateExpiredSourceTail (Require require, 
     post.finishLiveCompare(); host.render (30, true, false, false);
     host.pre1Enabled = false; api.unavailable = true;
     for (int n = 0; n < 1100 && post.candidateReturning(); ++n) host.render (1, false, false, false);
-    require (!post.candidateReturning() && post.candidateTailPending() && !post.keepPair(),
+    require (!post.candidateReturning() && post.candidateTailPending(),
              "expired original source and missing host bound leave the deadline tail protected");
     if (removeAfterDeadline)
     {
@@ -76,7 +76,7 @@ template<class Require> void verifyCandidateExpiredSourceTail (Require require, 
         host.render (1, false, false, false);
         host.instances[0].reset(); api.sourceRemoved = true;
         host.render (1, false, false, false);
-        require (post.candidateTailPending() && !post.keepPair(),
+        require (post.candidateTailPending(),
                  "removing the original PRE after the deadline keeps the tail protected");
     }
     api.unavailable = false;
@@ -85,7 +85,6 @@ template<class Require> void verifyCandidateExpiredSourceTail (Require require, 
     if (!removeAfterDeadline)
     {
         host.pre1Enabled = true; host.pair();
-        host.requireKeep (post, "Keep resumes after the expired-source tail clears");
     }
     for (auto& processor : host.instances)
         if (processor) processor->getVST3ClientExtensions()->setIHostApplication (nullptr);
@@ -112,11 +111,11 @@ template<class Require> void verifyCandidateTailAfterBusyStart (Require require)
     post.finishLiveCompare(); host.render (30, true, false, false);
     host.pre1Enabled = false; api.unavailable = true;
     for (int n = 0; n < 1100 && post.candidateReturning(); ++n) host.render (1, false, false, false);
-    require (!post.candidateReturning() && post.candidateTailPending() && !post.keepPair(),
+    require (!post.candidateReturning() && post.candidateTailPending(),
              "deadline leaves the original source tail protected");
     host.pre1Enabled = true; api.unavailable = false;
     host.render (10, false, false, false);
-    auto* mapping = const_cast<SharedRingMapping*> (LiveTimingFixtureAccess::publishedRing (host.pre2()));
+    auto mapping = LiveTimingFixtureAccess::publishedRing (host.pre2());
     require (mapping && mapping->ring(), "busy-start receiver ring exists");
     auto& transfer = mapping->ring()->header.candidate;
     constexpr std::uint64_t otherOwner = 0x1235;
@@ -129,7 +128,6 @@ template<class Require> void verifyCandidateTailAfterBusyStart (Require require)
     transfer.clearReturns(); // No withdrawal receipt can substitute for the original PRE marker.
     host.render (800, false, false, false);
     require (!post.candidateTailPending(), "the original PRE clears the tail after a busy start");
-    host.requireKeep (post, "Keep resumes after the busy-start tail clears");
     for (auto& processor : host.instances) processor->getVST3ClientExtensions()->setIHostApplication (nullptr);
 }
 
@@ -190,28 +188,28 @@ template<class Require> void verifyCandidatePostOnlyReturn (Require require)
         require (post.candidateMeasurementIsolated(), "rate change restarts return progress");
         for (int n = 0; n < 1000 && post.candidateReturning(); ++n) render (1);
         require (!post.candidateMeasurementIsolated() && !post.candidateReturning()
-            && !post.outputDecision (output_owner::Activity::recordKeep).refused(),
+            && !post.outputDecision (output_owner::Activity::record).refused(),
             "current POST input releases capture exclusion after return");
-        require (post.candidateTailPending() && !post.keepPair() && !post.keepAll(),
-                 "the deadline and removal of the original PRE leave Keep protected");
+        require (post.candidateTailPending(),
+                 "the deadline and removal of the original PRE leave Record protected");
         host.clocks[2].playing = false; render (500); host.clocks[2].playing = true;
-        require (post.candidateTailPending() && !post.keepPair(), "stopped callbacks cannot drain the tail");
+        require (post.candidateTailPending(), "stopped callbacks cannot drain the tail");
         for (int n = 0; n < 8; ++n)
         {
             for (auto& clock : host.clocks) clock.offset -= 7000;
             render (100);
-            require (post.candidateTailPending() && !post.keepPair(), "repeated seeks restart the tail proof");
+            require (post.candidateTailPending(), "repeated seeks restart the tail proof");
         }
         api.unavailable = true; render (600);
-        require (post.candidateTailPending() && !post.keepPair(),
+        require (post.candidateTailPending(),
                  "elapsed playback without a current host bound cannot clear the tail");
         api.unavailable = false;
         render (200); api.delay += 2048; render (200);
-        require (post.candidateTailPending() && !post.keepPair(), "delay change restarts the tail proof");
+        require (post.candidateTailPending(), "delay change restarts the tail proof");
         host.setSampleRate (48000);
         require (LiveTimingFixtureAccess::configureReaperClock (post), "the tail retains its fixture clock after reprepare");
         render (200);
-        require (post.candidateTailPending() && !post.keepPair(), "rate change restarts the tail proof");
+        require (post.candidateTailPending(), "rate change restarts the tail proof");
         for (auto& clock : host.clocks) clock.offset -= 7000;
         api.unavailable = true; render (1); api.unavailable = false;
         render (40); awaitAnalysisInput (post); awaitAnalysisExchange (post, true);
@@ -230,24 +228,19 @@ template<class Require> void verifyCandidatePostOnlyReturn (Require require)
         api.removed = api.sourceRemoved = api.postOnly = false;
         api.delay = host.delayA + host.delayB;
         host.pair();
-        require (post.candidateTailPending() && !post.keepPair(),
+        require (post.candidateTailPending(),
                  "a different paired PRE does not itself clear the old tail");
         host.render (100, false, false, false);
-        require (post.candidateTailPending() && !post.keepPair(),
+        require (post.candidateTailPending(),
                  "bounded processing alone cannot skip the four-second settling period");
         // The current host's delay bound plus scheduling allowance must pass before the
-        // four-second settling interval; requireKeep alone does not advance enough callbacks.
+        // four-second settling interval begins.
         host.render (1600, false, false, false);
         require (!post.candidateTailPending(), "continuous bounded processing drains the old tail");
-        host.requireKeep (post, "re-paired PRE permits real Keep");
-        for (int tick = 0; tick < 24 && !post.isRecording(); ++tick)
-        { host.render (1, false, false); for (auto& processor : host.instances) awaitAnalysisExchange (*processor, true); }
-        require (post.isRecording(), "re-paired Keep reaches Record");
-        post.stopPair(); host.render (20, false, false);
-        for (auto& processor : host.instances) awaitAnalysisExchange (*processor, true);
-        require (post.keepPhase() == KIRIN_KEEP_PHASE_IDLE, "Record stops before another comparison");
+        for (auto& processor : host.instances) { awaitAnalysisInput (*processor); awaitAnalysisExchange (*processor, true); }
+        require (post.pairedPreInstanceId() == host.pre1().instanceId(), "the restored pair targets the new PRE");
         require (post.startCandidateCompare (host.pre2().instanceId(), true) == StartResult::started,
-                 "next comparison starts after re-pair and Record");
+             "next comparison starts after re-pair");
         for (auto& processor : host.instances) processor->getVST3ClientExtensions()->setIHostApplication (nullptr);
     }
 }

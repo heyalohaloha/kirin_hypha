@@ -44,7 +44,11 @@ inline void verifyReferenceActionIntent()
     check (reference_ui::opensKirinOsPreset (runtime), "C waiting on its Kirin OS Preset can open it");
     runtime.rejectionCode = "reference_selection_unavailable";
     check (! reference_ui::opensKirinOsPreset (runtime), "a saved choice that is gone does not open Kirin OS");
-    runtime.rejectionCode = "reference_alignment_waiting_for_content";
+    runtime.state = RuntimeState::rejected; runtime.rejectionCode = sourceReadBlocked;
+    check (! reference_ui::opensKirinOsPreset (runtime), "macOS's refusal is not something Kirin OS can lift");
+    runtime.rejectionCode = "reference_source_read_failed";
+    check (reference_ui::opensKirinOsPreset (runtime), "another failed read of C still leads to its Preset");
+    runtime.state = RuntimeState::waiting; runtime.rejectionCode = "reference_alignment_waiting_for_content";
     runtime.comparisonSlot = 1;
     check (! reference_ui::opensKirinOsPreset (runtime), "V's ordinary wait does not open Kirin OS");
     runtime.comparisonSlot = 3;

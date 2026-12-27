@@ -20,14 +20,22 @@ impl RecordStateMachine {
         &self,
         generation: u64,
         delta: crate::DeltaResult,
-        pair_pre_instance_id: Option<String>,
+        pair: Option<crate::RecordDisplayPair>,
     ) {
-        self.record_display
-            .publish_delta(generation, delta, pair_pre_instance_id);
+        self.record_display.publish_delta(generation, delta, pair);
     }
 
     pub fn finalize_record_display(&self, generation: u64, summary: Option<crate::SessionSummary>) {
         self.record_display.finalize(generation, summary);
+    }
+
+    pub(crate) fn record_artifact_at_close(
+        &self,
+        generation: u64,
+        artifact: crate::record_display::RecordArtifact,
+    ) {
+        self.record_display
+            .set_artifact_at_close(generation, artifact);
     }
 
     pub fn mark_record_display_unavailable(&self, generation: u64) {

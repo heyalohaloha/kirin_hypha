@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 #include <juce_graphics/juce_graphics.h>
 #include "HyphaPolylineGeometry.h"
 
@@ -68,5 +69,52 @@ juce::Path make (const std::array<float, Size>& x, const std::array<float, Size>
         first = last + 1;
     }
     return path;
+}
+
+// 点の数が決まっていない線（履歴の M）。path は points の最初の点にある。全部の点を通り、
+// 隣り合う 2 点の値の外へは出ない。x が進まない所は直線にする。帯の下の辺は右から左の順でよい。
+inline std::array<float, 2> controlsThrough (const std::vector<juce::Point<float>>& points, size_t i)
+{
+    const float way = ! points.empty() && points.back().x < points.front().x ? -1.0f : 1.0f;
+    const auto secant = [&points, way] (size_t i) {
+        const auto dx = points[i + 1].x - points[i].x;
+        return dx * way > 0 ? (points[i + 1].y - points[i].y) / dx : 0.0f;
+    };
+    const auto slope = [&] (size_t i) {
+        if (i == 0) return secant (0);
+        if (i + 1 == points.size()) return secant (i - 1);
+        const auto a = secant (i - 1), b = secant (i);
+        const auto h0 = points[i].x - points[i - 1].x, h1 = points[i + 1].x - points[i].x;
+        const auto w0 = 2 * h1 + h0, w1 = h1 + 2 * h0;
+        return a * b <= 0 ? 0.0f : (w0 + w1) / (w0 / a + w1 / b);
+    };
+    const auto from = points[i], to = points[i + 1];
+    const auto dx = (to.x - from.x) / 3;
+    if (dx * way <= 0) return { from.y + (to.y - from.y) / 3, to.y - (to.y - from.y) / 3 };
+    const auto lo = std::min (from.y, to.y), hi = std::max (from.y, to.y);
+    return { std::clamp (from.y + slope (i) * dx, lo, hi),
+             std::clamp (to.y - slope (i + 1) * dx, lo, hi) };
+}
+
+inline void appendThrough (juce::Path& path, const std::vector<juce::Point<float>>& points)
+{
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+    {
+        const auto from = points[i], to = points[i + 1];
+        const auto dx = (to.x - from.x) / 3;
+        const bool forward = points.back().x >= points.front().x;
+        if (forward ? dx <= 0 : dx >= 0) { path.lineTo (to); continue; }
+        const auto c = controlsThrough (points, i);
+        path.cubicTo (from.x + dx, c[0], to.x - dx, c[1], to.x, to.y);
+    }
+}
+
+// appendThrough が引いた線の、点 i と i+1 の間の割合 t（x の割合）の高さ。
+inline float heightThrough (const std::vector<juce::Point<float>>& points, size_t i, float t)
+{
+    const auto c = controlsThrough (points, i);
+    const auto u = 1.0f - t;
+    return u * u * u * points[i].y + 3 * u * u * t * c[0]
+         + 3 * u * t * t * c[1] + t * t * t * points[i + 1].y;
 }
 }

@@ -1,3 +1,4 @@
+#include <memory>
 #include "AbsoluteSpectrumContractTest.h"
 #include "SpectrumLrSurfaceContract.h"
 #include "SpectrumLandscapeContract.h"
@@ -6,6 +7,8 @@
 #include "../src/HyphaSpectrumComponent.h"
 #include "../src/HyphaSpectrumGeometry.h"
 #include "../src/HyphaSpectrumPainter.h"
+#include "../src/HyphaSpectrumChromePainter.h"
+#include "../src/HyphaTextStyle.h"
 #include "../src/HyphaSpectrumTerrain.h"
 #include "../src/HyphaSpectrumUiContract.h"
 
@@ -355,6 +358,29 @@ void verifySixSecondFieldReadsAsTime()
 
 void verifyAbsoluteSpectrumContract()
 {
+    // Give the same chrome painter an invalid (no-pair) frame in comparison and POST-only mode.
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
+        const i18n::ScopedLanguage locale (language);
+        const auto frame = postFrame (4'800, -32.0f);
+        const spectrum_painter::SpectrumBins bins {};
+        const spectrum_painter::SpectrumValidity valid {};
+        const juce::String empty;
+        const guide_frequency::Overlay guide {};
+        for (const bool absolute : { false, true })
+        {
+            const spectrum_chrome::PaintState state { frame, bins, bins, bins, valid, bins, bins, bins, valid,
+                bins, valid, nullptr, empty, empty, empty, guide, nullptr, bins,
+                absolute, false, false, true, false, false, -1.0f, 0.0f, KIRIN_SPECTRUM_CHANNEL_LR, 2u };
+            juce::Image image (juce::Image::ARGB, 400, 280, true);
+            juce::Graphics graphics (image);
+            text_style::ShownTextLog shown; shown.enableNativeMetrics();
+            spectrum_chrome::paint (graphics, { 0, 0, 400, 280 }, state);
+            const auto expected = i18n::tr (absolute ? "ANALYSIS DATA UNAVAILABLE" : "Select PRE");
+            KIRIN_ABSOLUTE_SPECTRUM_REQUIRE (shown.texts().contains (expected));
+            if (absolute) KIRIN_ABSOLUTE_SPECTRUM_REQUIRE (! shown.texts().contains (i18n::tr ("Select PRE")));
+        }
+    }
     spectrum_lr_surface::verify();
     verifyLevelLandscape();
     verifySixSecondFieldReadsAsTime();
@@ -386,7 +412,8 @@ void verifyAbsoluteSpectrumContract()
     component.setSignalActive (true);
     component.setSize (600, 318);
     component.setAbsoluteObservation (true);
-    KirinSpectrumBatch batch {};
+    auto batchHeap = std::make_unique<KirinSpectrumBatch>();
+    auto& batch = *batchHeap;
     batch.count = 2;
     batch.frames[0] = first;
     batch.frames[1] = second;

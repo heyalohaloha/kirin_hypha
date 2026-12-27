@@ -3,6 +3,7 @@
 #include "kirin_hypha_attack_summary_v2_ffi.h"
 #include "kirin_hypha_attack_snapshot_ffi.h"
 #include <juce_core/juce_core.h>
+#include <array>
 
 namespace hypha::attack_v2
 {
@@ -20,5 +21,6 @@ FormattedInterval formatInterval (const KirinSnapshotInterval&, int decimals,
                                   const juce::String& unit, bool signedValue, bool exact);
 juce::String reasonText (std::uint8_t reason, bool detailed = false);
 juce::String finishText (std::uint8_t finish);
+juce::String evidenceClassCounts (const std::array<std::uint8_t, 5>& counts);
 juce::String words (const char* english, const char* japanese);
 }

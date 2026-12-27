@@ -63,7 +63,7 @@ B-757は、POSTの取得失敗状態と理由を明示resetまで保持し、診
 Windows Studio Proでは、PREとPOSTの間に4096-sample validation delayを挿した192,000-frame stereo取得がbit一致し、推定残差0 samplesだった。
 
 B-767は、利用者が候補から選んだexact PREをinstance IDで固定し、名前を任意の表示ラベルとして維持した。
-B-768は、ローカルBlind、Reference、Record、Keepを同じ入場判定へ接続した。
+B-768は、ローカルBlind、Reference、Recordを同じ入場判定へ接続した。
 B-769は、製品の4秒取得から固定Gain準備、試聴、回答、Reveal、通常復帰、PCM回収までを一つの`LocalBlindProductSession`へ接続した。
 B-770は、2MIXの`alignedActiveBlocksV1`を変更せず、TRACK/STEM専用の`exactTrackEventEnergyV1`を追加した。
 後者はexact 4秒を非重複20 ms窓で読み、各側の最大eventから40 dB以内にある対応窓を3個以上要求する。長い低レベルnoiseで短音の差を上書きせず、短音を反復しない。無音、片側欠落、非有限値、範囲違いは開始不可とする。
@@ -212,7 +212,7 @@ mono 試験では同じ左右の片側を使用した。
 
 ## 残る製品完成条件
 
-1. **参加範囲と開始排他**：B-768で既存AnalysisLeaseの2枠、単一試聴所有者、Reference、Keep、All Keep、下流Recordを共通の開始判定へ接続した。製品UIからの競合操作と、別processを含む実ホスト試験は残る。
+1. **参加範囲と開始排他**：B-768で既存AnalysisLeaseの2枠、単一試聴所有者、Reference、下流Recordを共通の開始判定へ接続した。製品UIからの競合操作と、別processを含む実ホスト試験は残る。
 2. **同一区間の取得**：B-751で同じ要求envelopeからB-747のrole別laneを非RTでarmし、B-752でPRE PCMをPOSTへ運んで両receiptを一つのpair barrierで照合した。B-754で任意のPRE／POST開始位置を廃止し、POSTのlive host clockから作る単一native範囲を両roleへ配るv2要求へ移行した。試聴出力用スロットと取得用スロットを混同しない。
 3. **時刻対応**：B-754で要求発行時のhost positionを将来の取得範囲とともに固定した。各roleは最初のcallbackをその区間内に限定し、以後のclock source、連続sample位置、optional presentation通知を固定する。発行後の巻戻し、late arm、動的変更、別周回、seek、停止callbackは当該要求だけで拒否し、presentation通知をPDC offsetとして足し引きしない。Windows VST3、macOS VST3、macOS AUは既知遅延を挟んだ残差0 sampleを実証した。他トラックとの同期は未確認である。
 4. **製品の固定 Gain policy**：B-770で2MIXの連続3秒条件を維持し、短音と疎なTRACK/STEMを別policyへ分離した。強いEQ、limiter、tail、clip境界の実音確認と人による音量差確認は残る。
@@ -245,7 +245,7 @@ B-724までの前回検証では、本体の Debug PRE/POST × AU/VST3 と上記
 比較出力部品に対する AddressSanitizer / UndefinedBehaviorSanitizer と ThreadSanitizer の試験も pass した。
 Rust の本体単体テストは 1,582 件 pass、9 件 ignored、xtask は 135 件 pass した。
 xtask の初回全実行では 8 件失敗したため、B-703/B-705 以後のファイル分離と表示 API の変更を現物と履歴で照合した。
-メニューの実ファイル、関数ごとの範囲、producer 所有の meter snapshot を検査するよう更新し、停止操作、exact pair 選択、Keep 準備表示の条件は維持して再実行した。
+メニューの実ファイル、関数ごとの範囲、producer 所有の meter snapshot を検査するよう更新し、停止操作、exact pair 選択、収録状態の表示の条件は維持して再実行した。
 `cargo clippy --workspace --all-targets --no-deps` は pass し、警告は既存 vendor と既知の build 通知だけだった。
 試験更新後の xtask clippy、fmt、ソース行数上限も pass した。
 Windows CI には 3 テストの build と実行を登録したが、この作業では CI を起動していない。

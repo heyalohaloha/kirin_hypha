@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaComparisonSurfaceMaterial.h"
 #include "../src/HyphaLiveBlindComponent.h"
@@ -30,6 +31,23 @@ inline juce::Image render (juce::Component& component, bool children)
     return image;
 }
 
+// The frame runs 10 px inside, and opens downwards only where its foot line would cross an action.
+inline juce::Rectangle<float> quietFrame (juce::Component& component)
+{
+    const auto inside = component.getLocalBounds().toFloat().reduced (10);
+    const auto* blind = dynamic_cast<blind_ui::ScreenComponent*> (&component);
+    if (blind == nullptr) return inside;
+    bool crossed = false;
+    for (auto* child : component.getChildren())
+        if (dynamic_cast<juce::Button*> (child) != nullptr && child->isVisible())
+            crossed = crossed || (float) child->getBottom() >= inside.getBottom();
+    const auto frame = blind->frameArea();
+    require (frame.withBottom (inside.getBottom()) == inside && (frame.getBottom() > inside.getBottom()) == crossed
+                 && (! crossed || frame.getBottom() > (float) component.getHeight()),
+             "the BLIND frame keeps its place and leaves the window only under an action");
+    return frame;
+}
+
 inline void requireQuietForm (juce::Component& component)
 {
     const auto previous = key_light::current();
@@ -40,7 +58,7 @@ inline void requireQuietForm (juce::Component& component)
     juce::Image expected (juce::Image::ARGB, component.getWidth(), component.getHeight(), true);
     juce::Graphics g (expected);
     g.fillAll (BG);
-    surface_material::paintPanel (g, component.getLocalBounds().toFloat().reduced (10), 0.94f, 7.0f);
+    surface_material::paintPanel (g, quietFrame (component), 0.94f, 7.0f);
     // Only body pixels: the Local screen keeps its existing LED, steps and purpose text. Neither
     // preparation nor a result can add a bronze hero ring or the old independent instrument rim.
     for (int y = 40; y < component.getHeight() - 40; ++y)
@@ -234,7 +252,8 @@ inline void verifyLocal (juce::Component& root, const observatory::SizePreset& p
 
 inline void verifyNamedFooter (juce::Component& root, const observatory::SizePreset& preset)
 {
-    observatory::View screen (observatory::Role::post);
+    const std::unique_ptr<observatory::View> screenHeap (new observatory::View(observatory::Role::post));
+    auto& screen = *screenHeap;
     root.addAndMakeVisible (screen);
     screen.setBounds (20, 0, preset.width, preset.height);
     for (int phase = 0; phase < 8; ++phase)
@@ -283,7 +302,8 @@ inline void writeReview()
                          && juce::PNGImageFormat().writeImageToStream (image, stream),
                      "comparison state review written");
         };
-        observatory::View named (observatory::Role::post);
+        const std::unique_ptr<observatory::View> namedHeap (new observatory::View(observatory::Role::post));
+        auto& named = *namedHeap;
         root.addAndMakeVisible (named);
         named.setBounds (root.getLocalBounds());
         named.setObservatoryFrame (compact_review::frame(), true);

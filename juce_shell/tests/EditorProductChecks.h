@@ -17,6 +17,8 @@
 #include <memory>
 
 // Shipping-editor checks that need a real processor and editor but no message loop.
+#include "EditorOrdinaryLayoutSlices.h"
+
 namespace hypha::tests::editor_product
 {
 using Processor = KirinHyphaProcessorBase;
@@ -110,7 +112,7 @@ inline void verifyHeaderSelectorsProduct()
     for (const auto role : { Processor::Role::Pre, Processor::Role::Post })
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         processor.setObservatoryDomainPreference (observatory::stateValue (Domain::reference));
         hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
         std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditorIfNeeded());
@@ -211,7 +213,8 @@ inline void verifyLiveInputThroughMusicalRests()
         std::int64_t position = 0;
     } transport;
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-    Processor processor (Processor::Role::Post);
+    auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& processor = *processorOwner;
     constexpr int block = 480;
     hypha::tests::prepareFixtureProcessor (processor, 48'000, block);
     processor.setPlayHead (&transport);
@@ -259,7 +262,7 @@ inline void verifyFoldedFeedbackStrip()
                 const i18n::ScopedLanguage shown (language);
                 const auto reviewPrefix = language == i18n::Language::japanese ? "ja_" : "";
                 juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-                Processor processor (role);
+                auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
                 processor.setObservatoryDomainPreference (observatory::stateValue (
                     role == Processor::Role::Post ? observatory::Domain::frequency : observatory::Domain::level));
                 hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
@@ -274,7 +277,7 @@ inline void verifyFoldedFeedbackStrip()
                 const bool folded = observatory::footerFolds (preset.density);
                 require (view->statusStripFolded() == folded, "the status strip folds with the footer");
                 require (! folded || view->sessionBounds().getWidth() == 0, "the cycle keeps its whole row");
-                for (const juce::String& message : { juce::String ("Jungle Mode changed for this session only"),
+                for (const juce::String& message : { juce::String ("Official URL copied"),
                     juce::String ("POST plays now. Check the PRE in PAIR, then MENU > LISTEN.") })
                 {
                     (shipping->*privateMember (ShowToast {})) (message);
@@ -290,13 +293,35 @@ inline void verifyFoldedFeedbackStrip()
                         require (area.getX() == body.getX() && area.getRight() == body.getRight()
                             && area.getBottom() == body.getBottom() && area.getY() > body.getY(),
                             "compact strip stays on the existing bottom edge");
-                        require (strip->text() == message && strip->getTitle() == message
-                            && strip->getTooltip() == message && strip->onClick != nullptr,
+                        // H762: the painted source text is kept; what is read aloud follows the screen language.
+                        require (strip->text() == message && strip->getTitle() == i18n::tr (message)
+                            && strip->getTooltip() == i18n::tr (message) && strip->onClick != nullptr,
                             "the real shipping strip retains complete accessible details and a click action");
                         require (footer_notice::boundedPaint (*strip, message, view->presentationContext(), 6, 0),
                                  "real compact strip draws a nonempty bounded localized notice");
                         const auto centre = editor->getLocalPoint (strip, strip->getLocalBounds().getCentre());
                         require (editor->getComponentAt (centre) == strip, "compact strip takes the pointer");
+                        if (preset.width == 300 && language == i18n::Language::english
+                            && message.endsWith ("MENU > LISTEN."))
+                        {
+                            text_style::ShownTextLog stripInk;
+                            (void) strip->createComponentSnapshot (strip->getLocalBounds());
+                            require (stripInk.texts().joinIntoString ("|").contains ("\nMENU > LISTEN."),
+                                     "MENU > LISTEN stays together in the narrow notice");
+                        }
+                        if (role == Processor::Role::Pre)
+                        {
+                            const auto metrics = view->levelMeterBounds();
+                            require (! metrics.isEmpty() && metrics.getBottom() <= strip->getY(),
+                                     "compact PRE leaves a complete LEVEL rail above the actual toast");
+                            text_style::ShownTextLog levelInk;
+                            (void) view->createComponentSnapshot (view->getLocalBounds());
+                            const auto max = i18n::tr ("MAX TP");
+                            const auto i = levelInk.texts().indexOf (max);
+                            require (i >= 0 && ! levelInk.hasOverwideLine (max)
+                                && levelInk.areas()[static_cast<size_t> (i)].getBottom() <= strip->getY(),
+                                "a whole MAX TP caption paints above the actual PRE notice");
+                        }
                     }
                     else
                     {
@@ -311,7 +336,12 @@ inline void verifyFoldedFeedbackStrip()
                     + "_feedback_strip_" + juce::String (preset.width));
                 (shipping->*privateMember (ShowToast {})) ({});
                 require (view->footerStatus() == "WAITING", "no audio yet: the status is WAITING");
-                require (strip->isVisible() == folded && (! folded || strip->text() == "WAITING"),
+                require (view->levelMeterBounds() == view->bodyBounds(),
+                         "removing the notice restores the original LEVEL rectangle");
+                // B-13022：小さい LEVEL は、まだ測っていない間この帯で次の 1 手を言う。
+                        const juce::String resting = view->domain() == hypha::observatory::Domain::level
+                            ? "Play to see loudness, even without PRE." : "WAITING";
+                        require (strip->isVisible() == folded && (! folded || strip->text() == resting),
                          "after feedback the strip returns to the short status");
                 processor.editorBeingDeleted (editor.get());
                 editor.reset();
@@ -321,7 +351,7 @@ inline void verifyFoldedFeedbackStrip()
 
 // The chain timing on POST's footer follows the user's switch (INV-LC25): off by default, the
 // readout reaches the shipping view on the next update once it is on, and never reaches PRE.
-// Before any audio it is dashes, so WAITING keeps the folded strip.
+// Before any audio it is dashes, so the folded strip keeps the next step (B-13022, LEVEL).
 inline void verifyChainTimingFooterSwitch()
 {
     auto& preference = ChainTimingFooterPreference::shared();
@@ -332,7 +362,7 @@ inline void verifyChainTimingFooterSwitch()
         for (const auto role : { Processor::Role::Post, Processor::Role::Pre })
         {
             juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-            Processor processor (role);
+            auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
             hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
             std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditorIfNeeded());
             auto* shipping = dynamic_cast<KirinHyphaEditor*> (editor.get());
@@ -347,7 +377,7 @@ inline void verifyChainTimingFooterSwitch()
             if (role == Processor::Role::Post)
             {
                 auto* strip = dynamic_cast<FeedbackStrip*> (find (*editor, "feedback-strip"));
-                require (strip != nullptr && strip->text() == "WAITING", "WAITING keeps the folded strip");
+                require (strip != nullptr && strip->text() == "Play to see loudness, even without PRE.", "WAITING keeps the folded strip");
             }
             processor.editorBeingDeleted (editor.get());
             editor.reset();
@@ -360,7 +390,7 @@ inline void verifyChainTimingFooterSwitch()
 // The language changes while an editor is open (INV-S40): the editor lays itself out again and
 // draws in the new language, and switching back draws exactly what it drew before. With
 // KIRIN_HYPHA_COMPACT_REVIEW_DIR set, each domain is also written in Japanese at 100%, 125% and 300%.
-inline void verifyLanguageSwitch()
+inline void verifyLanguageSwitch (const ordinary_layout::Slice& slice = ordinary_layout::full)
 {
     const auto samePixels = [] (const juce::Image& left, const juce::Image& right) {
         for (int y = 0; y < left.getHeight(); ++y)
@@ -368,16 +398,24 @@ inline void verifyLanguageSwitch()
                 if (left.getPixelAt (x, y) != right.getPixelAt (x, y)) return false;
         return true;
     };
-    for (const auto& preset : { observatory::sizePresets[0], observatory::sizePresets[1],
-                                observatory::sizePresets.back() })
-        for (const auto& [domain, name] : { std::pair { observatory::Domain::level, "level" },
-                                            std::pair { observatory::Domain::time, "time" },
-                                            std::pair { observatory::Domain::frequency, "freq" },
-                                            std::pair { observatory::Domain::space, "space" },
-                                            std::pair { observatory::Domain::reference, "ref" } })
+    const std::array presets { observatory::sizePresets[0], observatory::sizePresets[1],
+                               observatory::sizePresets.back() };
+    const std::array pages { std::pair { observatory::Domain::level, "level" },
+                             std::pair { observatory::Domain::time, "time" },
+                             std::pair { observatory::Domain::frequency, "freq" },
+                             std::pair { observatory::Domain::space, "space" },
+                             std::pair { observatory::Domain::reference, "ref" } };
+    static_assert (std::tuple_size<decltype(presets)>::value == ordinary_layout::presetCount
+                && std::tuple_size<decltype(pages)>::value == ordinary_layout::pageCount);
+    for (std::size_t size = 0; size < presets.size(); ++size)
+        for (std::size_t page = 0; page < pages.size(); ++page)
         {
+            if (! ordinary_layout::includes (slice, size, page)) continue;
+            const auto& preset = presets[size];
+            const auto& [domain, name] = pages[page];
             juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-            Processor processor (Processor::Role::Post);
+            auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+            auto& processor = *processorOwner;
             processor.setObservatoryDomainPreference (observatory::stateValue (domain));
             hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
             std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditorIfNeeded());
@@ -412,7 +450,8 @@ inline void verifyLanguageSwitch()
 inline void verifyMagnifiedEditor()
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-    Processor processor (Processor::Role::Post);
+    auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& processor = *processorOwner;
     hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditorIfNeeded());
     auto* rule = dynamic_cast<EditorSizeConstrainer*> (editor->getConstrainer());

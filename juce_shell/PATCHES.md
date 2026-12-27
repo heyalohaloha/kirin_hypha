@@ -166,7 +166,7 @@ release gate.
 - **File:** `juce_audio_plugin_client_VST3.cpp` (`JuceVST3Component::iid`).
 - **Why:** macOS previously shipped the nih-plug VST3 while AU and Windows used the
   JUCE shell. Unifying macOS AU/VST3 on one editor is required for identical type,
-  colour, metric labels and Keep geometry, but changing the VST3 component CID would
+  colour, metric labels and layout, but changing the VST3 component CID would
   make existing DAW projects report a missing plug-in.
 - **Change:** Let a target provide four explicit VST3 UID words. PRE keeps
   `KirinHyphaPREv01`; POST keeps `KirinHyphaPOSTv1`, including Steinberg's Windows
@@ -326,3 +326,21 @@ release gate.
   such host question and keep the native key path. The editor sends the press down its usual focus
   path, so the native and the offered press share one handler; native tests cover both. The
   behaviour of each host's own Escape command needs host acceptance.
+
+## 0016 — AU playback status is distinct from a render timestamp
+
+The Audio Unit wrapper calls PositionInfo::setIsPlaying only when the host's transport query
+succeeds. Preserve that fact in a spare flag, including an explicit false (stopped).
+A failed query can still provide valid render samples, which continue to reach timing analysis
+but cannot instruct VERSION BLIND to ask for playback. Other wrappers' transport decisions
+and all timing thresholds are unchanged.
+
+## 0021 — FLAC declared sample short-read
+
+- File: modules/juce_audio_formats/codecs/juce_FlacAudioFormat.cpp (readSamples).
+- Change: return failure when the undecoded remainder overlaps the declared sample length; beyond-end zero filling remains intact.
+- Order: after 0020, pinned JUCE 7.0.12. No codec packet/MP3/AAC change.
+
+## 0022 — Platform decoder actual EOF length
+
+CoreAudio and WindowsMedia readers reduce an estimated sample count only at actual decoder EOF; bool and audio filling are unchanged. Apply after 0021.

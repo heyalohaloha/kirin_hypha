@@ -4,6 +4,7 @@
 #include "kirin_hypha_attack_summary_v2_ffi.h"
 #include "kirin_hypha_time_snapshot_ffi.h"
 #include <vector>
+#include "HyphaAnalysisPresentationGate.h"
 class KirinHyphaProcessorBase;
 namespace hypha::snapshots
 {
@@ -18,6 +19,10 @@ public:
     uint8_t navigation (uint8_t target, KirinAttackNavigationV2&) const;
     uint8_t summary (uint8_t target, uint8_t band, KirinAttackBandSummaryV2&) const;
     uint8_t single (uint64_t token, KirinAttackSingleSnapshotV2&) const;
+    struct ReadOutcome { analysis_presentation::Status status; uint8_t wire; };
+    ReadOutcome navigationPresentation (uint8_t target, KirinAttackNavigationV2&) const;
+    ReadOutcome summaryPresentation (uint8_t target, uint8_t band, KirinAttackBandSummaryV2&) const;
+    ReadOutcome singlePresentation (uint64_t token, KirinAttackSingleSnapshotV2&) const;
     uint8_t requestSingle (const KirinAttackSingleV2Request&, uint64_t&) const;
     uint8_t cancelSingle (uint64_t) const;
     uint8_t session (KirinMeterSessionV2&) const;

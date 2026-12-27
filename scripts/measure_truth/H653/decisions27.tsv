@@ -1,0 +1,28 @@
+ledger_id	decision	sequence	source,test	remaining
+L-001	native の試験で決まる	FREQ M/S、Side→保存→再読込	PluginProcessorState.cpp:56–61,185–186,308–318; automatic_pair_guard_test.cpp:238–282/AuditFreqRestoreOpenEditorTest.h:76	旧iMac existing FREQ restore tests、同候補各host GUI
+L-006	native の試験で決まる	Sonar POST非focus→E→BLIND	PluginEditorShortcuts.cpp:50–102; キーはホスト所有focus次第	Sonar実機以外に届かないことを断定しない
+L-015	native の試験で決まる	V/C/B→DAW停止/未着→待機文	HyphaReferenceStatusModel.h:15–34; HyphaVersionBlindScreen.cpp:27–28	旧iMac ctest kirin_ui_render_contract＋host停止/bypass3条件
+L-016	native の試験で決まる	PRE準備遅延→待ち超過→案内	HyphaCaptureStateNotification.h:7; 旧Keep新規廃止と他のcapture世代別	現操作入口に残る症状のみ
+L-102	native の試験で決まる	セッション復元→再生のみ→DAW終了	PluginProcessorState.cpp:19/106; PluginEditor.cpp:431–438（equal bounds no resize）	同host dirty保存確認
+L-025	native の試験で決まる	窓閉じ設定保存→再起動→TRACK/2MIX native	PluginProcessorFormat.cpp:255–267; watch_link/display.rs:166–192	画面非起動のwriter/受信確認
+L-042	native の試験で決まる	検証保存→既存親境界条件→エラー/原本保持	保存防御は既存主管担当、原票の検証証跡未確認	既存データや外部機器変更せず主管の防御試験
+L-043	native の試験で決まる	PIN4S旧状態→BLIND/ABI→終了	旧Keep新規廃止のdoc:40、内部構造の症状未確定	製品の表示/計算に影響するnative試験
+L-047	native の試験で決まる	旧公開JSON→新例→旧reader	1.1.60-notes-draft.md:4、schema互換本体別	既存 reader fixture で読み戻し
+L-048	native の試験で決まる	DAW停止→BLIND待機→再生開始	HyphaVersionBlindScreen.cpp:27–28; VersionBlindScreenContractTest.h:56–96	旧iMac UI contract＋Logic通常停止2秒
+L-049	native の試験で決まる	手動PRE選択→使用中不明→使用中と別案内	pair_control_ffi.rs:213–216; pair_control_ffi_tests.rs:91, HyphaJapaneseNotices.cpp:94–95	旧iMac cargo test -p kirin_hypha_ffi pair_control_ffi; scoped actual UI
+L-052	native の試験で決まる	C予約→準備→実試聴	HyphaVersionBlindPress.h:21–22; HyphaReferenceStatusModel.cpp:102–125/325–340	予約/鳴る状態の意味を旧iMac native確認
+L-053	native の試験で決まる	BLIND開始待ち→END→音なしでA	VersionBlindScreenContractTest.h:56; HyphaVersionBlindScreen.cpp:27–28	待機解除と実音復帰を別
+L-054	native の試験で決まる	署名とbuild_only手順突合せ	docs/ls_release/kirin_hypha_ls_runbook.md:65; provenance/distribution_gate.md:320	署名しない、正式runbook主管
+L-058	native の試験で決まる	旧macOS試験→工具欠落→結果分類	docs/manual/installation-mac.md:22	旧iMac道具検証、製品の失敗と分離
+L-193	native の試験で決まる	V読取り退役→一時busy→retry	HyphaReferenceRuntimeStatus.cpp; --v-direct-retire旧fixture	一時busyのnative試験、因果未証明
+L-075	起きない（URL生成部分）	MENU→Feedback→言語/版/OS/DAW/形式	HyphaFeedbackLink.h:12–52／実header8check PASS、PluginEditorOperations.cpp:402–417→Information.cpp:57–71	実ブラウザ/フォーム/画面の操作未検証、送信していない
+L-076	機能の追加	plugin/更新窓→HP経路区別	HyphaFeedbackLink.h:14–45はfeedback限定、update/UpdateManifest.cpp:221–230は更新manifest	追加トラッキング仕様は主管/プライバシー、外部通信なし
+L-077	機能の追加	BLIND結果→画像をコピー→再生不変	HyphaBlindResultImage.h, PluginEditorInformation.cpp:218/HistoryInteraction.cpp:94はtext clipboardのみ確認	画像形式/機微情報・clipboard実host未確認
+L-078	機能の追加	ショートカット変更→保存→ホストfocus	PluginEditorShortcuts.cpp:50–102; normalise key routing	保存mapping/競合/documented defaults設計
+L-002	別担当	数字面と図の配分→HOLD/LIVE途中→設定復帰	主管12:21、正本447 L-002-ADJ / H658	別担当a4e4、ここで重複実装なし
+L-104	廃止	新規Keep通知→FREQ帯域数	1.1.60-notes-draft.md:40; Operations.cpp:266–271は旧録音中停止のみ	旧内部記録の保持は別
+L-120	native の試験で決まる	100% WATCH→負数字→縦の区切り	Watch表示実rendererはOS側候補、Hypha送出値だけの照合不可	OS担当100% signed値/区切り実画面
+L-196	native の試験で決まる	自動Cue準備前→cuePart unknown→英語→確定後JP	ReferenceRuntimeV2Workspace.cpp:308/389; RuntimeV2Model.h:50–58に自動由来なし; DisplayText.h:183–191; ReferenceTextRepairsTest.h:415–429	未確定由来をlabelだけで推断しない、OS provenanceとnative確認
+L-197	起きる（source geometry）	300% C詳しく→24px timeline→文字と帯が重なる	ReferenceCueSummary.cpp:329/365; CheckPage.cpp:364; 旧投影14px重複fail→新rule pass、実helper63case	画面候補文字上/帯下、playheadが文字へ越境しない、JUCE描画未実行
+L-177	native の試験で決まる	狭いLIVE BLIND→問い描画→文字幅テスト	BlindTrialLayoutContractTest.h; BlindTrialKeepsPlaceTest.h	幅だけでなく問い実pixel/アクセス全5倍率
+L-194	廃止	旧Mac Keep旧候補→準備来ない	1.1.60-notes-draft.md:40; 新規Keep入口のvisible menu検索0	旧保存データの復元は別

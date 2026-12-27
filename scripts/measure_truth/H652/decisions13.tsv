@@ -1,0 +1,14 @@
+ledger_id	decision	sequence	source	test_or_action	remaining
+L-118	native の試験で決まる	PRE PSR→シーク→次100ms前描画	time_snapshot_ffi_tests.rs:108–149; time_comparison_current_tests.rs:184–208	旧iMac cargo test -p kirin_hypha_ffi partial_resume_or_seek_cannot_revive_the_previous_run_current; 実PSRフレーム列	旧数値で埋めずWAITING、1コマ状態と値を区別
+L-119	native の試験で決まる	B有音→空B set選択→旧曲/メーター	ReferenceComparisonRoles.cpp:244–255（一覧setのみ変更）、279–304 R28; ReferenceAbcvRolesTest.h:327–342	旧iMac ctest -R kirin_ui_render_contract; 空setを選び旧再生中と一覧選択を明確に区分	R28黙って切替しない意図と旧曲名表示の適否を主管確認
+L-167	native の試験で決まる	PSR REF未準備→0基準描画→読取り	HyphaMetricInstrumentCandidate.h:325–347; HyphaReferenceRuntimeView.h:179	旧iMac ctest -R kirin_ui_render_contract、基準未確認・基準0を各倍率	The ready gate prevents a numeric zero label in this branch; other layouts unverified
+L-129	native の試験で決まる	測定継続→通知1周期途切れ→復帰	time_comparison_current_tests.rs:184–208; time_snapshot_ffi_tests.rs:226	旧iMac cargo test -p kirin_hypha_ffi reference_psr_wait_remains_qualified_during_one_same_run_publication_gap	100ms同run待ちを別途、数値ない状態の表示正当性
+L-130	native の試験で決まる	描画pull→rate変更→同frame描画	PluginProcessorAnalysis.cpp:5–11; PluginEditorAnalysis.cpp:272–284,337–351	旧iMac ctest -R kirin_ui_render_contract、44100→48000/同rate block変化のタイムライン	format/engine ticketを分けるsourceあり、実描画freeze未確認
+L-179	native の試験で決まる	legacy wire大→追加context省略→受け側判定	watch_link/mod.rs:106; context_tests.rs:75–118	旧iMac cargo test -p kirin_measure watch_context_contract_budget_omits_focus_then_context_and_legacy_still_reads	実OS readerの省略理由と古値退役を照合
+L-072	機能の追加	100ms owner→30Hz追加情報→OS描画	io_thread_post_cadence.rs:1–8,14–23; io_thread_pre.rs:50–57; fast_vu_sidecar_tests.rs:297–314	32上限model, fast checkpointとproducer画面別、既存メインIOは変更しない	30Hz正規仕様・CPU・wire負荷・受信採否主管
+L-073	機能の追加	FREQ/FFT測定→実数FFT候補→CPU比較	spectrum.rs:21–23; Cargo.lock realfft；実direct利用の確証なし	6率・帯域・位相・同一窓/FFT normalizationを独立数値とCPUで比較	性能改善は未実証、現製品計算を勝手に替えない
+L-074	機能の追加	窓閉じた全TRACK→同時FREQ→OS	PluginEditorAnalysis.cpp:320（poll唯一実呼出）; PluginProcessorAnalysis.cpp:341–352; spectrum.rs:21–23	32上限model、H659でheadless owner設計予定	同時全track CPU・送信選択・ATTACK独立、重複実装なし
+L-081	機能の追加	コンプレッサー前後の実波形を選択	旧台帳L081、現FFT/DRUMは波形と別	波形のsource/time axis、A経路無変更/peak clip/縮尺が必要	仕様・画面・処理負荷の主管
+L-082	外	サラウンド率切替→7.1.4測定	docs/hypha_surround_decisions_20260918.md:20–24	1.1.60対象外（主管指定）	5.1も同版での判定外
+L-083	機能の追加	CPU描画→GPU候補→見た目/負荷一致	HyphaSpectrumGeometry.h:139–237	現CPU/GPU backendの時間とpixel/数値一致試験	効果未証明、既存値変更なし
+L-208	native の試験で決まる	Reference LU face→Kirin OS/iPad表示	PluginProcessorDisplayState.cpp:454–465; HyphaWatchReferenceLuDetail.h:9–28	旧iMac/OS連動同原本、revision/zero_scope/role/値/区間同一	送出sourceあり、受信先の同版表示未証明

@@ -325,7 +325,7 @@ TRACK/STEM 対応は本計画の対象として確定し、その具体的な安
 
 推奨する保護単位は、routing を推測しない、同一 DAW の確認済み Hypha participant scope 全体である。
 その scope 内では、Reference を含む試聴出力の所有者を一つにし、Record の準備中、armed、記録中、finalize 中との同時開始を許可しない。
-対象ペア以外の Keep と All Keep も、共通の予約処理で相互排他にする。
+対象ペア以外の Record も、共通の予約処理で相互排他にする。
 既に動いている Record や試聴を勝手に停止し、新しい操作を通してはならない。
 明示操作を断った理由と、利用者が先に終了させる対象を示す。
 
@@ -389,7 +389,7 @@ Blind の非開示対象には、新しい SPACE と ATTACK、PRE の別ウィ�
 | BL-01 | ローカル source identity、scope、pair、取得と試聴それぞれの世代 | 別 project、旧版、途中切替、重複通知で混線しない |
 | BL-02 | 取得開始 barrier、範囲、時刻写像、PDC 根拠、再生 loop | 既知遅延の 0 sample 残差、mix 内同期、block 終端試験 |
 | BL-03 | 短い TRACK を含む固定 Gain policy と headroom、復帰方針 | 純 gain 既知差、無音、疎な音、強い EQ、clip 境界、人による確認 |
-| BL-04 | 試聴 lease と Keep / All Keep の共通排他 | 同時要求、nested pairs、下流 Record、復元、期限切れ、通常復帰 |
+| BL-04 | 試聴 lease と Record の共通排他 | 同時要求、nested pairs、下流 Record、復元、期限切れ、通常復帰 |
 | BL-05 | PCM の上限、所有権、cancel、非 RT 回収 | allocation 失敗、timeout、破損、worker 停滞、SR 変更で A が継続 |
 | BL-06 | 切替、最小試聴量、回答、Reveal、非開示対象 | 両刺激 receipt、同一 PCM 対照、連打、初回刺激、Capture と accessibility |
 | BL-07 | 単体か OS entitlement か、保存先と寿命、旧版互換 | 権限 truth table、offline、Work 不在、旧 PRE、新 POST、結果保存失敗 |

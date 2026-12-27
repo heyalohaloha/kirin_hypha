@@ -1,0 +1,13 @@
+diff --git a/modules/juce_audio_formats/codecs/juce_FlacAudioFormat.cpp b/modules/juce_audio_formats/codecs/juce_FlacAudioFormat.cpp
+--- a/modules/juce_audio_formats/codecs/juce_FlacAudioFormat.cpp
++++ b/modules/juce_audio_formats/codecs/juce_FlacAudioFormat.cpp
+@@ -292,6 +292,9 @@
+                                                                  readFromReservoir,
+                                                                  fillReservoir);
+ 
++        if (! remainingSamples.isEmpty() && remainingSamples.getStart() < lengthInSamples)
++            return false; // A declared sample was not decoded; never report padded silence.
++
+         if (! remainingSamples.isEmpty())
+             for (int i = numDestChannels; --i >= 0;)
+                 if (destSamples[i] != nullptr)

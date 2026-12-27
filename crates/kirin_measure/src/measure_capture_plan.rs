@@ -1,7 +1,9 @@
 //! Immutable bridge from accepted capture spans to Measure Thread chunks.
 
+use crate::pass_facts::HeardAt;
 use crate::record_take::{
-    CaptureClockPoint, CaptureClockSource, KeepChunk, PresentationLatencySamples, RecordTakeTracker,
+    CaptureClockPoint, CaptureClockSource, PresentationLatencySamples, RecordChunk,
+    RecordTakeTracker,
 };
 use crate::{AuxiliaryClockSamples, MeterClockStart};
 
@@ -15,10 +17,15 @@ pub(super) struct CaptureChunkPlan {
     pub(super) capture_epoch: Option<u64>,
     pub(super) capture_generation: Option<u64>,
     pub(super) clock_source: CaptureClockSource,
+    pub(super) watch_realtime: bool, // positive only with an accepted real-time capture span
     pub(super) presentation_latency: PresentationLatencySamples,
     pub(super) auxiliary: AuxiliaryClockSamples,
     /// The chunk begins its span, and the span began with the host's own LOOP wrap.
     pub(super) host_loop_wrap: bool,
+    pub(super) missing_before: bool,
+    pub(super) accepted_capture_start: Option<u64>,
+    /// When the chunk's first frame arrived. An offline render runs faster than time: none.
+    pub(super) heard: Option<HeardAt>,
 }
 
 impl CaptureChunkPlan {
@@ -47,15 +54,15 @@ impl CaptureChunkPlan {
         })
     }
 
-    /// The Keep-pass account of this chunk once `frames` of it were consumed.
-    pub(super) fn keep_chunk(
+    /// The Record-pass account of this chunk once `frames` of it were consumed.
+    pub(super) fn record_chunk(
         self,
         generation: u64,
         frames: u64,
         route: RecordChunkRoute,
         in_summary: bool,
-    ) -> KeepChunk {
-        KeepChunk {
+    ) -> RecordChunk {
+        RecordChunk {
             generation,
             raw_host_start: self.raw_host_position_start_samples,
             auxiliary: self.auxiliary,
@@ -92,6 +99,7 @@ impl CaptureChunkPlan {
                     .and_then(|(position, offset)| position.checked_add(offset)),
             },
             presentation_latency: self.presentation_latency,
+            heard: self.heard.and_then(|heard| heard.after(frame_offset)),
         }
     }
 }
@@ -102,9 +110,9 @@ impl CaptureChunkPlan {
 pub(super) enum RecordChunkRoute {
     /// The selected take, its admitted epoch or a latency continuation: every Record output.
     Take,
-    /// A later realtime pass of the same realtime Keep (a LOOP wrap, a seek, a restart after a
-    /// stop): the Keep summary as well, never the position-bound TRACE of the selected take.
-    KeepPass,
+    /// A later realtime pass of the same realtime Record (a LOOP wrap, a seek, a restart after a
+    /// stop): the Record summary as well, never the position-bound TRACE of the selected take.
+    RecordPass,
     /// Any other pass, typically the DAW's position jump after an offline bounce: live only.
     LiveOnly,
 }
@@ -169,7 +177,7 @@ pub(super) fn record_chunk_route(
     {
         RecordChunkRoute::Take
     } else if realtime_passes {
-        RecordChunkRoute::KeepPass
+        RecordChunkRoute::RecordPass
     } else {
         RecordChunkRoute::LiveOnly
     }
@@ -233,12 +241,21 @@ pub(super) fn capture_chunk_plan(
         capture_epoch: Some(span.epoch),
         capture_generation: Some(span.generation),
         clock_source: span.source,
+        watch_realtime: !span.offline,
         presentation_latency: span.presentation_latency,
         auxiliary: AuxiliaryClockSamples {
             source: span.auxiliary_source,
             samples: span.auxiliary_at_capture_boundary(captured_frames),
         },
         host_loop_wrap: span.host_loop_wrap && span.capture_start_frame == captured_frames,
+        missing_before: span.missing_before && span.capture_start_frame == captured_frames,
+        accepted_capture_start: Some(captured_frames),
+        heard: (!span.offline)
+            .then(|| {
+                let waiting = || tracker.captured_frames_total().checked_sub(captured_frames);
+                HeardAt::behind(waiting, sample_rate)
+            })
+            .flatten(),
     }
 }
 
@@ -251,15 +268,22 @@ pub(super) fn trusted_pre_roll_epoch(plan: CaptureChunkPlan) -> Option<u64> {
     .flatten()
 }
 
+pub(super) fn native_frames_to_ms(frames: u64, sample_rate: u32) -> u64 {
+    if sample_rate == 0 {
+        return 0;
+    }
+    frames.saturating_mul(1_000) / sample_rate as u64
+}
+
 #[cfg(test)]
 mod tests {
     use super::{record_chunk_route as route, RecordChunkRoute::*};
 
     #[test]
-    fn realtime_keep_passes_reach_the_summary_but_never_the_selected_take() {
-        // A LOOP wrap, seek or restart inside a realtime Keep is a later pass of the same Keep.
-        assert_eq!(route(Some(4), Some(4), Some(5), false, true), KeepPass);
-        assert_eq!(route(Some(4), Some(4), Some(9), false, true), KeepPass);
+    fn realtime_record_passes_reach_the_summary_but_never_the_selected_take() {
+        // A LOOP wrap, seek or restart inside a realtime Record is a later pass of the same Record.
+        assert_eq!(route(Some(4), Some(4), Some(5), false, true), RecordPass);
+        assert_eq!(route(Some(4), Some(4), Some(9), false, true), RecordPass);
         // The take itself and a latency continuation keep every Record output.
         assert_eq!(route(Some(4), Some(4), Some(4), false, true), Take);
         assert_eq!(route(Some(4), Some(4), Some(5), true, true), Take);
@@ -317,7 +341,7 @@ mod tests {
         );
         assert!(!plan(1_536, 1_024).host_loop_wrap, "the seek's span");
         // The flag reaches the pass journal through the chunk.
-        let chunk = wrap.keep_chunk(1, 1_024, super::RecordChunkRoute::KeepPass, true);
+        let chunk = wrap.record_chunk(1, 1_024, super::RecordChunkRoute::RecordPass, true);
         assert!(chunk.host_loop_wrap && chunk.raw_host_start == Some(0));
     }
 }

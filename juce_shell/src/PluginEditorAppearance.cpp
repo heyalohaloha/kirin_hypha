@@ -18,7 +18,7 @@ void KirinHyphaEditor::refreshAppearance()
     const bool blindBusy = informationBlockedByBlind();
     const bool initialLink = ! appearanceSnapshot.activationSeen && next.activationSeen;
     const bool initialLinkBusy = processorRef.isPlaying() || processorRef.isRecording()
-        || noteDialog != nullptr || captureChooser != nullptr
+        || captureChooser != nullptr
         || juce::Component::getNumCurrentlyModalComponents() > 0;
     if (next.enabled != observatoryView.jungleAppearanceEnabled())
     {
@@ -46,7 +46,8 @@ void KirinHyphaEditor::refreshAppearance()
             if (action.state == hypha::appearance::UserActionState::failed)
                 showToast ("Jungle Mode changed for this session only");
             else if (action.state == hypha::appearance::UserActionState::unsupported)
-                showToast ("Jungle Mode could not be saved by this Hypha version");
+                showRefusal ("Jungle Mode could not be saved by this Hypha version");
+            else feedbackStrip.faults.resolved ({ hypha::fault::Id::settings, hypha::fault::Operation::appearance });
         }
     }
 }
@@ -55,7 +56,7 @@ void KirinHyphaEditor::requestJungleChoice (bool enabled)
 {
     if (informationBlockedByBlind())
     {
-        showToast ("Available after Blind Compare");
+        showRefusal ("Available after Blind Compare");
         return;
     }
     if (! appearanceSnapshot.activationSeen)
@@ -69,7 +70,7 @@ void KirinHyphaEditor::requestJungleChoice (bool enabled)
     if (receipt.state == hypha::appearance::UserActionState::unsupported)
     {
         appearanceActionAwaited = 0;
-        showToast ("Jungle Mode could not be saved by this Hypha version");
+        showRefusal ("Jungle Mode could not be saved by this Hypha version");
     }
 }
 

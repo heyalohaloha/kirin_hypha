@@ -1,7 +1,10 @@
 public:
     bool supportsDoublePrecisionProcessing() const override;
     void processBlock (juce::AudioBuffer<double>&, juce::MidiBuffer&) override;
+    bool vst3ParameterBypassed() const noexcept;
 private:
+    bool handleEmptyVst3ParameterFlush (int frames, int channels, int actual, int outputs) noexcept;
+    bool vst3EmptyFlushReported = false; // serialized callback state; reset at native prepare
     void preparePrecisionScratch (int frames, int channels);
     std::vector<float> precisionScratch;
     std::array<float*, 2> precisionPointers {};
@@ -15,5 +18,7 @@ public:
     hypha::hybrid_vu::LiveTap& vuLive() noexcept { return vuLiveTap; }
 private:
     hypha::hybrid_vu::LiveTap vuLiveTap;
+    // Owned by the serialized processBlock producer; never seen by the worker.
+    hypha::hybrid_vu::Vu49SampleCheckpoints watchVu49;
     hypha::space_live::LiveTap spaceLiveTap;
 public:

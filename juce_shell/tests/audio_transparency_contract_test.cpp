@@ -1,5 +1,8 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "ValidationStorageSandbox.h"
+#if JUCE_MAC
+ #include "LoadedBundleProof.h"
+#endif
 #if JUCE_WINDOWS
  #include "WindowsCpuObservation.h"
 #endif
@@ -155,7 +158,10 @@ void verifyConfiguration (juce::AudioPluginFormat& format,
                 for (int frame = 0; frame < frames; ++frame, ++index)
                 {
                     const auto actual = sampleBits (samples[frame]);
-                    if (actual != expected[index])
+                    // Proof that the comparison can fail: one bit of one sample, on request only.
+                    const bool fault = index == 0 && blockIndex == 0
+                                    && std::getenv ("KIRIN_TRANSPARENCY_FAULT") != nullptr;
+                    if (actual != (fault ? expected[index] ^ 1u : expected[index]))
                     {
                         std::cerr << std::hex << std::setfill ('0')
                                   << "expected=0x" << std::setw (8) << expected[index]
@@ -328,18 +334,42 @@ void verifyVst3HostStatePersistence (juce::AudioPluginFormat& format,
 
 void verifyBundle (juce::AudioPluginFormat& format,
                    const juce::String& path,
-                   const char* formatName)
+                   const char* formatName,
+                   const juce::String& given)
 {
     const juce::File bundle (path);
     if (! bundle.exists())
         fail (std::string (formatName) + " bundle does not exist: " + path.toStdString());
 
+    // macOS builds an Audio Unit from what the system has registered for that identity, which can be
+    // an installed older copy: register this bundle's own factory and ask for that one.
+    auto lookup = bundle.getFullPathName();
+   #if JUCE_MAC
+    if (std::string (formatName) == "AU")
+    {
+        const auto registered = hypha::validation::registerAudioUnitFromBundle (lookup.toStdString());
+        if (! registered.failure.empty()) fail (registered.failure);
+        lookup = registered.identifier;
+    }
+   #endif
     juce::OwnedArray<juce::PluginDescription> descriptions;
-    format.findAllTypesForFile (descriptions, bundle.getFullPathName());
+    format.findAllTypesForFile (descriptions, lookup);
     if (descriptions.size() != 1)
         fail ("expected one component in " + path.toStdString() + ", found "
               + std::to_string (descriptions.size()));
 
+   #if JUCE_MAC
+    {
+        const auto alive = createInstance (format, *descriptions[0]);
+        const auto wrong = hypha::validation::verifyLoadedImages (
+            bundle.getFullPathName().toStdString(), given.toStdString());
+        if (! wrong.empty()) fail (wrong);
+        std::cout << "UNDER TEST " << formatName << ' '
+                  << hypha::validation::describeBundle (bundle.getFullPathName().toStdString()) << '\n';
+    }
+   #else
+    juce::ignoreUnused (given);
+   #endif
     verifyConfiguration<float> (format, *descriptions[0], 2, false);
     verifyConfiguration<float> (format, *descriptions[0], 2, true);
     verifyConfiguration<float> (format, *descriptions[0], 1, false);
@@ -387,16 +417,18 @@ try
        #endif
     }
 
+    juce::String given;
+    for (int index = 1; index < argc; ++index) given << juce::String::fromUTF8 (argv[index]) << '\n';
     juce::VST3PluginFormat vst3;
-    verifyBundle (vst3, juce::String::fromUTF8 (argv[1]), "VST3");
-    verifyBundle (vst3, juce::String::fromUTF8 (argv[2]), "VST3");
+    verifyBundle (vst3, juce::String::fromUTF8 (argv[1]), "VST3", given);
+    verifyBundle (vst3, juce::String::fromUTF8 (argv[2]), "VST3", given);
 
     if (argc == 5)
     {
        #if JUCE_MAC
         juce::AudioUnitPluginFormat audioUnit;
-        verifyBundle (audioUnit, juce::String::fromUTF8 (argv[3]), "AU");
-        verifyBundle (audioUnit, juce::String::fromUTF8 (argv[4]), "AU");
+        verifyBundle (audioUnit, juce::String::fromUTF8 (argv[3]), "AU", given);
+        verifyBundle (audioUnit, juce::String::fromUTF8 (argv[4]), "AU", given);
        #else
         fail ("AU bundle arguments are supported on macOS only");
        #endif

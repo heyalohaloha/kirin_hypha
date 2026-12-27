@@ -18,6 +18,7 @@ constexpr RematchWait rematchWait (reference_audition::RematchResult result) noe
         case R::levelUnavailable: return RematchWait::wait;
         case R::notPlaying:
         case R::original:
+        case R::sourceLevelUnavailable:
         case R::peakMatch:        return RematchWait::drop;
     }
     return RematchWait::drop;
@@ -31,5 +32,12 @@ inline juce::String rematchTarget (const reference_audition::Snapshot& latest)
     const auto& check = latest.checkSelection ? *latest.checkSelection : latest;
     return check.checkId + "|" + check.cueId + "|" + juce::String ((juce::int64) check.selectionGeneration)
          + (latest.followA ? "|follow" : "");  // 流し方を替えたら待たせた合わせ直しを捨てる
+}
+
+// C を押した後も待たせた MATCH を続けるか：鳴り続けている同じ C を押し直しただけなら、合わせ直しは始まらないので
+// 待ちを残す（消すと仮の gain のままになる）。C が鳴っていない・別の C・流し方が替わった時は捨てる。
+inline double rematchAfterPress (double waitingSince, const juce::String& waitsFor, const juce::String& soundsNow)
+{
+    return waitingSince > 0.0 && soundsNow.isNotEmpty() && soundsNow == waitsFor ? waitingSince : 0.0;
 }
 }

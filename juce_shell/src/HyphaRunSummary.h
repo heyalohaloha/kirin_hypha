@@ -1,4 +1,5 @@
 #pragma once
+#include "HyphaReadoutReasons.h"
 
 #include <array>
 #include <cstddef>
@@ -9,10 +10,16 @@
 
 #include "HyphaPresentationContext.h"
 #include "kirin_hypha_ffi.h"
+#include "kirin_hypha_navigation_snapshot_ffi.h"
+#include "kirin_hypha_time_snapshot_ffi.h"
 
 namespace hypha::run_summary
 {
 constexpr std::size_t maximumCachedRuns = 64u;
+
+// 見出しの一文。秒数は WatchSilenceGate::silenceWindowSeconds（HyphaRunSummary.cpp が照らす）。
+inline constexpr const char* runHeading = "One row per playback. A silence of 3 s or more also starts a new row";
+inline constexpr const char* runHeadingNarrow = "A silence of 3 s or more also starts a new row";
 
 struct Range
 {
@@ -53,6 +60,11 @@ struct Result
 // Consumes one already-selected TIME resolution. Unknown-clock observations remain one natural
 // run, while exactTimeline is asserted only when every observation has a valid DAW sample span.
 Result summarize (const std::vector<KirinMeterHistoryEntry>& history);
+Result summarizeTyped (const std::vector<KirinTimeHistoryEntryV2>& history);
+
+// 点の合計に入らない分（停止の前の端の頭打ちと True Peak、再生が変わって点の無くなった回数）を、
+// 同じ番号の再生の行に足す。元の要約と履歴の点は変えない。
+Result withRunExtras (Result, const KirinMeterSession*);
 
 int visibleRowCount (int width) noexcept;
 double durationSeconds (const Summary&, double sampleRate) noexcept;
@@ -60,5 +72,5 @@ double durationSeconds (const Summary&, double sampleRate) noexcept;
 // The shipping TIME window frames its filled glass before labels and retained run facts.
 void paint (juce::Graphics&, juce::Rectangle<int>, const Result&, double sampleRate,
             presentation::Context, const KirinMeterSession* meter = nullptr,
-            bool mainWindow = false);
+            bool mainWindow = false, readout_reason::Regions* reasons = nullptr);
 }

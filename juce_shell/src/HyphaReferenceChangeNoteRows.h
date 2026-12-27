@@ -18,7 +18,7 @@ class ChangeNoteRows final : public juce::Viewport
 public:
     struct Item { juce::String noteId, excerpt; juce::Font font; juce::Colour colour; int height = 0; };
     std::function<void(const juce::String&)> onSelect;
-    ChangeNoteRows() { setViewedComponent(&content,false); setScrollBarsShown(true,false); setWantsKeyboardFocus(true); }
+    ChangeNoteRows() { setViewedComponent(&content,false); setScrollBarsShown(true,false); getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId,COL_MUTED); setWantsKeyboardFocus(true); }
     ~ChangeNoteRows() override { setViewedComponent(nullptr,false); }
     int rowCount() const { return static_cast<int>(items.size()); }
     int visibleButtonCount() const

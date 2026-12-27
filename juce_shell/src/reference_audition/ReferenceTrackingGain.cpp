@@ -1,48 +1,52 @@
 #include "ReferenceTrackingGain.h"
+#include "ReferencePeakCeiling.h"
 #include "ReferenceVisualTimeline.h"
+
+#include "ReferenceDeepestAttenuation.h"
 
 #include <cmath>
 
 namespace hypha::reference_audition
 {
-double referenceGainHeadroomDb (double sourcePeakDbtp, double aPeakDbtp) noexcept
+double referenceGainHeadroomDb (double sourcePeakDbtp, double aPeakDbtp, bool converted) noexcept
 {
     if (! std::isfinite (sourcePeakDbtp)) return 0.0;
-    const auto ceiling = std::max ({ -1.0, std::isfinite (aPeakDbtp) ? aPeakDbtp : -1.0, sourcePeakDbtp });
+    const auto ceiling = referencePeakCeiling(sourcePeakDbtp,aPeakDbtp,converted);
     return std::max (0.0, ceiling - sourcePeakDbtp);
 }
 
 bool referenceGainExceedsCeiling (double requiredGainDb, double sourcePeakDbtp, double aPeakDbtp,
-                                  double heldAttenuationDb) noexcept
+                                  double heldAttenuationDb, bool converted) noexcept
 {
     const auto held = std::isfinite (heldAttenuationDb) ? std::min (0.0, heldAttenuationDb) : 0.0;
     const auto effective = requiredGainDb + held;
     if (! (effective > 0.0)) return false;
-    return referenceGainHeadroomDb (sourcePeakDbtp, std::isfinite (aPeakDbtp) ? aPeakDbtp + held : aPeakDbtp)
+    return referenceGainHeadroomDb (sourcePeakDbtp, std::isfinite (aPeakDbtp) ? aPeakDbtp + held : aPeakDbtp, converted)
         + 1.0e-9 < effective;
 }
 
 double referencePeakShortfallDb (double requiredGainDb, double sourcePeakDbtp, double aPeakDbtp,
-                                 double heldAttenuationDb) noexcept
+                                 double heldAttenuationDb, bool converted) noexcept
 {
-    if (! referenceGainExceedsCeiling (requiredGainDb, sourcePeakDbtp, aPeakDbtp, heldAttenuationDb)) return 0.0;
+    if (! referenceGainExceedsCeiling (requiredGainDb, sourcePeakDbtp, aPeakDbtp, heldAttenuationDb, converted)) return 0.0;
     const auto held = std::isfinite (heldAttenuationDb) ? std::min (0.0, heldAttenuationDb) : 0.0;
     return requiredGainDb + held
-        - referenceGainHeadroomDb (sourcePeakDbtp, std::isfinite (aPeakDbtp) ? aPeakDbtp + held : aPeakDbtp);
+        - referenceGainHeadroomDb (sourcePeakDbtp, std::isfinite (aPeakDbtp) ? aPeakDbtp + held : aPeakDbtp, converted);
 }
 
 double referenceAttenuationToMatch (double requiredGainDb) noexcept
 {
-    return std::isfinite (requiredGainDb) && requiredGainDb > 0.0 ? -requiredGainDb : 0.0;
+    // Deeper than A may go: no offer. The song stays below A, and the page says by how much.
+    return std::isfinite (requiredGainDb) && requiredGainDb > 0.0 && -requiredGainDb >= deepestAttenuationDb ? -requiredGainDb : 0.0;
 }
 
 TrackingStep trackingStep (double requiredGainDb, double currentGainDb, double sourcePeakDbtp, double aPeakDbtp,
-                           double anchorGainDb, double heldAttenuationDb) noexcept
+                           double anchorGainDb, double heldAttenuationDb, bool converted) noexcept
 {
     if (! std::isfinite (requiredGainDb) || requiredGainDb < -100.0 || requiredGainDb > 100.0 || ! std::isfinite (currentGainDb))
         return {};
     const auto held = std::isfinite (heldAttenuationDb) ? std::min (0.0, heldAttenuationDb) : 0.0;
-    const auto ceilingGain = referenceGainHeadroomDb (sourcePeakDbtp, std::isfinite (aPeakDbtp) ? aPeakDbtp + held : aPeakDbtp) - held;
+    const auto ceilingGain = referenceGainHeadroomDb (sourcePeakDbtp, std::isfinite (aPeakDbtp) ? aPeakDbtp + held : aPeakDbtp, converted) - held;
     const auto ranged = std::isfinite (anchorGainDb)
         ? std::clamp (requiredGainDb, anchorGainDb - trackingRangeDb, anchorGainDb + trackingRangeDb) : requiredGainDb;
     // ceiling を守るためなら MATCH の幅より下げる。許容差の内側でも ceiling の上には残さない。
@@ -51,7 +55,7 @@ TrackingStep trackingStep (double requiredGainDb, double currentGainDb, double s
     const bool move = currentGainDb > ceilingGain + 1.0e-9 || std::abs (target - currentGainDb) >= trackingToleranceDb
         || (ranged >= ceilingGain && currentGainDb < ceilingGain && requiredGainDb - currentGainDb >= trackingToleranceDb);
     const auto applied = move ? target : currentGainDb;
-    const auto peakShortfall = referencePeakShortfallDb (requiredGainDb, sourcePeakDbtp, aPeakDbtp, held);
+    const auto peakShortfall = referencePeakShortfallDb (requiredGainDb, sourcePeakDbtp, aPeakDbtp, held, converted);
     const auto shortfall = peakShortfall > 0.0 && ranged >= ceilingGain ? requiredGainDb - applied : peakShortfall;
     const auto rangeShortfall = std::abs (ranged - requiredGainDb) > 1.0e-9 && ranged <= ceilingGain
         ? requiredGainDb - applied : 0.0;

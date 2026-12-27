@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import childProcess from 'node:child_process';
+import { buildInstallerRecoveryScripts } from './pkg_recovery_scripts.mjs';
+import { buildPkgDistribution } from './pkg_distribution_checks.mjs';
 import { finishPkgStaple } from './pkg_staple.mjs';
 import { createPkgStapleContext, requireFreshPackage } from './pkg_release_recovery.mjs';
 import { stageLegalDelivery, verifyLegalDelivery } from '../provenance/legal_delivery.mjs';
@@ -7,14 +9,20 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readHyphaPackageVersion } from './hypha_package_version.mjs';
 import { fileURLToPath } from 'node:url';
 import { verifyAaxBundle, verifyAaxBundleCopy } from './aax_bundle_verify.mjs';
 import {
   verifyMacAaxNotarizationReceipt,
 } from './aax_notarization_receipt.mjs';
 import { loadMacAaxBundleManifest } from './kirin_hypha_aax_bundles.mjs';
+import { validateAuPayload } from './pkg_au_payload_identity.mjs';
+import { writePinnedComponentPlist } from './pkg_component_plist.mjs';
 import { loadMacShipBundleManifest } from './kirin_hypha_ship_bundles.mjs';
-import { normalizeContainerDirectories, verifyContainerDirectories } from './pkg_payload_modes.mjs';
+import { rejectU07qPayload, rejectKnownTrialBinary } from './pkg_forbidden_diagnostics.mjs';
+import { normalizeContainerDirectories, verifyContainerDirectories, verifyArchivedBundleDestinations } from './pkg_payload_modes.mjs';
+import { APP_HELPER, stageAppHelper, verifyExpandedAppHelper, verifySignedAppHelper,
+  macAppPayloadIdentity, verifyMacAppPayloadIdentity } from './pkg_app_helper.mjs';
 import { inspectMacBundle, inspectMacTree, validatePublicKey } from '../updates/update_key_binding.mjs';
 import {
   readReleaseSourceIdentity,
@@ -38,9 +46,10 @@ const PACKAGE_PATH = path.join(RELEASE_DIR, PACKAGE_NAME);
 const COMPONENT_ID = 'com.kirinmastering.hypha.plugins';
 const PRODUCT_ID = 'com.kirinmastering.hypha.installer';
 const WITH_AAX = process.argv.includes('--with-aax');
-const shipManifest = loadMacShipBundleManifest({ root: ROOT });
-const aaxManifest = WITH_AAX ? loadMacAaxBundleManifest({ root: ROOT }) : null;
-const bundles = [...shipManifest.bundles, ...(aaxManifest?.bundles || [])];
+const HELP_ONLY = process.argv.includes('--help') || process.argv.includes('-h');
+const shipManifest = HELP_ONLY ? null : loadMacShipBundleManifest({ root: ROOT });
+const aaxManifest = WITH_AAX && !HELP_ONLY ? loadMacAaxBundleManifest({ root: ROOT }) : null;
+const bundles = [...(shipManifest?.bundles || []), ...(aaxManifest?.bundles || [])];
 const UPDATE_PUBLIC_KEY = process.env.KIRIN_HYPHA_UPDATE_PUBLIC_KEY || '';
 const LEGAL_RELATIVE = 'Library/Application Support/Kirin Hypha/Legal';
 
@@ -132,6 +141,7 @@ function verifySourceBundle(bundle, releaseIdentity) {
     throw new Error(`${bundle.label} missing: ${path.relative(ROOT, source)}`);
   }
   const binary = path.join(source, 'Contents/MacOS', bundle.executable_name);
+  rejectKnownTrialBinary(binary);
   const archs = run('lipo', ['-archs', binary], { capture: true }).trim().split(/\s+/);
   if (!archs.includes('x86_64') || !archs.includes('arm64')) {
     throw new Error(`${bundle.label} is not universal: ${archs.join(' ')}`);
@@ -147,7 +157,7 @@ function verifySourceBundle(bundle, releaseIdentity) {
   }
   if (bundle.kind === 'au') {
     const value = JSON.parse(run('plutil', ['-convert', 'json', '-o', '-', plist], { capture: true }));
-    const usage = value.AudioComponents?.[0]?.resourceUsage ?? {};
+    const usage = validateAuPayload(value.AudioComponents, bundle.role).resourceUsage ?? {};
     if (usage['temporary-exception.files.all.read-write'] !== true) {
       throw new Error(`${bundle.label} AU resourceUsage missing files.all`);
     }
@@ -180,45 +190,29 @@ function verifyShipBundleContract(installedRoot) {
   run('cargo', args);
 }
 
-function shellSingleQuote(value) {
-  return `'${value.replaceAll("'", "'\"'\"'")}'`;
+function writeRecoveryScripts(scriptsDir, packageBundles) {
+  const systemPaths = [...new Set([...packageBundles.flatMap(bundle =>
+    [bundle.install_relative, ...bundle.legacy_install_relative]), APP_HELPER.installRelative])];
+  const requiredPaths = [...packageBundles.map(bundle => bundle.install_relative), APP_HELPER.installRelative];
+  const scripts = buildInstallerRecoveryScripts({version: VERSION, teamId: TEAM_ID, signed: !SKIP_SIGN,
+    systemPaths, requiredPaths});
+  for (const [name, contents] of Object.entries(scripts)) {
+    const file = path.join(scriptsDir, name);
+    fs.writeFileSync(file, contents);
+    fs.chmodSync(file, 0o755);
+  }
 }
 
-function writePreinstall(filePath) {
-  const removalPaths = [
-    ...new Set(
-      bundles.flatMap((bundle) => [
-        bundle.install_relative,
-        ...bundle.legacy_install_relative,
-      ]),
-    ),
-  ];
-  const systemRemovals = removalPaths
-    .map((relative) => `remove_bundle ${shellSingleQuote(`/${relative}`)}`)
-    .join('\n');
-  const userRemovals = removalPaths
-    .map((relative) => `  remove_bundle "$home"/${shellSingleQuote(relative)}`)
-    .join('\n');
-  const script = `#!/bin/sh
-set -eu
-
-remove_bundle() {
-  if [ -e "$1" ]; then
-    rm -rf "$1"
-  fi
-}
-
-${systemRemovals}
-
-for home in /Users/*; do
-  [ -d "$home" ] || continue
-${userRemovals}
-done
-
-exit 0
-`;
-  fs.writeFileSync(filePath, script);
-  fs.chmodSync(filePath, 0o755);
+function payloadInstallKBytes(root) {
+  const visit = file => {
+    const info = fs.lstatSync(file);
+    if (info.isDirectory() && !info.isSymbolicLink()) {
+      return Math.max(1, Math.ceil(info.size / 1024)) +
+        fs.readdirSync(file).reduce((total,name)=>total+visit(path.join(file,name)),0);
+    }
+    return Math.max(1, Math.ceil(info.size / 1024));
+  };
+  return visit(root);
 }
 
 function sha512Base64(filePath) {
@@ -253,18 +247,22 @@ function findBundleDirectories(root, expectedNames) {
   return matches;
 }
 
-function verifyPackagedPayload(packagePath, releaseIdentity) {
+function verifyPackagedPayload(packagePath, releaseIdentity, stagedApp = null) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'kirin-hypha-pkg-expand-'));
   const expanded = path.join(temporary, 'expanded');
   try {
     run('pkgutil', ['--expand-full', packagePath, expanded]);
+    rejectU07qPayload(expanded);
     // pkgutil restores the archived modes: every folder above a bundle or Legal stays 755.
     const anchor = bundles[0].install_relative;
-    const anchors = findBundleDirectories(expanded, [path.basename(anchor)]).get(path.basename(anchor))
-      .filter((candidate) => candidate.endsWith(`/${anchor}`));
+    const matches = findBundleDirectories(expanded, bundles.map((bundle) => path.basename(bundle.install_relative)));
+    const anchors = matches.get(path.basename(anchor)).filter((candidate) => candidate.endsWith(`/${anchor}`));
     if (anchors.length !== 1) throw new Error('Expanded PKG must contain one plug-in payload root');
-    verifyContainerDirectories(anchors[0].slice(0, -anchor.length - 1), [
+    const archivedPayloadRoot = anchors[0].slice(0, -anchor.length - 1);
+    verifyArchivedBundleDestinations(archivedPayloadRoot, bundles, matches);
+    verifyContainerDirectories(archivedPayloadRoot, [
       ...bundles.map((bundle) => bundle.install_relative),
+      APP_HELPER.installRelative,
       ...(process.env.KIRIN_HYPHA_LEGAL_DIR ? [LEGAL_RELATIVE] : []),
     ]);
     if (process.env.KIRIN_HYPHA_LEGAL_DIR) {
@@ -276,19 +274,18 @@ function verifyPackagedPayload(packagePath, releaseIdentity) {
       const expected = verifyLegalDelivery(process.env.KIRIN_HYPHA_LEGAL_DIR, releaseIdentity.commit);
       if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('Expanded PKG legal inventory mismatch');
     }
+    const expandedHelper = verifyExpandedAppHelper(expanded, VERSION, run);
+    if (stagedApp) {
+      if (expandedHelper !== path.join(archivedPayloadRoot, APP_HELPER.installRelative))
+        throw new Error('APP helper is not part of the same archived plug-in payload');
+      verifyMacAppPayloadIdentity(archivedPayloadRoot, stagedApp.specs, stagedApp.identity);
+    }
+    // The actual archived helper must also satisfy the runtime publisher.
+    if (!SKIP_SIGN) verifySignedAppHelper(expandedHelper, run, { checkNotarization: false });
     const updateCheck = inspectMacTree(expanded, UPDATE_PUBLIC_KEY, WITH_AAX ? 6 : 4);
     if (!WITH_AAX) return updateCheck;
-    const expectedNames = aaxManifest.bundles.map((bundle) => path.basename(bundle.install_relative));
-    const matches = findBundleDirectories(expanded, expectedNames);
-    const payloadDirectories = new Set();
-    for (const bundle of aaxManifest.bundles) {
-      const name = path.basename(bundle.install_relative);
-      const candidates = matches.get(name) || [];
-      if (candidates.length !== 1) {
-        throw new Error(`expanded pkg must contain exactly one ${name}; found ${candidates.length}`);
-      }
-      payloadDirectories.add(path.dirname(candidates[0]));
-    }
+    const payloadDirectories = new Set(aaxManifest.bundles.map((bundle) =>
+      path.dirname(path.join(archivedPayloadRoot, bundle.install_relative))));
     if (payloadDirectories.size !== 1) {
       throw new Error('expanded pkg AAX bundles do not share one plug-in directory');
     }
@@ -304,7 +301,7 @@ function verifyPackagedPayload(packagePath, releaseIdentity) {
 }
 
 function buildPackage() {
-  if (process.argv.includes('--help') || process.argv.includes('-h')) {
+  if (HELP_ONLY) {
     console.log(usage());
     return;
   }
@@ -314,6 +311,8 @@ function buildPackage() {
     console.log(JSON.stringify(stapleContext(readReleaseSourceIdentity({ root: ROOT }))));
     return;
   }
+  const packageVersion = readHyphaPackageVersion(ROOT);
+  if (packageVersion !== VERSION) throw new Error('Hypha packaging version changed; restart the build');
   validatePublicKey(UPDATE_PUBLIC_KEY);
 
   const releaseIdentity = SKIP_SIGN
@@ -370,7 +369,7 @@ function buildPackage() {
       path.join(payloadRoot, LEGAL_RELATIVE), releaseIdentity.commit)
     : null;
   fs.mkdirSync(scriptsDir, { recursive: true });
-  writePreinstall(path.join(scriptsDir, 'preinstall'));
+  writeRecoveryScripts(scriptsDir, packageBundles);
 
   for (const bundle of packageBundles) {
     const destination = path.join(payloadRoot, bundle.install_relative);
@@ -390,14 +389,27 @@ function buildPackage() {
     }
   }
   verifyShipBundleContract(payloadRoot);
+  // The ship manifest already resolves its build root to an absolute path.
+  const helperBuildRoot = shipManifest.defaultBuildRoot;
+  if (!SKIP_SIGN) {
+    const helper = path.join(helperBuildRoot, APP_HELPER.sourceRelative);
+    verifySignedAppHelper(helper, run);
+  }
+  const helperRelative = stageAppHelper(helperBuildRoot, payloadRoot, VERSION, run, { universal: true });
   normalizeContainerDirectories(payloadRoot, [
     ...packageBundles.map((bundle) => bundle.install_relative),
+    helperRelative,
     ...(legalDelivery ? [LEGAL_RELATIVE] : []),
   ]);
 
+  const stagedApp = { specs: packageBundles, identity: macAppPayloadIdentity(payloadRoot, packageBundles) };
+  rejectU07qPayload(payloadRoot);
   const componentPkg = path.join(workDir, 'KirinHyphaPlugins.pkg');
+  const componentPlist = writePinnedComponentPlist(run, payloadRoot, path.join(workDir, 'KirinHyphaPlugins.plist'),
+    [...packageBundles.map(bundle => bundle.install_relative), helperRelative]);
   run('pkgbuild', [
     '--root', payloadRoot,
+    '--component-plist', componentPlist,
     '--scripts', scriptsDir,
     '--identifier', COMPONENT_ID,
     '--version', VERSION,
@@ -406,13 +418,27 @@ function buildPackage() {
   ]);
 
   fs.rmSync(PACKAGE_PATH, { force: true });
-  const productArgs = ['--identifier', PRODUCT_ID, '--version', VERSION];
+  const {distribution,strings} = buildPkgDistribution({
+    version: VERSION, componentId: COMPONENT_ID, productId: PRODUCT_ID,
+    packageFile: path.basename(componentPkg), minimumKB: payloadInstallKBytes(payloadRoot),
+  });
+  const distributionPath = path.join(workDir, 'Distribution.xml');
+  const distributionResources = path.join(workDir, 'DistributionResources');
+  fs.writeFileSync(distributionPath, distribution);
+  for (const [locale,body] of Object.entries(strings)) {
+    const directory = path.join(distributionResources, locale + '.lproj');
+    fs.mkdirSync(directory, {recursive:true});
+    fs.writeFileSync(path.join(directory,'Localizable.strings'),body);
+  }
+  const productArgs = ['--distribution', distributionPath, '--package-path', workDir,
+    '--resources', distributionResources];
   if (identity) productArgs.push('--sign', identity, '--timestamp');
-  productArgs.push('--package', componentPkg, PACKAGE_PATH);
+  productArgs.push(PACKAGE_PATH);
   run('productbuild', productArgs);
 
   run('pkgutil', ['--payload-files', PACKAGE_PATH], { capture: true });
-  const updateCheck = verifyPackagedPayload(PACKAGE_PATH, releaseIdentity);
+  const updateCheck = verifyPackagedPayload(PACKAGE_PATH, releaseIdentity, stagedApp);
+  log('POST/helper payload identity: ' + JSON.stringify(stagedApp.identity));
   if (!SKIP_SIGN) {
     run('pkgutil', ['--check-signature', PACKAGE_PATH]);
   }

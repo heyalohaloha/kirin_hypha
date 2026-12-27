@@ -29,7 +29,7 @@ inline void testTargetImmediateDisplay (const juce::File& sandbox)
                 auto prior = seed; prior.id = "target-" + juce::String::toHexString (i + 1);
                 require (controller.targetService().add (prior), "existing target added");
             }
-            control::await ([&] { const auto state = controller.snapshot(); return state.visualTimeline && state.visualTimeline->observing; });
+            control::awaitAInput (controller);
             juce::AudioBuffer<float> block (2, tick);
             for (int t = 0; t < 30; ++t)
             {
@@ -37,7 +37,8 @@ inline void testTargetImmediateDisplay (const juce::File& sandbox)
                 controller.observeTransport (t * tick, true, true);
                 controller.observeAInput (block, t * tick, true, true, true);
                 control::await ([&] { const auto state = controller.snapshot();
-                    return state.visualTimeline && state.visualTimeline->aKirin && state.visualTimeline->aKirin->frames == t + 1; });
+                    return state.visualTimeline && state.visualTimeline->observing && state.visualTimeline->aKirin
+                        && state.visualTimeline->aKirin->frames == t + 1; });
             }
             const auto before = controller.snapshot();
             if (make) require (controller.makeTarget(), "MAKE succeeds");

@@ -35,7 +35,12 @@ fn cargo_library_path_outside_src_is_scanned_as_the_real_entry() {
     let metadata = read_metadata(&root, false);
     let crates = shipping_crates(&metadata).unwrap();
     let roots = library_roots(&metadata, &crates[0]).unwrap();
-    assert_eq!(roots, [root.join("other/entry.txt")]);
+    let actual: Vec<_> = roots
+        .iter()
+        .map(|path| path.canonicalize().expect("existing Cargo entry"))
+        .collect();
+    let expected = root.join("other/entry.txt").canonicalize().unwrap();
+    assert_eq!(actual, [expected]);
     let files = super::super::sources::shipping_sources(&root, &crates[0].dir, &roots).unwrap();
     assert_eq!(files.len(), 2);
     assert!(files.contains(&root.join("other/entry.txt").canonicalize().unwrap()));

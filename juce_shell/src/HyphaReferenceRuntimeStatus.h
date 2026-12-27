@@ -16,6 +16,6 @@ struct RuntimeStatus
 };
 
 // `state` からは、先に決めた Kirin OS とのつながり・A・Blind の承認の項目だけを読む（osAccess・auditionBuffered・
-// aAvailable・blindLowerAApprovalRequired・blindRequiredAAttenuationDb・blindLargeScreen）。
+// aAvailable・blindLowerAApprovalRequired・blindRequiredAAttenuationDb・blindLargeScreen・separateComparisons・comparisonSlot）。
 RuntimeStatus runtimeStatus (const reference_audition::Snapshot& runtime, const State& state);
 }

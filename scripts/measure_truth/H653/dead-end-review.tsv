@@ -1,0 +1,9 @@
+screen	source	condition	reason/status
+C candidate menu	HyphaReferenceSelectionControl.h:30–34,47–60	old key removed / same ID revision changed	previously silent; candidate-only onStaleChoice new note
+Reference candidate apply	PluginEditorReference.cpp:104–108	runtime rejects choice	Reference selection was not changed exists
+A/B PRE2 selector	CandidateCompareMenu.h:43–49	old pair ticket	The PRE pair changed. Open A/B again.
+APP selection	HyphaReferenceAppEntryMenu.h:26–34	stale generation/PID	owner app-specific action guard; no independent UI readback
+Feedback menu	PluginEditorOperations.cpp:402–417	Blind gate disables menu	hidden until valid; if browser launch fails PluginEditorInformation.cpp:70–71 displays error
+B source selection	HyphaReferenceRoles.cpp:149–154	empty candidate list	hide unavailable selection, inspect B state native
+Measure start	PluginEditorOperations.cpp:229,451	buffer missing / waiting	guidance existing
+Record operations	PluginEditorOperations.cpp:266–271	only old active recording shows stop	old Keep start removed; L158 notice candidate separate

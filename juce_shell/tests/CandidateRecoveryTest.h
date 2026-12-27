@@ -33,22 +33,12 @@ template<class Require> void verifyCandidateUnusedReturn (Require require)
         host.render (10, false, false);
         require (!post.candidateMeasurementIsolated() && !post.candidateReturning(),
                  "a withdrawn unused request releases measurement without ever receiving a clock");
-        require (!post.outputDecision (output_owner::Activity::recordKeep).refused(),
+        require (!post.outputDecision (output_owner::Activity::record).refused(),
                  "unused END removes the comparison exclusion even without a clock");
         for (auto& clock : host.clocks) clock.available = true;
         host.render (40, false, false);
         for (auto& processor : host.instances) if (processor)
         { awaitAnalysisInput (*processor); awaitAnalysisExchange (*processor, true); }
-        host.requireKeep (post, "unused END releases the real Keep admission");
-        for (int tick = 0; tick < 24 && !post.isRecording(); ++tick)
-        {
-            host.render (1, false, false);
-            for (auto& processor : host.instances) if (processor) awaitAnalysisExchange (*processor, true);
-        }
-        require (post.isRecording(), "the next ordinary Keep reaches Record before fixture teardown");
-        post.stopPair(); host.render (20, false, false);
-        for (auto& processor : host.instances) if (processor) awaitAnalysisExchange (*processor, true);
-        require (post.keepPhase() == KIRIN_KEEP_PHASE_IDLE, "the fixture completes Stop before another capture transaction");
     }
     // A partial first fade is already changed output, even with no fully replaced receipt.
     CandidateHost<Require> host (wall, require, 1, 64);
@@ -66,7 +56,7 @@ template<class Require> void verifyCandidateUnusedReturn (Require require)
     require (faded && host.replacementBlocks == 0, "the first partial fade changed audio before any exact replacement block");
     for (auto& clock : host.clocks) clock.available = false;
     post.finishLiveCompare(); host.render (20, true, false, false);
-    require (post.candidateMeasurementIsolated() && !post.keepPair(),
+    require (post.candidateMeasurementIsolated(),
              "even a partial fade needs return proof while clocks are absent");
     for (auto& clock : host.clocks) clock.available = true;
     host.render (3400, false, false);
@@ -130,7 +120,14 @@ template<class Require> void verifyCandidateGenericLoopReturn (Require require)
         post.selectLiveComparePre (true); host.render (180, true, true);
         require (host.replacementBlocks > 100 && post.liveCompareStatus().preAudible,
                  "linear playback actually substitutes x and plays A before entering the generic loop");
+        // Turning Cycle on during a proven comparison keeps it: every replaced block above is checked sample by sample.
+        const auto linear = host.replacementBlocks;
         for (auto& clock : host.clocks) clock.loopLength = 24000;
+        host.render (100, true, true, false);
+        require (post.liveCompareStatus().verdict == Verdict::accepted && host.replacementBlocks > linear + 50,
+                 "a proven distance goes on into a cycle that can name its lap");
+        // A cycle too short to name its lap: the distance could be a whole lap out.
+        for (auto& clock : host.clocks) clock.loopLength = 9600;
         host.render (100, true, true, false);
         require (post.liveCompareStatus().verdict != Verdict::accepted,
                  "an updating generic loop never grants ambiguous PCM or MATCH");
@@ -139,13 +136,13 @@ template<class Require> void verifyCandidateGenericLoopReturn (Require require)
         else post.finishLiveCompare();
         host.render (12, true, false, false);
         host.render (200, false, false);
-        require (post.candidateMeasurementIsolated() && !post.keepPair(),
-                 "withdrawal still drains the validated bound before ordinary measurement or Keep");
+        require (post.candidateMeasurementIsolated(),
+                 "withdrawal still drains the validated bound before ordinary measurement or Record");
         host.render (600, false, false);
-        require (post.candidateMeasurementIsolated() && post.candidateReturning() && !post.keepPair(),
+        require (post.candidateMeasurementIsolated() && post.candidateReturning(),
                  "an ambiguous loop cannot release isolation by itself before the overall deadline");
         TimingSnapshot fresh;
-        const auto* source = LiveTimingFixtureAccess::publishedRing (host.pre1());
+        const auto source = LiveTimingFixtureAccess::publishedRing (host.pre1());
         require (source && readTiming (source->ring()->header.timing, fresh) && fresh.active
             && fresh.block.loop.active && wall.nanos() - fresh.block.wallNanos < CandidateTransfer::leaseNanos,
                  "PRE1 remains fresh during ambiguous loop return");
@@ -158,19 +155,9 @@ template<class Require> void verifyCandidateGenericLoopReturn (Require require)
         { awaitAnalysisInput (*processor); awaitAnalysisExchange (*processor, true); }
         require (measurementActiveAfterCallback (post, [&] { host.render (1, false, false); }),
                  "canonical POST measurement resumes after current linear proof");
-        host.requireKeep (post, "real Keep admission resumes after current linear proof");
-        for (int tick = 0; tick < 24 && !post.isRecording(); ++tick)
-        {
-            host.render (1, false, false);
-            for (auto& processor : host.instances) if (processor) awaitAnalysisExchange (*processor, true);
-        }
-        require (post.isRecording(), "ordinary Keep reaches actual Record after current linear proof");
-        post.stopPair(); host.render (20, false, false);
-        for (auto& processor : host.instances) if (processor) awaitAnalysisExchange (*processor, true);
-        require (post.keepPhase() == KIRIN_KEEP_PHASE_IDLE, "loop Keep completes Stop before the next comparison");
         const auto next = remove ? post.startLiveCompare() : post.startCandidateCompare (selected, true);
         require (next == StartResult::started, "the next explicit comparison is admitted after return");
-        for (auto& clock : host.clocks) clock.loopLength = 24000;
+        for (auto& clock : host.clocks) clock.loopLength = 9600;
         host.render (100, true, false, false);
         require (post.liveCompareStatus().verdict != Verdict::accepted && host.replacementBlocks == replaced,
                  "return-only drain never grants comparison PCM permission to the uncertified loop");
@@ -320,7 +307,7 @@ template<class Require> void verifyCandidateRecoveryAudit (Require require)
                 << " marked=" << observer->marked << " marker=" << observer->marker << '\n';
             for (auto& processor : host.instances) if (processor)
             {
-                const auto* mapping = LiveTimingFixtureAccess::publishedRing (*processor);
+                const auto mapping = LiveTimingFixtureAccess::publishedRing (*processor);
                 TimingSnapshot clock; readTiming (mapping->ring()->header.timing, clock);
                 const auto& transfer = mapping->ring()->header.candidate;
                 std::cerr << "role=" << (processor.get() == &post) << " restriction=" << LiveTimingFixtureAccess::reaperRestrictionForTest (*processor)
@@ -331,7 +318,7 @@ template<class Require> void verifyCandidateRecoveryAudit (Require require)
             }
         }
         require (!post.candidateMeasurementIsolated(), "REAPER loop continues through END, bypass or removal and completes return");
-        require (!post.outputDecision (output_owner::Activity::recordKeep).refused(), "return releases capture exclusion");
+        require (!post.outputDecision (output_owner::Activity::record).refused(), "return releases capture exclusion");
         if (!api.sourceRemoved)
         {
             require (post.startLiveCompare() == StartResult::started, "REAPER return releases comparison admission");

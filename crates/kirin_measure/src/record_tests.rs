@@ -111,11 +111,11 @@ fn record_transaction_session_is_stored_and_cleared() {
             License::Os,
             1_725_000_123_456,
             Some(96_000),
-            " session-keep-1 ",
+            " session-record-1 ",
         ),
         Ok(())
     );
-    assert_eq!(sm.record_session_id().as_deref(), Some("session-keep-1"));
+    assert_eq!(sm.record_session_id().as_deref(), Some("session-record-1"));
     sm.exit_record();
     assert_eq!(sm.record_session_id(), None);
 }
@@ -160,7 +160,7 @@ fn closed_session_id_cannot_re_enter_record() {
 }
 
 /// 上のガードは「同じ session_id の再入場」だけを拒否する。新しい session_id を持つ
-/// 正当な次の Keep/ACK サイクルは通常通り成功しなければならない。
+/// 正当な次の Record/ACK サイクルは通常通り成功しなければならない。
 #[test]
 fn different_session_id_can_enter_after_previous_closed() {
     let sm = RecordStateMachine::new();

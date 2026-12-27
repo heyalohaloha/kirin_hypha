@@ -11,6 +11,7 @@
 #include <juce_core/juce_core.h>
 
 #include "ReferenceRuntimeABinding.h"
+#include "../chain_trace/ReferenceVersionTrace.h"
 
 namespace hypha::reference_audition
 {
@@ -53,7 +54,7 @@ namespace hypha::reference_audition
                       std::int64_t startSample,
                       bool positionValid,
                       bool playing,
-                      bool aSelected) noexcept;
+                      bool aSelected, chain_trace::VersionTraceProbe* trace = nullptr) noexcept;
         void service (const std::optional<RuntimeABinding>& binding,
                       std::int64_t sampleRateHz,
                       int channels,

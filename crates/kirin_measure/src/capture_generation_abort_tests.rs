@@ -1,4 +1,4 @@
-//! An aborted Keep gives back every pairing reservation it took (INV-R3): another POST can Keep
+//! An aborted Record gives back every pairing reservation it took (INV-R3): another POST can Record
 //! the same PRE, and a Reference audition or local Blind can start, at once rather than after the
 //! 60 s lease ages out. A member whose signal now names another generation keeps its own.
 use super::*;
@@ -39,7 +39,7 @@ fn armed(base: &Path, generation: &CaptureGeneration, member: &CaptureGeneration
 }
 
 #[test]
-fn an_aborted_single_keep_gives_back_its_pairing_reservation() {
+fn an_aborted_single_record_gives_back_its_pairing_reservation() {
     let temp = tempfile::tempdir().unwrap();
     let generation = CaptureGeneration::new_single_named(
         "project-a".into(),
@@ -64,12 +64,12 @@ fn an_aborted_single_keep_gives_back_its_pairing_reservation() {
     assert_eq!(
         reserve_pairing(temp.path(), "project-a", "pre-a", "post-b").unwrap(),
         ReserveOutcome::Created,
-        "another POST may Keep the same PRE"
+        "another POST may record the same PRE"
     );
 }
 
 #[test]
-fn an_aborted_all_keep_gives_back_every_member_but_never_a_replaced_one() {
+fn an_aborted_generation_gives_back_every_member_but_never_a_replaced_one() {
     let temp = tempfile::tempdir().unwrap();
     let members = vec![
         member("project-a", "post-a", "pre-a"),
@@ -119,7 +119,7 @@ fn an_aborted_all_keep_gives_back_every_member_but_never_a_replaced_one() {
 }
 
 #[test]
-fn a_reservation_taken_after_begin_survives_an_older_aborted_keep() {
+fn a_reservation_taken_after_begin_survives_an_older_aborted_record() {
     let temp = tempfile::tempdir().unwrap();
     let single = |post: &str| {
         CaptureGeneration::new_single_named(
@@ -135,8 +135,8 @@ fn a_reservation_taken_after_begin_survives_an_older_aborted_keep() {
     let mut transaction = CaptureGenerationTransaction::begin(temp.path(), &older).unwrap();
     transaction.stage().unwrap();
     armed(temp.path(), &older, &older.members[0]);
-    // Reserving before its own begin, the next Keep of the same pair would reuse the older
-    // reservation, which the older Keep's abort then removes from under it.
+    // Reserving before its own begin, the next Record of the same pair would reuse the older
+    // reservation, which the older Record's abort then removes from under it.
     assert_eq!(
         reserve_pairing(temp.path(), "project-a", "pre-a", "post-a").unwrap(),
         ReserveOutcome::AlreadyReserved
@@ -150,6 +150,6 @@ fn a_reservation_taken_after_begin_survives_an_older_aborted_keep() {
     assert_eq!(
         reserve_pairing(temp.path(), "project-a", "pre-a", "post-a").unwrap(),
         ReserveOutcome::Created,
-        "the next Keep owns a reservation nothing older can remove"
+        "the next Record owns a reservation nothing older can remove"
     );
 }

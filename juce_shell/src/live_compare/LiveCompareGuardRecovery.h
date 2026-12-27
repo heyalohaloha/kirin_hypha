@@ -1,4 +1,5 @@
 #pragma once
+#include "../AudibleRate.h"
 #include "LiveCompareRecovery.h"
 #include <algorithm>
 #include <cmath>
@@ -25,7 +26,16 @@ class GuardRecovery
 {
 public:
     void configure (double rate) noexcept
-    { rampFrames = std::max<std::int64_t> (1, static_cast<std::int64_t> (rate * 0.05 + 0.5)); reset(); }
+    {
+        const auto previous = knownRate.value();
+        rate = knownRate.update (rate);
+        rampFrames = std::max<std::int64_t> (1, static_cast<std::int64_t> (rate * 0.05 + 0.5));
+        if (rate != previous && reason != RecoveryReason::none)
+        {
+            required = static_cast<std::int64_t> (std::ceil (required * rate / previous));
+            safe = static_cast<std::int64_t> (std::floor (safe * rate / previous));
+        }
+    }
     void reset() noexcept { reason = RecoveryReason::none; safe = required = 0; }
     void discontinuity() noexcept { safe = 0; }
     // A BLIND trial answers the ceiling by matching on the quieter side, so an episode latched
@@ -45,5 +55,6 @@ public:
 private:
     RecoveryReason reason = RecoveryReason::none;
     std::int64_t rampFrames = 2400, required = 0, safe = 0;
+    hypha::AudibleRate knownRate;
 };
 }

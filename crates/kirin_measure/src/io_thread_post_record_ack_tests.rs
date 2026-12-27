@@ -101,147 +101,7 @@ fn exact_generation_member_accepts_instance_scoped_au_vst_daw_ids() {
 }
 
 #[test]
-fn acknowledged_signal_waits_until_started_at_barrier() {
-    let base = isolated_base("future");
-    write_ack(&base, "2099-01-01T00:00:00Z");
-    let sm = Arc::new(RecordStateMachine::new());
-    let pair_label = Arc::new(Mutex::new(String::new()));
-    let record_ingress = crate::RecordIngress::new(16);
-
-    poll_record_signal_ack_with_base(
-        &base,
-        TEST_PH,
-        TEST_POST_IID,
-        48_000,
-        &sm,
-        &pair_label,
-        &record_ingress,
-    );
-    assert_eq!(sm.current(), RecordState::Watch);
-
-    write_ack(&base, "2026-07-05T00:00:00Z");
-    poll_record_signal_ack_with_base(
-        &base,
-        TEST_PH,
-        TEST_POST_IID,
-        48_000,
-        &sm,
-        &pair_label,
-        &record_ingress,
-    );
-    assert_eq!(sm.current(), RecordState::Record);
-    assert_eq!(
-        sm.record_started_at_ms(),
-        parse_iso8601_to_epoch_ms("2026-07-05T00:00:00Z").unwrap()
-    );
-}
-
-#[test]
-fn acknowledged_without_expected_metadata_enters_degraded_record_path() {
-    let base = isolated_base("degraded");
-    write_ack_with_expected(&base, "2026-07-05T00:00:00Z", None);
-    let sm = Arc::new(RecordStateMachine::new());
-    let pair_label = Arc::new(Mutex::new(String::new()));
-    let record_ingress = crate::RecordIngress::new(16);
-
-    poll_record_signal_ack_with_base(
-        &base,
-        TEST_PH,
-        TEST_POST_IID,
-        48_000,
-        &sm,
-        &pair_label,
-        &record_ingress,
-    );
-
-    assert_eq!(sm.current(), RecordState::Record);
-    assert_eq!(
-        sm.record_started_at_ms(),
-        parse_iso8601_to_epoch_ms("2026-07-05T00:00:00Z").unwrap()
-    );
-}
-
-#[test]
-fn second_keep_retries_after_prior_record_lane_finishes_draining() {
-    let base = isolated_base("record-lane-drain-retry");
-    write_ack(&base, "2026-07-05T00:00:00Z");
-    let sm = Arc::new(RecordStateMachine::new());
-    let pair_label = Arc::new(Mutex::new(String::new()));
-    let record_ingress = crate::RecordIngress::new(16);
-
-    // Model the prior take between Stop and the Measure-thread drain acknowledgement.
-    assert!(record_ingress.prepare_for_generation(7));
-    poll_record_signal_ack_with_base(
-        &base,
-        TEST_PH,
-        TEST_POST_IID,
-        48_000,
-        &sm,
-        &pair_label,
-        &record_ingress,
-    );
-    assert_eq!(sm.current(), RecordState::Watch);
-
-    // The failed poll must not have claimed this new session. Once the prior lane drain is
-    // acknowledged, the same durable ACK enters Record on its next ordinary poll.
-    let mut prior_consumer = record_ingress.take_consumer_for_measure(7).unwrap();
-    assert!(record_ingress.finish_capture_from_measure(7, std::time::Duration::from_secs(1)));
-    while prior_consumer.pop().is_ok() {}
-    record_ingress.mark_drained_from_measure(7);
-    poll_record_signal_ack_with_base(
-        &base,
-        TEST_PH,
-        TEST_POST_IID,
-        48_000,
-        &sm,
-        &pair_label,
-        &record_ingress,
-    );
-    assert_eq!(sm.current(), RecordState::Record);
-}
-
-#[test]
-fn duplicate_post_state_machines_same_ack_only_one_enters_record() {
-    let base = isolated_base("duplicate-post-entry");
-    write_ack(&base, "2026-07-05T00:00:00Z");
-    let first = Arc::new(RecordStateMachine::new());
-    let second = Arc::new(RecordStateMachine::new());
-    let pair_label = Arc::new(Mutex::new(String::new()));
-    let first_ingress = crate::RecordIngress::new(16);
-    let second_ingress = crate::RecordIngress::new(16);
-
-    poll_record_signal_ack_with_base(
-        &base,
-        TEST_PH,
-        TEST_POST_IID,
-        48_000,
-        &first,
-        &pair_label,
-        &first_ingress,
-    );
-    poll_record_signal_ack_with_base(
-        &base,
-        TEST_PH,
-        TEST_POST_IID,
-        48_000,
-        &second,
-        &pair_label,
-        &second_ingress,
-    );
-
-    assert_eq!(first.current(), RecordState::Record);
-    assert_eq!(
-        second.current(),
-        RecordState::Watch,
-        "same session/POST instance must have only one cross-process Record entrant"
-    );
-}
-
-/// A Keep whose producers missed the readiness deadline is aborted before commit. A slow POST may
-/// enter Record from the ACK it read just before the abort; the abort then releases its signal
-/// and the originator ignores its own stop broadcast. That POST must still return to Watch.
-#[test]
-fn a_post_that_entered_an_aborted_keep_returns_to_watch() {
+fn an_aborted_record_returns_to_watch() {
     let base = isolated_base("aborted-generation");
     let generation = crate::CaptureGeneration::new_single_named(
         TEST_PH.to_string(),
@@ -286,7 +146,23 @@ fn a_post_that_entered_an_aborted_keep_returns_to_watch() {
         )
     };
     poll();
-    assert_eq!(sm.current(), RecordState::Record, "the ACK arms this POST");
+    {
+        assert_eq!(
+            sm.current(),
+            RecordState::Watch,
+            "a current ACK alone cannot start Record"
+        );
+        // Exercise the abort of an existing Record independently of the ACK.
+        sm.try_enter_record_started_at_clock_window_transaction(
+            crate::License::Os,
+            generation.started_at_ms,
+            None,
+            None,
+            member.record_session_id.clone(),
+        )
+        .unwrap();
+        *pair_label.lock().unwrap() = "PRE".into();
+    }
     let display_generation = sm.generation();
     // The readiness deadline passed: the uncommitted transaction aborts its generation.
     drop(transaction);
@@ -294,10 +170,10 @@ fn a_post_that_entered_an_aborted_keep_returns_to_watch() {
     assert_eq!(
         sm.current(),
         RecordState::Watch,
-        "no Record survives an aborted Keep"
+        "no Record survives an aborted Record"
     );
-    // An aborted Keep has no result: its display ends without one, and the Measure Thread's
-    // late drain of the same generation cannot finalize a short Keep there.
+    // An aborted Record has no result: its display ends without one, and the Measure Thread's
+    // late drain of the same generation cannot finalize a short Record there.
     let aborted_display = || sm.try_record_display_snapshot().expect("display");
     assert_eq!(aborted_display().status, RecordDisplayStatus::Dismissed);
     sm.finalize_record_display(display_generation, None);
@@ -309,4 +185,65 @@ fn a_post_that_entered_an_aborted_keep_returns_to_watch() {
     // A later poll of the same released signal never re-arms it.
     poll();
     assert_eq!(sm.current(), RecordState::Watch);
+}
+
+/// A restored POST instance can encounter a legacy ACK with no active lease or closed marker.
+#[test]
+fn legacy_ack_never_arms_restored_post() {
+    let base = isolated_base("closed-restored-legacy-ack");
+    write_ack(&base, "2026-07-05T00:00:00Z");
+    let sm = Arc::new(RecordStateMachine::new());
+    let pair_label = Arc::new(Mutex::new(String::new()));
+    let record_ingress = crate::RecordIngress::new(16);
+    poll_record_signal_ack_with_base(
+        &base,
+        TEST_PH,
+        TEST_POST_IID,
+        48_000,
+        &sm,
+        &pair_label,
+        &record_ingress,
+    );
+    assert_eq!(
+        sm.current(),
+        RecordState::Watch,
+        "a restored POST must ignore an old ACK"
+    );
+}
+
+#[test]
+fn unrelated_ack_does_not_relabel_open_post_record() {
+    for (active_session, expect_old_label) in
+        [("different-open-record", true), ("session-post-ack", false)]
+    {
+        let base = isolated_base(active_session);
+        write_ack(&base, "2026-07-05T00:00:00Z");
+        let sm = Arc::new(RecordStateMachine::new());
+        sm.try_enter_record_started_at_clock_window_transaction(
+            crate::License::Os,
+            1,
+            None,
+            None,
+            active_session.to_string(),
+        )
+        .unwrap();
+        let label = Arc::new(Mutex::new("current take".to_string()));
+        let previous_generation = sm.generation();
+        poll_record_signal_ack_with_base(
+            &base,
+            TEST_PH,
+            TEST_POST_IID,
+            48_000,
+            &sm,
+            &label,
+            &crate::RecordIngress::new(16),
+        );
+        assert_eq!(sm.generation(), previous_generation);
+        assert_eq!(sm.record_session_id().as_deref(), Some(active_session));
+        assert_eq!(
+            label.lock().unwrap().as_str() == "current take",
+            expect_old_label,
+            "only the same acknowledged session may refresh the label",
+        );
+    }
 }

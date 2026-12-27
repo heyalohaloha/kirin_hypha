@@ -1,10 +1,11 @@
 #pragma once
 #include "LiveCompareLoop.h"
+#include <limits>
 
 namespace hypha::live_compare
 {
 // Whether a captured callback begins with the host's own LOOP wrap: the previous callback and
-// this one report the same usable loop, and the position moved back as that loop plays. A Keep
+// this one report the same usable loop, and the position moved back as that loop plays. A Record
 // names its later pass from this fact (INV-R10); it is a label, never a PCM or K proof.
 //
 // A plain wrap moves exactly one lap (within Logic's PPQ grid when both readings show it). A node
@@ -20,14 +21,19 @@ public:
     bool observe (const LoopContext& loop, bool playing, bool hasPosition, std::int64_t position,
                   std::int64_t frames, double rate, std::int64_t presentationDelay) noexcept
     {
-        const bool valid = playing && hasPosition && frames > 0;
-        const bool wrap = valid && previousValid && position + 1 < previousPosition + previousFrames
+        const bool valid = playing && hasPosition && frames > 0 && std::isfinite (rate) && rate > 0.0
+            && position <= std::numeric_limits<std::int64_t>::max() - frames;
+        // Reconfiguration changes the sample/PPQ coordinate system. An
+        // earlier format may not label a wrap at the next format's position.
+        const bool wrap = valid && previousValid && rate == previousRate
+            && position + 1 < previousPosition + previousFrames
             && previousLoop.usable (rate) && loop.usable (rate) && previousLoop.sameRange (loop)
             && (loopPositionMatches (previousLoop, previousPosition, previousFrames, loop, position, rate)
                 || loopPositionMatches (previousLoop, previousPosition, previousFrames, loop, position,
                                         rate, PositionPrecision { logicPpqGrid, true })
                 || delayedBoundary (loop, position, rate, presentationDelay));
         previousValid = valid;
+        previousRate = rate;
         previousLoop = loop;
         previousPosition = position;
         previousFrames = frames;
@@ -72,6 +78,7 @@ private:
     }
 
     LoopContext previousLoop;
+    double previousRate = 0.0;
     std::int64_t previousPosition = 0, previousFrames = 0;
     bool previousValid = false;
 };

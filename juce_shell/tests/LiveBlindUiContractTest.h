@@ -70,6 +70,35 @@ inline void verifyLiveBlindUiContract()
     for (auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         i18n::ScopedLanguage scoped (language);
+        {
+            live_compare::LiveBlindStatus result;
+            result.stage = Stage::active; result.candidate = true; result.trial.revealed = true;
+            result.prolongedWait = true; result.candidateHostInactive = true;
+            result.observation = live_compare::RecoveryReason::notWritten; // lagging PRE2 status behind host stop
+            view.setState (result, false, 1.0f);
+            const auto halted = view.screen();
+            require (halted.guidanceShown && halted.cause == "DAW playback stopped"
+                && halted.recovery == "DAW stopped. Play; check output."
+                && text_style::shownText (halted.cause) == (language == i18n::Language::japanese
+                    ? juce::String::fromUTF8 (u8"DAWの再生が停止しました") : juce::String ("DAW playback stopped")),
+                "stopped A/B RESULT prioritizes transport in English and Japanese");
+            view.setState (result, true, 1.0f);
+            require (view.screen().recovery == "A/B: enable PRE2 in the DAW",
+                "playback restores the existing PRE2 guidance when it is still relevant");
+            result.candidateHostInactive = false; result.prolongedWait = false;
+            view.setState (result, true, 1.0f);
+            require (!view.screen().guidanceShown && view.screen().title == "BLIND RESULT",
+                "a recovered A/B returns to the same RESULT");
+            const auto retention = view.screen().resultRetention;
+            require (retention == "To keep this result, choose SAVE IMAGE before END."
+                && text_style::shownText (retention) == (language == i18n::Language::japanese
+                    ? juce::String::fromUTF8 (u8"結果を残すには、ENDの前に「SAVE IMAGE」を押します。")
+                    : retention), "live RESULT retains a localized explicit save hint");
+            result.trial.revealed = false;
+            view.setState (result, true, 1.0f);
+            require (view.screen().resultRetention.isEmpty() && !view.screen().saveImageShown,
+                "unrevealed live Blind does not disclose a result or save action");
+        }
         require (text_style::shownText ("END") == (language == i18n::Language::japanese
             ? juce::String::fromUTF8 (u8"終了") : juce::String ("END")),
             "other END controls retain their default localization");

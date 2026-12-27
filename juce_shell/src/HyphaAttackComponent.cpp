@@ -351,7 +351,7 @@ void AttackComponent::paintAxis (juce::Graphics& g, const attack_ui::Layout& sha
     axis.removeFromLeft (labelWidth); // "-6 s" and the rail are cached chrome.
     g.setFont (monoFont (presentationContext, typography::TextRole::axis, visualization));
     g.setColour (followLatest ? selectionColour : COL_TEXT_TERTIARY);
-    text_style::drawText (g, "NOW", axis.removeFromRight (labelWidth), juce::Justification::centredRight);
+    text_style::drawText (g, liveSignalActive ? "NOW" : "LAST", axis.removeFromRight (labelWidth), juce::Justification::centredRight);
     g.setColour (COL_NORMAL);
     const auto mode = timeMode();
     const auto noun = visibleCount == 1 ? juce::String (" EVENT") : juce::String (" EVENTS");

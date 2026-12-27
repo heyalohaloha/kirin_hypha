@@ -26,11 +26,14 @@ void Component::SideButton::paintButton (juce::Graphics& g, bool highlighted, bo
     const bool unavailableRole = getComponentID() == "reference-b" || getComponentID() == "reference-ref";
     const bool legibleUnavailable = presentationContext.referenceCompact
         || (presentationContext.referenceCheck && ! unavailableRole) || separateTrial;
-    g.setColour (! isEnabled() || ! ready ? (legibleUnavailable ? COL_TEXT_SECONDARY : COL_MUTED.withAlpha (0.32f))
+    g.setColour (! isEnabled() || ! ready ? (legibleUnavailable ? COL_TEXT_SECONDARY : COL_MUTED.interpolatedWith (COL_TEXT_SECONDARY, 0.55f))
                                : selected ? COL_OBSERVATORY_VALUE
                                           : separateTrial || attention ? COL_FLORA_BR : COL_NORMAL);
-    g.setFont (labelFont (presentationContext, typography::TextRole::action,
-                          typography::Composition::information));
-    text_style::drawText (g, getButtonText(), getLocalBounds(), juce::Justification::centred);
+    g.setFont (minimumLabelFont (labelFont (presentationContext, typography::TextRole::action,
+                          typography::Composition::information), 14.0f));
+    const bool tallCApproval = presentationContext.referenceCheck && presentationContext.logicalWidth >= 600
+        && getComponentID() == "reference-action" && getHeight() >= 24;
+    const auto textBounds = tallCApproval ? getLocalBounds().reduced (2, 3) : getLocalBounds();
+    text_style::drawText (g, getButtonText(), textBounds, juce::Justification::centred);
 }
 }

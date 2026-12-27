@@ -30,7 +30,7 @@
       "warmup_excluded_s": 0.6,
       "file_observer_sleep_ms": 2,
       "signal": "identical PRE/POST stereo 0.1-amplitude 997 Hz sine",
-      "storage": "Disposable KIRIN_HYPHA_TEST_STORAGE_ROOT under /tmp/hypha-g0-native-*; no device, Record, Keep or listening"
+      "storage": "Disposable KIRIN_HYPHA_TEST_STORAGE_ROOT under /tmp/hypha-g0-native-*; no device, Record or listening"
     },
     "definitions": {
       "endpoint": "last_timeline_endpoint_samples from current native history; PRE publication endpoints from the isolated meter_history.json raw points",

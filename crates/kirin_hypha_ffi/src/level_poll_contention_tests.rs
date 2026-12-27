@@ -307,7 +307,6 @@ fn optional_latency_absent_still_publishes_level_and_time_after_complete_windows
     std::fs::write(&json, br#"{"instance_id":"pre","watch_owner_id":"pre-owner","daw_session_id":"song","signal_state":"active"}"#).unwrap();
     engine.identity.lock().unwrap().instance_id = "post".into();
     *engine.project_hash_cell.write().unwrap() = "project".into();
-    *engine.pair_claimed_at.write().unwrap() = 1.0;
     let binding = engine.pair_binding.replace_exact(
         "mix".into(),
         LatchedPre {
@@ -320,13 +319,16 @@ fn optional_latency_absent_still_publishes_level_and_time_after_complete_windows
             readiness: LatchedPreReadiness::Confirmed,
         },
     );
+    // The exact selection owns the claim; use the same stamp on both sides.
+    let claim = *engine.pair_claimed_at.read().unwrap();
+    assert!(claim.is_finite() && claim > 0.0);
     let target = MeterHistoryTarget::from_pre_json("pre".into(), &json)
         .unwrap()
         .with_post_binding(
             engine.pair_owner.owner_id(),
             "post",
             binding.generation,
-            1.0,
+            claim,
         )
         .unwrap();
     let pre_session = Arc::new(Mutex::new(

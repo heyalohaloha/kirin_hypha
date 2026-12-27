@@ -32,3 +32,18 @@ test('release source probes keep the absolute ceiling locally and use calibratio
     }
   }
 });
+
+test('repeated MEASURE paint does not redo text measurements or change its drawing inputs', () => {
+  const read = name => fs.readFileSync(new URL('../juce_shell/' + name, import.meta.url), 'utf8');
+  const draw = read('src/HyphaBalancedReason.h');
+  const memo = read('src/HyphaPaintMemo.h');
+  const text = read('src/HyphaTextStyle.cpp');
+  assert.match(draw, /plans->get \(\{ shown, font, room\.getWidth\(\) \}[^]+?measureReasonPlacement/);
+  assert.match(draw, /roundToInt \(y\)[^]+?drawIfBalanced[^]+?drawLines[^]+?y \+= placement\.fullHeight \+ plan\.gap/);
+  assert.match(memo, /std::array<std::optional<std::pair<Key, Value>>, Capacity>/);
+  assert.match(memo, /if \(const auto& cell = entries\[index\]; cell && cell->first == key\)\s*return cell->second;[^]+?auto value = compute\(\)/);
+  assert.match(text, /lines->get \(\{ text, font, width \}/);
+  assert.match(text, /heights->get \(\{ shown, font, width \}/);
+  assert.match(read('tests/MeasureStopReasonWrapContract.h'), /count != calls[^]+?oldWidth[^]+?roundToInt \(oldY\) != juce::roundToInt \(newY\)/);
+  assert.match(read('src/HyphaObservatoryVu.cpp'), /needleDirtyRegions[^]+?repaint \(area\)/);
+});

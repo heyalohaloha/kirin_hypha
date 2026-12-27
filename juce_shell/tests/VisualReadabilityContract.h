@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaCaptureHistoryPainter.h"
 #include "../src/HyphaCaptureHistoryGeometry.h"
 #include "../src/HyphaCaptureHistoryTruePeak.h"
@@ -57,7 +58,7 @@ inline void history (int width, const juce::String& suffix)
         bool foundHeader = false;
         for (int i = 0; i < texts.size(); ++i)
         {
-            const bool header = texts[i].startsWith ("MAX M ");
+            const bool header = texts[i].startsWith (i18n::tr ("Max") + " "); // 見出しは 1 行: 「● M LUFS  max 値」
             foundHeader |= header;
             if (header)
                 require (boxes[(size_t) i].getBottom() + 7 <= layout.sharedPlot.getY(),
@@ -65,12 +66,19 @@ inline void history (int width, const juce::String& suffix)
             // The numeric endpoint boxes must clear every header and time label.
             if (texts[i] != "0" && texts[i] != "-36" && texts[i] != "+3" && texts[i] != "-1") continue;
             for (int j = 0; j < texts.size(); ++j)
-                if (texts[j].startsWith ("MAX M ") || texts[j] == "-60" || texts[j] == "-30" || texts[j] == "NOW")
+                if (texts[j].startsWith (i18n::tr ("Max") + " ") || texts[j] == "-60" || texts[j] == "-30" || texts[j] == "NOW")
                     require (! boxes[(size_t) i].intersects (boxes[(size_t) j]),
                              "history endpoints clear header and horizontal axis");
         }
         require (foundHeader, "history detail header was drawn");
         save (image, "history-" + suffix + "-" + juce::String (height));
+        log.clear();
+        capture_history::paint (g, image.getBounds(), entries, false, 48'000, context,
+                                std::nullopt, "MAX M -21.5 LUFS", nullptr, nullptr, nullptr,
+                                nullptr, nullptr, true);
+        require (log.texts().contains ("NOW  ---") && ! log.texts().contains ("NOW  -21.5"),
+                 "isolation masks the number without changing the NOW label");
+
     }
 }
 inline void frequency (int width, const juce::String& suffix)
@@ -110,23 +118,11 @@ inline void frequency (int width, const juce::String& suffix)
         return image;
     };
     juce::Rectangle<int> label;
-    const auto quiet = render (false, true, label);
+    // 式と FFT の内訳は図に書かず、指の説明で読む（図の上の 1 行は無い）。
     const auto crossing = render (true, true, label);
-    if (plot.getWidth() < spectrum_terrain::minimumPlotWidth)
-    { require (label.isEmpty(), "narrow plot omits instrument notes"); return; }
-    require (! label.isEmpty(), "wide plot must draw instrument notes");
-    juce::Rectangle<int> unused;
-    const auto uncovered = render (true, false, unused);
-    const auto bareQuiet = render (false, false, unused);
-    int changedWithoutBacking = 0;
-    for (int y = label.getY(); y < label.getBottom(); ++y)
-        for (int x = label.getX(); x < label.getRight(); ++x)
-        {
-            require (quiet.getPixelAt (x,y) == crossing.getPixelAt (x,y),
-                     "spectrum ridge cannot alter any information-line pixel");
-            changedWithoutBacking += bareQuiet.getPixelAt (x,y) != uncovered.getPixelAt (x,y);
-        }
-    require (changedWithoutBacking > 20, "crossing fixture actually touches information line");
+    require (label.isEmpty(), "the plot carries no instrument notes");
+    require (spectrum_terrain::analysisFacts (view, false, false).contains ("APERTURE "),
+             "the analysis facts stay readable off the plot");
     save (crossing, "frequency-" + suffix);
 }
 inline KirinObservatoryFrame warmingFrame()
@@ -152,7 +148,8 @@ inline void verify()
             const auto suffix = juce::String (language == i18n::Language::english ? "en-" : "ja-")
                               + juce::String (width);
             history (width, suffix); frequency (width, suffix);
-            observatory::View view (observatory::Role::post);
+            const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+            auto& view = *viewHeap;
             view.setSize (width, width * 2 / 3);
             auto frame = warmingFrame(); frame.lra_elapsed_seconds = 4;
             view.setObservatoryFrame (frame, true);

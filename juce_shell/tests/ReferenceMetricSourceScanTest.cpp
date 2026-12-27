@@ -146,35 +146,30 @@ void verifyRuntimeCache()
     require (runtime.snapshot() && runtime.snapshot()->state == metric::Availability::ready
         && runtime.snapshot()->selectionGeneration == 12 && runtime.snapshot()->series == full->series,
         "new generation reopen is ready from verified cache");
+
+    // Identical sample content, distinct paths: prove the locator before sharing series bytes.
+    auto alias = std::make_shared<ref::RuntimeSource> (*f.source);
+    const auto aliasFile = f.root.getChildFile ("same-payload-different-locator.wav");
+    require (juce::File (f.source->absolutePath).copyFileTo (aliasFile), "make harmless second fixture");
+    alias->absolutePath = aliasFile.getFullPathName();
+    require (f.repository.readSourceRevision (*alias, alias->revision), "fresh alias revision");
+    require (juce::SHA256 (aliasFile).toHexString() == f.source->sourceFileSha256, "same fixture bytes");
+    const auto aliasCopy = revision::snapshotCache().get (*alias);
+    require (aliasCopy->hasPrivateCopy(), "separately prepared alias");
+    runtime.service (alias, 48000, 2, 13, {0, 24000});
+    auto aliasResult = runtime.snapshot();
+    require (aliasResult && aliasResult->state == metric::Availability::ready && aliasResult->series == full->series
+        && aliasResult->sourceKey != full->sourceKey && aliasResult->selectionGeneration == 13,
+        "reuse immutable series only, not the previous locator or selection generation");
+    auto missing = std::make_shared<ref::RuntimeSource> (*alias);
+    missing->absolutePath = f.root.getChildFile ("missing-source-same-declared-sha.wav").getFullPathName();
+    runtime.service (missing, 48000, 2, 14, {0, 24000});
+    auto missingResult = runtime.snapshot();
+    require (missingResult && missingResult->selectionGeneration == 14 && !missingResult->series
+        && missingResult->state != metric::Availability::ready,
+        "same claimed hash never lets a nonexistent newly selected locator read old results");
 }
-void verifySeriesLru()
-{
-    const auto series = [] {
-        auto result = std::make_shared<metric::SeriesData>();
-        result->frames.resize (4); result->fullScanComplete = true;
-        return result;
-    };
-    metric::SeriesCache cache;
-    for (int i = 0; i < 8; ++i) require (cache.insert (juce::String (i), series()), "eight full series admitted");
-    require (cache.size() == 8 && cache.bytes() <= metric::SeriesCache::maximumBytes, "song and byte bounds");
-    require (cache.find ("0") != nullptr, "touch oldest makes it most recently used");
-    require (cache.insert ("8", series()) && !cache.find ("1") && cache.find ("0") && cache.find ("8"),
-             "ninth song evicts least recently used, not oldest inserted");
-    metric::SeriesCache probe;
-    require (probe.insert ("a", series()), "measure accounted series storage");
-    const auto one = probe.bytes();
-    metric::SeriesCache small (one * 2);
-    require (small.insert ("a", series()) && small.insert ("b", series()) && small.size() == 2, "exact byte limit fits");
-    require (small.find ("a") && small.insert ("c", series()) && !small.find ("b") && small.find ("a")
-        && small.size() == 2 && small.bytes() == one * 2, "byte bound evicts LRU before eight songs");
-    auto oversized = series(); oversized->frames.resize (100);
-    require (!small.insert ("large", oversized) && small.size() == 2 && small.bytes() == one * 2,
-             "oversized series rejected without evicting or truncating cached facts");
-    auto prefix = series(); prefix->fullScanComplete = false;
-    require (!small.insert ("prefix", prefix), "partial Cue is never a full-series cache entry");
-    require (small.insert ("a", series()) && small.size() == 2 && small.bytes() == one * 2,
-             "replacement does not double-count storage");
-}
+#include "ReferenceScanSeriesLruCases.h"
 void verifyDirectFallbackAndShortFile()
 {
     std::atomic<bool> cancel {false};

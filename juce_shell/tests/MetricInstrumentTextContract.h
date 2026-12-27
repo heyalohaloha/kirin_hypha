@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 // The words of the PSR/CREST/SHARP faces against the photographed instrument: every zero, song, reason,
 // headline and figure keeps off the gold rim, the hubs, the arcs, the ticks and one another, at every
@@ -109,8 +110,9 @@ inline std::vector<Word> wordsOf (const text_style::ShownTextLog& log, const Sce
     std::vector<Word> words;
     const auto legend = wordFont (width, height, typography::TextRole::legend);
     const auto axis = wordFont (width, height, typography::TextRole::axis);
-    const auto headline = i18n::tr (scene.status == Status::measuring ? "PREPARING" : scene.status == Status::unavailable
-                                    ? "UNAVAILABLE" : metric_needle::label (scene.face));
+    const auto name = juce::String (metric_needle::label (scene.face));
+    const auto headline = scene.status == Status::measuring ? name + " " + i18n::tr ("PREPARING")
+        : scene.status == Status::unavailable ? name + " " + i18n::tr ("UNAVAILABLE") : name;
     const auto reason = *scene.reason != 0 ? text_style::shownText (metric_needle::reasonText (scene.reason)) : juce::String();
     const auto range = juce::String (metric_needle::extent (scene.face), scene.face == Face::sharp ? 1 : 0);
     for (int i = 0; i < log.texts().size(); ++i)
@@ -124,7 +126,9 @@ inline std::vector<Word> wordsOf (const text_style::ShownTextLog& log, const Sce
         // A control logs its own text in its own coordinates and the readouts below the dial name CREST too:
         // only the headline on the dial is judged here.
         const bool onDial = area.getCentreY() > static_cast<float> (height) * 0.2f && area.getCentreY() < static_cast<float> (height) * 0.7f;
-        const bool title = onDial && text == headline;
+        // The smallest window drops the name when both words would touch the arc; the state always stays.
+        const bool title = onDial && (text == headline || (width <= 300 && scene.status != Status::ready
+                                                           && headline.endsWith (" " + text)));
         const bool tick = text == "0" || text == "+" + range || text == "-" + range;
         // A reason may take two rows: each row is judged on its own.
         const bool part = reason.isNotEmpty() && text.length() > 2 && reason.contains (text) && onDial && ! figure;
@@ -140,7 +144,8 @@ inline void verifyScene (const Scene& scene, int width, const std::shared_ptr<co
 {
     namespace mf = metric_face;
     const int height = width * 2 / 3;
-    observatory::View view (scene.role, bank);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(scene.role, bank));
+    auto& view = *viewHeap;
     prepare (view, scene.role, width, scene.face);
     view.setMetricFrame (frameFor (scene));
     text_style::ShownTextLog log;
@@ -182,7 +187,18 @@ inline void verifyScene (const Scene& scene, int width, const std::shared_ptr<co
                 {
                     const auto p = mf::candidatePoint (dial, static_cast<float> (step) / static_cast<float> (groups * sub));
                     const bool end = step == 0 || step == groups * sub;
-                    const auto reach = end ? mf::endTickReach (dial, scene.face, presentation::forEditor (width, height))
+                    const auto ctx = presentation::forEditor (width, height);
+                    const bool prePsr = scene.role == observatory::Role::pre && scene.face == Face::psr;
+                    if (end && prePsr)
+                    {
+                        const auto length = [&] (bool upper) {
+                            const auto radial = mf::candidatePoint (dial, upper ? 1.0f : 0.0f) - dial.pivot;
+                            return radial.getDistanceFromOrigin() * (mf::prePsrEndReach (dial, upper, ctx) - 1.0f);
+                        };
+                        check (std::abs (length (true) - length (false)) < 0.01f, "PRE PSR end ticks have equal ink length");
+                    }
+                    const auto reach = end ? (prePsr ? mf::prePsrEndReach (dial, step == groups*sub, ctx)
+                                                     : mf::endTickReach (dial, scene.face, ctx))
                                            : step % sub == 0 ? 1.13f : 1.06f;
                     check (! end || reach > 1.035f, "an end tick is still seen");
                     check (! crosses (digits, { p, dial.pivot + (p - dial.pivot) * reach }, 0.5f), "an end figure stays off the ticks");
@@ -249,7 +265,8 @@ inline void verifyInkOnGlass (const juce::Image& with, const juce::Image& withou
 inline void verifyRimPixels (observatory::Role role, Face face, int width, float scale,
                              const std::shared_ptr<const metric_face::MetricChassisPair>& bank)
 {
-    observatory::View view (role, bank);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role, bank));
+    auto& view = *viewHeap;
     prepare (view, role, width, face);
     context = juce::String ("rim pixels ") + metric_needle::label (face) + " " + juce::String (width) + " x" + juce::String (scale, 2);
     if (face == Face::lu)
@@ -281,7 +298,8 @@ inline void verifyRimPixels (observatory::Role role, Face face, int width, float
 inline void verifyHeaderName (observatory::Role role, Face face, int width, bool recording, const juce::String& name,
                               const std::shared_ptr<const metric_face::MetricChassisPair>& bank)
 {
-    observatory::View view (role, bank);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role, bank));
+    auto& view = *viewHeap;
     prepare (view, role, width, face);
     view.setConnection (name, COL_LED_BLUE, role == observatory::Role::pre ? observatory::ConnectionState::source
                                                                           : observatory::ConnectionState::paired);
@@ -340,7 +358,8 @@ inline void run (const std::shared_ptr<const metric_face::MetricChassisPair>& ba
                     {
                         verifyScene (scene, width, bank);
                         if (! previews || (face == Face::sharp && role == Role::pre)) continue;
-                        observatory::View view (role, bank);
+                        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role, bank));
+                        auto& view = *viewHeap;
                         prepare (view, role, width, face);
                         view.setMetricFrame (frameFor (scene));
                         if (scene.name.contains ("-ready") || scene.name.contains ("-long-song") || scene.name.contains ("-preparing-") || scene.name.contains ("-unavailable"))

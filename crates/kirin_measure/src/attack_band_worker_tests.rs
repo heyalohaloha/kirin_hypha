@@ -46,6 +46,12 @@ fn feed(runtime: &AttackRuntime, samples: &[f32], start: i64) {
     }
 }
 
+fn wait_for_extra_audio_and_drained_band(runtime: &AttackRuntime) {
+    runtime.wait_for_input_with_timeout_for_test(Duration::from_secs(3));
+    runtime.set_audio_end_for_test(true);
+    runtime.wait_for_drained_band_pass_for_test(Duration::from_secs(3));
+}
+
 fn wait_for<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
     let until = Instant::now() + deadline;
     while Instant::now() < until {
@@ -143,7 +149,7 @@ fn each_hit_is_measured_once_after_its_tail() {
     let measured = runtime.stats().band_measurements;
     assert_eq!(measured, 1);
     feed(&runtime, &bursts(24_000, &[]), 48_000);
-    thread::sleep(Duration::from_millis(300));
+    wait_for_extra_audio_and_drained_band(&runtime);
     assert_eq!(runtime.stats().band_measurements, measured);
     runtime.shutdown_and_join();
 }
@@ -229,7 +235,7 @@ fn the_last_hits_before_the_audio_stops_are_finished_with_what_was_kept() {
 }
 
 #[test]
-fn post_measures_each_pre_onset_once_and_states_one_it_did_not_keep() {
+fn post_measures_each_pre_onset_once_and_states_one_it_did_not_record() {
     let runtime = AttackRuntime::new(48_000, 2).unwrap();
     runtime.set_band(Some(band(3)));
     assert!(runtime.set_enabled(true));
@@ -394,7 +400,7 @@ fn audio_end_background_hit_refreshes_only_its_original_window_after_contiguous_
     );
     assert_eq!(runtime.stats().band_measurements, measured + 1);
     feed(&runtime, &audio[61_600 * 2..], 61_600);
-    thread::sleep(Duration::from_millis(150));
+    wait_for_extra_audio_and_drained_band(&runtime);
     assert_eq!(own_near(&runtime, 40_000).unwrap(), complete);
     assert_eq!(runtime.stats().band_measurements, measured + 1);
     runtime.shutdown_and_join();

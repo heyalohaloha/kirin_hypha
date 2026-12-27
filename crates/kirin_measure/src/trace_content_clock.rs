@@ -3,7 +3,7 @@
 //! Metric values are deliberately absent from the clock decision. A Broadcast-Wave time
 //! reference is the strongest start anchor. When the WAV has no `bext`, the producer uses the
 //! exact contiguous DAW/render range observed for this Record generation. Metric shapes and the
-//! relative position of a frame inside the broader Keep history never participate in the decision.
+//! relative position of a frame inside the broader Record history never participate in the decision.
 
 use std::collections::BTreeMap;
 

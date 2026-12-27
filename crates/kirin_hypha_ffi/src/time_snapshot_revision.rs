@@ -1,5 +1,12 @@
 //! Revision describes immutable measurement/proof/history facts, not poll-time aging.
 use super::*;
+use std::hash::{Hash, Hasher};
+
+pub(super) fn opaque(value: impl Hash) -> u64 {
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hash);
+    hash.finish()
+}
 
 pub(super) fn content_revision(
     main: &KirinTimeComponentV2,

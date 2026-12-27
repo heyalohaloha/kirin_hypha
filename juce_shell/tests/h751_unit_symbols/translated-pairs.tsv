@@ -1,0 +1,173 @@
+file	line	EN_units	JA_units	EN	JA	exact_set
+juce_shell/src/HyphaJapaneseAnalysis.cpp	40	dBFS	dBFS	-144.49 dBFS or lower	−144.49 dBFS以下	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	42	ms	ms	PRE end to POST start (ms)	PRE終了からPOST開始まで（ms）	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	43	ms	ms	PRE to POST (ms)	PRE→POST（ms）	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	72		dB	NO GAIN CHANGE	利得の変化なし（0.05 dB以内）	False
+juce_shell/src/HyphaJapaneseAnalysis.cpp	92	dB	dB	SHAPE(f) = POST(f) - PRE(f) - LEVEL OFFSET  dB	SHAPE（f）= POST（f）− PRE（f）− 音量差  dB	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	98	dBTP	dBTP	dBTP or above	dBTP 以上	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	132	dB	dB	Delta: POST minus PRE on the left dB scale.	Δ：POST − PREの差分です。左のdB目盛りで読みます。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	133	dBFS	dBFS	PRE: input spectrum on the right dBFS scale.	PRE：入力のSpectrumです。右のdBFS目盛りで読みます。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	135	dBFS	dBFS	POST: output spectrum on the right dBFS scale.	POST：出力のSpectrumです。右のdBFS目盛りで読みます。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	143	dB	dB	RAW: POST - PRE in dB; weak bands are reduced on screen	RAW：POST − PRE（dB）。信号が弱い帯域は表示上の差を小さくします	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	151	dB,dBFS	dB,dBFS	Band levels: dBFS; difference: dB	帯域レベル：dBFS／差：dB	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	160	Hz	Hz	LOW: 20-300 Hz with a longer window, so close bass notes separate	LOW：20〜300 Hzを長い窓で見ます。近い低音が分かれて見えます	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	189	LUFS,ms	LUFS,ms	LUFS-M: 400 ms momentary loudness. Absolute POST value.	LUFS-M：400 msのMomentary Loudnessです。POSTの絶対値です。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	191	dBTP,ms	dBTP,ms	True Peak: highest inter-sample peak in 400 ms. Unit: dBTP.	True Peak：400 msの間のサンプル間のPeakの最大値です。単位：dBTP。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	209	dBTP	dBTP	Hold the previous true-peak event above -1 dBTP; measurement continues	-1 dBTPを超えた前のピークを表示（測定は継続）	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	210	dBTP	dBTP	Hold the next true-peak event above -1 dBTP; measurement continues	-1 dBTPを超えた次のピークを表示（測定は継続）	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	264	dB	dB	HEAD: the band envelope around the onset. The lines mark where PRE and POST rise through their peak - 20 dB; DELAY is the gap between them.	HEAD：打音の前後の帯域のEnvelopeです。線はPREとPOSTがPeak − 20 dBを上向きに越えた時刻で、その差がDELAYです。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	266	dB,ms	dB,ms	TAIL: the band envelope over 300 ms. The marks show where PRE and POST fall to peak - 20 dB; REL is the time from the peak to that point.	TAIL：300 msの帯域のEnvelopeです。印はPREとPOSTがPeak − 20 dBまで下がった時刻で、PeakからそこまでがRELです。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	268	dB,ms	dB,ms	DELAY: POST arrival minus PRE arrival in this band, ms. Arrival is where the envelope rises through its peak - 20 dB. RINGING: the previous hit still rings in this band, so the start cannot be timed.	DELAY：この帯域での音が始まる時刻の差（POST − PRE、ms）です。開始はEnvelopeがPeak − 20 dBを上向きに越えた時刻です。余韻あり：前の打音がこの帯域でまだ鳴っていて、始まりを測れません。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	270	ms	ms	ATT: rise from 10 % to 90 % of the filtered band envelope, not the source rise time. Less than one period reads as an upper bound, such as <16 ms.	ATT：帯域で濾波したEnvelopeの10 %から90 %までであり、原音の立ち上がり時間ではありません。1周期より短い時は、<16 msのように上限で示します。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	272	dB,ms	dB,ms	REL: the fall from the band peak to peak - 20 dB, ms. >288 ms: still ringing where the measured tail ends. NEXT HIT: the next hit came first. LONG TAIL: both sides ring past the tail.	REL：帯域のPeakからPeak − 20 dBまで下がる時間（ms）です。>288 ms：計測区間の終わりでもまだ鳴っています。次の打音：次の打音が先に来ました。余韻が長い：PREもPOSTも計測区間を越えて鳴っています。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	274	dB,dBFS	dB,dBFS	LEVEL: the band's peak envelope level. POST - PRE in dB when paired, dBFS otherwise. When one side has no sound in the band, the difference reads as a bound, such as <-66 dB.	LEVEL：帯域のEnvelopeのPeakのレベルです。ペア時はPOST − PRE（dB）、それ以外はdBFSです。片側がこの帯域で音なしのときは、<-66 dBのように差を上限で示します。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	293	ms	ms	LATER %1 ms	%1 ms遅れ	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	294	ms	ms	EARLIER %1 ms	%1 ms先行	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	295	ms	ms	SLOWER %1 ms	%1 ms遅い	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	296	ms	ms	FASTER %1 ms	%1 ms速い	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	297	ms	ms	LONGER %1 ms	%1 ms長い	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	298	ms	ms	SHORTER %1 ms	%1 ms短い	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	299	dB	dB	LOUDER %1 dB	%1 dB大きい	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	300	dB	dB	QUIETER %1 dB	%1 dB小さい	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	301	ms	ms	POST %1 ms LATER	POSTが%1 ms遅れ	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	302	ms	ms	POST %1 ms EARLIER	POSTが%1 ms先行	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	303	ms	ms	ATTACK %1 ms SLOWER	立ち上がりが%1 ms遅い	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	304	ms	ms	ATTACK %1 ms FASTER	立ち上がりが%1 ms速い	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	305	ms	ms	TAIL %1 ms LONGER	余韻が%1 ms長い	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	306	ms	ms	TAIL %1 ms SHORTER	余韻が%1 ms短い	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	307	dB	dB	LEVEL %1 dB LOUDER	音量が%1 dB大きい	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	308	dB	dB	LEVEL %1 dB QUIETER	音量が%1 dB小さい	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	329	dB	dB	REL: the fall from the band peak to peak - 20 dB of each recent hit, POST minus PRE, as dots; the bar is the median.	REL：直近の各打音の、帯域のPeakからPeak − 20 dBまで下がる時間（POST − PRE）を点で示し、棒が中央値です。	True
+juce_shell/src/HyphaJapaneseAnalysis.cpp	337	dB	dB	REL: POST's fall from the band peak to peak - 20 dB of each recent hit, as dots; the bar is the median.	REL：直近の各打音の、POSTの帯域のPeakからPeak − 20 dBまで下がる時間を点で示し、棒が中央値です。	True
+juce_shell/src/HyphaJapaneseBlind.cpp	40	dB	dB	RETURNING +%1 dB	戻し中 +%1 dB	True
+juce_shell/src/HyphaJapaneseBlind.cpp	146	dB	dB	END +%1 dB	終了 +%1 dB	True
+juce_shell/src/HyphaJapaneseBlind.cpp	147	dB	dB	END returns +%1 dB	ENDを押すと音量が%1 dB上がります	True
+juce_shell/src/HyphaJapaneseBlind.cpp	149	dB	dB	Lowered %1 dB to avoid clipping; END restores it	クリッピングを避けて%1 dB下げました。終了すると戻ります	True
+juce_shell/src/HyphaJapaneseBlind.cpp	161	dB	dB	Lower %1 dB; END returns the same amount	%1 dB下げます。終了時に同じ量だけ上がります	True
+juce_shell/src/HyphaJapaneseBlind.cpp	197	dB	dB	LOWER POST %1 dB & START	POSTを%1 dB下げて開始	True
+juce_shell/src/HyphaJapaneseBlind.cpp	203	dB	dB	LOWER POST %1 dB & A/B	POSTを%1 dB下げてA/B	True
+juce_shell/src/HyphaJapaneseBlind.cpp	247	dB	dB	Live level will rise by %1 dB.	通常の出力のレベルが%1 dB上がります。	True
+juce_shell/src/HyphaJapaneseBlind.cpp	250	dB	dB	%1 Live +%2 dB.	%1 通常の出力は+%2 dB戻ります。	True
+juce_shell/src/HyphaJapaneseBlind.cpp	354	dB	dB	Matched level: PRE %1 dB; POST %2 dB.	そろえた音量：PRE %1 dB、POST %2 dB。	True
+juce_shell/src/HyphaJapaneseBlind.cpp	406	dB	dB	Lowered %1 dB to avoid clipping	クリッピングを避けて%1 dB下げました	True
+juce_shell/src/HyphaJapaneseDrumSnapshot.cpp	44	dB	dB	Mean in dB; identical participants for PRE and POST. Set changes break lines and fill.	dBで平均。PREとPOSTは同じ打音の組。組が変わる所で線と塗りを切ります。	True
+juce_shell/src/HyphaJapaneseDrumSnapshot.cpp	49	ms	ms	First 30 ms RMS minus body RMS.	最初の30 msのRMS − その後のRMS。	True
+juce_shell/src/HyphaJapaneseDrumSnapshot.cpp	50	ms	ms	First 30 ms RMS level.	最初の30 msのRMSレベル。	True
+juce_shell/src/HyphaJapaneseDrumSnapshot.cpp	51	ms	ms	Peak minus RMS in the first 30 ms.	最初の30 msのPeak − RMS。	True
+juce_shell/src/HyphaJapaneseDrumSnapshot.cpp	52	ms	ms	Perceptual sharpness over the first 100 ms.	最初の100 msのSharpness。	True
+juce_shell/src/HyphaJapaneseDrumSnapshot.cpp	56	dB	dB	Decay time: peak to -20 dB.	減衰の時間：Peakから−20 dBまで。	True
+juce_shell/src/HyphaJapaneseHelpLine.cpp	15	dB,ms	dB,ms	DELAY: POST arrival minus PRE arrival in this band, ms; arrival is where the envelope rises through peak - 20 dB.	DELAY：この帯域で音が始まる時刻の差（POST − PRE、ms）。開始はEnvelopeがPeak − 20 dBを上向きに越えた時刻です。	True
+juce_shell/src/HyphaJapaneseHelpLine.cpp	17	ms	ms	ATT: the rise from 10 % to 90 % of the band peak, ms; one shorter than a period reads as an upper bound.	ATT：帯域のPeakの10 %から90 %までの立ち上がり（ms）。1周期より短いものは上限で示します。	True
+juce_shell/src/HyphaJapaneseHelpLine.cpp	19	dB,ms	dB,ms	REL: the fall from the band peak to peak - 20 dB, ms. >288 ms: still ringing where the tail ends.	REL：帯域のPeakからPeak − 20 dBまでの時間（ms）。>288 msは計測区間の終わりでもまだ鳴っています。	True
+juce_shell/src/HyphaJapaneseHelpLine.cpp	21	dB,dBFS	dB,dBFS	LEVEL: the band's peak envelope level; POST - PRE in dB when paired, dBFS otherwise.	LEVEL：帯域のEnvelopeのPeakのレベル。ペアのときはPOST − PRE（dB）、それ以外はdBFSです。	True
+juce_shell/src/HyphaJapaneseHelpLine.cpp	34	ms	ms	80 ms: vertical shared, horizontal difference	80 ms：縦は共通、横は左右の違い	True
+juce_shell/src/HyphaJapaneseMeasureStops.cpp	213	dB	dB	Matched frequencies: B minus A (dB)	同条件の周波数：B−A（dB）	True
+juce_shell/src/HyphaJapaneseMenus.cpp	34	dB	dB	AUTO: A follows B loudness within 0.5 dB, up to 6 dB from your MATCH, lower if the TP ceiling needs it. Press AUTO to turn MATCH off; MATCH again and AUTO are in MENU	AUTO：AをBの音量に0.5 dB以内で合わせ続けます（MATCHから最大6 dB。TPの上限を守るためさらに下げることがあります）。AUTOを押すとMATCHを外します。MATCHのやり直しとAUTOはMENUにあります	True
+juce_shell/src/HyphaJapaneseMenus.cpp	50	dB	dB	END returns +%1 dB and restores the A to B chain	終了すると音量が%1 dB上がり、A→Bの接続に戻ります	True
+juce_shell/src/HyphaJapaneseMenus.cpp	51	dB	dB	Lowered %1 dB to avoid clipping; END restores it and the A to B chain	クリッピングを避けて%1 dB下げました。終了すると音量とA→Bの接続が戻ります	True
+juce_shell/src/HyphaJapaneseMenus.cpp	53	dB	dB	Lower %1 dB; END returns the same amount and restores the A to B chain	%1 dB下げます。終了時に同じ量だけ上がり、A→Bの接続に戻ります	True
+juce_shell/src/HyphaJapaneseMenus.cpp	64	dB	dB	AUTO: follow B within 0.5 dB	AUTO：Bとの音量差を0.5 dB以内に	True
+juce_shell/src/HyphaJapaneseMenus.cpp	65	dB	dB	AUTO at TP ceiling: A %1 dB quieter	TPの上限まで合わせました：Aの音量がまだ%1 dB小さい	True
+juce_shell/src/HyphaJapaneseMenus.cpp	66	dB	dB	AUTO at 24 dB: A %1 dB quieter	AUTOの上限（24 dB）：Aの音量がまだ%1 dB小さい	True
+juce_shell/src/HyphaJapaneseMenus.cpp	67	dB	dB	AUTO at 24 dB: A %1 dB louder	AUTOの上限（24 dB）：Aの音量がまだ%1 dB大きい	True
+juce_shell/src/HyphaJapaneseMenus.cpp	68	dB	dB	AUTO 6 dB from MATCH: A %1 dB quieter	AUTOの上限（MATCHから6 dB）：Aの音量がまだ%1 dB小さい	True
+juce_shell/src/HyphaJapaneseMenus.cpp	69	dB	dB	AUTO 6 dB from MATCH: A %1 dB louder	AUTOの上限（MATCHから6 dB）：Aの音量がまだ%1 dB大きい	True
+juce_shell/src/HyphaJapaneseMenus.cpp	77	ms	ms	A %1 ms aligned	Aの位置補正：%1 ms適用済み	True
+juce_shell/src/HyphaJapaneseMenus.cpp	82	ms	ms	A %1 ms early	Aが%1 ms早い	True
+juce_shell/src/HyphaJapaneseMenus.cpp	83	ms	ms	A %1 ms late	Aが%1 ms遅い	True
+juce_shell/src/HyphaJapaneseMenus.cpp	172	Hz	Hz	%1 to %2 Hz	%1〜%2 Hz	True
+juce_shell/src/HyphaJapaneseMenus.cpp	190	ms	ms	Elapsed %1 ms typical / %2 ms peak	経過時間  通常 %1 ms / Peak %2 ms	True
+juce_shell/src/HyphaJapaneseMenus.cpp	191	ms	ms	Share of a %1 ms block: %2% typical / %3% peak	ブロック長（%1 ms）に対する割合  通常 %2% / Peak %3%	True
+juce_shell/src/HyphaJapaneseMenus.cpp	236	dB	dB	AUTO: follow POST within 0.5 dB	AUTO：POSTに0.5 dB以内で合わせ続ける	True
+juce_shell/src/HyphaJapaneseNotices.cpp	49	ms	ms	Audio estimate: PRE may have been %1 ms off	音からの推定：PREが約%1 msずれた可能性	True
+juce_shell/src/HyphaJapaneseNotices.cpp	50	ms	ms	Audio estimate: A may have been %1 ms off	音からの推定：Aが約%1 msずれた可能性	True
+juce_shell/src/HyphaJapaneseNotices.cpp	152	dB	dB	MATCH over 24 dB	MATCHの差が24 dBを超えています	True
+juce_shell/src/HyphaJapaneseNotices.cpp	202	ms	ms	PRE %1 ms early	PREが%1 ms早い	True
+juce_shell/src/HyphaJapaneseNotices.cpp	203	ms	ms	PRE %1 ms late	PREが%1 ms遅い	True
+juce_shell/src/HyphaJapaneseNotices.cpp	205	ms	ms	PRE %1 ms aligned	PRE %1 ms 合わせ済み	True
+juce_shell/src/HyphaJapaneseNotices.cpp	206	dB	dB	AUTO on: within 0.5 dB	AUTO：0.5 dB以内で合わせ続ける	True
+juce_shell/src/HyphaJapaneseNotices.cpp	210	dB	dB	AUTO at TP ceiling: PRE %1 dB quieter	TP上限まで調整：PRE音量はまだ%1 dB小さい	True
+juce_shell/src/HyphaJapaneseNotices.cpp	211	dB	dB	AUTO 6 dB from MATCH: PRE %1 dB quieter	MATCH比6 dB上限：PRE音量はまだ%1 dB小さい	True
+juce_shell/src/HyphaJapaneseNotices.cpp	212	dB	dB	AUTO 6 dB from MATCH: PRE %1 dB louder	MATCH比6 dB上限：PRE音量はまだ%1 dB大きい	True
+juce_shell/src/HyphaJapaneseNotices.cpp	213	dB	dB	AUTO at 24 dB: PRE %1 dB quieter	AUTO上限24 dB：PRE音量はまだ%1 dB小さい	True
+juce_shell/src/HyphaJapaneseNotices.cpp	214	dB	dB	AUTO at 24 dB: PRE %1 dB louder	AUTO上限24 dB：PRE音量はまだ%1 dB大きい	True
+juce_shell/src/HyphaJapaneseNotices.cpp	218	dB	dB	Matched %1 dB	音量合わせ %1 dB	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	57	LU	LU	Choose VU / LU / PSR / CREST	VU / LU / PSR / CRESTを選びます	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	58	LU	LU	Choose VU / LU / PSR / CREST / SHARP	VU / LU / PSR / CREST / SHARPを選びます	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	99	dBTP	dBTP	No earlier TP over -1 dBTP	これより前に-1 dBTPを超えたTPはありません	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	100	dBTP	dBTP	No later TP over -1 dBTP	これより後に-1 dBTPを超えたTPはありません	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	105	ms	ms	Stereo shape over 80 ms: vertical is shared sound, horizontal is difference. BAL and CORR use 3 s.	直近80 msの音の広がり。縦は左右に共通する音、横は左右の違い。BALとCORRは3秒の統計です。	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	123	LUFS	LUFS	Set shared 0 VU. Audio, LUFS, TP and needle speed stay unchanged.	PRE／POST共通の0 VU基準。音声、LUFS、TP、針の速さは変わりません。	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	126	LU	LU	LU face	LUの表示	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	127	LU	LU	LU window	LUの種類（M／S／I）	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	128	LU	LU	Read loudness in LU against the Reference song chosen in B or C	BかCで選んだReferenceの曲を0にして、音量をLUで読みます	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	143	ms		Incomplete paired reading. Replay the same 400 ms through PRE and POST.	ペアの値を取得できません。同じ0.4秒をPREとPOSTに通して再生してください。	False
+juce_shell/src/HyphaJapaneseObservatory.cpp	162	Hz	Hz	Partial sine cycle.\nTry 1000 Hz for 1 second.	正弦波が周期の途中で終わります\n例：1000 Hzで1秒	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	164	Hz	Hz	LEVEL x FREQ needs whole sine cycles. Adjust the frequency or duration, for example 1000 Hz for 1 second.	LEVEL × FREQは正弦波が完全な周期で終わる組み合わせを選択。例：1000 Hzで1秒。	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	212	ms		SOUND compares the same 400 ms of playback. No test tone.	SOUNDは再生中の同じ400ミリ秒を比較します。試験音は出しません。	False
+juce_shell/src/HyphaJapaneseObservatory.cpp	242	dBFS	dBFS	RESPONSE · PRE / POST dBFS	周波数応答 · PRE / POST dBFS	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	243	dBFS	dBFS	INPUT · dBFS	入力 · dBFS	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	244	dBFS	dBFS	OUTPUT · dBFS	出力 · dBFS	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	246	LU	LU	POST − PRE · LU	POST − PRE · LU	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	278	Hz	Hz	Try 1000 Hz for 1 second	1000 Hz・1秒で試す	True
+juce_shell/src/HyphaJapaneseObservatory.cpp	286	ms		SOUND result changed. Nothing was saved. To save the current 400 ms, press Save result again.	SOUNDの結果が変わったため、保存していません。現在の400ミリ秒を保存するには、結果を保存をもう一度押してください。	False
+juce_shell/src/HyphaJapaneseObservatory.cpp	297	ms		SOUND: no common 400 ms. Check PRE and POST on the same signal path.	SOUND：共通の400ミリ秒が未確認。PREとPOSTの信号経路を確認	False
+juce_shell/src/HyphaJapaneseObservatory.cpp	298	ms		Waiting for the same 400 ms through PRE and POST.	PREとPOSTに同じ400ミリ秒の音が揃うのを待っています。	False
+juce_shell/src/HyphaJapaneseObservatory.cpp	344	LU,LUFS,ms	LU,LUFS	Save PRE and POST loudness (LUFS-M) and their difference (LU) from the same 400 ms. No audio or LEVEL session values are saved.	同じ400ミリ秒のPRE・POSTの音量（LUFS-M）と差（LU）を保存します。音声やLEVELの集計値は保存しません。	False
+juce_shell/src/HyphaJapaneseObservatory.cpp	415	dB	dB	AUTO: PRE follows POST loudness within 0.5 dB, up to 6 dB from your MATCH, lower if the TP ceiling needs it. Press to turn MATCH off; MATCH again and AUTO are in MENU	AUTO：PREをPOSTのLoudnessに0.5 dB以内で合わせ続けます（MATCHから最大6 dB。TPの上限を守るためさらに下げることがあります）。押すとMATCHを外します。MATCHのやり直しとAUTOはMENUにあります	True
+juce_shell/src/HyphaJapaneseReference.cpp	52	dB	dB	At match: APP %1 dB lower	音量合わせ時：アプリが %1 dB 小さい	True
+juce_shell/src/HyphaJapaneseReference.cpp	53	dBTP	dBTP	APP peak ceiling: -1 dBTP	アプリのピーク上限：−1 dBTP	True
+juce_shell/src/HyphaJapaneseReference.cpp	54	dB,dBTP	dB,dBTP	APP gain at match: %1 dB (ceiling -1 dBTP)	音量合わせ時の補正：%1 dB（上限 −1 dBTP）	True
+juce_shell/src/HyphaJapaneseReference.cpp	55	dBTP	dBTP	APP protection active (peak ceiling -1 dBTP).	アプリの音が −1 dBTP を超えないよう抑えています。	True
+juce_shell/src/HyphaJapaneseReference.cpp	78	dB	dB	Loud parts %1 dB quieter	大きい所で %1 dB 小さい	True
+juce_shell/src/HyphaJapaneseReference.cpp	132	kHz	kHz	APP comparison needs a DAW rate of 44.1, 48 or 96 kHz.	APPで比べるには、DAWを44.1・48・96 kHzのいずれかにしてください。	True
+juce_shell/src/HyphaJapaneseReference.cpp	166	kHz	kHz	Try a 48 kHz audio file	48 kHzの音源を試してください	True
+juce_shell/src/HyphaJapaneseReference.cpp	190	dB	dB	B update failed · level %1 dB below A	Bの更新失敗・音量がAより%1 dB小	True
+juce_shell/src/HyphaJapaneseReference.cpp	239	dB	dB	A STAYS AT %1 dB	Aは%1 dBのままです	True
+juce_shell/src/HyphaJapaneseReference.cpp	245	dB	dB	A LOWERED %1 dB	Aを%1 dB下げ中	True
+juce_shell/src/HyphaJapaneseReference.cpp	359	dB	dB	A RETURNS +%1 dB ON END	終了時にAは+%1 dB戻ります	True
+juce_shell/src/HyphaJapaneseReference.cpp	433	kHz	kHz	USE %1 TO %2 kHz	%1 → %2 kHzで使う	True
+juce_shell/src/HyphaJapaneseReference.cpp	434	dB	dB	LOWER A %1 dB & START	Aを%1 dB下げて開始	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	16	dB	dB	Level matched: %1 dB	音量を合わせました %1 dB	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	17	dB	dB	Levels rematched: %1 dB	音量を合わせ直しました %1 dB	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	18	dB	dB	Still %1 dB short	あと %1 dB 足りません	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	20	dB	dB	Matched level: %1 dB; %2 dB	音量の補正：%1 dB、%2 dB	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	21	dB	dB	Rematched %1 dB	音量の再調整 %1 dB	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	55	dB	dB	C level at its %1 dB limit (%2 dB below A)	Cの音量は%1 dBが上限（Aより%2 dB小さい）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	57	dB	dB	Band level difference  A - V (dB)	帯域レベルの差　A − V（dB）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	58	dB	dB	Band level difference  A - C (dB, level-matched)	帯域レベルの差　A − C（dB、音量を揃えて）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	59	dB	dB	Band level difference  A - C (dB, original level)	帯域レベルの差　A − C（dB、元の音量）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	109	dB	dB	ON PLAY: C %1 dB	鳴らすとき：C %1 dB	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	138	Hz	Hz	1k vs 300–400·3–4k Hz	300–400・3–4k Hzに対する1k	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	139	Hz,kHz	Hz,kHz	1 kHz vs 300–400 Hz·3–4 kHz	300–400 Hz・3–4 kHzに対する1 kHz	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	155	dB	dB	A - C (dB)	A − C（dB）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	156	dB	dB	A - V (dB)	A − V（dB）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	160	LU	LU	LU LOUDER	LU大きい	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	161	LU	LU	LU QUIETER	LU小さい	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	162	dB	dB	dB HIGHER	dB高い	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	163	dB	dB	dB LOWER	dB低い	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	167	LUFS	LUFS	LOUDNESS MOVEMENT (LUFS-S)	音量の動き（LUFS-S）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	169	LUFS	LUFS	ATTACK (PEAK - LUFS-M)	ATTACK（PEAK−LUFS-M）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	175	dB	dB	%1 %2 dB UNDER A (LEVEL MATCH LIMIT)	%1の音量はAより%2 dB小さい（調整上限）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	176	dB	dB	%1 %2 dB OVER A (LEVEL MATCH LIMIT)	%1の音量はAより%2 dB大きい（調整上限）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	178	dB	dB	C raised to its %1 dB limit. Level still %2 dB below A	Cを上限の%1 dBまで上げました。まだ音量がAより%2 dB小さい	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	179	dB	dB	C lowered to its %1 dB limit. Still %2 dB below A	ピークの上限のためCは%1 dB。Aよりまだ%2 dB小さい	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	180	dB	dB	C set to its %1 dB limit. Still %2 dB below A	Cを上限の%1 dBにしました。まだAより%2 dB小さい	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	181	dB	dB	C LIMIT %1 dB / %2 dB BELOW A	C上限%1 dB ／ Aより%2 dB小さい	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	182	dB	dB	C matched to A at %1 dB	Cを%1 dBでAに合わせました	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	185	dB	dB	LOWER A %1 dB TO LISTEN	Aを%1 dB下げて聴く	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	186	dB	dB	%1 dB UNDER A (LEVEL MATCH LIMIT)	音量がAより%1 dB小さい（調整上限）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	187	dB	dB	%1 dB OVER A (LEVEL MATCH LIMIT)	音量がAより%1 dB大きい（調整上限）	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	188	dB	dB	%1 dB UNDER A (PEAK LIMIT)	音量はAより%1 dB小・ピーク上限	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	189	dB	dB	%1 dB UNDER A	音量 Aより%1 dB小	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	213	dB	dB	LOWER A %1 dB	Aを%1 dB下げる	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	223		LUFS	Loudness movement: how far the 3-second loudness swings around its median.	音量の動き：3秒ごとの音量（LUFS-S）が中央値のまわりで上下する幅。	False
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	225		LUFS	Momentary loudness every 0.4 s, with the compared side at the level it plays at.	0.4秒ごとの音量（LUFS-M）の分布。比べる側は鳴らす音量で並べる。	False
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	231	dBFS	dBFS	Peak of each moment (dBFS), with the compared side at the level it plays at.	瞬間ごとのPeak（dBFS）。比べる側は鳴らす音量に合わせて並べる。	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	233	dBFS	dBFS	RMS of each moment (dBFS), the body of the sound, with the compared side at its playing level.	瞬間ごとのRMS（dBFS）。音の実効レベル。比べる側は鳴らす音量で並べる。	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	237	LUFS	LUFS	Attack: how far each moment's peak stands above its loudness (LUFS-M); limiting lowers it.	Attack：PeakがLUFS-Mからどれだけ突き出るか。圧縮すると小さくなる。	True
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	247	Hz,kHz	kHz	Blauert's bands: A's 1 kHz against 300-400 Hz and 3-4 kHz, bands tied to sensed distance.	Blauertの帯：300-400・3-4 kHzに対する1 kHzの高さ。距離感に関わる。	False
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	253		LUFS	Integrated loudness of A's recent window and of C, and how A compares with C.	Aの直近の区間とCのLUFS-I（Integrated）と、CよりAの差。	False
+juce_shell/src/HyphaJapaneseReferenceAbcv.cpp	267	LUFS	LUFS	Reference songs: the LUFS-I of each Cue and the gain MATCH would play it at.	Reference の曲：各曲の Cue の LUFS-I と、MATCH で鳴らす Gain。	True
+juce_shell/src/HyphaJapaneseTimeSnapshot.cpp	39	ms	ms	PSR = 400 ms sample peak minus 3 s loudness at one 100 ms point. PSR independently compares POST minus PRE when the same moment is verified; otherwise it shows the local PRE or POST observation. Waiting never substitutes POST.	PSRは同じ100 msの、400 msのSample Peakから3秒のLoudnessを引いた値です。同じ時刻と確かめた値だけPOST − PRE、それ以外はPREかPOSTの値です。比較を待つ間の値をPOSTに置き換えません。全体表示とは別の値です。	True
+juce_shell/src/HyphaJapaneseTimeSnapshot.cpp	43	ms	ms	PLR/CORR follow main. TIME PLR: processed Session prefix at that completed 100 ms point; LEVEL: latest Session. PSR is independent.	PLR/CORRは主表示と同じ。TIMEのPLRは処理済み100 ms刻みのSession値、LEVELは最新Session値。PSRは別計算。	True

@@ -2,7 +2,9 @@
 
 #include "../../src/live_compare/LiveCompareMatch.h"
 #include "../../src/live_compare/LiveCompareOffset.h"
+#include "../../src/live_compare/LiveCompareDecimate.h"
 #include "AaxChunkChain.h"
+#include "DefectAlignmentDiagnostics.h"
 #include "../ChainMusic.h"
 
 #include <chrono>
@@ -199,8 +201,34 @@ static void wideDelaysAreFound()
 
 namespace hypha::tests
 {
+// A loud passage followed by digital silence: the wide search's running sums must return to exact
+// zero, not keep the rounding of the loud window.
+static void silenceAfterLoudIsExactZero()
+{
+    for (const int rate : { 44100, 48000, 88200, 96000, 176400, 192000 })
+    {
+        const int factor = static_cast<int> (std::lround (rate / 3000.0));
+        const std::size_t loud = 4096, quiet = 4096, silent = 4096;
+        std::vector<float> stereo ((loud + quiet + silent) * 2, 0.0f);
+        for (std::size_t i = 0; i < loud + quiet; ++i)
+        {
+            const auto x = (i < loud ? 0.8 : 1.0e-8) * std::sin (2.0 * std::acos (-1.0) * 1000.0 * static_cast<double> (i) / rate);
+            stereo[i * 2] = stereo[i * 2 + 1] = static_cast<float> (x);
+        }
+        const auto out = decimate (stereo, 0, factor);
+        // From here on both box windows hold zeros only.
+        const auto first = (loud + quiet + 2 * static_cast<std::size_t> (factor)) / static_cast<std::size_t> (factor);
+        for (std::size_t i = first; i < out.size(); ++i)
+            require (std::fpclassify (out[i]) == FP_ZERO, "digital silence after a loud passage decimates to exact zero");
+    }
+}
+
 void verifyLiveCompareOffset()
 {
+    defect_alignment_diagnostics::stagedContentDelay (defect_alignment_diagnostics::delay215, require);
+    defect_alignment_diagnostics::stagedContentDelay (120000, require);
+    defect_alignment_diagnostics::coarseCallbackMatrix (require);
+    silenceAfterLoudIsExactZero();
     chunkedPostKeepsItsWindows();
     wideDelaysAreFound();
     const auto broadband = [] (std::int64_t n) { return noise (n); };

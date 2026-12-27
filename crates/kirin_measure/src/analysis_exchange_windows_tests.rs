@@ -45,10 +45,14 @@ fn capacity_and_distinct_layout_are_explicit() {
         assert_eq!(read(temp.path(), slot, u64::MAX), Some(exact));
     }
     let name = mapping_name(temp.path());
-    assert!(name.starts_with("Local\\KirinHyphaAnalysis-v4-"));
-    assert_ne!(name, name.replace("-v4-", "-v3-"));
+    assert!(name.starts_with("Local\\KirinHyphaAnalysis-v5-"));
+    assert_ne!(name, name.replace("-v5-", "-v4-"));
     // Fixed bounds: one copy per slot, not two megabyte-sized queues per reader.
-    assert!(std::mem::size_of::<SharedExchange>() < 232 * 1024);
+    assert!(std::mem::size_of::<SharedExchange>() < 300 * 1024);
+    assert_eq!(
+        ATTACK_CAPACITY as u64,
+        super::super::ATTACK_SNAPSHOT_MAX_BYTES
+    );
 }
 
 #[test]
@@ -65,6 +69,58 @@ fn distinct_handles_share_then_last_close_discards_ephemeral_data() {
     }
     let fresh = Mapping::open(temp.path()).unwrap();
     assert_eq!(fresh.read(AnalysisSlot::Perceptual, 32), None);
+}
+
+#[test]
+fn two_independent_sessions_keep_their_data_through_normal_peer_close_and_reopen() {
+    let test_root = tempfile::tempdir().unwrap();
+    let first = test_root.path().join("ordinary-session-first");
+    let second = test_root.path().join("ordinary-session-second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    let slot = AnalysisSlot::Spectrum;
+
+    let first_publisher = Mapping::open(&first).unwrap();
+    let first_reader = Mapping::open(&first).unwrap();
+    let second_publisher = Mapping::open(&second).unwrap();
+    let second_reader = Mapping::open(&second).unwrap();
+
+    first_publisher.write(slot, b"test-first-48k").unwrap();
+    second_publisher.write(slot, b"test-second-48k").unwrap();
+    assert_eq!(
+        first_reader.read(slot, 64).as_deref(),
+        Some(&b"test-first-48k"[..])
+    );
+    assert_eq!(
+        second_reader.read(slot, 64).as_deref(),
+        Some(&b"test-second-48k"[..])
+    );
+
+    // A regular publisher close leaves the bytes alive only while the matching
+    // reader remains open. Application-level freshness is a separate check.
+    drop(first_publisher);
+    assert_eq!(
+        first_reader.read(slot, 64).as_deref(),
+        Some(&b"test-first-48k"[..])
+    );
+    drop(first_reader);
+    assert_eq!(
+        second_reader.read(slot, 64).as_deref(),
+        Some(&b"test-second-48k"[..])
+    );
+
+    let replacement = Mapping::open(&first).unwrap();
+    let replacement_reader = Mapping::open(&first).unwrap();
+    assert!(replacement_reader.read(slot, 64).is_none());
+    replacement.write(slot, b"test-first-96k").unwrap();
+    assert_eq!(
+        replacement_reader.read(slot, 64).as_deref(),
+        Some(&b"test-first-96k"[..])
+    );
+    assert_eq!(
+        second_reader.read(slot, 64).as_deref(),
+        Some(&b"test-second-48k"[..])
+    );
 }
 
 #[test]
@@ -194,4 +250,29 @@ fn abandoned_process_invalidates_all_slots_and_accepts_a_fresh_publication() {
         mapped.read(AnalysisSlot::Perceptual, 128),
         Some(b"fresh".to_vec())
     );
+}
+
+#[test]
+fn busy_read_returns_none_then_each_slot_recovers() {
+    let temp = tempfile::tempdir().unwrap();
+    let shared = Arc::new(Mapping::open(temp.path()).unwrap());
+    for (index, slot) in SLOTS.into_iter().enumerate() {
+        shared.write(slot, &[index as u8, 42]).unwrap();
+    }
+    let reader = Arc::clone(&shared);
+    let (ready, started) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let owner = thread::spawn(move || {
+        let _claim = shared.try_claim().unwrap();
+        ready.send(()).unwrap();
+        released.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    started.recv_timeout(Duration::from_secs(5)).unwrap();
+    let during = SLOTS.map(|slot| reader.read(slot, 32));
+    release.send(()).unwrap();
+    owner.join().unwrap();
+    assert!(during.iter().all(Option::is_none));
+    for (index, slot) in SLOTS.into_iter().enumerate() {
+        assert_eq!(reader.read(slot, 32), Some(vec![index as u8, 42]));
+    }
 }

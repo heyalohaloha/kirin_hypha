@@ -71,11 +71,9 @@ impl KirinHyphaEngine {
             return None;
         }
         let before = self.pair_binding.exact_snapshot()?;
-        let claimed_before = self
-            .pair_claimed_at
-            .read()
-            .map(|value| value.to_bits())
-            .ok()?;
+        let claimed_before =
+            kirin_measure::pair_claim_index::read_pair_claimed_at_now(&self.pair_claimed_at)
+                .to_bits();
         let identity = self.identity_snapshot();
         let authority = LocalBlindPairAuthority {
             pair_generation: before.generation,
@@ -88,11 +86,9 @@ impl KirinHyphaEngine {
             pre_instance_id: before.pre_instance_id,
         };
         let after = self.pair_binding.exact_snapshot()?;
-        let claimed_after = self
-            .pair_claimed_at
-            .read()
-            .map(|value| value.to_bits())
-            .ok()?;
+        let claimed_after =
+            kirin_measure::pair_claim_index::read_pair_claimed_at_now(&self.pair_claimed_at)
+                .to_bits();
         (before.generation == after.generation
             && authority.pre_project_hash == after.project_hash
             && authority.pre_instance_id == after.pre_instance_id

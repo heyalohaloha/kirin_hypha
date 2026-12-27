@@ -50,6 +50,14 @@ static void writer (const std::filesystem::path& parent)
     r->role = 0; r->rate = 48000; r->precisionBits = 64; r->host.hasPosition = true;
     hypha::chain_trace::observeNamedSelection (*r, (std::uint64_t (42) << 32) | 1u);
     hypha::chain_trace::acceptNamedSelection (*r, true);
+    hypha::chain_trace::VersionTraceProbe v;
+    v.observe (1); v.observe (2); v.observe (3);
+    v.publishCapture (13, 192000);
+    v.publishSearch (hypha::chain_trace::VersionSearch::first, hypha::chain_trace::SearchState::requested);
+    v.publishSearch (hypha::chain_trace::VersionSearch::first, hypha::chain_trace::SearchState::launchFailed);
+    v.publishSearch (hypha::chain_trace::VersionSearch::staged, hypha::chain_trace::SearchState::requested);
+    v.publishSearch (hypha::chain_trace::VersionSearch::staged, hypha::chain_trace::SearchState::launched);
+    r->referenceV = { true, true, 2, v.captureStatus, 42, 13, v.accepted, v.dropped, v.capture.load(), v.search.load() };
     recorder->finish (input);
     assert (recorder->begin (input, 2, 8193) == nullptr);
     recorder->finish (input);
@@ -65,6 +73,8 @@ static void writer (const std::filesystem::path& parent)
         assert (text.find ("\"precisionBits\":64") != std::string::npos);
         assert (text.find ("\"selectionCommand\":\"180388626433\"") != std::string::npos);
         assert (text.find ("\"selectionAccepted\":true") != std::string::npos);
+        for (const auto* key : { "\"chosen\":true", "\"demand\":2", "\"selection\":\"42\"", "\"continuity\":\"13\"", "\"captureStatus\":3", "\"accepted\":\"1\"", "\"dropped\":\"1\"", "\"captureContinuity\":\"13\"", "\"captureFrames\":192000", "\"searchAttempt\":\"2\"", "\"searchBranch\":2", "\"searchState\":2" })
+            assert (text.find (key) != std::string::npos);
         std::ifstream pcm (entry.path() / "audio.f32", std::ios::binary);
         float observed[16] {}; pcm.read (reinterpret_cast<char*> (observed), sizeof (observed));
         assert (pcm.gcount() == sizeof (observed));
@@ -140,6 +150,7 @@ int main (int argc, char** argv)
         && selectionRow.selectionAcceptedNanos <= selectionRow.exitNanos && allocations.load() == 0);
     std::ostringstream selectionJson;
     hypha::chain_trace::rowJson (selectionJson, selectionRow, 0);
+    assert (selectionJson.str().find ("referenceV") == std::string::npos);
     for (const auto* key : { "\"selectionCommand\"", "\"selectionReadNanos\"",
                              "\"selectionAcceptedNanos\"", "\"selectionAccepted\"" })
         if (selectionJson.str().find (key) == std::string::npos)

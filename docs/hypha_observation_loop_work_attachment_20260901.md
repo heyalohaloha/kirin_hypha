@@ -9,7 +9,7 @@ The Kirin OS integration is three explicit gates, not a shared mutable mode.
 3. The user may attach one frozen CAPTURE back to the same Work.
 
 Guide receipt alone never triggers Capture, Work storage, a meter mode change, Reset, Record,
-Keep, pairing, transport, or an audio operation. CAPTURE never changes `work.json` directly.
+Record, pairing, transport, or an audio operation. CAPTURE never changes `work.json` directly.
 
 Access distinguishes four states: OS unowned, OS owned but disconnected, connected but unprepared,
 and ready. Unowned disables OS-derived Guide and Work actions without disabling LEVEL, TIME, FREQ,

@@ -19,7 +19,7 @@ H01〜H08は下記の修正を加えて計画へ含めるが、提案文の全�
 | --- | --- | --- |
 | H01 測定値の意味 | 推奨 | 既存の見出し・凡例を対象／絶対値または差分／範囲へ整理。説明段は増やさない |
 | H02 単一PRE接続 | 条件付き推奨 | 相手を明示した1操作接続。候補取得のキャッシュ、上限、確定時再検証まで一体で設計 |
-| H03 操作段 | 修正して推奨 | 通常POSTの600/900ではRESET枠をBlindへ置換する案を基本とする。KEEP追加は実寸比較で判断 |
+| H03 操作段 | 修正して推奨 | 通常POSTの600/900ではRESET枠をBlindへ置換する案を基本とする。 |
 | H04 Blind進行 | 修正して推奨 | 区間・各Sourceの完了・次の操作を固定位置へ。300％で使用し、比較用Contextの独立を維持 |
 | H05 Close省略 | 推奨 | EndとReturn to Liveを残し、同じ試聴の音声復帰確認後に通常画面へ戻す |
 | H06 失敗からの再開 | 既実装部分を維持して拡張 | B-876の再取得を再実装せず、開始条件の修復導線と正確な失敗理由を補う |
@@ -62,10 +62,6 @@ CaptureDocument/Store/Attempt/Binding/CaptureGainReceipt/LiveEvidence/ViewState�
 REF面のメニューを維持する。VU全面は現行のVU操作で通常面へ戻る入口を維持し、存在しないMenuを「維持」の名目で新設しない。
 PREや非対応形式へ試聴入口を増やさない。VU面からの追加移動は、通常POSTの10→8操作とは別に記録する。
 
-KEEPの直接追加は、上記構成と拡張構成を600/900の実寸で比較する。
-既存フォントと押下領域を保ち、NOTE出現時もKeep/StopとMenuを動かさず、終了処理・保存失敗も収まる場合に限り採用候補とする。
-詰め込むための文字縮小を行わず、入らない場合はKeep開始をメニューに残す。
-この場合、Keepの3→2は計画上も達成扱いにしない。All Keep/All Stopは別操作を維持する。
 RESETは既存のReset Meter Sessionメニューへ集約し、VU CLEARはVUに残す。
 追加指示により、画像CAPTUREもMENUのSave measurement imageへ集約する。ReferenceのCapture Aは独立した音声取得操作として主面に残す。
 
@@ -108,7 +104,7 @@ callback不在を必ずbypassと決めつけず、ホストから確認できた
 継続的な診断リストを出さず、現在進めない理由一つと、その修復先を近くへ置く。
 
 PRE選択後は開始前画面へ戻すが、自動Captureは行わない。
-Keepの終了・保存失敗・Reference Blind・通常復帰待ちを無断で解消しない。
+Recordの終了・保存失敗・Reference Blind・通常復帰待ちを無断で解消しない。
 別Blindが進行中なら既存の秘匿・復帰画面を維持し、新規の開始前画面で覆わない。
 B-876の再取得条件を維持し、取得クリック時にpair、Context、資源解放を再検証する。
 新しい取得世代に聴取完了、回答、Gain承認、遅延結果を持ち越さない。
@@ -182,7 +178,7 @@ callback p95/p99、最大処理時間、RSS、queue欠落、ホストのoverload
 - Captureの停止・seek・loop・PDC/rate/channel変更、解放待ち、連打、遅延結果、restore/save競合。
 - 片側未完走、両側完走、聴き直し、回答変更、NO PREFERENCE/CANNOT TELL、割当秘匿。
 - POST減衰の未適用／適用、End後の保持、復帰要求、callback不在、古い確認、Editor破棄・再表示。
-- Keepの記録・終了・保存失敗、Reference通常試聴／Blind、Capture A、他POSTのAnalysis使用との重なり。
+- Recordの記録・終了・保存失敗、Reference通常試聴／Blind、Capture A、他POSTのAnalysis使用との重なり。
 - 全5サイズの入口と通常画面、300％のBlind、サイズ復帰、長い名前、mouse/keyboard/AX、連打とfocus。
 - Capture変更検知の誤通知、未確認区間、位置移動、設定を戻した再生、ディザー、無音、最大保存サイズ。
 
@@ -199,7 +195,6 @@ Windows操作前は既存Runbookを読み、macOS AU/VST3/AAXとWindows対象形
 | 通常POSTの直接入口からLocal Blindを終える | 10→8 | 接続・Context設定済み、各1巡、DAW操作別。600では入口の同意で300％へ開く |
 | 小サイズのメニューから同じ比較 | 10→9 | 試聴自体は300％。開始サイズへの復帰も確認 |
 | 単一PREを接続 | 2→1 | 完全で識別可能な候補snapshotがある場合 |
-| 選択ペアKeep開始〜Stop | 3の維持を基本、直接KEEP採用時のみ2 | 配置検証前に削減を約束しない |
 | TIME 30秒→24時間／隣の範囲 | 4→2／1の維持 | 大画面の直接メニュー利用時 |
 | 適格な準備前失敗の再取得 | B-876で既に1。1を維持 | 開始拒否や出力後中断を同じ経路として数えない |
 | A/B/C試聴・B/C選択・Cue変更 | 現行より増やさない | Capture表示操作と音声切替を別集計 |

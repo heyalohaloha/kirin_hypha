@@ -60,12 +60,12 @@ namespace hypha
             switch (state)
             {
                 case LedState::Idle:            setTooltip ("No active signal."); break;
-                case LedState::Error:           setTooltip ("Measurement is unavailable."); break;
-                case LedState::RecordStandby:   setTooltip ("Keep is waiting for its pair."); break;
-                case LedState::RecordReady:     setTooltip ("Keep ready"); break;
+                case LedState::Error:           setTooltip ("Measurement stopped. Reload Hypha"); break;
+                case LedState::RecordStandby:   setTooltip ("Waiting for the recording pair."); break;
+                case LedState::RecordReady:     setTooltip ("Ready to record"); break;
                 case LedState::WatchBreathing:  setTooltip ("Measurement is active."); break;
-                case LedState::RecordActive:    setTooltip ("Keep is recording."); break;
-                case LedState::PresetAvailable: setTooltip ("A kept result is available."); break;
+                case LedState::RecordActive:    setTooltip ("Recording is active."); break;
+                case LedState::PresetAvailable: setTooltip ("A saved result is available."); break;
             }
             repaint();
         }
@@ -87,12 +87,14 @@ namespace hypha
 
         g.setColour (c);
         const auto b = getLocalBounds().toFloat();
-        g.fillEllipse (b.getCentreX() - 5.0f, b.getCentreY() - 5.0f, 10.0f, 10.0f); // radius 5 (led.rs)
+        // Radius 5 (led.rs), but never past the bounds: a circle clipped by a 7 px slot reads as a square.
+        const auto diameter = juce::jmin (10.0f, b.getWidth(), b.getHeight());
+        g.fillEllipse (b.withSizeKeepingCentre (diameter, diameter));
     }
 
     // ── PairDropdownButton ───────────────────────────────────────────────────────────────
     PairDropdownButton::PairDropdownButton()
-        : juce::TextButton ("Pair and Keep menu")
+        : juce::TextButton ("Pair menu")
     {
         setWantsKeyboardFocus (true);
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
@@ -173,10 +175,21 @@ namespace hypha
             repaint();
     }
 
+    void EditableName::setDisplayName (const juce::String& observed, const juce::String& detail)
+    {
+        if (displayName == observed && displayDetail == detail) return;
+        displayName = observed;
+        displayDetail = detail;
+        refreshTooltip();
+        if (! editing) repaint();
+    }
+
     void EditableName::refreshTooltip()
     {
-        const auto value = rawName.isEmpty() ? fallback : rawName;
-        const auto detail = onSelect ? (rawName.isNotEmpty() ? pair_labels::pairedLabel (rawName) : juce::String())
+        const auto heading = displayName.isEmpty() ? rawName : displayName;
+        const auto value = heading.isEmpty() ? fallback : heading;
+        const auto detail = displayDetail.isNotEmpty() ? displayDetail
+                            : onSelect ? (heading.isNotEmpty() ? pair_labels::pairedLabel (heading) : juce::String())
                                      : (value.isNotEmpty() ? prefix + value : juce::String());
         setTooltip ((editingEnabled ? enabledTooltip : lockedTooltip)
                     + (detail.isNotEmpty() ? "\n" + detail : juce::String()));
@@ -269,7 +282,7 @@ namespace hypha
         const auto nextGeneration = fits ? generation : 0;
         if (selectionPreview != next || previewGeneration != nextGeneration)
         {
-            selectionPreview = next; previewGeneration = nextGeneration; paintedPreview = 0; repaint();
+            selectionPreview = next; previewGeneration = nextGeneration; repaint();
         }
         return fits;
     }
@@ -286,17 +299,25 @@ namespace hypha
         if (editing)
             return; // the TextEditor child paints itself
 
-        const bool empty = rawName.isEmpty();
+        const auto heading = displayName.isEmpty() ? rawName : displayName;
+        const bool empty = heading.isEmpty();
         const bool previewFits = selectionPreview.isNotEmpty()
             && text_style::shownWidth (monoFont (presentationContext, typography::TextRole::selector), selectionPreview)
                 + 2 * (empty && onSelect ? pairBadgeInset (presentationContext) : 2) <= getWidth();
+        const bool chooseFits = empty && onSelect && editingEnabled
+            && text_style::shownWidth (monoFont (presentationContext, typography::TextRole::selector), pair_labels::choose)
+                + 2 * pairBadgeInset (presentationContext) <= getWidth();
+        // A narrow badge gives the room between PRE and the name to the name.
+        auto paired = pair_labels::pairedLabel (heading);
+        if (! empty && text_style::shownWidth (monoFont (presentationContext, typography::TextRole::selector), paired) > (float) getWidth())
+            paired = paired.replaceFirstOccurrenceOf (pair_labels::prefix, "PRE ");
         const juce::String shown = previewFits ? selectionPreview
-            : (onSelect ? (empty ? fallback : pair_labels::pairedLabel (rawName))
-                        : prefix + (empty ? fallback : rawName));
+            : (onSelect ? (empty ? (chooseFits ? juce::String (pair_labels::choose) : fallback) : paired)
+                        : prefix + (empty ? fallback : heading));
         if (empty && onSelect)
         {
             const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
-            g.setColour (juce::Colour (0xff6f6248).withAlpha (0.32f));
+            g.setColour (juce::Colour (0xff6f6248).withAlpha (editingEnabled && ! previewFits ? 0.55f : 0.32f));
             g.fillRoundedRectangle (bounds, 2.0f);
             g.setColour (COL_COPPER);
             g.drawRoundedRectangle (bounds, 2.0f, 1.0f);

@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { hasQualificationMarker } from '../updates/update_key_binding.mjs';
 
 const THIS_FILE = fileURLToPath(import.meta.url);
 const ROOT = path.resolve(path.dirname(THIS_FILE), '..', '..');
@@ -99,10 +100,28 @@ function sha256(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
+// Inno includes the whole tree, even DLLs the signed AAX binary never imports.
+export function assertNoQualificationDll(record) {
+  function visit(folder) {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const file = path.join(folder, entry.name);
+      if (entry.isSymbolicLink()) throw new Error(`${record.role} AAX cannot verify linked bundle entry: ${file}`);
+      if (entry.isDirectory()) {
+        visit(file);
+      } else if (/\.dll$/i.test(entry.name)
+          && (/^KirinU07QBridge\.dll$/i.test(entry.name) || hasQualificationMarker(fs.readFileSync(file)))) {
+        throw new Error(`${record.role} AAX contains a U07Q qualification DLL: ${file}`);
+      }
+    }
+  }
+  visit(record.bundle);
+}
+
 export function inspectWindowsAaxRecord(record) {
   if (!fs.statSync(record.bundle, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`${record.role} AAX bundle is missing: ${record.bundle}`);
   }
+  assertNoQualificationDll(record);
   const binary = nativePath(record.bundle, record.binaryRelative);
   if (!fs.statSync(binary, { throwIfNoEntry: false })?.isFile() || fs.statSync(binary).size <= 0) {
     throw new Error(`${record.role} AAX binary is missing or empty: ${binary}`);

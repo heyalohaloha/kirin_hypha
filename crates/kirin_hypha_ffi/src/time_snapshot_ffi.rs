@@ -5,9 +5,11 @@ mod abi;
 pub use abi::*;
 #[path = "time_snapshot_revision.rs"]
 mod revision;
+#[path = "time_snapshot_rows.rs"]
+mod rows;
 use kirin_measure::meter_delta_history::{TimeComparisonReason, TimeComparisonView};
 use kirin_measure::meter_session::{TimeRawPoint, TimeSourceSpan};
-use std::hash::{Hash, Hasher};
+use revision::opaque;
 use std::time::Instant;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -27,7 +29,8 @@ fn authority(engine: &KirinHyphaEngine) -> Option<Authority> {
     let pair = engine.pair_binding.try_observation_snapshot()?;
     let role = *engine.write_role.try_lock().ok()?;
     let post_id = engine.identity.try_lock().ok()?.instance_id.clone();
-    let claim = engine.pair_claimed_at.try_read().ok()?.to_bits();
+    let claim =
+        kirin_measure::pair_claim_index::read_pair_claimed_at(&engine.pair_claimed_at)?.to_bits();
     let post_project = engine.project_hash_cell.try_read().ok()?.clone();
     Some(Authority {
         pair,
@@ -42,119 +45,58 @@ fn authority(engine: &KirinHyphaEngine) -> Option<Authority> {
         audition_active: engine.audition.is_active(),
     })
 }
+fn presentation_lock<T>(error: std::sync::TryLockError<T>) -> u8 {
+    match error {
+        std::sync::TryLockError::WouldBlock => 1,
+        std::sync::TryLockError::Poisoned(_) => 2,
+    }
+}
+fn presentation_authority(engine: &KirinHyphaEngine) -> Result<Authority, u8> {
+    let pair = engine.pair_binding.try_observation_snapshot().ok_or(2u8)?;
+    let role = *engine.write_role.try_lock().map_err(presentation_lock)?;
+    let post_id = engine
+        .identity
+        .try_lock()
+        .map_err(presentation_lock)?
+        .instance_id
+        .clone();
+    let claim = kirin_measure::pair_claim_index::read_pair_claimed_at(&engine.pair_claimed_at)
+        .ok_or(2u8)?
+        .to_bits();
+    let post_project = engine
+        .project_hash_cell
+        .try_read()
+        .map_err(presentation_lock)?
+        .clone();
+    Ok(Authority {
+        pair,
+        signal: engine.signal_state_abi(),
+        role,
+        post_id,
+        post_project,
+        owner: engine.pair_owner.owner_id().into(),
+        claim,
+        span_token: engine
+            .meter_delta_history
+            .as_ref()
+            .ok_or(2u8)?
+            .time_post_span_token(),
+        audition_epoch: engine.audition.epoch(),
+        audition_active: engine.audition.is_active(),
+    })
+}
+
 #[path = "level_comparison_values.rs"]
 mod level;
+#[path = "w5_level_ffi.rs"]
+mod w5_level;
 pub(super) use level::{level_values, paired_boundary_values, LevelBusy, PairedBoundary};
 #[path = "time_comparison_current.rs"]
 mod current;
+#[path = "time_measure_sound_ffi.rs"]
+mod measure_sound;
 
-fn opaque(value: impl Hash) -> u64 {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    value.hash(&mut hash);
-    hash.finish()
-}
-
-fn comparison_matches(
-    view: &TimeComparisonView,
-    authority: &Authority,
-    span: TimeSourceSpan,
-) -> bool {
-    let Some(exact) = authority.pair.exact.as_ref() else {
-        return false;
-    };
-    view.binding_revision == exact.generation
-        && view.pre_instance_id == exact.pre_instance_id
-        && view.project_hash == exact.project_hash
-        // The confirmed exact PRE locator may be in a different role-local project shelf.
-        // Pair resolution owns scope admission; this packet must match that PRE locator.
-        && view.owner_id == authority.owner
-        && view.post_instance_id == authority.post_id
-        && view.claimed_at_bits == authority.claim
-        && view.post_span == span
-}
-
-fn absolute(
-    point: Option<&TimeRawPoint>,
-    target: u8,
-    active: bool,
-    now: Instant,
-    span: TimeSourceSpan,
-    count: usize,
-) -> KirinTimeComponentV2 {
-    let current = point
-        .map(|p| KirinTimeCurrentV2::raw(p, target, active, now))
-        .unwrap_or(KirinTimeCurrentV2 {
-            span: span.into(),
-            target,
-            state: if active {
-                KIRIN_TIME_CURRENT_WAITING
-            } else {
-                KIRIN_TIME_CURRENT_STOPPED
-            },
-            ..Default::default()
-        });
-    KirinTimeComponentV2 {
-        history_count: count as u32,
-        history_hold: u8::from(current.state != KIRIN_TIME_CURRENT_LIVE),
-        current,
-        ..Default::default()
-    }
-}
-
-fn compared(
-    view: Option<&TimeComparisonView>,
-    authority: &Authority,
-    span: TimeSourceSpan,
-    local: Option<&TimeRawPoint>,
-    active: bool,
-    now: Instant,
-    count: usize,
-) -> KirinTimeComponentV2 {
-    let mut component = absolute(None, KIRIN_TARGET_DELTA, active, now, span, count);
-    component.binding_revision = authority.pair.generation;
-    let Some(view) = view.filter(|v| comparison_matches(v, authority, span)) else {
-        return component;
-    };
-    component.reason = view.reason as u8;
-    component.current.cutoff = view.cutoff;
-    component.pre_span = view.pre_span.into();
-    component.pre_run = view.pre_run;
-    component.locator_identity = opaque((&view.project_hash, &view.pre_instance_id));
-    component.owner_identity = opaque((&view.owner_id, &view.post_instance_id));
-    component.claim_identity = opaque(view.claimed_at_bits);
-    if let Some(point) = &view.point {
-        component.current = KirinTimeCurrentV2::raw(point, KIRIN_TARGET_DELTA, active, now);
-        let fresh_axis = current::same_live_axis(view, span, local);
-        if !fresh_axis || view.reason != TimeComparisonReason::Active {
-            component.current.state = if active {
-                KIRIN_TIME_CURRENT_MISSING
-            } else {
-                KIRIN_TIME_CURRENT_STOPPED
-            };
-            component.current.values = [f64::NAN; 6];
-            component.current.finite_mask = 0;
-        } else if let Some(latest) = local {
-            // A known newer None is immediate absence, not normal publication lag.
-            for i in 0..6 {
-                if latest.wire.values[i].is_none() {
-                    component.current.values[i] = f64::NAN;
-                    component.current.finite_mask &= !(1 << i);
-                }
-            }
-        }
-    } else if view.reason != TimeComparisonReason::Waiting {
-        component.current.state = if active {
-            KIRIN_TIME_CURRENT_MISSING
-        } else {
-            KIRIN_TIME_CURRENT_STOPPED
-        };
-    }
-    if component.current.state == KIRIN_TIME_CURRENT_LIVE && component.current.finite_mask == 0 {
-        component.current.state = KIRIN_TIME_CURRENT_MISSING;
-    }
-    component.history_hold = u8::from(component.current.state != KIRIN_TIME_CURRENT_LIVE);
-    component
-}
+include!("time_snapshot_pair_components.rs");
 
 fn psr_component(mut component: KirinTimeComponentV2) -> KirinTimeComponentV2 {
     component.current.finite_mask &= 1 << 3;
@@ -246,6 +188,10 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         } else {
             KIRIN_TARGET_PRE
         };
+        // The two display strips usually request the same range/output budget.
+        // Filter/refine/reduce that history once, then copy after releasing the meter lock.
+        let shared_history =
+            main_target == psr_target && main_capacity == psr_capacity && psr_capacity != 0;
         let resolution = match request.resolution {
             0 => MeterHistoryResolution::Hz10,
             1 => MeterHistoryResolution::Hz1,
@@ -260,7 +206,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         };
         let span = session.time_source_span();
         let snapshot = session.snapshot();
-        let local = session.time_raw_tail(1).pop();
+        let local = session.time_raw_latest().cloned();
         let cutoff = snapshot.observed_frames;
         let lower = cutoff.saturating_sub(request.duration_frames);
         let local_main = if main_target != KIRIN_TARGET_DELTA {
@@ -271,7 +217,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         } else {
             Vec::new()
         };
-        let local_psr = if psr_target != KIRIN_TARGET_DELTA {
+        let local_psr = if !shared_history && psr_target != KIRIN_TARGET_DELTA {
             match session.time_history(resolution, lower, cutoff, psr_capacity as usize) {
                 Ok(history) => history,
                 Err(_) => return KIRIN_SNAPSHOT_UNSUPPORTED,
@@ -328,31 +274,31 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         let delta_history = comparison
             .as_ref()
             .map_or(&[][..], |v| v.history.as_slice());
-        let main_entries = if main_target == KIRIN_TARGET_DELTA {
-            match kirin_measure::meter_history::reduce_time_history(
-                delta_history,
-                main_capacity as usize,
-                resolution,
-            ) {
-                Ok(history) => history,
-                Err(_) => return KIRIN_SNAPSHOT_UNSUPPORTED,
-            }
-        } else {
-            local_main
+        let Ok(main_entries) = rows::for_target(
+            main_target == KIRIN_TARGET_DELTA,
+            local_main,
+            delta_history,
+            main_capacity,
+            resolution,
+        ) else {
+            return KIRIN_SNAPSHOT_UNSUPPORTED;
         };
-        let psr_entries = if psr_target == KIRIN_TARGET_DELTA {
-            match kirin_measure::meter_history::reduce_time_history(
-                delta_history,
-                psr_capacity as usize,
-                resolution,
-            ) {
-                Ok(history) => history,
-                Err(_) => return KIRIN_SNAPSHOT_UNSUPPORTED,
-            }
+        let separate_psr = if shared_history {
+            None
         } else {
-            local_psr
+            let Ok(rows) = rows::for_target(
+                psr_target == KIRIN_TARGET_DELTA,
+                local_psr,
+                delta_history,
+                psr_capacity,
+                resolution,
+            ) else {
+                return KIRIN_SNAPSHOT_UNSUPPORTED;
+            };
+            Some(rows)
         };
-        if main_entries.iter().chain(&psr_entries).any(|p| {
+        let psr_entries = separate_psr.as_deref().unwrap_or(&main_entries);
+        if main_entries.iter().chain(psr_entries).any(|p| {
             p.measurement_epoch != span.epoch
                 || p.generation != span.generation
                 || p.last_observed_frames > cutoff
@@ -360,7 +306,10 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
             return KIRIN_SNAPSHOT_BUSY;
         }
         let now = Instant::now();
-        let active = before.signal == 1 && snapshot.state == MeterSessionState::Active;
+        // A stalled meter may retain fully qualified history but no live point.
+        let active = before.signal == 1
+            && snapshot.state == MeterSessionState::Active
+            && !crate::observatory_progress::stalled_meter(engine, &snapshot, before.signal);
         let main_component = if main_target == KIRIN_TARGET_DELTA {
             compared(
                 comparison.as_ref(),
@@ -410,7 +359,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
                 &main_component,
                 &psr_component,
                 &main_entries,
-                &psr_entries,
+                psr_entries,
                 (
                     span,
                     cutoff,
@@ -438,12 +387,12 @@ pub unsafe extern "C" fn kirin_hypha_poll_time_snapshot_v2(
         if before != after {
             return KIRIN_SNAPSHOT_RETIRED;
         }
-        for (i, entry) in main_entries.into_iter().enumerate() {
+        for (i, entry) in main_entries.iter().copied().enumerate() {
             unsafe {
                 main.add(i).write(entry.into());
             }
         }
-        for (i, entry) in psr_entries.into_iter().enumerate() {
+        for (i, entry) in psr_entries.iter().copied().enumerate() {
             unsafe {
                 psr.add(i).write(entry.into());
             }
@@ -462,3 +411,14 @@ mod current_tests;
 #[cfg(test)]
 #[path = "time_snapshot_ffi_tests.rs"]
 mod tests;
+
+#[path = "watch_run_summary_ffi.rs"]
+mod watch_run_summary;
+#[path = "watch_time_pair_ffi.rs"]
+mod watch_time_pair;
+
+#[path = "watch_pre_needle_ffi.rs"]
+mod watch_pre_needle;
+
+#[path = "watch_reference_lu_detail_ffi.rs"]
+mod watch_reference_lu_detail;

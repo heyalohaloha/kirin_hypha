@@ -1,0 +1,15 @@
+row	MASTER	場面	固定/候補source	合成結果	未確認/判断
+1	専用行なし；関連Windows APP終了 232 A-WR-8 / 241 A-WC-8 / 250 A-WS-8 / 259 A-WN-8 / 268 A-WP-8（明示終了とは別条件、受入更新なし）	exact先行	Journal base 219-225 → candidate reconcile exact全記録の鍵+birthを先に確保、exact restore	旧A=.8残存、旧B=.3新C=0.0001→.8,.3	Windows native未
+2	同上（上記5行）	旧2新1、旧基準異なる	Journal base returned 188-212→group min_element	旧.8,.3順逆とも新.3	実機未
+3	同上（上記5行）	旧1新2	Journal returned base settled OR→全fresh targetを検証	新2件とも.6	実機未
+4	同上（上記5行）	新しい音量が既に利用者により変更された	Journal last read B-12646維持、reopened nonreduced	.30,0保全	atomic CASなし
+5	同上（上記5行）	exactのみ失敗	Journal exact全記録をfallbackから除外	exact失敗rowを残し他fresh .3	実機未
+6	同上（上記5行）	新2の一つが失敗	Journal returned saw&&settled、owed group保持	成功.6、失敗0.0001、retryで.6	実機未
+7	同上（上記5行）	他のendpoint/app	Journal sameRecordedApp endpoint + sameApplication	他endpoint/app不変更	実機未
+8	同上（上記5行）	アプリ不在	Journal returned空→owed保持、32上限は主管B-12646	未復元の記録保持、上限時は古い順に削除	実機未
+9	同上（上記5行）	同appの別keyが未復元	Journal write active covered base shared app→exact keyのみ、owedFor exact先/他min	別keyの未復元記録を上限前に消さない	主管採否
+10	同上（上記5行）	headless DAW	WinHostWindowWatch.h:27-34,50-66; owner:380	対象なし、hookなし	強制後次POSTのみ
+11	同上（上記5行）	本体窓2つ	WinHostWindowWatch.h:52-65,84	最大面積窓破棄で終了、小窓のみ無視	DAW存続しながら比較終了もあり得る
+12	同上（上記5行）	終わり途中に別窓が前に出る	WinHostWindowWatch.h:30,84	HWND固定、foregroundは非影響、代替窓は非対象	実機未
+13	同上（上記5行）	Windows sign out	WinHostWindowWatch.h:68-85	WM_ENDSESSION trueかつ固定HWNDのみ、取消しで不発	他窓への通知のみなら復元未保証
+14	同上（上記5行）	POST 2つ	WinHostWindowWatch.h:32-46,82-85; ProductOwner.h:177-184	同thread両callback; 別thread static hook単一	2秒待ち各、実機未

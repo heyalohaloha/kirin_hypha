@@ -6,6 +6,8 @@ use super::{
 use hmac::Mac;
 use std::path::{Path, PathBuf};
 
+use super::plugin_data_root_from_final_path;
+
 impl PluginDataWriter {
     pub(super) fn write_atomic(&mut self, target_path: PathBuf) -> Result<(), WriterError> {
         self.write_atomic_with_tmp(target_path, self.paths.tmp_path.clone())
@@ -16,6 +18,23 @@ impl PluginDataWriter {
         target_path: PathBuf,
         tmp_path: PathBuf,
     ) -> Result<(), WriterError> {
+        let root = plugin_data_root_from_final_path(&self.paths.final_path)
+            .filter(|root| !root.as_os_str().is_empty())
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "record save is missing its configured root",
+                )
+            })?;
+        for file in [&target_path, &tmp_path] {
+            let parent = file.parent().ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "record save requires a parent",
+                )
+            })?;
+            crate::atomic_file::durable::validate_record_parent(&root, parent)?;
+        }
         if let Some(parent) = target_path.parent() {
             if !parent.is_dir() {
                 crate::atomic_file::durable::create_dir_all(parent)?;
@@ -46,6 +65,49 @@ const EMPTY_CHECKSUM_SUFFIX: &[u8] = b"\"checksum\":\"\"}";
 /// The derived struct serializer puts the unconditional checksum last. HMAC signs that exact
 /// empty-checksum JSON; its ASCII hex then occupies the same field without serializing twice.
 fn encode_with_checksum(data: &mut PluginDataFile) -> Result<Vec<u8>, WriterError> {
+    // A non-finite required number would serialize as null and cannot be read
+    // back into Frame's f64. Never publish un-readable Record bytes; no fake floor.
+    let frame_finite = |frame: &super::Frame| {
+        frame.lufs_m.is_finite()
+            && frame.true_peak.is_finite()
+            && frame.crest.is_finite()
+            && frame
+                .n_prime
+                .as_ref()
+                .is_none_or(|xs| xs.iter().all(|x| x.is_finite()))
+            && [frame.n_prime_total, frame.sharpness, frame.psr]
+                .iter()
+                .all(|v| v.is_none_or(f64::is_finite))
+    };
+    if !data.frames.iter().all(frame_finite)
+        || !data.trace_context_frames.iter().all(frame_finite)
+        || !data
+            .trace_clock_observations
+            .iter()
+            .all(|v| frame_finite(&v.frame))
+        || data
+            .psb_snapshots
+            .as_ref()
+            .is_some_and(|xs| xs.iter().any(|v| v.psb.iter().any(|x| !x.is_finite())))
+        || data
+            .trace_context_psb_snapshots
+            .iter()
+            .any(|v| v.psb.iter().any(|x| !x.is_finite()))
+        || [
+            data.lufs_i,
+            data.lra,
+            data.plr,
+            data.trace_pair_alignment_score,
+        ]
+        .iter()
+        .any(|v| v.is_some_and(|x| !x.is_finite()))
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Record contains an unavailable numeric field",
+        )
+        .into());
+    }
     encode_using(data, serde_json::to_vec, serde_json::to_vec)
 }
 

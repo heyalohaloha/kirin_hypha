@@ -1,4 +1,8 @@
+#include "HyphaDisplayDecimal.h"
+#include "HyphaDisplayNumber.h"
 #include "HyphaPsbPainter.h"
+#include "HyphaStoppedHistory.h"
+#include "HyphaDisplayDecimal.h"
 
 #include "HyphaSpectrumGeometry.h"
 #include "HyphaSurfaceMaterial.h"
@@ -29,8 +33,9 @@ float niceCeiling (const State& state) noexcept
 
 juce::String valueText (double value, bool delta)
 {
-    const auto scaled = value * 100.0;
-    return (delta && scaled >= 0.0 ? "+" : "") + juce::String (scaled, 1)
+    if (! std::isfinite (value)) return juce::String::fromUTF8 (u8"—");
+    const auto scaled = display_decimal::rounded (value * 100.0, 1);
+    return (delta && scaled >= 0.0 ? "+" : "") + hypha::display_number::fixedAscii (scaled, 1)
          + (delta ? " PP" : "%");
 }
 }
@@ -93,7 +98,7 @@ void paint (juce::Graphics& g, juce::Rectangle<float> bounds, const State& state
                 juce::Rectangle<float> { outer.getX(), outer.getY(),
                     outer.getWidth() - 100.0f * scale, 18.0f * scale }.toNearestInt(),
                 juce::Justification::centredLeft);
-    if (! state.available)
+    if (! state.available && ! state.held)
     {
         g.setColour (COL_MUTED.withAlpha (0.72f));
         text_style::drawText (g, state.unavailableText, plot.toNearestInt(), juce::Justification::centred);
@@ -111,6 +116,7 @@ void paint (juce::Graphics& g, juce::Rectangle<float> bounds, const State& state
     g.setColour (COL_NORMAL.withAlpha (0.32f));
     g.drawHorizontalLine ((int) std::round (baseline), plot.getX(), plot.getRight());
 
+    if (state.held) g.beginTransparencyLayer (stopped_history::opacity);
     const auto slot = plot.getWidth() / (float) bandCount;
     const auto colour = state.delta ? COL_SPECTRUM_DELTA : COL_SPECTRUM_POST;
     for (std::size_t index = 0; index < bandCount; ++index)
@@ -129,6 +135,12 @@ void paint (juce::Graphics& g, juce::Rectangle<float> bounds, const State& state
         g.fillRoundedRectangle (bar, std::min (2.0f * scale, bar.getWidth() * 0.25f));
     }
 
+    if (state.held)
+    {
+        g.endTransparencyLayer();
+        const auto note = state.hoverBand >= 0 ? plot.withTrimmedTop (18.0f * scale) : plot;
+        stopped_history::paintNote (g, note, state.presentation, "LAST MEASUREMENT HELD", true);
+    }
     g.setFont (monoFont (state.presentation, typography::TextRole::axis,
                          typography::Composition::visualization));
     g.setColour (COL_NORMAL.withAlpha (0.78f));
@@ -138,7 +150,7 @@ void paint (juce::Graphics& g, juce::Rectangle<float> bounds, const State& state
     };
     text_style::drawText (g, "0-24 Bark | LR", axisLegend.withTrimmedRight (90.0f * scale).toNearestInt(),
                 juce::Justification::centredLeft);
-    const auto limitText = juce::String (ceiling * 100.0f, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+    const auto limitText = display_number::fixed (ceiling * 100.0f, 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
     text_style::drawText (g, state.delta ? "+/- " + limitText + " PP" : "0 - " + limitText + "%",
                 axisLegend.toNearestInt(),
                 juce::Justification::centredRight);
@@ -154,7 +166,7 @@ void paint (juce::Graphics& g, juce::Rectangle<float> bounds, const State& state
     {
         const auto text = juce::String (state.hoverBand * 1.2, 1) + "-"
                         + juce::String ((state.hoverBand + 1) * 1.2, 1) + " Bark  "
-                        + valueText (state.values[(std::size_t) state.hoverBand], state.delta);
+                        + (state.held ? juce::String ("---") : valueText (state.values[(std::size_t) state.hoverBand], state.delta));
         auto readout = plot;
         readout = readout.removeFromTop (18.0f * scale).removeFromRight (juce::jmin (plot.getWidth(), 210.0f));
         g.setColour (BG.brighter (0.1f).withAlpha (0.96f));

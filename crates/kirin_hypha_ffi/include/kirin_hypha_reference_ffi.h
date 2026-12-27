@@ -31,6 +31,12 @@ bool kirin_hypha_analyze_reference_gain(const float* a, const float* b,
                                         uint32_t num_channels,
                                         KirinReferenceGainFacts* out);
 
+/* 区切りの終わりが file の曲の終わりと同じ時の True Peak。後ろの無音を足して最後の山も数える。
+ * worker thread専用。曲の途中で切った区切りには使わない。 */
+bool kirin_hypha_file_end_true_peak(const float* samples, size_t num_frames,
+                                    uint32_t sample_rate, uint32_t num_channels,
+                                    int64_t* out_millidbtp);
+
 /* TRACK/STEMのexact 4秒PCMを20ms paired event energy windowで解析する別名policy。
  * 各側最大eventの-40dB以内を使う。短音を反復せず、十分な実信号がなければfalse。 */
 bool kirin_hypha_analyze_track_event_gain(const float* post, const float* pre,

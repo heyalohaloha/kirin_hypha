@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 
 #include <juce_core/juce_core.h>
@@ -21,6 +22,7 @@ namespace hypha::pre_display
         DisplaySnapshot displaySnapshot() const;
         GuidePresentationSnapshot guidePresentationSnapshot() const
         {
+            noteRead();
             const juce::ScopedLock lock (displayLock);
             return guidePresentation;
         }
@@ -38,6 +40,11 @@ namespace hypha::pre_display
         struct WorkerState;
 
         void run() override;
+        // 画面が読んでいる間だけ 100 ms で映す。読み手がいない間は quietPollMs（期限は PreDisplayLeaseSchedule.h）。
+        void noteRead() const noexcept;
+        mutable std::atomic<std::uint32_t> lastReadMs { 0 };
+        mutable std::atomic<bool> everRead { false };
+        bool beingRead() const noexcept;
         void publishDisplay (DisplaySnapshot, GuidePresentationSnapshot);
         void removeOwnLeaseFiles();
 

@@ -51,6 +51,7 @@ inline void testReferenceVersionLoop (const juce::File& sandbox, bool workingMix
     for (int at = 0; at < 192000; at += 256)
     {
         feed (at, at, false);
+        control::waitBehindWorkerFor (control::roleFor (c, {1}), {});
         if (at == 96000 - 256)
             require (! c.snapshot().versionReady, "initial alignment still needs a full capture, not a retained candidate");
     }

@@ -15,11 +15,20 @@ creation and the three publication channels:
 node scripts/build_hypha.mjs --release --help
 ```
 
-The full release contains six Mac bundles (PRE/POST × AU/VST3/AAX) and four Windows bundles
-(PRE/POST × VST3/AAX). The coordinator uses the existing release-set producer to prepare the
+The full-format manufacturing target is six Mac bundles (PRE/POST × AU/VST3/AAX) and four Windows bundles
+(PRE/POST × VST3/AAX). This is not a list of packages currently available: a Developer AAX build does not substitute for the reviewed retail package or its real-host evidence. The coordinator uses the existing release-set producer to prepare the
 signed/notarized macOS PKG, the same-release recovery ZIP and the qualified Windows installer.
 Inspect and resume the private profile according to the release guide; do not substitute the
 legacy VST3-only packaging command for this full release.
+
+The macOS package also carries the APP helper at the package's system-wide
+`Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app` destination.
+Windows APP capture is part of POST itself; there is no separate Windows
+APP helper in the installer. U07Q uses a separate diagnostic payload, not the
+production installer. Package inspection establishes contents and version,
+not that the DAW loaded those binaries or that APP received audio.
+Keep old project/record compatibility separate from package contents: previously saved records
+are not a separate installer component. See [previously saved records](record.md) for the read-only path.
 
 `release_state/` is deliberately ignored: it contains release-operator targets and upload readiness, not source. Fill the local state from the generated `.pkg.json` sidecar and keep it out of commits. Publish the `.pkg.json` artifact manifest and `.pkg.sha256` with the GitHub Release.
 
@@ -55,7 +64,8 @@ payloads and release identity as the normal PKG. The Windows manual VST3 ZIP is 
 diagnostic/recovery fallback; it does not replace the full signed installer.
 
 Do not run the signed release checks inside a sandboxed child process; macOS `codesign` can report a false `invalid signature` for valid notarized plugin bundles in that context.
-After verification passes, upload `Kirin-Hypha-<version>-macOS-Universal.pkg` and
-`Kirin-Hypha-<version>-Windows-x64-Setup.exe` to each configured Lemon Squeezy product.
+For 1.1.60, the standard download route is the official website and its corresponding GitHub
+Release. Keep the macOS Universal PKG, same-version recovery ZIP and Windows x64 EXE tied to the
+same approved release. Verify the contents of the Windows installer before listing its formats.
 
 Public diagnostic CI retains all required build/validation jobs and logs. Preview artifacts are published only for inputs accepted for that use; binary/installer uploads remain held pending actual NOTICE, component license and Corresponding Source delivery evidence. Unresolved materials keep individual holds in the [distribution registry](../provenance/asset_distribution_registry.json).

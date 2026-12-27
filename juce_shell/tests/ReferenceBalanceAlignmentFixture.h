@@ -96,5 +96,22 @@ inline void exportImages (const juce::File& output)
     }
     require (variedCount == 12, "varied synthetic export runs twelve cases");
     std::cout << "BALANCE_VARIED_IMAGES=" << variedCount << std::endl;
+    // 山と谷のある作り物の値。点の間の引き方（角ばらない・点を通る）を絵で見る。
+    for (const int scale : {3, 9}) for (const int mode : {0, 2})
+    {
+        const i18n::ScopedLanguage scoped (i18n::Language::japanese);
+        auto state = variedFixture(); state.overlay.all = true;
+        using Drawing = reference_audition::BalanceOverlay::Drawing;
+        state.overlay.drawing = mode == 0 ? Drawing::lines : Drawing::shape;
+        for (size_t i = 0; i < state.songFacts.size(); ++i)
+            for (size_t b = 0; b < state.songFacts[i].medianDb.size(); ++b)
+                state.songFacts[i].medianDb[b] += static_cast<float> (((b * 7u + i * 3u) % 5u)) * 2.2f - 4.4f;
+        reference_ui::Component panel;
+        reference_text_repairs::sizePanel (panel, 300 * scale, 200 * scale); panel.setState (state);
+        auto stream = reference_overlay::fresh (output.getChildFile ("ja-" + juce::String (scale * 100)
+            + (mode == 0 ? "-jagged-lines.png" : "-jagged-shape.png")));
+        require (stream && juce::PNGImageFormat().writeImageToStream (panel.createComponentSnapshot
+            (panel.getLocalBounds(), true, static_cast<float> (scale) / 3.0f), *stream), "write jagged Balance image");
+    }
 }
 }

@@ -20,98 +20,67 @@ Windows は同じ source の未署名 factory artifact を使う。
 
 ## host ごとの通し
 
+操作前に、1.1.59 で保存した Record の写しを含む試験用の保存場所を確認する。
+作成時の記録で 1.1.59 の原本と写しの相対名・bytes・SHA-256 を照合する。`schema_version` だけでは作成した製品の版を特定できない。
+同じ場所の全ファイルを下記の方法で手順1の前と手順6で収集する。AUTO の結果、WAV、証拠の出力先は別にする。
+
 1. POST を先に挿し、PRE が無い表示を確認する。PRE を挿して組を選ぶ。
-2. 普通の音を再生し、表示、音の経路、Keep → Stop → Record を確認する。
+2. 普通の音を再生し、表示と音の経路を確認する。再生と録音を止め、開始できる構成で MEASURE → AUTO を実行する。
+   完了後に「結果を保存」を押し、保存先を確認してもう一度「結果を保存」を押す。
+   同じ名前の `.hyphameasure` と `.csv` を開き、結果の値と両ファイルの相対名・bytes・SHA-256 を残す。
+   CSV の全データ行で `identity` の末尾が今回の `.hyphameasure` の SHA-256 と一致することを確認する。
+   途中停止や片方だけの保存を完走・保存の合格に数えない。
+   開始できない構成は理由を残し、対応する代表 host で保存を確かめる。通常音への復帰を確認する。
 3. bypass と解除、停止と再開、seek を試す。直した時計・ループ・PDC の部分は fixRows に従って深く見る。
 4. editor の開閉と resize を一度行い、session を保存する。DAW を終了し、別 process で開き直して組と値を確認する。
-5. 同じ区間を Hypha 無し／通常計測ありで書き出す。比較試聴は終了し、gain、dither、normalization、
+5. 20 秒以上の同じ区間を Hypha 無し／通常計測ありで各1本 offline 書き出しする。比較試聴は終了し、gain、dither、normalization、
    fade、tail、sample rate、channel、開始位置、長さを両方で揃える。非周期的な信号を含める。
    書き出しは別々の file にし、float64 を推奨する。float32 への丸めだけでは double の下位 bit の後退を捕まえられない。
-6. Record を閉じ、writer が終了してから選んだ record directory を収集する。出力先は source の外に新設する。
+6. 再生・停止・保存・開き直しと両書き出しを終えたら、1.1.59 の保存済み Record を1件読み、
+   相対名と読めた値か表示文字を残す。画面の写しやファイル名だけでは判定しない。
+   AUTO の2ファイルを再照合する。Record の保存場所全体を再収集し、前後の相対名・bytes・SHA-256 が
+   全件一致することを確認する。追加・変更・消失は失敗。旧 Record を MEASURE や Drop Result に読み込ませない。
+
+```bash
+# 操作前。試験用の Record 保存場所だけを指定する。
+node scripts/acceptance/collect_records.mjs /records /evidence/before
+# 手順6。保存場所は同じまま、新しい出力先へ収集する。
+node scripts/acceptance/collect_records.mjs /records /evidence/after
+cmp /evidence/before/manifest.json /evidence/after/manifest.json
+```
+
+収集中の変更、リンク、既存の出力先は拒否する。空の一覧や収集失敗では保全を判定できない。
+報告の note に「1.1.60 は新規の Record を作らない版。保存済みの Record は読むだけ。 1.1.60 creates no new Records. Saved Records are read-only.」と記す。
 
 ```bash
 # PCM16/24/32、IEEE float32/64、対応する WAVE extensible を decoded sample ごとに比較。
 # gain、整列、trim、許容差は一切適用しない。出力の保存先は新しい束の中を選ぶ。
 PYTHONDONTWRITEBYTECODE=1 python3 scripts/acceptance/wav_null.py /exports/without.wav /exports/with.wav > /evidence/null.json
-node scripts/acceptance/collect_records.mjs /closed/record_sessions /evidence/records
 ```
 
 WAV 比較の exit 0 は同じ rate・channel・frame 数で全 sample の差が 0、非有限値が 0。
 exit 1 は差または非有限値、exit 2 は不正／非対応／異なる geometry。差がある場合の latency は未確定なので
 `latencySamples: null` とする。差が無い場合だけ固定した frame 位置での `latencySamples: 0` を報告する。
 無音だけの一致は host latency の証明にならない。RF64 と圧縮 WAV は対象外で、通常 RIFF WAV へ書き出す。
-JSON の hash は比較した WAV 自体に結ぶ。record manifest は全収集 file の相対 path・bytes・SHA-256 を保持する。
-収集中の変更、symlink、既存の収集先は拒否する。収集だけで Record の整合性を PASS としない。
+JSON の hash は比較した WAV 自体に結ぶ。
 
-Logic は Cycle → Keep → 周回 → Stop と停止再開、REAPER は loop と PDC、
+Logic は Cycle → 周回 → Stop と停止再開、REAPER は loop と PDC、
 Windows の停止型 bypass、AAX は読み込んだ path と host 固有の時計を担当者が確認する。
 共通の流れは代表 host に寄せ、もう一方の OS は固有部分を確認する。
 
 ## REAPER の証拠収集
 
-[設定例](reaper_acceptance_config.example.json)は形だけを示す。実際の path、音源、鍵は
-repository 外の本人専用設定に書き、設定 file は本人だけが読める権限にする。
-設定・操作 log・鍵設定の確認記録は所有者以外への mode 権限に加え ACL も検査する。
-拡張 ACL がある場合は保守的に拒否するので、ACL を変更せず本人専用の安全な場所に保存し直す。
-凍結前に REAPER を使う host 行と候補の Record 鍵設定を結ぶ。候補の producer が実際に使用した
-鍵設定を独立に確認し、候補 ID・commit・鍵の照合値・確認内容を [形の例](reaper_key_provenance.example.json)
-に従って repository 外へ保存する。照合値は次の command で取得する。鍵そのものを report や証拠へ書かない。
-この確認ができない候補では REAPER の証拠を PASS 行に結ばない。
+1.1.60 は凍結前に該当行の `evidenceMethods` が `manual`（未指定時の既定）であることを確かめる。
+実際の DAW 名は REAPER と記す。通常の host 行に実測、独立した oracle、証拠の path と SHA-256 を残す。
+候補、凍結、読み込んだ PRE / POST、実行環境、操作と再起動後の状態、音源と両出力の由来を独立に照合する。
 
-```bash
-node scripts/acceptance/reaper_policy.mjs --key-proof PRIVATE_CONFIG
-node scripts/acceptance/reaper_policy.mjs --bind PROFILE vst3 PRIVATE_CONFIG PRIVATE_PRODUCER_EVIDENCE
-```
+light-v1 の計画にある host 行では、予定した各形式に `kind: "host-run"` を1件ずつ結ぶ。
+`hypha-real-daw-run-v1` の observations に、DAW・OS・形式ごとに固有の host-log または audio を含める。
+形式の基本行には host-run を付けない。凍結した期待値と必須の証拠種別はそのまま守る。
 
-AU の場合は `au` とする。`--bind` は凍結前の profile の該当行へ方式と確認済み鍵設定を登録し、
-凍結後の変更を拒否する。別の host の手動行は従来どおり。候補の producer の設定と、この私用設定が
-一致することの確認は人が行う。照合値だけから producer がその鍵を使ったとは推定しない。
-候補・凍結・PRE / POST binary と private な保存先を設定する。操作の開始前に log を初期化し、各操作を実際に
-行った後、それに対応する event を一つ記録する。途中の log を完成済みとして収集できない。
-
-```bash
-PYTHONDONTWRITEBYTECODE=1 node scripts/acceptance/reaper_run.mjs --record-operations PRIVATE_CONFIG
-```
-
-表示された各操作を行ってから Enter を押す。順序は start、insert、record-start、record-stop、
-save、close、reopen、export、finish。途中で終了した log は不完全として保持する。
-個別に続ける場合は `--event PRIVATE_CONFIG EVENT` で次の操作だけを記録する。
-log は操作を記録するものであり、独立 review が実際の操作を確認する。開き直しと export の後、
-設定の PID を開き直した REAPER のものに更新し、候補と凍結は変えずに収集する。
-開始前に project／session、選択範囲の開始・終了 frame、選択した音源の file と SHA-256、rate、
-frame 数、PRE／POST の instance ID を設定する。選択音源 file の hash は開始時に確認し、基準 export と
-同じ bytes でなければならない。Record の期待 WAV は processed export の hash・rate・frame 数に一致させる。
-保存・閉じる・開き直し・export の記録も同じ設定へ結ぶ。Record の commit 時刻は停止から終了までに入れる。
-
-```bash
-PYTHONDONTWRITEBYTECODE=1 node scripts/acceptance/reaper_run.mjs PRIVATE_CONFIG
-```
-
-収集は process に mapping された binary の path・inode と file の hash、Record の組と checksum、
-export の一致を確認する。読み込み後に binary を差し替えず、変更した場合は host を再起動する。
-同じ executable 名の別 copy が同時に mapping されている場合は拒否する。mapping は track 上の選択までは証明しないため、独立 review で確認する。
-選んだ pair の manifest と二つの member だけを収集し、他の session は複製しない。
-export の実 file は複製せず private な path と hash を記録するので、正式 gate が終わり証拠の保持条件を確認するまで保持する。
-結果は独立 review 待ちで、これだけで実 host の PASS にしない。独立 review 後の A4 report では、
-対応する macOS の format 行の evidence に次の形で結ぶ。sha256 は収集の出力に表示される。
-正式 gate は凍結候補の PRE / POST binary、
-選択した Record、保持した export を再照合する。手動で記入する結果・実測・oracle は省かない。
-
-```json
-{ "kind": "reaper", "format": "vst3", "path": "PRIVATE_OBSERVATION_PATH", "sha256": "OBSERVATION_SHA256" }
-```
-
-同じ行に `kind: "host-identity"` の独立確認 file とその hash も結ぶ。[形の例](reaper_host_identity.example.json)を
-repository 外に作る。この file は
-`schema: "hypha-host-identity-v1"`、同じ candidate と freeze SHA、開き直した process ID、
-`os: "macOS"`、`osVersion`、`locale`、`architecture: "x86_64"`、独立確認の記録 `review` を持つ。
-process の mapping だけでは host architecture を証明しないため、担当者が別途確かめる。
-独立 review では、実際に開いた project と選択区間、音源と二つの出力の由来、各 track の PRE／POST と
-instance ID、Record の開始・停止と commit、保存後に閉じて同じ project を開き直したことを確認して記録する。
-hash と手入力 log は実操作の由来そのものを証明しない。
-
-Logic は Cycle と停止・再開で通常音声を聴き、Pro Tools は PRE / POST を挿して通常音声を聴く。
-host 固有の時計と結果は担当者がそれぞれ短い手動行に残す。
+専用の `reaper_run.mjs` は同じ試行で新規 Record の開始・停止、確定時刻と PRE / POST の組を求める。
+この版では実施できない。手動行には専用観測を別名でも添付しない。
+既に `reaper` で凍結した行は専用観測と host-identity 各1件が必要なため保留し、方式を変更しない。
 
 ## 受入と記録の型
 
@@ -123,3 +92,14 @@ host 固有の時計と結果は担当者がそれぞれ短い手動行に残す
   本人の延期判断は凍結後に正式な owner-decision へ結び、定量的安全条件を緩めない。
 
 正式受入の依頼には [雛形](acceptance_request_template.md)を使う。
+
+### DAW・OS・機能を混ぜない
+
+ひとつの受入行は、同じ採用候補の source／PRE・POSTの実体SHA、ひとつのOS・DAW実版・形式と機能、
+同じ試行の開始・出力・終了・復元を指す。形式（AU・VST3・AAX Native）の試験や過去候補の実機原本は、
+該当候補の実機欄にコピーせず対照欄に置く。DAW自体が無いプラットフォームは未実施と別に記す。
+
+- LEVEL、SOUND、AUTO、SIGNAL、APP、VU、LISTEN、保存／Kirin OSでの再読は個別に閉じる。
+- APPの選択と実受音、比較成立と通常音へ復帰を独立に確認する。
+- 停止した信号測定の準備、実開始、終了、結果の保存を一つの表示から推定しない。
+- 表示やファイル受渡しが成立しても、それだけでは数値精度・対応形式・全機能の合格にしない。

@@ -1,3 +1,4 @@
+#include "../HyphaJsonText.h"
 #include "PreDisplayPresence.h"
 #include "../AtomicFile.h"
 #include "PreDisplayProtocol.h"
@@ -12,8 +13,6 @@ namespace hypha::pre_display
 {
     namespace
     {
-        constexpr std::int64_t presenceLeaseMs = 1'500;
-
         std::uint32_t currentProcessId() noexcept
         {
            #if JUCE_WINDOWS
@@ -25,7 +24,7 @@ namespace hypha::pre_display
 
         bool validLeaseNow (std::int64_t nowMs)
         {
-            return nowMs >= 0 && nowMs <= maxSafeJsonInteger - presenceLeaseMs;
+            return nowMs >= 0 && nowMs <= maxSafeJsonInteger - unreadLeaseMs;
         }
 
         bool validIdentity (const juce::File& transportRoot, const RuntimeIdentity& identity)
@@ -72,10 +71,10 @@ namespace hypha::pre_display
             }
         }
 
-        void addLease (juce::DynamicObject& root, std::int64_t nowMs)
+        void addLease (juce::DynamicObject& root, std::int64_t nowMs, std::int64_t leaseMs = readLeaseMs)
         {
             root.setProperty ("observed_at_ms", nowMs);
-            root.setProperty ("lease_expires_at_ms", nowMs + presenceLeaseMs);
+            root.setProperty ("lease_expires_at_ms", nowMs + leaseMs);
         }
 
         void addGuideIdentity (juce::DynamicObject& root, const GuideReceipt& receipt)
@@ -99,7 +98,7 @@ namespace hypha::pre_display
         {
             if (!hypha::storage::write_guard::permitMutation(target)) return false;
             if (! target.getParentDirectory().createDirectory()) return false;
-            return hypha::storage::writeText(target,juce::JSON::toString(value,true)+"\n",false,false,"\n");
+            return hypha::storage::writeLeaseText(target,hypha::json_text::toString(value,true)+"\n");
         }
 
         juce::String clockSourceName (ClockSource source)
@@ -172,7 +171,8 @@ namespace hypha::pre_display
                         const RuntimeIdentity& identity,
                         const ClockSnapshot& clock,
                         std::int64_t clockObservedAtMs,
-                        std::int64_t nowMs)
+                        std::int64_t nowMs,
+                        std::int64_t leaseMs)
     {
         if (! validIdentity (transportRoot, identity) || ! validLeaseNow (nowMs))
             return false;
@@ -225,7 +225,7 @@ namespace hypha::pre_display
         root->setProperty ("clock", juce::var (clockObject));
         if (exact)
             root->setProperty ("observed_at_ms", nowMs);
-        root->setProperty ("lease_expires_at_ms", nowMs + presenceLeaseMs);
+        root->setProperty ("lease_expires_at_ms", nowMs + (exact ? leaseMs : readLeaseMs));
         const auto file = transportRoot.getChildFile ("presence")
                                        .getChildFile ((exact ? identity.runtimeInstanceId : identity.instanceId) + ".json");
         return replaceJsonAtomically (file, juce::var (root));
@@ -233,7 +233,8 @@ namespace hypha::pre_display
 
     bool writeCapability (const juce::File& transportRoot,
                           const RuntimeIdentity& identity,
-                          std::int64_t nowMs)
+                          std::int64_t nowMs,
+                          std::int64_t leaseMs)
     {
         if (! validIdentity (transportRoot, identity) || ! validLeaseNow (nowMs))
             return false;
@@ -245,7 +246,7 @@ namespace hypha::pre_display
         addRuntimeIdentity (*root, identity);
         root->setProperty ("guide_protocol", post ? "3.0" : exact ? "2.0" : "1.0");
         root->setProperty ("acknowledgement_protocol", post ? "3.0" : exact ? "2.0" : "1.2");
-        addLease (*root, nowMs);
+        addLease (*root, nowMs, exact ? leaseMs : readLeaseMs);
         const auto file = transportRoot.getChildFile ("capability")
                                        .getChildFile ((exact ? identity.runtimeInstanceId : identity.instanceId) + ".json");
         return replaceJsonAtomically (file, juce::var (root));

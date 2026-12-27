@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <condition_variable>
+#include <chrono>
 #include <thread>
 #include <optional>
 #include "UpdateStore.h"
@@ -13,10 +14,12 @@ namespace hypha::update
 {
 inline constexpr std::int64_t checkIntervalSeconds = 24 * 60 * 60;
 enum class Status { unchecked, current, available, development, failed, unavailable, withdrawn };
+enum class CheckFailure { unknown, noUsableResponse, unverifiedResponse, cancelled };
 struct Snapshot
 {
     bool enabled = false, busy = false;
     Status status = Status::unchecked;
+    CheckFailure failure = CheckFailure::unknown; // transient display; never stored as network evidence
     juce::String version;
     std::int64_t checkedAt = 0, nextAttemptAt = 0;
     std::int64_t publishedAt = 0, expiresAt = 0;
@@ -34,6 +37,8 @@ struct Configuration
     juce::String version, sourceCommit, publicKey, platform, format = "VST3";
     Fetch fetch;
     std::function<std::int64_t()> now;
+    // Optional only for legacy fixtures. Shipping always provides a second, monotonic clock.
+    std::function<std::chrono::steady_clock::time_point()> elapsedNow;
 };
 
 // Non-RT service owned by live processors, never by module static storage. All storage,
@@ -56,6 +61,7 @@ private:
                   std::uint64_t manualToken, std::uint64_t preferenceToken);
     void publish (const Snapshot&);
     std::int64_t readClock() const noexcept;
+    std::int64_t liveSecondsRemaining() const noexcept;
     Configuration configuration;
     const bool provisioned;
     mutable std::mutex mutex;
@@ -64,6 +70,8 @@ private:
     bool stop = false, pending = false, manualPending = false;
     bool refreshRequired = false; // Worker-only: contention cannot permanently guess a saved OFF.
     std::optional<bool> preferencePending;
+    // Worker only. Never an alternative to the cross-host persisted reservation.
+    std::optional<std::chrono::steady_clock::time_point> liveNotBefore;
     std::uint64_t nextAction = 0, pendingManualToken = 0, pendingPreferenceToken = 0;
     std::atomic<bool> cancelled { false }, notification { false };
     std::thread worker;

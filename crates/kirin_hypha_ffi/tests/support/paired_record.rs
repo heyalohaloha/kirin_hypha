@@ -4,8 +4,7 @@ use std::time::{Duration, Instant};
 
 fn worker_state(engine: &KirinHyphaEngine) -> String {
     format!(
-        "keep_phase={}, is_recording={}, display_status={:?}, measure_alive={}, ring_drained={}",
-        engine.keep_phase(),
+        "is_recording={}, display_status={:?}, measure_alive={}, ring_drained={}",
         engine.is_recording(),
         engine.poll_record_display().map(|snapshot| snapshot.status),
         engine.measure_alive(),
@@ -43,21 +42,5 @@ pub fn service_until(
 pub fn wait_for_admitted_audio(pre: &KirinHyphaEngine, post: &KirinHyphaEngine) {
     service_until(pre, post, || {
         pre.__ring_drained_for_test() && post.__ring_drained_for_test()
-    });
-}
-
-pub fn wait_for_closed_writers(pre: &KirinHyphaEngine, post: &KirinHyphaEngine) {
-    service_until(pre, post, || !post.is_recording() && !pre.is_recording());
-    service_until(pre, post, || {
-        [pre, post].into_iter().all(|engine| {
-            engine.poll_record_display().is_some_and(|snapshot| {
-                matches!(
-                    snapshot.status,
-                    kirin_measure::RecordDisplayStatus::Finalized
-                        | kirin_measure::RecordDisplayStatus::Unavailable
-                        | kirin_measure::RecordDisplayStatus::Dismissed
-                )
-            })
-        })
     });
 }

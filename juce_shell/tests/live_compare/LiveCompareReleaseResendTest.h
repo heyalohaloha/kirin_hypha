@@ -13,9 +13,11 @@ struct ClockCase
     std::int64_t k = 512;
     float weight = 0.0f;
     bool blind, selected;
-    ClockCase (bool isBlind, bool choosesPre, bool candidate) : blind (isBlind), selected (choosesPre)
+    ClockCase (bool isBlind, bool choosesPre, bool candidate, std::uint64_t conditions = 0)
+        : blind (isBlind), selected (choosesPre)
     {
         playback.context = { 3, 5, 7, 9 }; playback.verify = true; host.candidate = candidate;
+        host.conditions = conditions;
         block (true, true); estimate (1000); block (true, true); r.served();
         r.readiness.recheck(); r.arm();
         for (int n = 0; n < 8 && !r.budgetSpent(); ++n) block (true, true);
@@ -23,6 +25,7 @@ struct ClockCase
     }
     AlignUpdate block (bool reaches, bool proven)
     {
+        playback.host = host;
         auto update = r.update (playback, blind, selected, weight, 48000, 128, 64);
         if (reaches) r.resolve (k, weight);
         r.readiness.observe (playback.enabled, true, true, k);
@@ -115,6 +118,47 @@ inline void releaseSurvivesAnEndedContext()
     }
 }
 
+// NX8: the actual renderer emits a budget release under host condition Y before any
+// owner tick. No synthetic receipt assignment can accidentally make this case pass.
+inline void differentHostReleaseCannotEraseRetainedCorrection()
+{
+    constexpr std::uint64_t X = 91, Y = 92;
+    ClockCase c (false, true, true, X); // X measured a correction of 1000.
+    const auto restart = [&] (std::uint64_t conditions)
+    {
+        const auto before = c.playback.context;
+        c.owner.candidateRestarted (before.format, before.authority, c.host.peer);
+        c.r.readiness.carryInto (before.format + 1);
+        ++c.playback.context.format;
+        c.host.conditions = conditions;
+        c.r.newSession();
+        c.block (true, true);
+    };
+    restart (Y);
+    c.r.arm();
+    for (int n = 0; n < 8 && ! c.r.budgetSpent(); ++n) c.block (true, true);
+    require (c.r.budgetSpent(), "NX8: Y spends its own unanswered budget");
+    c.movedWithoutProof(); c.mustReadK (c.block (true, true));
+    const auto yRelease = c.r.releasedAt();
+    require (yRelease != 0 && c.owner.keptValue().frames == 1000,
+             "NX8: Y leaves a genuine audio-side notice before the owner handles it");
+    auto ended = c.input (PreAlignEvent::tick);
+    ended.context.ownerA = 0; ended.active = false; ended.pending = false;
+    c.send (ended);
+    require (c.owner.keptValue().frames == 1000, "NX8: END has no live matching owner");
+
+    restart (X);
+    c.r.arm();
+    for (int n = 0; n < 8 && ! c.r.budgetSpent(); ++n) c.block (true, true);
+    require (c.r.budgetSpent() && c.r.releasedAt() == yRelease,
+             "NX8: no intervening release under X");
+    const auto answer = c.tick();
+    require (answer.request && answer.resend && answer.value.frames == 1000
+             && c.owner.keptValue().frames == 1000,
+             "NX8: unrelated Y release cannot erase X's retained correction on return");
+    c.block (true, true);
+    require (c.r.value().frames == 1000, "NX8: X actually reads its correction, not bare K");
+}
 inline void resendBeforeProofKeepsTheRelease()
 {
     ClockCase x (true, true, false), y (true, false, false);

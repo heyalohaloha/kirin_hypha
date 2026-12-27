@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HyphaDisplayNumber.h"
 #include "pre_display/PreDisplayModel.h"
 
 // The facts the OS guide's information menu lists, in order. A MASKING guide lists the measured band
@@ -10,7 +11,7 @@ namespace hypha::guide_information
 {
 inline juce::String bandText (const pre_display::GuidePresentationFact& fact)
 {
-    return juce::String (fact.lowHz, 0) + " to " + juce::String (fact.highHz, 0) + " Hz";
+    return hypha::display_number::fixedAscii (fact.lowHz, 0) + " to " + hypha::display_number::fixedAscii (fact.highHz, 0) + " Hz";
 }
 
 inline juce::StringArray facts (const pre_display::DisplaySnapshot& display,

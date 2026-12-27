@@ -294,6 +294,16 @@ inline void verify()
     psb.setPairingLoopBlock (hypha::live_compare::LoopPairingBlock::aaxLoop);
     require (psb.psbStatusText() == "Loop Playback on: turn it off to compare",
              "the PSB difference asks for loop playback off, as SHARP does");
+    KirinPsbView expired {};
+    expired.status = KIRIN_SPECTRUM_UNAVAILABLE; expired.is_delta = 1;
+    psb.setPsbSnapshot (expired);
+    require (psb.psbStatusText() == "Loop Playback on: turn it off to compare",
+             "the loop guidance stays after the preparation budget ends with the range still looping");
+    psb.setPairingLoopBlock (hypha::live_compare::LoopPairingBlock::none);
+    require (psb.psbStatusText() == "No PSB. Check PRE and play again", "without a loop the unavailable reason is kept");
+    expired.status = KIRIN_SPECTRUM_WARMING_UP;
+    psb.setPsbSnapshot (expired);
+    psb.setPairingLoopBlock (hypha::live_compare::LoopPairingBlock::aaxLoop);
     psb.setAbsoluteObservation (true);
     require (psb.psbStatusText() == "PSB WARMING", "the absolute PSB never asks for a loop change");
     psb.setAbsoluteObservation (false); psb.setPairingLoopBlock (hypha::live_compare::LoopPairingBlock::none);
@@ -301,7 +311,7 @@ inline void verify()
     require (comparison_presentation::statusText (KIRIN_COMPARISON_STATE_REJECTED,
         KIRIN_COMPARISON_REASON_PRE_INACTIVE).contains ("CHECK PRE IS ENABLED"), "inactive PRE has an actionable reason");
     require (comparison_presentation::statusText (KIRIN_COMPARISON_STATE_REJECTED,
-        KIRIN_COMPARISON_REASON_LOCAL_INACTIVE).contains ("COMPARISON PAUSED"), "stopped POST does not promise an update");
+        KIRIN_COMPARISON_REASON_LOCAL_INACTIVE).contains ("POST stopped"), "stopped POST does not promise an update");
     const auto owner = juce::String ("Fixture (A/B)");
     require (i18n::translate ("ANALYSIS IN USE / " + owner, i18n::Language::japanese)
         == juce::String::fromUTF8 (u8"解析を使用中 ／ ") + owner, "Japanese prose uses one slash style without changing owner names");

@@ -108,10 +108,10 @@ constexpr Scale roleScale (TextRole role, Composition composition) noexcept
             }
             break;
         case TextRole::metricLabel: return { 11.0f, 11.0f, 11.5f, 13.0f, 16.0f };
-        case TextRole::unit: return { 11.0f, 11.0f, 11.0f, 12.0f, 14.0f };
-        case TextRole::historyAxis: return { 12.0f, 12.0f, 12.0f, 12.0f, 14.0f };
+        case TextRole::unit: return { 11.0f, 11.0f, 11.0f, 12.0f, 15.0f };
+        case TextRole::historyAxis: return { 12.0f, 12.0f, 12.0f, 12.0f, 15.0f };
         case TextRole::historyLegend: return { 12.0f, 12.0f, 12.0f, 13.0f, 16.0f };
-        case TextRole::axis: return { 11.0f, 11.0f, 11.0f, 12.0f, 14.0f };
+        case TextRole::axis: return { 11.0f, 11.0f, 11.0f, 12.0f, 15.0f };
         case TextRole::legend: return { 11.0f, 11.0f, 11.5f, 13.0f, 16.0f };
         case TextRole::readout: return { 11.0f, 11.0f, 12.0f, 14.0f, 17.0f };
         case TextRole::referenceRangeValue: return { 11.0f, 11.0f, 12.0f, 14.0f, 17.0f };
@@ -122,7 +122,7 @@ constexpr Scale roleScale (TextRole role, Composition composition) noexcept
         case TextRole::selector: return { 11.0f, 12.0f, 13.0f, 15.0f, 18.0f };
         case TextRole::menu: return { 16.0f, 16.0f, 16.0f, 16.0f, 16.0f };
         case TextRole::tooltip: return { 11.5f, 11.5f, 11.5f, 11.5f, 11.5f };
-        case TextRole::captureMetadata: return { 11.0f, 11.0f, 11.0f, 12.0f, 14.0f };
+        case TextRole::captureMetadata: return { 11.0f, 11.0f, 11.0f, 12.0f, 15.0f };
         case TextRole::listenAction: return roleScale (TextRole::action, composition);
         case TextRole::noticeBody: return roleScale (TextRole::action, composition);
         case TextRole::noticeCompact: return roleScale (TextRole::legend, composition);

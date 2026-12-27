@@ -12,8 +12,8 @@
  *              （SessionSummary は Record finalize 後に成立。finalize は Measure Thread のみ）.
  *   - 識別子:  set_identity / get_identity（state chunk 方式A）.
  *   - IO:      enable_pre_writes（PRE）/ enable_post_writes（POST）.
- *   - ペアリング: set_pair_target / set_pre_name / keep / stop / poll_delta（POST Keep → PRE ack）.
- *   - 一斉操作: keep_all / stop_all（broadcast + self）/ enumerate_pre_candidates /
+ *   - ペアリング: set_pair_target / set_pre_name / stop / poll_delta.
+ *   - 一斉操作: stop_all（broadcast + self）/ enumerate_pre_candidates /
  *              enumerate_post_pair_claims（B-102 / 新↔新）.
  *   - LED poller: measure_alive / record_acknowledged / preset_available（B-054 / read-only）.
  *   - Mark:    add_mark (Good/Fix/Hold at producer sample position).
@@ -27,18 +27,18 @@
  */
 #ifndef KIRIN_HYPHA_FFI_H
 #define KIRIN_HYPHA_FFI_H
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "kirin_hypha_channels.h"
 #include "kirin_hypha_capture_clock.h"
 #include "kirin_hypha_reference_ffi.h"
-
+#include "kirin_hypha_record_binding_ffi.h"
+#include "kirin_hypha_measure_display_ffi.h"
+#include "kirin_hypha_watch_reference_ffi.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* C / C++ shell が Rust ABI の数値を直書きしないための共有状態契約. */
 #define KIRIN_SIGNAL_STATE_INACTIVE 0u
 #define KIRIN_SIGNAL_STATE_ACTIVE 1u
 #define KIRIN_SIGNAL_STATE_BYPASSED 2u
@@ -47,9 +47,6 @@ extern "C" {
 #define KIRIN_PAIR_STATUS_WAITING 1u
 #define KIRIN_PAIR_STATUS_PAIRED 2u
 
-#define KIRIN_KEEP_PHASE_IDLE 0u
-#define KIRIN_KEEP_PHASE_PREPARING 1u
-#define KIRIN_KEEP_PHASE_ARMED 2u
 
 #include "kirin_hypha_delta_ffi.h"
 #define KIRIN_SPECTRUM_BAND_COUNT 256u
@@ -63,7 +60,7 @@ extern "C" {
 #define KIRIN_SPECTRUM_CHANNEL_LR 0u
 #define KIRIN_SPECTRUM_CHANNEL_MID 1u
 #define KIRIN_SPECTRUM_CHANNEL_SIDE 2u
-#define KIRIN_ANALYSIS_SLOT_COUNT 2u
+#define KIRIN_ANALYSIS_SLOT_COUNT 8u
 #define KIRIN_ANALYSIS_OWNER_NAME_CAPACITY 65u
 
 #define KIRIN_RECORD_DISPLAY_WATCH 0u
@@ -99,7 +96,7 @@ extern "C" {
 #define KIRIN_METER_HISTORY_0_1_HZ_CAPACITY 8640u
 #define KIRIN_METER_HISTORY_MAX_ENTRIES 8640u
 
-#define KIRIN_OBSERVATORY_FRAME_VERSION 7u /* 7 = KirinMeterSession.song_psr（ABI 8） */
+#define KIRIN_OBSERVATORY_FRAME_VERSION 8u /* 8 = KirinMeterSession.tail_*（ABI 9） */
 #define KIRIN_LRA_UNAVAILABLE 0u
 #define KIRIN_LRA_WARMING 1u
 #define KIRIN_LRA_READY 2u
@@ -161,8 +158,7 @@ typedef struct {
 
 /* 旧 nih-plug state chunk を読む。message thread/state restore 専用。
  * 認識できる identity/pair field が1件以上あり、JSON契約が正しいときだけ true。 */
-bool kirin_hypha_decode_legacy_nih_state(const uint8_t* data, size_t len,
-                                         KirinLegacyNihState* out);
+bool kirin_hypha_decode_legacy_nih_state(const uint8_t* data, size_t len, KirinLegacyNihState* out);
 
 /* POST の Δ（3d-b）. 各 double の「値なし」は NaN.
  * mode は KIRIN_DELTA_MODE_* のいずれか. */
@@ -178,7 +174,7 @@ typedef struct {
   double psb_bark[20];  /* POST - PRE PSB share per Bark band */
 } KirinDelta;
 
-/* Observatory 1 UI poll分。接続状態は別のcontrol-plane事実。meter_stalled: ACTIVEでも計測が1秒進まない（LIVEでない）。keep_first_pass_only: KeepのTRACEは最初の1周まで。 */
+/* Observatory 1 UI poll分。接続状態は別のcontrol-plane事実。meter_stalled: ACTIVEでも計測が1秒進まない（LIVEでない）。record_first_pass_only: RecordのTRACEは最初の1周まで。 */
 typedef struct {
   uint32_t version;       /* KIRIN_OBSERVATORY_FRAME_VERSION */
   uint8_t signal_state;   /* KIRIN_SIGNAL_STATE_* */
@@ -188,7 +184,7 @@ typedef struct {
   double lra_elapsed_seconds;
   KirinMeterSession meter;
   KirinDelta delta;
-  uint8_t comparison_reason; uint8_t meter_stalled; uint8_t keep_first_pass_only; uint8_t comparison_reserved[5];
+  uint8_t comparison_reason; uint8_t meter_stalled; uint8_t record_first_pass_only; uint8_t comparison_reserved[5];
   uint64_t comparison_generation; uint64_t comparison_identity;
 } KirinObservatoryFrame;
 
@@ -242,14 +238,14 @@ typedef struct {
 typedef struct {
   KirinAbsoluteView latest;
   uint32_t count;
-  uint32_t reserved;
+  uint32_t reserved; /* Absolute run serial. Zero means unknown. */
   KirinAbsoluteView frames[KIRIN_ABSOLUTE_BATCH_CAPACITY];
 } KirinAbsoluteBatch;
 
-/* 2枠が使用中のとき、そのkernel leaseを保持するpair名。UTF-8 null終端、slot順。 */
+/* Occupied kernel slots are counted separately from available UTF-8 names. */
 typedef struct {
-  uint8_t count;
-  uint8_t reserved[7];
+  uint8_t count, occupied;
+  uint8_t reserved[6];
   char names[KIRIN_ANALYSIS_SLOT_COUNT][KIRIN_ANALYSIS_OWNER_NAME_CAPACITY];
 } KirinAnalysisOwners;
 
@@ -267,8 +263,7 @@ typedef struct {
 
 #include "kirin_hypha_attack_ffi.h"
 
-/* Keep/Record専用の世代付き表示スナップショット.
- * 計測・TRACE・plugin_dataの正本とは独立し、GUIがStop後の最終Iを保持するためだけに使う. */
+/* Record display only: independent of measurement, trace and storage originals. */
 typedef struct {
   uint8_t phase;       /* KIRIN_RECORD_DISPLAY_* */
   uint8_t has_measure;
@@ -279,6 +274,7 @@ typedef struct {
   KirinSessionSummary session;
   KirinDelta delta;
   uint8_t pair_matches_current; /* held Δ belongs to the currently selected exact PRE */
+  uint8_t close_artifact; /* 0 unknown, 1 published, 2 pending, 3 diagnostic, 4 write failed */
 } KirinRecordDisplay;
 
 /* pair 候補 1 件（B-102 / GUI ドロップダウン用）. instance_id は null 終端（最大 63 文字）.
@@ -289,7 +285,7 @@ typedef struct {
   uint8_t has_name;
 } KirinPreCandidate;
 
-/* POST pair claim 1 件（GUI ドロップダウンの keepability 表示用）.
+/* POST pair claim 1 件（GUI ドロップダウンの ペアの使用状況 表示用）.
  * pair_pre_name は POST が選択中の PRE 名（has_pair_pre_name=0 のとき内容不定）. */
 typedef struct {
   char instance_id[64];
@@ -317,7 +313,7 @@ uint8_t kirin_hypha_get_signal_state(KirinHypha* handle);
 uint8_t kirin_hypha_load_license(void);
 
 /* ライセンス設定（0=Os 1=Sense 2=Unknown / 未知値は安全側 Unknown）.
- * identity.rs:46 の enum 宣言順に一致. 次回 Keep の開始 gate にだけ反映する. */
+ * identity.rs の enum 宣言順に一致. */
 void kirin_hypha_set_license(KirinHypha* handle, uint8_t license);
 
 /* Record 終了（無条件 Watch・冪等）. 直近 finalize 値は session_summary に保持され
@@ -357,7 +353,7 @@ bool kirin_hypha_restore_pair_candidate(KirinHypha*, const char*, const char*);
 /* DAW state の exact locator + 任意表示名を復元する。名前探索は行わない。 */
 bool kirin_hypha_restore_pair_candidate_v2(KirinHypha*, const char*, const char*, const char*);
 
-/* Pair status は KIRIN_PAIR_STATUS_* のいずれか. KEEP/Record 状態とは独立. */
+/* Pair status は KIRIN_PAIR_STATUS_* のいずれか. Record 状態とは独立. */
 uint8_t kirin_hypha_pair_status(KirinHypha* handle);
 
 /* POST がラッチ中の exact PRE instance_id を out へ書く. 未ラッチ=false. */
@@ -384,18 +380,16 @@ bool kirin_hypha_measure_alive(KirinHypha* handle);
  * 殻は「playing かつ live」で POST pair 変更をロックする. null / panic は false. */
 bool kirin_hypha_heartbeat_live(KirinHypha* handle);
 
-/* B-118 Phase 3 (②): 現プロジェクトが Record 排他上限（12）に達しているか（advisory / UI Thread）.
- * keep 経路は reserve→count>MAX を正本にするため、同一 pairing の再Keepを 12 枠ちょうどで
- * pre-reject しない. null / panic は false. */
+/* B-118 Phase 3 (②): 現プロジェクトが Record 排他上限（12）に達しているか（advisory / UI Thread）. */
 bool kirin_hypha_record_exclusion_conflict(KirinHypha* handle);
 
 /* B-118 Phase 3 (③): io_thread 連続失敗の固定文言（G-115-29）を out（最大 out_len-1 + null 終端）へ書く.
  * 文言あり=true / 通常(None)・null・panic=false（out 不変）. read-only poller・UI Thread. */
 bool kirin_hypha_record_error_message(KirinHypha* handle, char* out, size_t out_len);
 
-/* Direct Keep/All Keep feedback is a one-shot edge, separate from persistent IO faults.
+/* Pair selection feedback is a one-shot edge, separate from persistent IO faults.
  * Returns and consumes at most one message. */
-bool kirin_hypha_drain_keep_action_notice(KirinHypha* handle, char* out, size_t out_len);
+bool kirin_hypha_drain_pair_action_notice(KirinHypha* handle, char* out, size_t out_len);
 
 /* B-128 (G-115-373 / D3): restore identity の anomaly を当該 instance の分だけ out（最大 len-1 + null
  * 終端）へ 1 件 drain する（per-instance routing）. handle の instance_id に tag された materialize event か
@@ -403,7 +397,7 @@ bool kirin_hypha_drain_keep_action_notice(KirinHypha* handle, char* out, size_t 
  * 無し・null out・panic=false. handle=null は global event のみ. 殻は毎描画 / timer で poll して surface. */
 bool kirin_hypha_drain_path_event(KirinHypha* handle, char* out, size_t len);
 
-/* PRE が POST の record_signal を ack 済みか（B-054 LED / Keeping バナー poller・UI Thread）.
+/* PRE が POST の record_signal を ack 済みか（B-054 LED / Record バナー poller・UI Thread）.
  * enable_pre_writes 前 / POST engine / null は false. */
 bool kirin_hypha_record_acknowledged(KirinHypha* handle);
 
@@ -411,17 +405,8 @@ bool kirin_hypha_record_acknowledged(KirinHypha* handle);
  * UI Thread）. enable_post_writes 前 / PRE engine / null は false. */
 bool kirin_hypha_preset_available(KirinHypha* handle);
 
-/* POST「Keep」: 厳格選定で対 PRE を一意決定し record_signal(pending) を書く（3d-b）.
- * PRE 側 io_thread が autonomous に discover→ack する. Os かつ一意 PRE のとき true /
- * 選定 None（空名/不在/曖昧/Inactive/古t）・非 Os・既 Record(no-op) は false. */
-bool kirin_hypha_keep(KirinHypha* handle);
-
-/* POST が Record 中か（true=Record / false=Watch）. pairing UI の Keep/Stop 出し分け用. */
+/* POST が Record 中か（true=Record / false=Watch）. */
 bool kirin_hypha_is_recording(KirinHypha* handle);
-
-/* Keep transaction phase. PREPARING must not be presented as bounce-ready; ARMED means every
- * exact generation member owns its writer/measure barrier. */
-uint8_t kirin_hypha_keep_phase(KirinHypha* handle);
 
 /* Record take の実レンダー長を通知する（Audio Thread 単独・RT-safe）.
  * rendered はこの block をDAWが実処理したことを示す. position_* は host の
@@ -439,21 +424,19 @@ void kirin_hypha_note_record_window(KirinHypha* handle, bool recording, bool ren
                                     int64_t clock_start_samples, bool clock_end_valid,
                                     int64_t clock_end_samples);
 
+/* POST host transport witness (Audio Thread, RT-safe). Unknown is not stopped. */
+void kirin_hypha_note_post_transport(KirinHypha* handle, bool reported, bool playing);
+
 /* Watch MAX pass boundary notification (Audio Thread, RT-safe). */
 void kirin_hypha_note_transport_block(KirinHypha* handle, bool playing,
                                       bool position_valid, int64_t position_samples,
                                       uint64_t num_frames, bool force_new_pass);
 
 /* Current Watch values + current playback-pass MAX (UI thread). */
-bool kirin_hypha_poll_watch_display(KirinHypha* handle, bool playing,
-                                    KirinWatchDisplay* out);
+bool kirin_hypha_poll_watch_display(KirinHypha* handle, bool playing, KirinWatchDisplay* out);
 
 /* POST「Stop」: pair 解除（record_signal released）+ Watch へ戻す（3d-b）. */
 void kirin_hypha_stop(KirinHypha* handle);
-
-/* POST「All Keep」: all_keep broadcast を書いてから自身の keep を発火（B-102 / 新↔新）.
- * 同一 DAW セッションの他 POST が各自の pair を keep する. 自 keep 成功（有効ペアあり）で true. */
-bool kirin_hypha_keep_all(KirinHypha* handle);
 
 /* POST「All Stop」: all_stop broadcast を書いてから自身の stop を発火（B-102 / 新↔新）. */
 void kirin_hypha_stop_all(KirinHypha* handle);
@@ -462,12 +445,8 @@ void kirin_hypha_stop_all(KirinHypha* handle);
  * out は呼び出し側確保の KirinPreCandidate[cap]. cap 超過は切り捨て. null / cap==0 は 0. */
 size_t kirin_hypha_enumerate_pre_candidates(KirinHypha* handle, KirinPreCandidate* out, size_t cap);
 
-/* All Keep の「N ready」= pair 設定済の Active POST 数（B-102 / egui n_ready と同一・UI Thread）.
- * null は 0. */
-size_t kirin_hypha_count_keep_ready(KirinHypha* handle);
-
 /* POST 側の pair claim を out（最大 cap 件）へ書き、書いた件数を返す（UI Thread）.
- * GUI は PRE候補名と照合して "Can Keep" / "Keep ready" / "In use" を表示する. */
+ * GUI は PRE 候補名と照合して所有状態を表示する. */
 size_t kirin_hypha_enumerate_post_pair_claims(KirinHypha* handle, KirinPostPairClaim* out, size_t cap);
 
 /* POSTのΔをoutへ。値あり=true、競合/未計測=false。post.jsonはPOST生メトリクス。 */
@@ -494,17 +473,26 @@ bool kirin_hypha_poll_spectrum_batch(KirinHypha* handle, KirinSpectrumBatch* out
 /* 最新のexact-aperture POST-PRE Sharpnessを取得。status-onlyもtrue。 */
 bool kirin_hypha_poll_perceptual(KirinHypha* handle, KirinPerceptualView* out);
 bool kirin_hypha_poll_perceptual_batch(KirinHypha* handle, KirinPerceptualBatch* out);
+uint8_t kirin_hypha_poll_perceptual_batch_typed(KirinHypha* handle, uint32_t out_size, KirinPerceptualBatch* out);
 
 /* POST単独の6秒絶対値timelineを取得。status-onlyもtrue。 */
 bool kirin_hypha_poll_absolute_batch(KirinHypha* handle, KirinAbsoluteBatch* out);
+uint8_t kirin_hypha_poll_absolute_batch_typed(KirinHypha* handle, uint32_t out_size, KirinAbsoluteBatch* out);
 
 /* optional Analysisのkernel leaseを現在保持するpair名。競合/nullはfalse。 */
 bool kirin_hypha_poll_analysis_owners(KirinHypha* handle, KirinAnalysisOwners* out);
+/* UI only; typed read, legacy bool ABI unchanged. Output written only on READY.
+ * Empty/nonsaturated occupancy is a successful observation, not MISSING. */
+#define KIRIN_PRESENTATION_READY 0u
+#define KIRIN_PRESENTATION_BUSY 1u
+#define KIRIN_PRESENTATION_MISSING 2u
+#define KIRIN_PRESENTATION_WRONG_SHAPE 3u
+uint8_t kirin_hypha_poll_analysis_owners_typed(KirinHypha* handle, uint32_t out_size, KirinAnalysisOwners* out);
 
 /* Spectrum optional workerの検証カウンタを取得。 */
 bool kirin_hypha_spectrum_stats(KirinHypha* handle, KirinSpectrumStats* out);
 
-/* Keep/Record表示を1スナップショットで取得. UI Thread専用・ロック競合時false. */
+/* Record表示を1スナップショットで取得. UI Thread専用・ロック競合時false. */
 bool kirin_hypha_poll_record_display(KirinHypha* handle, KirinRecordDisplay* out);
 
 /* NOTE: sample-exact active Record API, followed by closed-file compatibility API. */
@@ -532,41 +520,14 @@ bool kirin_hypha_poll_result(KirinHypha* handle, KirinMeasureResult* out);
  * ABI signature は Phase 1 と不変（Record 前は false のまま）. */
 bool kirin_hypha_poll_session(KirinHypha* handle, KirinSessionSummary* out);
 
-/* Record/Keepとは独立した常設メーターを取得。Emptyも有効なsnapshotとしてtrue。 */
+/* Recordとは独立した常設メーターを取得。Emptyも有効なsnapshotとしてtrue。 */
 bool kirin_hypha_poll_meter_session(KirinHypha* handle, KirinMeterSession* out);
 
 /* signal / meter / delta / readinessを同一UI poll境界で取得する。
  * signal stateが組立中に遷移した場合はfalseにして混在フレームを公開しない。 */
-bool kirin_hypha_poll_observatory_frame(KirinHypha* handle,
-                                        KirinObservatoryFrame* out);
+bool kirin_hypha_poll_observatory_frame(KirinHypha* handle, KirinObservatoryFrame* out);
 
-/* TIME履歴を古い順で最大out_capacity件取得。競合時はfalse、out_countを変更しない。 */
-bool kirin_hypha_poll_meter_history(KirinHypha* handle,
-                                    uint8_t resolution,
-                                    KirinMeterHistoryEntry* out,
-                                    uint32_t out_capacity,
-                                    uint32_t* out_count);
-
-/* 指定時間範囲を維持しつつ、min/max/meanを画面列数以下へ集約して返す。 */
-bool kirin_hypha_poll_meter_history_decimated(KirinHypha* handle,
-                                              uint8_t resolution,
-                                              uint32_t max_entries,
-                                              KirinMeterHistoryEntry* out,
-                                              uint32_t out_capacity,
-                                              uint32_t* out_count);
-
-/* POST−PRE TIME履歴。同一presentation sample終端で結合できた点だけを返す。 */
-bool kirin_hypha_poll_meter_delta_history(KirinHypha* handle,
-                                          uint8_t resolution,
-                                          KirinMeterHistoryEntry* out,
-                                          uint32_t out_capacity,
-                                          uint32_t* out_count);
-bool kirin_hypha_poll_meter_delta_history_decimated(KirinHypha* handle,
-                                                    uint8_t resolution,
-                                                    uint32_t max_entries,
-                                                    KirinMeterHistoryEntry* out,
-                                                    uint32_t out_capacity,
-                                                    uint32_t* out_count);
+#include "kirin_hypha_meter_history_access_part.h"
 
 /* 利用者操作で常設メーターだけをReset。競合・未生成時はfalse。 */
 bool kirin_hypha_reset_meter_session(KirinHypha* handle);

@@ -2,13 +2,27 @@
 // name, counts nothing as heard, and START BLIND begins a new anonymous trial of the same range
 // whose first pass starts at the range start.
 
-const TRIAL_H: &str = include_str!("../../juce_shell/src/local_blind/LocalBlindTrial.h");
-const TRIAL_CPP: &str = include_str!("../../juce_shell/src/local_blind/LocalBlindTrial.cpp");
-const COMMAND_H: &str = include_str!("../../juce_shell/src/local_blind/TrialCommandState.h");
-const COMPONENT_CPP: &str = include_str!("../../juce_shell/src/HyphaLocalBlindComponent.cpp");
-const PRESENTATION_CPP: &str = include_str!("../../juce_shell/src/HyphaLocalBlindPresentation.cpp");
-const STEPS_CPP: &str = include_str!("../../juce_shell/src/HyphaLocalBlindSteps.cpp");
-const EDITOR_CPP: &str = include_str!("../../juce_shell/src/PluginEditorLocalBlind.cpp");
+const TRIAL_H: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/local_blind/LocalBlindTrial.h"
+));
+const TRIAL_CPP: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/local_blind/LocalBlindTrial.cpp"
+));
+const COMMAND_H: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/local_blind/TrialCommandState.h"
+));
+const COMPONENT_CPP: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/HyphaLocalBlindComponent.cpp"
+));
+const PRESENTATION_CPP: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/HyphaLocalBlindPresentation.cpp"
+));
+const STEPS_CPP: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/HyphaLocalBlindSteps.cpp"
+));
+const EDITOR_CPP: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/PluginEditorLocalBlind.cpp"
+));
 
 // The body of the first function whose definition starts with signature (brace matched).
 fn function_body<'a>(source: &'a str, signature: &str) -> &'a str {

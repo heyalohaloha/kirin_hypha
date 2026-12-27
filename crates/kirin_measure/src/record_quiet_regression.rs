@@ -319,3 +319,73 @@ fn quiet_floor_keeps_finite_core_and_fills_only_missing_values() {
         assert_eq!(silence.result.crest, Some(TRACE_SILENCE_CREST_DB));
     }
 }
+
+#[test]
+fn n1852_trace_floor_does_not_restore_unsupported_rate_values() {
+    for rate in [
+        11_025, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000,
+    ] {
+        for floor in [true, false] {
+            for source in [
+                MeasureResult::default(),
+                MeasureResult {
+                    lufs_m: Some(-70.),
+                    lufs_s: Some(-70.),
+                    true_peak: Some(-69.),
+                    tp_session_max: Some(-69.),
+                    crest: Some(1.),
+                    psr: Some(1.),
+                    ..Default::default()
+                },
+            ] {
+                let legacy = RecordTraceSample::measured_observed(
+                    1,
+                    100,
+                    4800,
+                    Some(rate as u64 / 10),
+                    source.clone(),
+                    floor,
+                    false,
+                );
+                let actual = RecordTraceSample::measured_observed_for_rate(
+                    1,
+                    100,
+                    4800,
+                    Some(rate as u64 / 10),
+                    source,
+                    floor,
+                    false,
+                    rate,
+                );
+                if rate % 10 != 0 {
+                    assert!(actual.result.lufs_m.is_none() && actual.result.lufs_s.is_none());
+                }
+                if rate > 192_000 {
+                    assert!(
+                        actual.result.true_peak.is_none() && actual.result.tp_session_max.is_none()
+                    );
+                }
+                if rate % 10 != 0 || rate > 192_000 {
+                    assert!(actual.result.psr.is_none());
+                } else {
+                    assert_eq!(
+                        actual.result.lufs_m.map(f64::to_bits),
+                        legacy.result.lufs_m.map(f64::to_bits)
+                    );
+                    assert_eq!(
+                        actual.result.lufs_s.map(f64::to_bits),
+                        legacy.result.lufs_s.map(f64::to_bits)
+                    );
+                    assert_eq!(
+                        actual.result.true_peak.map(f64::to_bits),
+                        legacy.result.true_peak.map(f64::to_bits)
+                    );
+                    assert_eq!(
+                        actual.result.crest.map(f64::to_bits),
+                        legacy.result.crest.map(f64::to_bits)
+                    );
+                }
+            }
+        }
+    }
+}

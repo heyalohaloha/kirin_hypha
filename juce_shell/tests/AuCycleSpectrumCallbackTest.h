@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "LiveTimingFixtureAccess.h"
 #include <chrono>
 #include <cmath>
@@ -66,7 +67,8 @@ inline void verifyAuCycleSpectrumCallbacks()
                                     "fixture exercises the unavailable comparison-local clock");
                 LiveTimingFixtureAccess::serviceProcessorTimer (post);
                 std::this_thread::sleep_for (std::chrono::milliseconds (6));
-                KirinSpectrumBatch batch {};
+                auto batchHeap = std::make_unique<KirinSpectrumBatch>();
+                auto& batch = *batchHeap;
                 if (post.pollSpectrumBatch (batch))
                 {
                     require (batch.latest.has_data == 0, "unpaired AU cannot publish delta");

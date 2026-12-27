@@ -11,6 +11,10 @@ inline void verify()
     require (closeTo (r::referenceGainHeadroomDb (-6.0, -2.0), 5.0) && closeTo (r::referenceGainHeadroomDb (-6.0, -0.5), 5.5)
                  && closeTo (r::referenceGainHeadroomDb (-0.5, -3.0), 0.0) && closeTo (r::referenceGainHeadroomDb (NAN, -3.0), 0.0),
              "the ceiling is the louder of -1 dBTP, A's peak and the reference's own peak");
+    require (closeTo(r::referenceGainHeadroomDb(-6.0,0.5,true),5.4)
+                 && closeTo(r::referenceGainHeadroomDb(-0.3,0.5,true),0.0)
+                 && closeTo(r::referencePeakShortfallDb(6.0,-6.0,0.5,0.0,true),0.6),
+             "rate conversion preserves a 0.6 dB TP margin without changing same-rate behavior");
     require (r::trackingStep (2.3, 2.0, -6.0, -2.0).action == r::TrackingAction::keep
                  && r::trackingStep (NAN, 2.0, -6.0, -2.0).action == r::TrackingAction::keep
                  && r::trackingStep (150.0, 2.0, -6.0, -2.0).action == r::TrackingAction::keep,

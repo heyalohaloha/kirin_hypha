@@ -1,3 +1,4 @@
+import {readSplitSource} from './h830/read_split_source.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -82,7 +83,7 @@ test('real collision UUID lease paths fit the short CI root without changing ide
 });
 
 test('all Windows CI consumers share the measured root and refuse existing output', () => {
-  const workflow = fs.readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const workflow = readSplitSource(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const job = workflow.slice(workflow.indexOf('  windows-vst3-preflight:\n'));
   const configured = job.match(/^      HYPHA_WINDOWS_BUILD_DIR: (.+)$/m)?.[1];
   assert.equal(configured?.replaceAll('/', '\\'), windowsBuildPrefix);
@@ -139,7 +140,7 @@ test('links are measured without traversal and linked audit roots are refused', 
   fs.symlinkSync(outside, path.join(f.root, 'link'), 'junction');
   assert.deepEqual(scan(f.root), ['link']);
   assert.throws(() => run('setup', path.join(f.root, 'link'), path.join(f.root, 'ledger')), /linked/);
-  assert.equal(fs.readFileSync(path.join(outside, 'untouched'), 'utf8'), 'keep');
+  assert.equal(readSplitSource(path.join(outside, 'untouched'), 'utf8'), 'keep');
 });
 
 test('CTest auto-selects the budget, fails overlong native output, and runs cleanup after failure', t => {
@@ -152,7 +153,7 @@ test('CTest auto-selects the budget, fails overlong native output, and runs clea
     fs.mkdirSync(path.join(process.env.KIRIN_HYPHA_PATH_BUDGET_ROOT, 'x'.repeat(220)));
     process.exit(Number(process.argv[2]));`);
   // Use real fixture wiring, substituting only the repository-relative script location.
-  const cmakeText = fs.readFileSync(cmake, 'utf8').replace('${CMAKE_CURRENT_SOURCE_DIR}/../scripts/native_path_budget.mjs', script.replaceAll('\\', '/'));
+  const cmakeText = readSplitSource(cmake, 'utf8').replace('${CMAKE_CURRENT_SOURCE_DIR}/../scripts/native_path_budget.mjs', script.replaceAll('\\', '/'));
   fs.writeFileSync(path.join(source, 'Budget.cmake'), cmakeText);
   fs.writeFileSync(path.join(source, 'CMakeLists.txt'), `cmake_minimum_required(VERSION 3.22)
 project(PathBudgetFixture NONE)
@@ -182,7 +183,7 @@ test('owned writers cannot reintroduce target-derived JUCE staging or unaudited 
   for (const area of ['src', 'tests']) {
     const base = path.join(repository, 'juce_shell', area);
     for (const entry of fs.readdirSync(base, { recursive: true }).filter(name => /\.(h|cpp)$/.test(name))) {
-      const text = fs.readFileSync(path.join(base, entry), 'utf8');
+      const text = readSplitSource(path.join(base, entry), 'utf8');
       assert.doesNotMatch(text, /\.replaceWith(?:Text|Data)\s*\(/, entry);
       assert.doesNotMatch(text, /getSiblingFile\s*\(\s*"\."\s*\+\s*juce::Uuid/, entry);
       assert.doesNotMatch(text, /juce::TemporaryFile\s+\w+\s*\([^;]*useHiddenFile|juce::TemporaryFile\s+\w+\s*\(\s*\w+\s*\);/, entry);
@@ -190,4 +191,14 @@ test('owned writers cannot reintroduce target-derived JUCE staging or unaudited 
         assert.doesNotMatch(text, /\.deleteRecursively\s*\(/, entry);
     }
   }
+});
+
+test('large repeated teardown evidence is accumulated without spread argument overflow', t => {
+  const f = fixture(t); run('setup', f.root, f.ledger);
+  const repeated = Array(200000).fill('same/fixture.json');
+  repeated.push('unique/final.json');
+  fs.writeFileSync(path.join(f.ledger, 'large.json'), JSON.stringify(repeated));
+  const result = run('cleanup', f.root, f.ledger);
+  assert.equal(result.count, 2);
+  assert.equal(result.violations.length, 0);
 });

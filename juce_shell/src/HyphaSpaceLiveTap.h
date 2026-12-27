@@ -122,6 +122,18 @@ public:
 
     // now is the same monotonic callback clock. A silent host/bypass that ceases callbacks must
     // not leave the last trace looking live forever. Large host blocks get their actual duration.
+    // UI only. A stable revision represents the same accepted PCM; do not walk
+    // the entire ring again just to discard the duplicate snapshot.
+    bool stillCurrent (const Snapshot& frame, std::uint64_t now) const noexcept
+    {
+        if (frame.samples.empty() || frame.revision == 0 || frame.expired (now) || ! enabled()) return false;
+        const auto requested = demand.load (std::memory_order_acquire);
+        if (sequence.load (std::memory_order_acquire) != frame.revision
+            || publishedDemand.load (std::memory_order_relaxed) != requested) return false;
+        return enabled() && demand.load (std::memory_order_acquire) == requested
+            && sequence.load (std::memory_order_acquire) == frame.revision;
+    }
+
     Read read (Snapshot& output, std::uint64_t now) const
     { return readObserved (output, now, [] (std::size_t) {}); }
 

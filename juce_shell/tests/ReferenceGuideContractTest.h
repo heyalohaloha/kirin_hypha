@@ -1,6 +1,8 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaLanguage.h"
+#include "../src/HyphaReferenceAppEndHeader.h"
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaReferenceRuntimeView.h"
 #include "../src/HyphaReferenceStages.h"
@@ -8,6 +10,8 @@
 #include "../src/HyphaTextStyle.h"
 #include "ReferenceControlLookup.h"
 #include "ReferenceGuideStates.h"
+#include "ReferenceAppPickerGuideFixture.h"
+#include "OrdinaryAppNoticeContract.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -63,7 +67,7 @@ inline void verifyGuideStates()
     for (const auto* name : { "stopped", "no_check", "no_library" })
     {
         auto hidden = named (name);
-        hidden.bSelected = true;
+        hidden.bSelected = hidden.audibleHeard = true;
         require (! guide (hidden).shown, "an audible B or C is never covered");
         hidden = named (name);
         hidden.blindPhase = reference_ui::BlindPhase::active;
@@ -84,10 +88,78 @@ inline void verifyGuideStates()
                         == "C: Waiting for Kirin OS"
                  && reference_ui::unavailableText (named ("stopped"), true) == "V: Play A or choose a Version"
                  && reference_ui::unavailableText (named ("stopped"), false)
-                        == "C: Ready when the DAW plays"
+                        == "C: Play the song to compare"
                  && reference_ui::unavailableText (named ("loading_audio"), true)
                         == "V: Loading audio here; keep playing",
              "the reasons on hover and after a click name the source and its step");
+}
+
+inline void verifyAppEndGuide()
+{
+    using Step = reference_ui::SourceStep;
+    using App = app_compare::PostAppSnapshot;
+    using Reason = app_compare::PostHelperLifecycle::Reason;
+    auto state = reference_review::playing (reference_review::library());
+    state.checkStep = Step::preparing;
+    state.versionStep = Step::registerVersion;
+    App ended;
+    ended.phase = App::Phase::idle;
+    ended.reason = Reason::stopped; // Compare menu END
+    ended.generation = 5;
+    ended.hostLive = true;
+    const auto withApp = [&] (const App& app) {
+        auto s = state;
+        s.appEndReturnedToA = reference_ui::appEndReturnedToDaw (app);
+        return reference_ui::guide (s);
+    };
+    require (withApp (ended).heading == "Preparing C", "an idle expiry alone cannot claim normal A");
+    ended.aOutputConfirmed = true;
+    const auto shown = withApp (ended);
+    require (shown.shown && shown.heading == "Your mix, live from the DAW" && shown.detail == "Playing"
+                 && shown.playing && shown.check == Step::preparing,
+             "completed END shows live A at the top while C retains its own background state");
+    state.checkStep = Step::savedChoiceUnavailable;
+    const auto returned = withApp (ended);
+    require (returned.heading == "Your mix, live from the DAW" && returned.detail == "Playing"
+                 && returned.check == Step::savedChoiceUnavailable
+                 && reference_ui::unavailableText (state, false) == "C: Choose again",
+             "confirmed END shows A without hiding the actual C choice action in its tooltip");
+    auto pending = ended;
+    pending.aOutputConfirmed = false;
+    require (withApp (pending).heading == "Saved choice for C unavailable",
+             "without a confirmed return the saved C reason is not hidden");
+    state.switchingSlot = 2;
+    require (withApp (ended).heading == "Saved choice for C unavailable",
+             "an actual C switch still keeps the C reason");
+    state.switchingSlot = 0;
+    state.checkStep = Step::preparing;
+    const i18n::ScopedLanguage ja (i18n::Language::japanese);
+    require (i18n::tr (shown.heading) == juce::String::fromUTF8 (u8"今のミックス（DAWの音）")
+                 && i18n::tr (shown.detail) == juce::String::fromUTF8 (u8"再生中"),
+             "the same END heading and detail have Japanese copy");
+    auto notEnded = ended;
+    notEnded.reason = Reason::none;
+    require (withApp (notEnded).heading == "Preparing C", "no comparison leaves the normal C guide");
+    notEnded.reason = Reason::returned;
+    require (withApp (notEnded).heading == "Preparing C", "Change App is not explicit END");
+    notEnded = ended;
+    notEnded.localDawOutputPending = true;
+    require (withApp (notEnded).heading == "Preparing C", "pending ordinary output is not a playing-A headline");
+    notEnded = ended;
+    notEnded.phase = App::Phase::recovering;
+    require (withApp (notEnded).heading == "Preparing C", "retirement alone does not replace the guide");
+    state.playbackWait = reference_ui::PlaybackWait::postBypassed;
+    require (withApp (ended).heading == "Preparing C", "bypassed POST is not live A proof");
+    state.playbackWait = reference_ui::PlaybackWait::unknown;
+    state.switchingSlot = 2;
+    require (withApp (ended).heading == "Preparing C", "C transitioning keeps its guide");
+    state.switchingSlot = 0;
+    state.pendingAudition = { 2, reference_audition::PendingAuditionView::Stage::checking };
+    require (withApp (ended).heading == reference_ui::pendingAuditionHeading (state),
+             "a real C audition wait remains the first thing the guide says");
+    state.pendingAudition = {};
+    state.aAvailable = state.transportPlaying = false;
+    require (withApp (ended).heading == "Play the song in your DAW", "stopped is not playing after END");
 }
 
 inline void verifySourceStepReasons()
@@ -173,8 +245,10 @@ inline void verifyUnavailableButtons()
     require (version != nullptr && version->getTooltip() == reference_ui::help_text::versionMixContext,
              "the Version selector describes the mix context");
     { const i18n::ScopedLanguage japanese (i18n::Language::japanese);
-      require (text_style::shownText (b->getTooltip()) == juce::String::fromUTF8 (u8"VはHyphaを2Mixに置くと動作しやすい"),
-               "the V mix context is translated"); }
+      require (text_style::shownText (b->getTooltip()) == juce::String::fromUTF8 (u8"VはHyphaを2Mixに置くと安定します"),
+               "the V mix context is translated");
+      require (i18n::tr ("Play the song to compare") == juce::String::fromUTF8 (u8"比較するにはDAWで曲を再生"),
+               "REFERENCE hover action names DAW playback in Japanese"); }
     b->onClick();
     require (selectedB && explained.isEmpty(), "a ready B is selected without a reason");
     auto viewed = named ("stopped");
@@ -281,7 +355,8 @@ inline void verifyActionFits()
 {
     for (const auto& preset : observatory::sizePresets)
     {
-        observatory::View shell (observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize (preset.width, preset.height);
         shell.setDomain (observatory::Domain::reference);
         shell.setExternalAnalysisBodyActive (true);
@@ -290,7 +365,7 @@ inline void verifyActionFits()
         const auto context = presentation::forEditor (preset.width, preset.height);
         component.setPresentationContext (context);
         component.setSize (body.getWidth(), body.getHeight());
-        for (const auto* text : { "RETRY PREPARATION", "LOWER A 8.0 DB" })
+        for (const auto* text : { "RETRY PREPARATION", "LOWER A 8.0 dB" })
         {
             auto state = named ("loading_audio");
             state.actionText = text;
@@ -321,7 +396,8 @@ inline void verifyGuideFits()
         const i18n::ScopedLanguage shown (language);
         for (const auto& preset : observatory::sizePresets)
         {
-            observatory::View shell (observatory::Role::post);
+            const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+            auto& shell = *shellHeap;
             shell.setSize (preset.width, preset.height);
             shell.setDomain (observatory::Domain::reference);
             shell.setExternalAnalysisBodyActive (true);
@@ -401,6 +477,17 @@ inline void verifyReferenceGuideContract()
 {
     verifyVersionGraphStaysWithA();
     reference_guide_contract::verifyGuideStates();
+    reference_guide_contract::verifyAppEndGuide();
+    app_picker_guide_contract::snapshots (reference_guide_contract::require);
+    ordinary_app_notice_contract::verifyEmptyAndFailedLists (reference_guide_contract::require);
+    auto picker = reference_review::playing (reference_review::library());
+    picker.checkStep = reference_ui::SourceStep::preparing;
+    picker.appPickerGuideLine = reference_ui::AppPickerGuideLine::chooseApp;
+    reference_guide_contract::require (reference_ui::guide (picker).heading == "Choose an app to start",
+                                       "no-selection after END restores an APP prompt, not passive C preparation");
+    picker.candidatePreparationPending = true;
+    reference_guide_contract::require (reference_ui::guide (picker).heading == "Preparing C",
+                                       "real new C preparation wins over the APP prompt");
     reference_guide_contract::verifySourceStepReasons();
     reference_guide_contract::verifyUnavailableButtons();
     reference_guide_contract::verifyBGuideRow();

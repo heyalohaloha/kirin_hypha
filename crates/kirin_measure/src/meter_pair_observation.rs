@@ -1,5 +1,6 @@
 //! One producer for exact-pair history. Kept separate from transport and serialization.
 use super::*;
+use crate::pass_facts::{CommonWindow, PassFacts, PassPoint};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 struct JoinedPoint {
@@ -20,10 +21,12 @@ pub(super) struct DeltaHistoryState {
     /// Allocate its bounded retention only after receiving a qualified TIME publication.
     pub(super) time_history: Option<Box<MeterHistory>>,
     pub(super) time: time_pair::TimeComparisonState,
+    pub(super) w5: Option<w5_level_reader::W5LevelDelta>,
     joined_order: VecDeque<JoinedPoint>,
     joined: HashSet<JoinedPoint>,
     consumed_pre_order: VecDeque<JoinedPoint>,
     consumed_pre: HashSet<JoinedPoint>,
+    common: CommonWindow,
 }
 
 impl DeltaHistoryState {
@@ -42,7 +45,9 @@ impl DeltaHistoryState {
         prepared: &mut Option<(u64, Box<MeterHistory>)>,
     ) {
         if !pre.is_some_and(TimePublication::valid) {
-            self.time.fail(TimeComparisonReason::Incompatible);
+            self.time.join_diagnostic = JoinStage::PublicationInvalid;
+            self.time
+                .fail_without_pre(TimeComparisonReason::Incompatible);
             return;
         }
         if self.time_history.is_none()
@@ -55,7 +60,8 @@ impl DeltaHistoryState {
         let Some(history) = self.time_history.as_mut() else {
             // A concurrent RESET/pair change retired the prepared allocation. Next IO tick
             // prepares the new generation without reviving the old one or blocking a UI reader.
-            self.time.fail(TimeComparisonReason::Waiting);
+            self.time.join_diagnostic = JoinStage::AuthorityChanged;
+            self.time.fail_without_pre(TimeComparisonReason::Waiting);
             return;
         };
         self.time.ingest(pre, post, history);
@@ -98,25 +104,50 @@ impl DeltaHistoryState {
         self.history.reset();
         self.time_history = None;
         self.time = time_pair::TimeComparisonState::default();
+        self.w5 = None;
         self.joined_order.clear();
         self.joined.clear();
         self.consumed_pre_order.clear();
         self.consumed_pre.clear();
+        self.common.clear();
     }
 
+    pub(super) fn ingest_published(
+        &mut self,
+        pre: &Publication,
+        post: &[MeterHistoryEntry],
+        passes: &[PassPoint],
+    ) {
+        self.join(&pre.points, post, passes, pre.sample_rate);
+    }
+
+    #[cfg(test)]
     pub(super) fn ingest(
         &mut self,
         pre: &[WirePoint],
         post: &[MeterHistoryEntry],
         sample_rate: u32,
     ) {
-        let available_pre = pre.iter().filter(|point| {
-            !self.consumed_pre.contains(&JoinedPoint {
-                generation: point.generation,
-                observed_frames: point.observed_frames,
+        self.join(pre, post, &[], sample_rate);
+    }
+
+    pub(super) fn join(
+        &mut self,
+        pre: &[WirePoint],
+        post: &[MeterHistoryEntry],
+        passes: &[PassPoint],
+        sample_rate: u32,
+    ) {
+        let available_pre: Vec<_> = pre
+            .iter()
+            .filter(|point| {
+                !self.consumed_pre.contains(&JoinedPoint {
+                    generation: point.generation,
+                    observed_frames: point.observed_frames,
+                })
             })
-        });
-        let pre_counts = key_counts(available_pre.clone().map(wire_key));
+            .collect();
+        let pre_counts = key_counts(available_pre.iter().map(|point| wire_key(point)));
         let post_counts = key_counts(
             post.iter()
                 .filter(|point| {
@@ -127,9 +158,9 @@ impl DeltaHistoryState {
                 })
                 .filter_map(history_key),
         );
-        let pre_by_key: HashMap<_, _> = available_pre
-            .map(|point| (wire_key(point), point))
-            .collect();
+        // Both sides name their passage: join by it, however often a LOOP repeats the position.
+        // An older PRE names none, and one position seen once on each side remains its proof.
+        let named = !passes.is_empty() && pre.iter().any(|point| point.pass.is_some());
 
         for post_point in post {
             let joined_id = JoinedPoint {
@@ -142,10 +173,22 @@ impl DeltaHistoryState {
             let Some(key) = history_key(post_point) else {
                 continue;
             };
-            if pre_counts.get(&key) != Some(&1) || post_counts.get(&key) != Some(&1) {
+            if !named && (pre_counts.get(&key) != Some(&1) || post_counts.get(&key) != Some(&1)) {
                 continue;
             }
-            let Some(pre_point) = pre_by_key.get(&key) else {
+            let post_pass = pass_at(passes, post_point.last_observed_frames);
+            let mut same = available_pre.iter().copied().filter(|pre_point| {
+                wire_key(pre_point) == key
+                    && !self.consumed_pre.contains(&JoinedPoint {
+                        generation: pre_point.generation,
+                        observed_frames: pre_point.observed_frames,
+                    })
+                    && (!named
+                        || pre_point.pass.zip(post_pass).is_some_and(|(pre, post)| {
+                            PassFacts::same_passage(pre, post, sample_rate)
+                        }))
+            });
+            let (Some(pre_point), None) = (same.next(), same.next()) else {
                 continue;
             };
             if self
@@ -176,13 +219,29 @@ impl DeltaHistoryState {
                 self.current_source_run = Some(source_run);
                 self.next_run_id = self.next_run_id.wrapping_add(1).max(1);
             }
+            let post_observed = post_point.last_observed_frames;
+            self.common
+                .observe(pre_point.observed_frames, post_observed, sample_rate);
+            // Both windows must hold the same measured audio. A side that has just been reset
+            // still fills its window with silence, which is no difference the chain made.
+            let difference_over = |milliseconds: u64, post: Option<f64>, pre: Option<f64>| {
+                let frames = (u64::from(sample_rate) * milliseconds).div_ceil(1_000);
+                (!named
+                    || pre_point.pass.zip(post_pass).is_some_and(|(pre, post)| {
+                        self.common.covers(pre, post, post_observed, frames)
+                    }))
+                .then(|| difference(post, pre))
+                .flatten()
+            };
             let delta = MeasureResult {
-                lufs_m: difference(post_point.lufs_m.mean, pre_point.lufs_m),
-                lufs_s: difference(post_point.lufs_s.mean, pre_point.lufs_s),
-                true_peak: difference(post_point.true_peak.mean, pre_point.true_peak),
-                psr: difference(post_point.psr.mean, pre_point.psr),
+                lufs_m: difference_over(400, post_point.lufs_m.mean, pre_point.lufs_m),
+                lufs_s: difference_over(3_000, post_point.lufs_s.mean, pre_point.lufs_s),
+                true_peak: difference_over(400, post_point.true_peak.mean, pre_point.true_peak),
+                psr: difference_over(3_000, post_point.psr.mean, pre_point.psr),
                 ..MeasureResult::default()
             };
+            let correlation =
+                difference_over(3_000, post_point.correlation.mean, pre_point.correlation);
             self.history.push(
                 // Δ は POST の測定区間に属する。POST が別 layout / rate で作り直されたら、
                 // その前後の Δ は同じ測定の続きではない。
@@ -196,7 +255,7 @@ impl DeltaHistoryState {
                 ),
                 &delta,
                 MeterHistoryAux {
-                    correlation: difference(post_point.correlation.mean, pre_point.correlation),
+                    correlation,
                     clip_event_count: [0; crate::meter_history::METER_HISTORY_CHANNELS],
                 },
             );

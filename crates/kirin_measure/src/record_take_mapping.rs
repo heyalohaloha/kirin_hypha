@@ -34,6 +34,7 @@ impl RecordTakeTracker {
                 .collect::<Vec<_>>()
                 .into_boxed_slice(),
             staged_host_loop_wrap: AtomicBool::new(false),
+            staged_missing_audio: AtomicBool::new(false),
             mark_version: AtomicU64::new(0),
             mark_capture_armed: AtomicBool::new(false),
             mark_generation: AtomicU64::new(0),
@@ -77,7 +78,7 @@ impl RecordTakeTracker {
             previous_range_valid: AtomicBool::new(false),
             previous_start_position: AtomicI64::new(i64::MIN),
             previous_end_position: AtomicI64::new(i64::MIN),
-            keep_passes: Default::default(),
+            record_passes: Default::default(),
             take_promotion: promotion::TakePromotionRequest::default(),
         }
     }
@@ -87,7 +88,7 @@ impl RecordTakeTracker {
     /// `bwf_start_samples` is already on the exported WAV presentation axis and the duration is
     /// expressed in the same native sample rate. No host position or latency is consulted here:
     /// each capture span stored the one producer conversion used when the audio was copied. Watch
-    /// history (generation zero) and other Keep generations are ineligible even when their project
+    /// history (generation zero) and other Record generations are ineligible even when their project
     /// positions repeat.
     pub fn capture_epoch_containing_presentation_range(
         &self,

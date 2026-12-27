@@ -1,4 +1,5 @@
 #pragma once
+#include "../AudibleRate.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -47,10 +48,10 @@ public:
     static float blend (float a, float b, float weight) noexcept
     {
         // Preserve exact equal-signal/signed-zero controls and avoid needless rounding at ends.
-        if (weight <= 0.0f) return a;
-        if (weight >= 1.0f) return b;
-        if (std::memcmp (&a, &b, sizeof (float)) == 0) return a;
-        return a * (1.0f - weight) + b * weight;
+        if (weight <= 0.0f) return hypha::finiteAudibleSample (a);
+        if (weight >= 1.0f) return hypha::finiteAudibleSample (b);
+        if (std::memcmp (&a, &b, sizeof (float)) == 0) return hypha::finiteAudibleSample (a);
+        return hypha::finiteAudibleSample (a * (1.0f - weight) + b * weight);
     }
 
 private:

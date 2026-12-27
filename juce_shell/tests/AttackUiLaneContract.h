@@ -102,7 +102,7 @@ inline LaneFixture laneFixture (std::initializer_list<std::int64_t> samples)
     return fixture;
 }
 
-inline bool near (float value, float expected) { return std::abs (value - expected) < 1.0e-4f; }
+inline bool closeTo (float value, float expected) { return std::abs (value - expected) < 1.0e-4f; }
 
 inline bool verifyLaneModel()
 {
@@ -130,8 +130,8 @@ inline bool verifyLaneModel()
     const auto reason = [&hits] (std::size_t hit, Lane lane) { return hits[hit].cells[index (lane)].reason; };
     const auto value = [&hits] (std::size_t hit, Lane lane) { return hits[hit].cells[index (lane)].value; };
     if (! model->delta || model->count != 5
-        || ! near (value (0, Lane::transient), 3.0f) || ! near (value (0, Lane::strength), 4.0f)
-        || ! near (value (0, Lane::crest), -3.0f) || ! near (value (0, Lane::sharpness), 0.3f))
+        || ! closeTo (value (0, Lane::transient), 3.0f) || ! closeTo (value (0, Lane::strength), 4.0f)
+        || ! closeTo (value (0, Lane::crest), -3.0f) || ! closeTo (value (0, Lane::sharpness), 0.3f))
         return false;
     for (const auto lane : lanes)
         if (reason (1, lane) != Reason::missing || reason (4, lane) != Reason::noMatch)
@@ -161,8 +161,8 @@ inline bool verifyLaneModel()
     build (*model, pairs, post, pre, 7, 48'000);
     // Without a pair every lane is a POST value; per-hit Sharpness now follows the onset.
     return ! model->delta && model->count == 4
-        && near (value (0, Lane::transient), 11.0f) && near (value (0, Lane::strength), -10.0f)
-        && near (value (0, Lane::sharpness), 1.7f)
+        && closeTo (value (0, Lane::transient), 11.0f) && closeTo (value (0, Lane::strength), -10.0f)
+        && closeTo (value (0, Lane::sharpness), 1.7f)
         && reason (2, Lane::transient) == Reason::quietBody
         && reason (3, Lane::transient) == Reason::nextHit
         && attack_lane_painter::reasonText (hits[2], Reason::quietBody) == "QUIET AFTER"
@@ -420,9 +420,9 @@ inline bool verifySelectionHypha()
                                                        history.getWidth());
     // The hypha is drawn at 90% opacity; 40 still separates it from gold bars and white text.
     constexpr int tolerance = 40;
-    const auto near = [&] (juce::Rectangle<int> row) {
+    const auto nearRow = [&] (juce::Rectangle<int> row) {
         return countColour (image, row.withX (x - 3).withWidth (7), target, tolerance) > 0; };
-    if (! near (history) || ! near (laneRect (scene.layout, 0)) || ! near (laneRect (scene.layout, 3)))
+    if (! nearRow (history) || ! nearRow (laneRect (scene.layout, 0)) || ! nearRow (laneRect (scene.layout, 3)))
         return false;
     for (int y = history.getY(); y < scene.layout.lanes.back().bottom(); ++y)
         if (countColour (image, { history.getX(), y, history.getWidth(), 1 }, target, tolerance) > 6)

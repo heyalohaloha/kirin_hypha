@@ -21,6 +21,26 @@ inline juce::String liveNotes (const juce::String& instruction, const juce::Stri
         lines.addIfNotAlreadyThere (text_style::shownText (instruction));
     return lines.joinIntoString ("\n");
 }
+// The result as it was given. Its line breaks are made for the width below and replaced at the next width.
+inline void setResult (juce::TextEditor& body, const juce::String& text)
+{
+    if (body.getProperties()["whole"].toString() == text) return;
+    body.getProperties().set ("whole", text);
+    body.setText (text, false);
+}
+// The editor alone breaks Japanese between any two characters ("10" / "0"). Break it where every
+// other Japanese text breaks: between phrases, with a number and its unit together.
+inline void breakBetweenPhrases (juce::TextEditor& body)
+{
+    const auto whole = body.getProperties()["whole"].toString();
+    if (! requiresJapaneseGlyphs (whole)) return;
+    const auto room = body.getWidth() - body.getBorder().getLeftAndRight() - 2 * body.getLeftIndent() - 4;
+    const auto lines = text_style::japaneseLines (whole, body.getFont(), static_cast<float> (juce::jmax (1, room)))
+                           .joinIntoString ("\n");
+    if (lines == body.getText()) return;
+    body.setText (lines, false);
+    body.applyFontToAllText (body.getFont());
+}
 // Measure the three result rows at their actual width without shrinking their horizontal metrics.
 // The result editor is the first row, followed by compensation and the note.
 inline std::pair<int, bool> measureRows (const std::array<juce::TextEditor*, 3>& bodies,
@@ -41,6 +61,7 @@ inline std::pair<int, bool> measureRows (const std::array<juce::TextEditor*, 3>&
             : displayTextFont (body.getText(), context, typography::TextRole::listenChoice,
                                typography::Composition::information, scale));
         body.applyFontToAllText (body.getFont());
+        if (&body == bodies.front()) breakBetweenPhrases (body);
         heights[i] = body.getTextHeight() + padding;
         total += heights[i];
         fitsWidth = fitsWidth && body.getTextWidth() <= bounds.getWidth();

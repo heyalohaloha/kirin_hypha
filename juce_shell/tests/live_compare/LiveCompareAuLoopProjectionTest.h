@@ -16,7 +16,8 @@ inline void verifyAuLoopProjection()
     for(int fault=0;fault<8;++fault)
     {
         auto ring=std::make_unique<Ring>(); ring->initialise(key,rate);
-        Publisher publisher; Consumer consumer;
+        ring->header.demand.store(1);
+        PreFeeder feeder; Consumer consumer; // as the product: PRE reports its place beside its sound
         std::array<std::array<float,2048>,2> input{},output{};
         const float* in[]={input[0].data(),input[1].data()};
         float* out[]={output[0].data(),output[1].data()};
@@ -47,7 +48,7 @@ inline void verifyAuLoopProjection()
             }
             for(int c=0;c<2;++c) for(int j=0;j<2048;++j)
                 input[static_cast<size_t>(c)][static_cast<size_t>(j)]=token(emitted+j,c);
-            publisher.publish(*ring,pre,in,2);
+            feeder.feed(*ring,pre,in,2);
             const auto d=consumer.process(*ring,key,rate,post,out,2);
             if(i==10) knownK=d.k;
             if(fault==0 && i>=10)

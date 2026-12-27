@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use crate::pairing_scope::LatchedPre;
 
-/// Pair status is deliberately separate from Record/KEEP state.
+/// Pair status is deliberately separate from Record state.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PairStatus {

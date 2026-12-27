@@ -73,13 +73,13 @@ export function run(mode, root, ledger) {
   }
   if (fs.readFileSync(path.join(ledger, 'ready'), 'utf8') !== 'native-path-budget-v1')
     throw new Error('missing path audit setup');
-  const entries = scan(root);
+  const entries = new Set(scan(root));
   for (const name of fs.readdirSync(ledger).filter(name => name.endsWith('.json'))) {
     const file = path.join(ledger, name);
     if (!fs.lstatSync(file).isFile()) throw new Error('invalid path ledger');
     const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!Array.isArray(saved)) throw new Error('invalid path ledger');
-    entries.push(...saved);
+    for (const relative of saved) entries.add(relative);
   }
   return inspect(entries, path.basename(root), auditBuildPrefix(root));
 }

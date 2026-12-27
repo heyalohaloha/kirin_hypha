@@ -151,10 +151,11 @@ TrialOutput LocalBlindTrial::render (float* const* data, int channels, int frame
     }
     if (mode == stopRequested || failed.load (std::memory_order_acquire) != TrialFailure::none)
         return hold (data, channels, frames, block);
-    if (! inputLayout (data, channels, frames) || channels != format.channels || block.sampleRate != format.sampleRate)
-        invalidate (TrialFailure::format);
-    else if (! block.realtime || block.bypassed)
+    if (! block.realtime || block.bypassed)
         invalidate (TrialFailure::transport);
+    else if ((frames != 0 && ! inputLayout (data, channels, frames))
+             || channels != format.channels || block.sampleRate != format.sampleRate)
+        invalidate (TrialFailure::format);
     else if (! (block.epochs == format.epochs))
         invalidate (TrialFailure::epochs);
     else if (block.playing && ! (block.clock == format.clock))
@@ -180,6 +181,9 @@ TrialOutput LocalBlindTrial::render (float* const* data, int channels, int frame
         if (named && hasPrevious && ! finishedRange) beginPass();
         return hold (data, channels, frames, block);
     }
+    // Parameter-only callback. Validate the clock above, but consume no
+    // selection, range position, hearing time or return receipt.
+    if (frames == 0) return TrialOutput::untouched;
     // The named A/B plays the range again whenever the DAW plays from before it.
     if (named && finishedRange && block.position + frames <= format.start)
     {

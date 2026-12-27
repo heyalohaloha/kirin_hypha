@@ -1,47 +1,34 @@
-# Record mode and Kirin OS
+# Existing Record files and Kirin OS
 
-With a Kirin OS license, Keep records a playback's measurements and STOP writes them to the
-`.kirin` record. Session data goes to `plugin_data` as JSON. Without Kirin OS, Watch and the local
-PRE/POST Blind Compare still work.
+Updating Hypha does not delete previously saved Record files. New project recordings are made in
+your DAW. The former in-plug-in NOTE entry is not offered. Hypha's live meters and local PRE/POST Blind Compare do not require Kirin OS.
 
 [Back to the README](../../README.md#the-full-manual)
 
-## Record mode (Kirin OS required)
+## New recording or a previous file?
 
-With a Kirin OS license, POST can keep a session record.
+To make a new recording, use the DAW's Record control. The Record files described here are
+from earlier Hypha versions. A meter, a Stop control visible during recording, or opening
+Kirin OS Drop Result is not evidence that a recording was saved.
 
-1. Choose **MENU → Keep → Keep selected pair** (or **All Keep**) to begin a session recording.
-2. Press **STOP** in the footer, or choose **MENU → Stop selected pair**, to end the session. The
-   session is written to the `.kirin` record.
+**日本語：** 新規録音はDAWの録音操作で行います。ここで扱う **Record** は、旧版で保存した **.kirin** です。
+旧Record向けのNOTE操作は表示しません。メーターや録音時の停止ボタンが表示されても、ファイルが保存されたことにはなりません。
 
-Integrated Loudness and session-maximum True Peak accumulate across DAW transport stops while the
-same Keep remains active. If the DAW loops during Keep, the Keep continues: the record's timeline
-holds the first continuous pass, and later passes count toward the Keep summary (Integrated, LRA,
-Max TP and PLR) and the live display. During an offline bounce/export, POST auto-runs the same
-cleanup as **Stop** when the host reports that offline processing has ended. If a host does not
-emit that offline-end edge, Keep remains armed until manual **Stop** or the idle auto-stop
-backstop after 10 minutes without Active signal.
+## Find a previously saved file
 
-During Keep, intermediate I/LRA readouts reuse an exact-energy cache with a bounded auxiliary
-node budget. This avoids rescanning the complete recording after every small input block.
-Stopping Keep still drains the input and uses the original canonical finalization for the saved
-Record; True Peak and the measured time range retain their original definitions.
+Look for the saved `.kirin` on disk. An existing file may contain the recorded audio and its
+`plugin_data`. A stopped meter or a diagnostic file does not prove that a usable recording exists.
+If the writer reported dropped samples, refer to the record's incomplete flag and count.
 
-After Stop, the final Record display remains visible until the next playback produces its first
-newly computed Watch result; that result returns the grid to Watch without showing stale Watch data
-in between. Multiple pairs record independently.
+Kirin OS 1.8.0 does not show these old records in Drop Result. Reopening that screen does not import
+them or turn them into a MEASURE result. Keep the original files if you need to refer to them.
 
-When both measurements are saved but their audio has not yet been linked, POST shows that it is
-waiting for Kirin OS audio. You can continue working; the saved measurements remain available for
-automatic linking when Kirin OS supplies the audio.
+A file ending in `.kirin` is not by itself proof that recording finished. If it is unreadable,
+truncated or marked incomplete, keep it unchanged and use a separate copy for inspection.
+Do not rename it to `.hyphameasure` or overwrite it with a new measurement. Hypha 1.1.60 does
+not offer a new recording or repair action for these files.
 
-If measurement samples are ever dropped during a recording (for example, on a buffer overflow), the dropped-sample count and an integrity flag are written into the session data. Incomplete measurement is recorded as incomplete, never presented as complete.
-
-## Kirin OS ecosystem
-
-Kirin Hypha is one piece of a larger ecosystem. With Kirin OS, session data is written to `plugin_data` in a structured JSON schema and can be bundled with C2PA provenance into a tamper-evident `.kirin` file alongside the audio.
-
-Hypha itself remains **standalone and free** — Kirin OS is not required to use Watch mode or local
-PRE/POST Blind Compare.
-
-Kirin OS is available now. More at [kirinmastering.com](https://kirinmastering.com).
+**日本語：** 旧版で保存した記録はそのまま残ります。ファイル名が `.kirin` で終わっていても、
+記録が完了したとは限りません。読めない、途中で切れている、または「不完全」とある場合は、
+元ファイルを変更せず、確認にはコピーを使います。Kirin OS 1.8.0のDrop Resultでは
+旧記録は表示されません。測定結果の拡張子に変更して開き直さないようにします。

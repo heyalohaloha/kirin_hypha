@@ -25,6 +25,8 @@ inline void verifyReferenceLibraryFormatStatus()
                     if (warm) runtime.versions.push_back (option ("saved-version", "Saved Version"));
                     reference_ui::State state;
                     state.osAccess = os_access::State::ready; state.separateComparisons = true;
+                    // H807：C の読めない理由は、利用者が C を選んだ後に出す（選ぶ前は A の行のまま）。
+                    state.checkGuideRequested = slot == 2;
                     state.comparisonSlot = slot; state.aAvailable = true; state.readiness = view::referenceReadiness (runtime.state);
                     state.status = warm ? juce::String ("OPEN KIRIN OS") : view::rejectedStatus (code);
                     view::setSourceSteps (state, runtime);

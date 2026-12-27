@@ -92,7 +92,7 @@ void verifyBlindTrialKeepsItsPlaces (Require check)
             continue;
         }
         const char* const pressed[] { "guess-1", "guess-2" };
-        const auto source = at ("source-1"), end = at ("end"), reveal = at ("reveal");
+        const auto source = at ("source-1"), secondSource = at ("source-2"), end = at ("end"), reveal = at ("reveal");
         const juce::Rectangle<int> answers[] { at (pressed[0]), at (pressed[1]) };
         const bool roundsInline = ! at ("rounds-10").isEmpty() && at ("rounds-10").getY() >= end.getY();
         const auto keeps = [&] (const juce::String& phase)
@@ -103,6 +103,13 @@ void verifyBlindTrialKeepsItsPlaces (Require check)
             // The smallest windows fold the title while ROUNDS is shown; a press on SOURCE still lands on SOURCE.
             must (width >= 450 ? at ("source-1") == source : at ("source-1").contains (source.getCentre()),
                   phase + " SOURCE keeps its place");
+            if (width < 450)
+            {
+                must (at ("source-2").contains (secondSource.getCentre()), phase + " SOURCE 2 keeps its hit target");
+                const auto instruction = at ("text-2");
+                for (const auto& choice : { at ("source-1"), at ("source-2") })
+                    must (!choice.isEmpty() && !choice.intersects (instruction), phase + " SOURCE and its instruction do not overlap");
+            }
             must (at ("end").getY() == end.getY() && at ("end").getHeight() == end.getHeight()
                       && at ("reveal").getY() == reveal.getY(), phase + " END and REVEAL keep their row");
             if (! roundsInline) must (at ("end") == end && at ("reveal") == reveal, phase + " END and REVEAL keep their places");

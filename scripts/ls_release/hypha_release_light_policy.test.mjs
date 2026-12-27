@@ -31,7 +31,7 @@ function fixture(t) {
 
 test('light policy keeps all DAW ordinary passes but uses one explicit deep representative', t => {
   const f = fixture(t), bound = f.run(f.spec);
-  assert.equal(bound.rows.length, 8);
+  assert.equal(bound.rows.length, REQUIRED_DAWS.length + 1);
   const state = { candidate: f.candidate, fixRows: bound, requiredHostTests: [], inputs: { notes: f.notes },
     expected: Object.fromEntries(bound.rows.map(row => [row.id, row.expected])) };
   checkFixRows(state);
@@ -67,7 +67,7 @@ test('light impact rejects incomplete, unknown, unsupported or unproved targets'
   }
   const absent = structuredClone(f.spec); absent.impact = [];
   assert.throws(() => f.run(absent), /each release-note/);
-  const invalid = structuredClone(f.spec); invalid.rows[7].hosts = ['macOS/unknown/VST3'];
+  const invalid = structuredClone(f.spec); invalid.rows[REQUIRED_DAWS.length].hosts = ['macOS/unknown/VST3'];
   assert.throws(() => f.run(invalid), /shipping platform/);
 });
 
@@ -76,11 +76,11 @@ test('platform differences and changed transitions need explicit deep host rows'
   spec.impact[0].scope = 'platform';
   assert.throws(() => f.run(spec), /windows|operating systems/);
   spec.impact[0].targets.push({ daw: 'REAPER', os: 'windows', formats: ['VST3'] });
-  spec.rows.push({ ...structuredClone(spec.rows[7]), id: 'win-labels', os: 'windows', hosts: ['Windows/x64/VST3'] });
+  spec.rows.push({ ...structuredClone(spec.rows[REQUIRED_DAWS.length]), id: 'win-labels', os: 'windows', hosts: ['Windows/x64/VST3'] });
   spec.impact[0].transitions = ['stop -> loop -> resume'];
   assert.throws(() => f.run(spec), /deep host evidence/);
-  for (const row of spec.rows.slice(7)) row.expected.transitions = { 'stop -> loop -> resume': true };
-  assert.equal(f.run(spec).rows.length, 9);
+  for (const row of spec.rows.slice(REQUIRED_DAWS.length)) row.expected.transitions = { 'stop -> loop -> resume': true };
+  assert.equal(f.run(spec).rows.length, REQUIRED_DAWS.length + 2);
 });
 
 test('old schema and old release are not silently converted', t => {
@@ -115,10 +115,10 @@ test('light rejects prose-only notes and deep rows with no observed promise', t 
   fs.writeFileSync(f.notes, '- Labels remain readable.\n');
   for (const expected of [{newIssues: 0}, {newIssues: 0, passed: true},
     {newIssues: 0, readable: null}, {newIssues: 0, readable: {}}, {newIssues: 0, readable: 'PENDING'}]) {
-    const bad = structuredClone(f.spec); bad.rows[7].expected = expected;
+    const bad = structuredClone(f.spec); bad.rows[REQUIRED_DAWS.length].expected = expected;
     assert.throws(() => f.run(bad), /deep host evidence/);
   }
-  const ci = structuredClone(f.spec); ci.rows[7].kind = 'ci'; ci.rows[7].oracle = 'editor-reachability';
+  const ci = structuredClone(f.spec); ci.rows[REQUIRED_DAWS.length].kind = 'ci'; ci.rows[REQUIRED_DAWS.length].oracle = 'editor-reachability';
   assert.throws(() => f.run(ci), /real-host/);
 });
 test('baseline and deep rows share the DAW format compatibility contract', t => {
@@ -127,8 +127,8 @@ test('baseline and deep rows share the DAW format compatibility contract', t => 
     const bad = structuredClone(f.spec), row = bad.rows.find(r => r.daw === daw);
     row.hosts = ['macOS/x86_64/' + (daw === 'Cubase' ? 'AU' : 'VST3')];
     assert.throws(() => f.run(bad), /shipping platform/);
-    bad.rows = structuredClone(f.spec.rows); bad.rows[7].daw = daw;
-    bad.rows[7].hosts = row.hosts; bad.impact[0].targets[0] = {daw, os:'macos', formats:[row.hosts[0].split('/')[2]]};
+    bad.rows = structuredClone(f.spec.rows); bad.rows[REQUIRED_DAWS.length].daw = daw;
+    bad.rows[REQUIRED_DAWS.length].hosts = row.hosts; bad.impact[0].targets[0] = {daw, os:'macos', formats:[row.hosts[0].split('/')[2]]};
     assert.throws(() => f.run(bad), /shipping platform/);
   }
 });

@@ -9,18 +9,17 @@ int ReferenceComparisonController::liveWindowBlocks (int slot) const
 
 bool ReferenceComparisonController::pendingAuditionNeedsLevel() const
 {
-    if (preparingCheck() || preparingReference()) return true;
+    if (startView().kind == ReferenceStartIntent::Kind::versionBlind || preparingCheck() || preparingReference()) return true;
     const juce::ScopedLock lock (selectionLock);
     return activePendingIntent.load (std::memory_order_acquire) != 0 && ! pendingAudition.resume;
 }
 
 int ReferenceComparisonController::pendingLiveWindowBlocks() const
 {
-    if (preparingCheck()) return check.preparedMatchWindowBlocks();
-    if (preparingReference()) return reference.matchWindowBlocks();
-    int slot = 0;
-    { const juce::ScopedLock lock (selectionLock); slot = pendingAudition.view.slot; }
-    return liveWindowBlocks (slot);
+    // C prepares with the length of the Cue to come. FOLLOW A matches the whole song, whatever the Cue is.
+    if (preparingCheck() && startView().kind != ReferenceStartIntent::Kind::versionBlind && ! followA()) return check.preparedMatchWindowBlocks();
+    const int slot = pendingSlot();
+    return liveWindowBlocks (slot != 0 ? slot : switchSlot.load (std::memory_order_acquire)); // chosen, not armed yet
 }
 
 bool ReferenceComparisonController::trackingNeedsService() const noexcept

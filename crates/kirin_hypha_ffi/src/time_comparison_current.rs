@@ -18,7 +18,8 @@ pub(super) fn same_live_axis(
     let Some(lag) = latest.wire.observed.checked_sub(point.wire.observed) else {
         return false;
     };
-    point.wire.span == span
+    view.pre_span.sample_rate == span.sample_rate
+        && point.wire.span == span
         && latest.wire.span == span
         && point.wire.run == view.post_run
         && latest.wire.run == view.post_run

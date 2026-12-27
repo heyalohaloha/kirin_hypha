@@ -195,7 +195,8 @@ impl Queue {
         (self.queue.len() as u64, self.queue.iter().sum::<f64>())
     }
 
-    fn loudness_range(q: &[f64]) -> f64 {
+    /// `q` in ascending order.
+    pub(crate) fn loudness_range(q: &[f64]) -> f64 {
         if q.is_empty() {
             return 0.0;
         }
@@ -276,6 +277,31 @@ impl History {
         match self {
             History::Histogram(ref mut h) => h.add(energy),
             History::Queue(ref mut q) => q.add(energy),
+        }
+    }
+
+    // LRA history never pads with fake entries on grow, or unbounds on shrink.
+    // Histogram mode deliberately ignores bounded history, as before.
+    pub(super) fn set_range_max_size(&mut self, max: usize) {
+        if let History::Queue(q) = self {
+            while q.queue.len() > max { q.queue.pop_front(); }
+            q.max = max;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn queue_energies_for_test(&self) -> Vec<f64> {
+        match self {
+            History::Queue(q) => q.queue.iter().copied().collect(),
+            History::Histogram(_) => panic!("test needs non-binned energies"),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn energy_count_for_test(&self) -> usize {
+        match self {
+            History::Queue(q) => q.queue.len(),
+            History::Histogram(h) => h.0.iter().copied().sum::<u64>() as usize,
         }
     }
 

@@ -88,8 +88,10 @@ fn local_absolute_loop_and_seek_rebuild_state_and_publish_only_measured_endpoint
             let runtime = SpectrumRuntime::new(48_000, layout);
             assert!(runtime.set_analysis_mode(AnalysisViewMode::Absolute));
             assert!(runtime.set_enabled(true));
-            feed_and_wait(&runtime, clock, 0, 9_600, 0.8);
+            let initial = feed_and_wait(&runtime, clock, 0, 9_600, 0.8);
             let looped = feed_and_wait(&runtime, clock, 0, 9_600, 0.1);
+            assert_ne!(initial.run_id, 0);
+            assert_ne!(looped.run_id, initial.run_id);
             assert_eq!(
                 looped.frames().copied().collect::<Vec<_>>(),
                 fresh_frames(
@@ -100,14 +102,21 @@ fn local_absolute_loop_and_seek_rebuild_state_and_publish_only_measured_endpoint
                     looped.newest().unwrap().generation
                 )
             );
-            // A non-grid short seek resets analyzer state but retains earlier measured points.
+            // A non-grid short seek resets analyzer state. A project position change keeps
+            // earlier measured points; a render clock that skips forward means samples were
+            // lost, so nothing measured before it remains as the current history (N1902).
+            let kept: &[i64] = if clock(0) == SpectrumInputClock::LocalRender(0) {
+                &[24_000, 28_800]
+            } else {
+                &[4_800, 9_600, 24_000, 28_800]
+            };
             let sought = feed_and_wait(&runtime, clock, 14_417, 14_383, 0.05);
             assert_eq!(
                 sought
                     .frames()
                     .map(|frame| frame.presentation_end_samples)
                     .collect::<Vec<_>>(),
-                [4_800, 9_600, 24_000, 28_800]
+                kept
             );
             assert_eq!(sought.newest().unwrap().state_epoch_samples, 19_200);
             let distant = feed_and_wait(&runtime, clock, 336_000, 9_600, 0.0);
@@ -154,4 +163,76 @@ fn absolute_assembler_does_not_splice_partial_apertures_across_loop_or_seek() {
             assert!(actual.iter().all(crate::AbsoluteFrame::is_valid));
         }
     }
+}
+
+fn check_warming_laps(length: usize) {
+    let runtime = SpectrumRuntime::new(48_000, ChannelLayout::stereo());
+    assert!(runtime.set_analysis_mode(AnalysisViewMode::Absolute));
+    assert!(runtime.set_enabled(true));
+    let clock = SpectrumInputClock::LocalProject;
+    let mut run = feed_and_wait(&runtime, clock, 0, 9_600, 0.8).run_id;
+    for _ in 0..8 {
+        for (offset, end) in [(0, 6_144), (6_144, length)] {
+            if offset == end {
+                continue;
+            }
+            for pos in (offset..end).step_by(1024) {
+                let start = 1024 + pos as i64;
+                assert!(runtime.push_block_from_audio_with_clock(
+                    &samples(start, (end - pos).min(1024), 2, 0.1),
+                    2,
+                    Some(clock(start)),
+                ));
+                let deadline = Instant::now() + Duration::from_secs(3);
+                // Sole producer between callbacks. The last sample follows begin_block.
+                while !unsafe { runtime.input_drained_for_test() } {
+                    assert!(Instant::now() < deadline);
+                    thread::yield_now();
+                }
+            }
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let history = loop {
+                if let Some(h) = runtime.try_absolute_history() {
+                    if offset == 0
+                        || h.newest().is_some_and(|v| {
+                            v.presentation_end_samples == ((1024 + length) / 4800 * 4800) as i64
+                        })
+                    {
+                        break h;
+                    }
+                }
+                assert!(Instant::now() < deadline);
+                thread::yield_now();
+            };
+            if offset == 0 {
+                assert!(history.newest().is_none());
+                assert_ne!(history.run_id, 0, "empty lap at 7168 needs a serial");
+                assert_ne!(history.run_id, run);
+                run = history.run_id;
+            } else {
+                assert_eq!(history.run_id, run);
+                assert_eq!(
+                    history.frames().next().unwrap().presentation_end_samples,
+                    9600
+                );
+            }
+        }
+    }
+    assert_eq!(runtime.stats().dropped_blocks, 0);
+    runtime.shutdown_and_join();
+}
+
+#[test]
+fn warming_laps_6144() {
+    check_warming_laps(6_144);
+}
+
+#[test]
+fn warming_laps_bar_120() {
+    check_warming_laps(96_000);
+}
+
+#[test]
+fn warming_laps_bar_123() {
+    check_warming_laps(48_000 * 240 / 123);
 }

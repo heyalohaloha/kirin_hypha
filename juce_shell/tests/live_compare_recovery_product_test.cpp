@@ -48,6 +48,34 @@ struct MatchShortcut
 };
 template struct PrivateAccess<MatchShortcut, &KirinHyphaEditor::performShortcut>;
 
+struct HeldNativeFormatMember
+{
+    using Type = std::atomic<bool> KirinHyphaProcessorBase::*;
+    friend Type privateMember (HeldNativeFormatMember);
+};
+template struct PrivateAccess<HeldNativeFormatMember, &KirinHyphaProcessorBase::formatChangeHeld>;
+
+static void verifyHeldFormatKeepsNativeA()
+{
+    NoticeRig rig;
+    rig.selectPair(); rig.advance (0.2);
+    require (rig.post->startLiveCompare() == live_compare::StartResult::started, "LISTEN starts before the format changes");
+    rig.expectOrdinaryAudio = false;
+    rig.post->selectLiveComparePre (true); rig.advance (0.3);
+    auto& held = rig.post.get()->*privateMember (HeldNativeFormatMember {});
+    held.store (true); // This isolates the actual output guard, not a synthetic accepted record.
+    rig.chainGain = 0.5f;
+    const auto start = rig.clock.position; rig.block();
+    for (int c = 0; c < 2; ++c)
+        for (int sample = 0; sample < 512; ++sample)
+        {
+            const auto original = 0.5f * NoticeRig::sourceSample (start + sample, c);
+            require (std::memcmp (rig.postAudio.getReadPointer (c) + sample, &original, sizeof (float)) == 0,
+                     "format-held block is native POST A, not old PRE or attenuation");
+        }
+    require (! rig.post->liveCompareStatus().preAudible, "held format cannot claim audible PRE");
+}
+
 static void verifyMatchChoiceControls()
 {
     NoticeRig rig;
@@ -146,7 +174,24 @@ static void verifySelectionTrace (const juce::File& sandbox)
     rig.bypassed = true;
     rig.post->selectLiveComparePre (true); rig.block();
     rig.bypassed = false; rig.post->setNonRealtime (true);
+    auto& offlineState = rig.post.get()->*privateMember (NoticeLiveState {});
+    const auto playedBeforeOffline = offlineState.playedFrames.load();
+    const auto runBeforeOffline = offlineState.playbackRun.load();
+    const auto offlineStart = rig.clock.position;
+    rig.chainGain = 0.5f; // PRE and canonical POST are distinguishable, even with LISTEN present.
     rig.post->selectLiveComparePre (false); rig.block();
+    for (int c = 0; c < 2; ++c)
+        for (int sample = 0; sample < 512; ++sample)
+        {
+            const auto expected = 0.5f * NoticeRig::sourceSample (offlineStart + sample, c);
+            require (std::memcmp (rig.postAudio.getReadPointer (c) + sample, &expected, sizeof (float)) == 0,
+                     "flagged offline keeps the actual POST A bits, not PRE or a ducked output");
+        }
+    rig.chainGain = 1.0f;
+    require (offlineState.playedFrames.load() == playedBeforeOffline
+             && offlineState.playbackRun.load() == runBeforeOffline && ! offlineState.matched.load(),
+             "flagged offline callback cannot spend BLIND duration or attest live MATCH");
+    rig.expectOrdinaryAudio = false;
     rig.post->setNonRealtime (false);
     rig.post->selectLiveComparePre (true);
     {
@@ -157,6 +202,9 @@ static void verifySelectionTrace (const juce::File& sandbox)
         LiveTimingFixtureAccess::processAaxAnalysisWithOtherOutputOwner (*rig.post, rig.postAudio);
     }
     rig.post->selectLiveComparePre (false); rig.block();
+    require (offlineState.playedFrames.load() > playedBeforeOffline
+             && offlineState.playbackRun.load() > runBeforeOffline,
+             "the first actual realtime playback after offline establishes its own audition run");
     LiveTimingFixtureAccess::traceForTest (*rig.post, {});
     const auto files = folder.findChildFiles (juce::File::findFiles, true, "blocks.jsonl");
     require (files.size() == 1, "the trace was flushed");
@@ -437,11 +485,13 @@ int main (int argc, char** argv)
         hypha::tests::editor_product::verifyListenFromKeys();
     }
     if (runs ("host")) hypha::tests::editor_product::verifyHostWithoutOutputLatency (sandbox.directory());
-    if (runs ("choice")) hypha::tests::editor_product::verifyMatchChoiceControls();
+    if (runs ("choice")) hypha::tests::editor_product::verifyHeldFormatKeepsNativeA();
+    if (runs ("choice")) { hypha::tests::editor_product::verifyMatchChoiceControls(); hypha::tests::editor_product::verifyRefusedMatchPress(); }
     if (runs ("choice") || part == "blind")
     {
         hypha::tests::editor_product::verifyBlindResultFixedAtReveal (sandbox.directory());
         hypha::tests::editor_product::verifyBlindResultEndsWithItsPre (sandbox.directory());
+        hypha::tests::editor_product::verifyBlindPngRetiredAtCommit (sandbox.directory());
         hypha::tests::editor_product::verifyBlindAnswersSurviveAReceipt (sandbox.directory());
         hypha::tests::editor_product::verifyNextRoundWaitsForItsReceipt (sandbox.directory());
     }

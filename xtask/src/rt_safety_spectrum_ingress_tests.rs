@@ -1,9 +1,15 @@
 //! Bounded source contract for optional analysis ingress, not a whole-program RT proof.
 use super::tests::function_body;
 
-const INGRESS: &str = include_str!("../../crates/kirin_measure/src/spectrum_runtime_ingress.rs");
-const RUNTIME: &str = include_str!("../../crates/kirin_measure/src/spectrum_runtime.rs");
-const SELECTION: &str = include_str!("../../crates/kirin_measure/src/analysis_selection.rs");
+const INGRESS: &str = source_fixture!(include_str!(
+    "../../crates/kirin_measure/src/spectrum_runtime_ingress.rs"
+));
+const RUNTIME: &str = source_fixture!(include_str!(
+    "../../crates/kirin_measure/src/spectrum_runtime.rs"
+));
+const SELECTION: &str = source_fixture!(include_str!(
+    "../../crates/kirin_measure/src/analysis_selection.rs"
+));
 
 const SURFACE: &[(&str, &str)] = &[
     (INGRESS, "pub fn push_block_from_audio("),

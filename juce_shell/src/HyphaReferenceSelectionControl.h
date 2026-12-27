@@ -18,6 +18,7 @@ public:
 
     void setRows (std::vector<Row> next) { rows = std::move (next); }
     void setElsewhereTitle (const juce::String& title) { elsewhereTitle = title; }
+    std::function<void()> onStaleChoice;
 
     void choose (int id)
     {
@@ -31,6 +32,7 @@ public:
     {
         for (int index = 0; index < getNumItems(); ++index)
             if (rowKey (index) == key) { choose (getItemId (index)); return; }
+        if (onStaleChoice) onStaleChoice();
     }
     juce::PopupMenu makeMenu() const
     {
@@ -51,10 +53,18 @@ public:
         for (int index = 0; index < getNumItems(); ++index)
             offered.emplace_back (getItemId (index), rowKey (index));
         const juce::Component::SafePointer<SelectionControl> safe (this);
-        return [safe, choices = std::move (offered)] (int id) {
+        const bool wasFocused = hasKeyboardFocus (false);
+        return [safe, wasFocused, choices = std::move (offered)] (int id) {
             if (safe == nullptr) return;
             safe->showing = false;
             safe->hidePopup();
+            if (id <= 0)
+            {
+                if (wasFocused && safe->isShowing() && safe->isEnabled() && safe->getPeer()
+                    && safe->getPeer()->isFocused() && juce::Component::getCurrentlyFocusedComponent() == nullptr)
+                    safe->grabKeyboardFocus();
+                return;
+            }
             for (const auto& [item, key] : choices)
                 if (item == id) { safe->chooseRow (key); break; }
         };
@@ -67,8 +77,13 @@ public:
         showing = true;
         auto menu = makeMenu();
         menu.setLookAndFeel (&getLookAndFeel());
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this)
-                            .withMinimumWidth (getWidth()).withItemThatMustBeVisible (getSelectedId()), menuReply());
+        auto options = juce::PopupMenu::Options().withTargetComponent (this).withMinimumWidth (getWidth());
+        int initial = getSelectedId() > 0 && isItemEnabled (getSelectedId()) ? getSelectedId() : 0;
+        for (int index = 0; initial <= 0 && index < getNumItems(); ++index)
+            if (isItemEnabled (getItemId (index))) initial = getItemId (index);
+        if (initial > 0)
+            options = options.withInitiallySelectedItem (initial).withItemThatMustBeVisible (initial);
+        menu.showMenuAsync (options, menuReply());
     }
 private:
     juce::String rowKey (int index) const

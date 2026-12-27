@@ -24,21 +24,21 @@ void AaxGroupMembership::assign (std::uint64_t group, bool known)
 {
     const std::lock_guard<std::mutex> guard (registryLock());
     auto& members = registry();
-    if (isKnown)
+    if (isKnown.load (std::memory_order_relaxed))
         if (const auto it = members.find (id); it != members.end() && --it->second <= 0)
             members.erase (it);
     id = known ? group : 0;
-    isKnown = known;
-    if (isKnown)
-        ++members[id];
+    if (known) ++members[id];
+    isKnown.store (known, std::memory_order_release);
 }
 
-bool AaxGroupMembership::alone() const noexcept
+AaxGroupMembership::Status AaxGroupMembership::status() const noexcept
 {
-    if (! isKnown)
-        return false;
+    if (! isKnown.load (std::memory_order_acquire)) return Status::unknown;
     const std::lock_guard<std::mutex> guard (registryLock());
+    if (! isKnown.load (std::memory_order_relaxed)) return Status::unknown;
     const auto it = registry().find (id);
-    return it != registry().end() && it->second == 1;
+    if (it == registry().end() || it->second <= 0) return Status::unknown;
+    return it->second == 1 ? Status::single : Status::multiple;
 }
 }

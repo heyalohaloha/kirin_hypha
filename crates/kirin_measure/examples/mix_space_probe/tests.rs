@@ -2,7 +2,7 @@ use super::analysis::*;
 use kirin_measure::SuperFluxFrame;
 
 #[test]
-fn candidate_peaks_need_real_history_and_keep_strongest_inside_refractory() {
+fn candidate_peaks_need_real_history_and_record_strongest_inside_refractory() {
     let mut trace = (0..60)
         .map(|n| SuperFluxFrame {
             support_start_samples: n * 256,

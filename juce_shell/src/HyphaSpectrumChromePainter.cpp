@@ -1,5 +1,9 @@
+#include "HyphaDisplayNumber.h"
+#include "HyphaSpectrumWeakBands.h"
 #include "HyphaSpectrumChromePainter.h"
+#include "kirin_hypha_spectrum_view_ffi.h"
 #include "HyphaSpectrumPhaseProfile.h"
+#include "HyphaPlayFirstHint.h"
 #include "HyphaSpectrumPostBody.h"
 #include "HyphaSpectrumPeakTags.h"
 #include "HyphaSpectrumProbePainter.h"
@@ -11,6 +15,7 @@
 #include "HyphaSpectrumFocusTrailPainter.h"
 #include "HyphaSpectrumDeltaModePainter.h"
 #include "HyphaSpectrumTerrain.h"
+#include "HyphaSpectrumCornerKey.h"
 #include "HyphaStoppedHistory.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaSpectrumUiContract.h"
@@ -51,16 +56,18 @@ namespace
     }
 
     juce::String statusText (uint8_t status, const juce::String& analysisOwnerNames,
-                             live_compare::LoopPairingBlock loopBlock)
+                             live_compare::LoopPairingBlock loopBlock, bool absoluteObservation)
     {
-        if (status == KIRIN_SPECTRUM_NO_PAIR) return juce::CharPointer_UTF8 ("PAIR —");
+        if (status == KIRIN_SPECTRUM_NO_PAIR)
+            return absoluteObservation ? juce::String ("ANALYSIS DATA UNAVAILABLE") : juce::String ("Select PRE");
         if (status == KIRIN_SPECTRUM_UNAVAILABLE
-            && loopBlock == live_compare::LoopPairingBlock::auCycle)
+            && live_compare::isAuCycle (loopBlock))
             return pairing_loop_text::status (loopBlock);
         if (*pairing_loop_text::analysisStatus (status, loopBlock) != 0)
             return pairing_loop_text::analysisStatus (status, loopBlock);
         if (status == KIRIN_SPECTRUM_WARMING_UP) return "PREPARING ANALYSIS";
-        if (status == KIRIN_SPECTRUM_UNAVAILABLE) return "ANALYSIS DATA UNAVAILABLE";
+        if (status == KIRIN_SPECTRUM_UNAVAILABLE)
+            return absoluteObservation ? juce::String ("ANALYSIS DATA UNAVAILABLE") : analysis_ui::cannotCompareStatus();
         if (status == KIRIN_SPECTRUM_IN_USE)
             return analysis_ui::slotsInUseStatus (analysisOwnerNames);
         return {};
@@ -81,7 +88,7 @@ namespace
                              typography::Composition::visualization));
         juce::ignoreUnused (reservedReadoutWidth, expandedReadout);
         const bool viewOnly = spectrum_geometry::viewOnly (scale);
-        const auto slope = juce::String (state.settings.tiltDb(), 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
+        const auto slope = hypha::display_number::fixedAscii (state.settings.tiltDb(), 1).trimCharactersAtEnd ("0").trimCharactersAtEnd (".");
         const bool tilted = state.absoluteObservation && state.settings.tiltDb() > 0;
         for (size_t index = 0; index < ui_contract::spectrumDisplayModeWidths.size() && ! viewOnly; ++index)
         {
@@ -149,17 +156,24 @@ namespace
             g.setFont (monoFont (state.presentation, typography::TextRole::legend,
                                  typography::Composition::visualization));
             g.setColour (COL_TEXT_SECONDARY);
-            text_style::drawText (g, (chosen + "  " + averageLabel).trim(), outerPlot.withTop (legendTop).withHeight (
-                            scaled ((float) ui_contract::spectrumLegendHeight)).reduced (scaled (4.0f), 0.0f)
-                            .toNearestInt(), juce::Justification::centredRight);
+            auto chosenArea = outerPlot.withTop (legendTop).withHeight (
+                scaled ((float) ui_contract::spectrumLegendHeight)).reduced (scaled (4.0f), 0.0f);
+            // Absolute MID/SIDE also paints the history clock at the plot's top right.
+            if (state.absoluteObservation && ! state.midSideObservation
+                && state.channelMode != KIRIN_SPECTRUM_CHANNEL_LR)
+                chosenArea.setRight (outerPlot.getRight() - spectrum_geometry::historyClockWidth - scaled (4.0f));
+            text_style::drawText (g, (chosen + "  " + averageLabel).trim(),
+                                 chosenArea.toNearestInt(), juce::Justification::centredRight);
         }
         g.setFont (monoFont (state.presentation, typography::TextRole::legend,
                              typography::Composition::visualization));
+        // 2 段目の左は AVG の釦。比べられない時の断りは、図の中の凡例の下に出す。
+        const float noteTop = state.absoluteObservation ? legendTop : outerPlot.getY() + scaled (47.0f);
         if (state.actionNotice.isNotEmpty())
         {
-            g.setColour (COL_MUTED.withAlpha (0.90f));
+            g.setColour (COL_TEXT_TERTIARY);
             text_style::drawText (g, state.actionNotice,
-                        textArea.withTop (legendTop).withHeight (
+                        textArea.withTop (noteTop).withHeight (
                             scaled ((float) ui_contract::spectrumLegendHeight)).toNearestInt(),
                         juce::Justification::centredLeft);
             return;
@@ -169,7 +183,7 @@ namespace
             g.setColour (COL_TEXT_SECONDARY);
             text_style::drawEllipsized (
                 g, state.comparisonStatus,
-                textArea.withTop (legendTop).withHeight (
+                textArea.withTop (noteTop).withHeight (
                     scaled ((float) ui_contract::spectrumLegendHeight)).toNearestInt(),
                 juce::Justification::centredLeft);
             return;
@@ -178,9 +192,9 @@ namespace
             && std::none_of (state.deltaValid.begin(), state.deltaValid.end(),
                              [] (uint8_t valid) { return valid != 0u; }))
         {
-            g.setColour (COL_MUTED.withAlpha (0.84f));
+            g.setColour (COL_TEXT_TERTIARY);
             text_style::drawText (g, juce::String (juce::CharPointer_UTF8 ("SHAPE \xE2\x80\x94 LOW ENERGY")),
-                        textArea.withTop (legendTop).withHeight (
+                        textArea.withTop (noteTop).withHeight (
                             scaled ((float) ui_contract::spectrumLegendHeight)).toNearestInt(),
                         juce::Justification::centredLeft);
             return;
@@ -209,55 +223,33 @@ namespace
             return; // POST is named by the target button beside the domain cycle.
         if (state.absoluteObservation)
         {
-            const juce::Rectangle<int> legend { juce::roundToInt (outerPlot.getX()),
-                                                juce::roundToInt (legendTop),
-                                                juce::roundToInt (outerPlot.getWidth()),
-                                                scaledInt (ui_contract::spectrumLegendHeight) };
-            juce::String lead = "POST dBFS";
-            if (state.channelMode != KIRIN_SPECTRUM_CHANNEL_LR)
-                lead += scale > 1.4f ? " / 6s field" : " / 6s";
-            if (tilted) lead += "  TILT " + slope;
-            if (scale > 1.4f && state.settings[display_settings::peak] != 1) lead += " / ";
+            // 単位・窓の長さ・peak hold の名は指の説明へ。利用者が変えた値（傾き）だけ残す。
+            if (! tilted) return;
             g.setColour (COL_TEXT_SECONDARY);
-            text_style::drawText (g, lead, legend, juce::Justification::centredLeft);
-            if (scale > 1.4f && state.settings[display_settings::peak] != 1)
-            {
-                // The hold curve's own colour names it, as MID and SIDE are named in theirs.
-                const auto style = typography::resolve (state.presentation, typography::TextRole::legend,
-                                                        typography::Composition::visualization);
-                g.setColour (COL_TEXT_SECONDARY);
-                const auto leadWidth = text_style::requiredWidth (g.getCurrentFont(), lead, style)
-                                     - juce::roundToInt (2.0f * style.horizontalPadding);
-                text_style::drawText (g, "peak hold", legend.withTrimmedLeft (leadWidth),
-                            juce::Justification::centredLeft);
-            }
+            text_style::drawText (g, "TILT " + slope,
+                outerPlot.withY (legendTop).withHeight (scaled ((float) ui_contract::spectrumLegendHeight)).toNearestInt(),
+                juce::Justification::centredLeft);
             return;
         }
-        g.setColour (COL_SPECTRUM_DELTA.withAlpha (ui_contract::spectrumDeltaLegendAlpha));
-        text_style::drawText (g, juce::CharPointer_UTF8 ("\xCE\x94"),
-                    juce::roundToInt (outerPlot.getX()) + legendOffset
-                        + scaledInt (ui_contract::spectrumDeltaLegendLabelX),
-                    juce::roundToInt (legendTop),
-                    scaledInt (ui_contract::spectrumDeltaLegendLabelWidth),
-                    scaledInt (ui_contract::spectrumLegendHeight),
-                    juce::Justification::centredLeft);
-        g.setColour (COL_SPECTRUM_PRE.withAlpha (ui_contract::spectrumPreLegendAlpha));
-        text_style::drawText (g, "PRE", juce::roundToInt (outerPlot.getX()) + legendOffset
-                             + scaledInt (ui_contract::spectrumPreLegendLabelX),
-                    juce::roundToInt (legendTop),
-                    scaledInt (ui_contract::spectrumPreLegendLabelWidth),
-                    scaledInt (ui_contract::spectrumLegendHeight),
-                    juce::Justification::centredLeft);
-        g.setColour (COL_TEXT_SECONDARY.withAlpha (ui_contract::spectrumPostLegendAlpha));
-        text_style::drawText (g, "POST", juce::roundToInt (outerPlot.getX()) + legendOffset
-                              + scaledInt (ui_contract::spectrumPostLegendLabelX),
-                    juce::roundToInt (legendTop),
-                    scaledInt (ui_contract::spectrumPostLegendLabelWidth),
-                    scaledInt (ui_contract::spectrumLegendHeight),
-                    juce::Justification::centredLeft);
         if (viewOnly)
             return;
 
+        // The confidence projection can flatten RAW or leave SHAPE gaps. Name that
+        // condition beside the legend when there is room, never as a measured zero.
+        if (state.snapshotValid && ! state.absoluteObservation && ! state.midSideObservation)
+        {
+            bool weak = false;
+            for (size_t i = 0; i < state.readoutDeltaValid.size() && ! weak; ++i)
+                weak = kirin_hypha_spectrum_band_trust (state.readoutPre[i], state.readoutPost[i],
+                    state.shapeObservation, state.readoutDeltaValid[i] != 0u) != KIRIN_SPECTRUM_BAND_SUFFICIENT;
+            const auto note = juce::String ("Weak or missing bands");
+            const auto room = textArea.withTop (legendTop).withHeight (scaled ((float) ui_contract::spectrumLegendHeight))
+                .withTrimmedLeft (scaled ((float) (ui_contract::spectrumPostLegendLabelX + ui_contract::spectrumPostLegendLabelWidth + 6)));
+            const bool some = spectrum_painter::anyBand (spectrum_painter::toldBands (state.readoutPre,
+                state.readoutPost, state.readoutDeltaValid, state.shapeObservation, state.readoutDeltaValid));
+            if (weak && some && text_style::shownWidth (g.getCurrentFont(), note) <= room.getWidth())
+                text_style::drawText (g, note, room.toNearestInt(), juce::Justification::centredLeft);
+        }
         const auto mark = spectrum_geometry::markBoundsFor (outerPlot, scale);
         surface_material::paintControl (g, mark, false, false, state.haveMark,
                                          state.haveMark ? COL_FLORA_BR : COL_FLORA, scaled (3.0f));
@@ -315,7 +307,7 @@ namespace
             {
                 return juce::String (spectrum_peaks::noteName (peak.hz)) + " "
                     + juce::String (juce::roundToInt (peak.hz)) + " "
-                    + juce::String (peak.level, 1);
+                    + hypha::display_number::fixedAscii (peak.level, 1);
             });
     }
 }
@@ -369,38 +361,44 @@ void paint (juce::Graphics& g,
 
     if (! state.snapshotValid)
     {
-        // A Cycle correspondence failure hides only the paired facts. POST remains a
-        // separately validated local observation, on the same magnitude axis as before.
-        if (! state.absoluteObservation && state.postSnapshotValid
-            && state.pairingLoopBlock == live_compare::LoopPairingBlock::auCycle)
-            spectrum_painter::paintPostCurve (g, plot, scale, post, range, brightness, state.paths);
+        // While the difference cannot be shown, no line stands behind the words: a POST level curve
+        // in this picture reads as the difference. POST itself is shown by the POST target.
         // Stopped: the six seconds already measured stay, dimmed, under the status.
+        const bool held = ! state.signalActive || state.waitingForResume;
         if (state.channelMode != KIRIN_SPECTRUM_CHANNEL_LR
-            && state.absoluteObservation && ! state.midSideObservation && ! state.signalActive
+            && state.absoluteObservation && ! state.midSideObservation && held
             && state.absoluteHistory != nullptr && ! state.absoluteHistory->empty())
             stopped_history::paintDimmed (g, [&] {
                 spectrum_painter::paintAbsoluteHistory (g, plot, *state.absoluteHistory, state.backdrop, state.settings, minimumHz, maximumHz); });
         // Stopped with PEAK SLOW: the held line stays in the picture (its clock stands still).
-        if (state.absoluteObservation && ! state.midSideObservation && ! state.signalActive && state.haveSnapshot && state.settings.slowPeak())
+        if (state.absoluteObservation && ! state.midSideObservation && held && state.haveSnapshot && state.settings.slowPeak())
             spectrum_painter::post_body::stoppedPeak (g, plot, hold, range, scale, brightness, state.paths);
         const auto status = ! state.absoluteObservation && state.comparisonStatus.isNotEmpty()
                             ? state.comparisonStatus
                             : ! state.signalActive ? juce::String ("INACTIVE")
+                            : state.waitingForResume && state.snapshot.status == KIRIN_SPECTRUM_ACTIVE
+                                ? juce::String ("PREPARING ANALYSIS")
                             : ! state.absoluteObservation && ! state.haveSnapshot
-                                && state.pairingLoopBlock == live_compare::LoopPairingBlock::auCycle
+                                && state.pairingLoopBlock != live_compare::LoopPairingBlock::none
                                 ? juce::String (pairing_loop_text::status (state.pairingLoopBlock)) : state.haveSnapshot
                             ? statusText (state.snapshot.status, state.analysisOwnerNames,
-                                state.absoluteObservation ? live_compare::LoopPairingBlock::none : state.pairingLoopBlock)
+                                state.absoluteObservation ? live_compare::LoopPairingBlock::none : state.pairingLoopBlock, state.absoluteObservation)
                                              : juce::String ("PREPARING ANALYSIS");
         // A loop shorter than the LOW window never fills it, so the wait names what it needs.
         const bool waiting = status == "PREPARING ANALYSIS" || status == "WARMING UP";
         const juce::String text = state.lowScope && waiting
             ? juce::String ("LOW NEEDS 0.4 SEC OF UNBROKEN AUDIO") : status;
-        if (text.isNotEmpty())
+        if (! state.midSideObservation)
+            spectrum_corner_key::paint (g, plot, ! state.absoluteObservation, false, state.presentation, true);
+        // まだ一度も音を受けていない（止めた後の「INACTIVE」は今のまま）。
+        if (text == "INACTIVE" && state.absoluteObservation && ! state.haveSnapshot
+            && (state.absoluteHistory == nullptr || state.absoluteHistory->empty()))
+            play_first::frequency (g, plot.toNearestInt(), state.presentation);
+        else if (text.isNotEmpty())
         {
-            g.setColour (COL_MUTED);
             g.setFont (monoFont (state.presentation, typography::TextRole::status,
                                  typography::Composition::visualization));
+            g.setColour (COL_TEXT_TERTIARY);
             text_style::draw (g, text, plot.toNearestInt(), state.presentation,
                               typography::TextRole::status, juce::Justification::centred,
                               2, typography::Composition::visualization);
@@ -411,9 +409,13 @@ void paint (juce::Graphics& g,
     if (state.guideOverlay.visible())
         KIRIN_FREQ_CALL(guide_overlay, guide_frequency::paint (g, plot, scale, state.guideOverlay,
                                 minimumHz, maximumHz));
+    // The analysis note goes beside AVG, above the plot; only a view without that row keeps it inside.
+    const auto average = spectrum_geometry::averageBoundsFor (outerPlot, scale, state.absoluteObservation);
+    const auto noteRow = average.isEmpty() ? juce::Rectangle<float>()
+        : average.withLeft (average.getRight() + 8.0f * scale).withRight (outerPlot.getRight() - 4.0f);
     const auto noteBacking = state.midSideObservation ? juce::Rectangle<int>{}
         : spectrum_terrain::paintInstrumentNotes (g, plot, state.snapshot, ! state.absoluteObservation,
-                                                   state.presentation, state.shapeObservation, true);
+                                                   state.presentation, state.shapeObservation, true, noteRow);
     {
         juce::Graphics::ScopedSaveState clip (g);
         if (! noteBacking.isEmpty()) g.excludeClipRegion (noteBacking);
@@ -425,16 +427,44 @@ void paint (juce::Graphics& g,
                                              *state.absoluteHistory, state.presentation,
                                              state.channelMode != KIRIN_SPECTRUM_CHANNEL_LR, state.settings, state.backdrop, minimumHz, maximumHz, state.paths));
         else
+        {
+            spectrum_painter::paintWeakBands (g, plot, state.readoutPre, state.readoutPost, state.readoutDeltaValid,
+                [&state] (float a, float b, bool ok) { return kirin_hypha_spectrum_band_trust (a, b,
+                    state.shapeObservation, ok) == KIRIN_SPECTRUM_BAND_SUFFICIENT; });
+            const auto told = spectrum_painter::toldBands (state.readoutPre, state.readoutPost,
+                state.readoutDeltaValid, state.shapeObservation, state.deltaValid);
             KIRIN_FREQ_CALL(paired_curves, spectrum_painter::paintCurves (g, plot, scale, state.pre, state.post,
-                                           state.delta, state.deltaValid,
+                                           state.delta, told,
                                            state.haveMark ? &state.mark : nullptr,
                                            state.haveMark ? &state.markValid : nullptr, range, brightness, state.settings.richFill(), state.paths));
+            // 下の細い線（PRE・POST の dBFS）の目盛は右の端に置く。中ほどは 0 dB の線に重なるので上下の 2 つ。
+            if (! spectrum_geometry::viewOnly (scale) && state.comparisonStatus.isEmpty())
+            {
+                g.setFont (monoFont (state.presentation, typography::TextRole::axis, typography::Composition::visualization));
+                g.setColour (COL_SPECTRUM_POST.withAlpha (0.78f));
+                const auto row = plot.reduced (5.0f, 3.0f).toNearestInt();
+                const auto line = juce::roundToInt (std::ceil (g.getCurrentFont().getHeight())) + 2;
+                text_style::drawText (g, "0 dBFS", row.withHeight (line), juce::Justification::centredRight, false);
+                text_style::drawText (g, hypha::display_number::fixedAscii (-range, 0),
+                                      row.withTop (row.getBottom() - line), juce::Justification::centredRight, false);
+            }
+            // SHAPE with no energy says so in the legend row already.
+            if (! spectrum_painter::anyBand (told) && (! state.shapeObservation || spectrum_painter::anyBand (state.deltaValid)))
+                spectrum_painter::paintTooQuiet (g, plot, state.presentation);
+        }
+        // 比較を出せない時（理由の字が出ている時）は、線の名も出さない。
+        if (! state.midSideObservation
+            && (state.absoluteObservation || state.comparisonStatus.isEmpty()))
+            spectrum_corner_key::paint (g, plot, ! state.absoluteObservation,
+                                        state.settings[display_settings::peak] != 1, state.presentation, false,
+                                        // 300 の幅では右上の名に並ぶ。指している間はそれが消えるので、線の名の側に出す。
+                                        state.haveMark && (! spectrum_geometry::viewOnly (scale) || probeNormalisedX >= 0.0f));
         if (state.lowScope && state.peaks != nullptr && ! state.midSideObservation && ! spectrum_geometry::viewOnly (scale))
             KIRIN_FREQ_CALL(peak_tags, paintPeakTags (g, plot, scale, *state.peaks, post, minimumHz, maximumHz, state.presentation, range));
     }
     if (! state.midSideObservation)
         KIRIN_FREQ_CALL(instrument_notes, spectrum_terrain::paintInstrumentNotes (g, plot, state.snapshot, ! state.absoluteObservation,
-                                                state.presentation, state.shapeObservation));
+                                                state.presentation, state.shapeObservation, false, noteRow));
     if (focusLocked
         && state.focusTrail != nullptr && ! state.focusTrail->empty())
     {

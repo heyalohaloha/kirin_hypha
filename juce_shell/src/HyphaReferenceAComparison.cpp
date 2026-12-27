@@ -1,4 +1,5 @@
 #include "HyphaReferenceAComparison.h"
+#include "HyphaDisplayNumber.h"
 
 #include "HyphaTextStyle.h"
 
@@ -56,7 +57,7 @@ AComparison compareA (AVersus pair, int decimals, const juce::String& unit, AWor
     const auto magnitude = std::round (std::abs (aMinusOther) * scale) / scale;
     if (magnitude < 0.5 / scale)
         return { "A SAME AS " + juce::String::charToString (static_cast<juce::juce_wchar> (other)), {}, {} };
-    const auto number = juce::String (magnitude, decimals);
+    const auto number = hypha::display_number::fixed (magnitude, decimals);
     const auto index = static_cast<size_t> (words);
     const juce::String word { aMinusOther > 0.0 ? more[index] : less[index] };
     return { "A " + number + unit + " " + word, number, word };
@@ -68,7 +69,7 @@ AComparison compareBand (AVersus pair)
     if (! std::isfinite (aMinusOther)) return {};
     const auto magnitude = std::round (std::abs (aMinusOther) * 10.0) / 10.0;
     if (magnitude < 0.05) return { "SAME", {}, {} };
-    const auto number = juce::String (magnitude, 1);
+    const auto number = hypha::display_number::fixed (magnitude, 1);
     const juce::String word { aMinusOther > 0.0 ? more[0] : less[0] };
     return { number + " " + word, number, word };
 }

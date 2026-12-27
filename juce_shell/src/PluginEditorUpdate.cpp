@@ -16,6 +16,21 @@ juce::String updateTime (std::int64_t seconds)
     return juce::Time (seconds * 1000).formatted ("%Y-%m-%d %H:%M");
 }
 
+juce::String updateFailureText (hypha::update::CheckFailure reason, bool shortText)
+{
+    using Failure = hypha::update::CheckFailure;
+    switch (reason)
+    {
+        case Failure::noUsableResponse: return shortText ? "No update reply"
+            : "No usable update reply; check the connection or use the official downloads page";
+        case Failure::unverifiedResponse: return shortText ? "Update reply not verified"
+            : "The update reply could not be verified; use the official downloads page";
+        case Failure::cancelled: return "Update check cancelled";
+        case Failure::unknown: return shortText ? "Update check failed"
+            : "Update check failed; use the official downloads page";
+    }
+    return {};
+}
 juce::String updateStatusText (const hypha::update::Snapshot& state)
 {
     using Status = hypha::update::Status;
@@ -26,7 +41,7 @@ juce::String updateStatusText (const hypha::update::Snapshot& state)
         case Status::current: return "This Hypha version is up to date";
         case Status::available: return "New official version available: v" + state.version;
         case Status::development: return "Development build; official version: v" + state.version;
-        case Status::failed: return "Update check failed; use the official downloads page";
+        case Status::failed: return updateFailureText (state.failure, false);
         case Status::unavailable: return "Official version information is unavailable";
         case Status::withdrawn: return "Previously announced version is no longer offered";
     }
@@ -39,7 +54,7 @@ juce::String updateResultToast (const hypha::update::Snapshot& state)
     using Status = hypha::update::Status;
     switch (state.status)
     {
-        case Status::failed: return "Update check failed";
+        case Status::failed: return updateFailureText (state.failure, true);
         case Status::unavailable: return "Official version unavailable";
         case Status::withdrawn: return "Update offer withdrawn";
         case Status::development: return "Development build";
@@ -80,10 +95,13 @@ void KirinHyphaEditor::refreshUpdateChecking()
         if (superseded)
             showToast ("Update check setting changed in another Hypha window");
         else if (! state.preferenceSaved || state.preferenceValue != requestedUpdatePreference)
-            showToast ("Update check preference could not be saved");
+            showRefusal ("Update check preference could not be saved");
         else
+        {
+            feedbackStrip.faults.resolved ({ hypha::fault::Id::settings, hypha::fault::Operation::updatePreference });
             showToast (state.preferenceValue ? "Automatic update checks enabled"
                                             : "Automatic update checks disabled");
+        }
         return;
     }
     if (manualUpdateToken != 0 && state.manualCompletion >= manualUpdateToken && mayPresent)
@@ -94,6 +112,7 @@ void KirinHyphaEditor::refreshUpdateChecking()
         // ticket so the automatic notice does not repeat it in this or another editor.
         if (state.status == hypha::update::Status::available)
             updateChecker->claimNotification();
+        if (state.status != hypha::update::Status::failed) feedbackStrip.faults.resolved (hypha::fault::Id::update);
         showToast (updateResultToast (state));
         return;
     }
@@ -135,7 +154,7 @@ bool KirinHyphaEditor::handleUpdateCheckMenu (int result)
     // Recheck after an asynchronous menu, as with every existing information action.
     if (informationBlockedByBlind())
     {
-        showToast ("Available after Blind Compare");
+        showRefusal ("Available after Blind Compare");
         return true;
     }
     if (updateChecker == nullptr) return true;
@@ -148,7 +167,7 @@ bool KirinHyphaEditor::handleUpdateCheckMenu (int result)
             updatePreferenceToken = updateChecker->setEnabled (requestedUpdatePreference);
             if (updatePreferenceToken == 0)
             {
-                showToast ("Update check preference could not be saved");
+                showRefusal ("Update check preference could not be saved");
                 return true;
             }
         }
@@ -156,14 +175,14 @@ bool KirinHyphaEditor::handleUpdateCheckMenu (int result)
         return true;
     }
     if (state.busy)
-        showToast ("Update check is already in progress");
+        showRefusal ("Update check is already in progress");
     else if (state.nextAttemptAt > updateNow())
-        showToast ("Update requests are limited to once per 24 hours");
+        showRefusal ("Update requests are limited to once per 24 hours");
     else
     {
         manualUpdateToken = updateChecker->request (true);
         showToast (manualUpdateToken != 0 ? "Update check requested"
-                                        : "Update check could not be requested");
+                                        : "Update check not sent. Try again later");
     }
     return true;
 }

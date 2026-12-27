@@ -1,6 +1,8 @@
 #pragma once
 
 #include "HyphaReferenceComponent.h"
+#include "HyphaReferenceSourcePreparation.h"
+#include "HyphaReferenceStages.h"
 #include "reference_audition/ReferenceAuditionController.h"
 
 // The Reference runtime's snapshot as the REFERENCE page states it: its readiness, source kind,
@@ -32,17 +34,24 @@ inline bool formatUnreadableCode (const juce::String& code) noexcept
 { return code == "reference_library_rejected" || code == "reference_manifest_rejected"; }
 inline juce::String rejectedStatus (const juce::String& code)
 {
+    if (code == "reference_reattach_choose_source") return "A stays live. Choose the source again.";
+    if (code == "reference_source_read_failed" || code == "reference_source_revalidating")
+        return stageLine (SourceStep::retryingSource, 0); // known transient; do not expose an internal code as a terminal failure
     if (formatUnreadableCode (code))
         return "REFERENCE FORMAT UNREADABLE / UPDATE KIRIN OS AND HYPHA";
+    if (code == reference_audition::sourceReadBlocked) return stageLine (SourceStep::sourceReadBlocked, 0);
     if (code == "reference_source_cache_full") return "NOT ENOUGH DISK SPACE / FREE DISK SPACE";
     if (code == "reference_source_copy_failed") return "REFERENCE COPY FAILED / CHECK TEMPORARY STORAGE";
     if (code.startsWith ("reference_library_") || code.startsWith ("reference_manifest_"))
         return "REFERENCE PUBLICATION INVALID / PUBLISH AGAIN IN KIRIN OS";
     if (code == "source_changed") return "SOURCE CHANGED / PREPARE AGAIN IN KIRIN OS";
-    if (code == "source_open_failed" || code == "source_decode_failed"
-        || code == "reference_source_open_failed"
-        || code == "reference_source_decode_failed")
-        return "SOURCE COULD NOT BE OPENED";
+    if (code == "source_decode_failed" || code == "reference_source_decode_failed")
+        return "AUDIO COULD NOT BE DECODED / CHECK THE AUDIO FILE IN KIRIN OS";
+    if (code == "source_open_failed" || code == "reference_source_open_failed" || code == "reference_source_unavailable")
+        return "SOURCE COULD NOT BE OPENED / CHECK THE LOCATION IN KIRIN OS";
+    if (code == "sample_rate_unsupported") return stageLine (SourceStep::sourceRateDiffers, 0);
+    if (code == "reference_source_empty") return stageLine (SourceStep::sourceEmpty, 0);
+    if (code == "reference_source_length_unsupported") return stageLine (SourceStep::sourceLengthUnsupported, 0);
     if (code == "reference_source_changed") return "SOURCE CHANGED / PREPARE AGAIN IN KIRIN OS";
     if (code == "reference_source_audio_mismatch")
         return "SOURCE FORMAT CHANGED / VERIFY IN KIRIN OS";
@@ -54,8 +63,8 @@ inline juce::String rejectedStatus (const juce::String& code)
         || code == "reference_global_preset_catalog_rejected")
         return "REFERENCE PUBLICATION INVALID / PUBLISH AGAIN IN KIRIN OS";
     // 文の無い理由は、コードを状態の行にも出す（コードが無ければ、無いと言う）。
-    return code.isNotEmpty() ? "SOURCE NOT USABLE IN HYPHA / REASON CODE " + code
-                             : juce::String ("SOURCE NOT USABLE IN HYPHA / NO REASON CODE");
+    return code.isNotEmpty() ? "SOURCE NOT USABLE IN HYPHA / CHOOSE ANOTHER SOURCE / REASON CODE " + code
+                             : juce::String ("SOURCE NOT USABLE IN HYPHA / NO REASON CODE / CHOOSE ANOTHER SOURCE");
 }
 inline std::vector<hypha::reference_ui::SelectionOption> selectionOptions (
     const std::vector<hypha::reference_audition::RuntimeSelectionOption>& input)
@@ -67,7 +76,7 @@ inline std::vector<hypha::reference_ui::SelectionOption> selectionOptions (
         const juce::String preparing (item.requiresPreparation ? "  /  PREPARE" : "");
         output.push_back ({ item.id, item.label + preparing, item.checkLabel,
                             item.itemLabel.isEmpty() ? juce::String() : item.itemLabel + preparing,
-                            item.workId, item.versionId, false, 0, item.sourceIdentityKey });
+                            item.workId, item.versionId, false, 0, item.sourceIdentityKey, item.revisionId });
     }
     return output;
 }
@@ -94,11 +103,16 @@ inline SourceStep rejectedStep (const juce::String& code)
 {
     if (code == "reference_source_cache_full") return SourceStep::cacheSpaceUnavailable;
     if (code == "reference_source_copy_failed") return SourceStep::cacheWriteFailed;
+    if (code == reference_audition::sourceReadBlocked) return SourceStep::sourceReadBlocked;
     if (code == "source_changed" || code == "reference_source_changed") return SourceStep::sourceChanged;
     if (code == "reference_source_audio_mismatch") return SourceStep::sourceFormatChanged;
-    if (code == "source_open_failed" || code == "source_decode_failed"
-        || code == "reference_source_open_failed" || code == "reference_source_decode_failed")
+    if (code == "source_open_failed" || code == "reference_source_open_failed")
         return SourceStep::sourceUnopenable;
+    if (code == "source_decode_failed" || code == "reference_source_decode_failed")
+        return SourceStep::sourceDecodeFailed;
+    if (code == "sample_rate_unsupported") return SourceStep::sourceRateDiffers;
+    if (code == "reference_source_empty") return SourceStep::sourceEmpty;
+    if (code == "reference_source_length_unsupported") return SourceStep::sourceLengthUnsupported;
     if (code == "channel_layout_unsupported") return SourceStep::channelsDiffer;
     if (code == "reference_source_receipt_rejected") return SourceStep::sourceRecordMismatch;
     if (code == "reference_source_contract_rejected") return SourceStep::sourceRecordUnsupported;
@@ -109,16 +123,24 @@ inline SourceStep rejectedStep (const juce::String& code)
     return SourceStep::attention;
 }
 
+inline bool specificMediaRejection (SourceStep step) noexcept
+{
+    return step == SourceStep::sourceDecodeFailed || step == SourceStep::sourceRateDiffers
+        || step == SourceStep::sourceEmpty || step == SourceStep::sourceLengthUnsupported;
+}
+
 // 断られた役の理由のコード（案内に残す。断られていなければ空）。
 inline juce::String rejectionCodeOf (const reference_audition::Snapshot& slot)
 {
     return slot.state == reference_audition::RuntimeState::rejected ? slot.rejectionCode : juce::String {};
 }
 
-inline SourceStep slotStep (const reference_audition::Snapshot& slot, bool playing)
+inline SourceStep slotStep (const reference_audition::Snapshot& slot, bool playing,
+                            const reference_audition::Snapshot* comparison = nullptr)
 {
     using Runtime = reference_audition::RuntimeState;
     const auto& code = slot.rejectionCode;
+    if (slot.sourceRefused) return SourceStep::sourceReadBlocked; // known before the role publishes it
     switch (slot.state)
     {
         case Runtime::ready:
@@ -139,6 +161,11 @@ inline SourceStep slotStep (const reference_audition::Snapshot& slot, bool playi
         case Runtime::verifying: return SourceStep::verifyingSource;
         case Runtime::rejected: return rejectedStep (code);
         case Runtime::waiting:
+            if (slot.initialSourceDeferred) return SourceStep::openHyphaReference;
+            if (code == reference_audition::versionLevelUnavailable) return SourceStep::sourceLevelUnavailable;
+            if (code == "reference_source_revalidating") return SourceStep::verifyingSource;
+            if (code == "reference_blind_gain_unavailable" || code == "reference_blind_calibration_unavailable")
+                return playing ? SourceStep::levelCalibrationUnavailable : SourceStep::playDaw;
             if (code == "reference_source_cache_full" || code == "reference_source_copy_failed") return rejectedStep (code);
             if (code == "reference_alignment_waiting_for_content")
                 return playing ? SourceStep::aligning : SourceStep::playDaw;
@@ -147,7 +174,11 @@ inline SourceStep slotStep (const reference_audition::Snapshot& slot, bool playi
             if (code == "reference_checks_empty") return SourceStep::enableCheck;
             if (code == "reference_candidates_empty" || code == "reference_cues_empty")
                 return SourceStep::chooseSource;
-            if (code == "reference_source_unavailable") return SourceStep::sourceUnavailable;
+            if (code == "reference_source_unavailable")
+                return unavailableSourcePreparation (comparison != nullptr ? *comparison : slot, slot) == SourcePreparation::pending
+                    ? SourceStep::preparing : SourceStep::sourceUnavailable;
+            // The source is read again by itself: a press is kept, so this is a wait and not the end.
+            if (code == "reference_source_read_failed") return SourceStep::retryingSource;
             if (code == "reference_selection_unavailable") return SourceStep::savedChoiceUnavailable;
             if (code == "reference_version_unselected") return SourceStep::chooseVersion;
             return SourceStep::preparing;
@@ -176,7 +207,7 @@ inline SourceStep referenceStep (const reference_audition::Snapshot& comparison,
     return formatUnreadable (slot) ? SourceStep::attention
          : ! comparison.libraryReceived ? libraryStep (comparison)
          : comparison.songSets.empty() ? (comparison.songSetsIssue.isNotEmpty() ? SourceStep::setsNotRead : SourceStep::rankSet)
-         : slotStep (slot, aAvailable);
+         : slotStep (slot, aAvailable, &comparison);
 }
 
 // V switching Versions keeps the old Version playing while the new one is positioned (the runtime publishes
@@ -213,8 +244,9 @@ inline void setSourceSteps (State& state, const reference_audition::Snapshot& co
         : comparison.versions.empty() ? SourceStep::registerVersion
         : comparison.selectedVersionId.isEmpty() ? SourceStep::chooseVersion
         : comparison.selectedVersionId != chosen ? SourceStep::preparing
-        : slotStep (version, state.aAvailable);
-    state.checkStep = formatUnreadable (check) ? SourceStep::attention : ! check.libraryReceived ? libraryStep (comparison) : slotStep (check, state.aAvailable);
+        : rejectionCodeOf (version) == "reference_reattach_choose_source" ? SourceStep::reattachChooseSource
+        : slotStep (version, state.aAvailable, &comparison);
+    state.checkStep = formatUnreadable (check) ? SourceStep::attention : ! check.libraryReceived ? libraryStep (comparison) : slotStep (check, state.aAvailable, &comparison);
     state.versionRejectionCode = (version.libraryReceived || formatUnreadable (version)) ? rejectionCodeOf (version) : juce::String {};
     state.checkRejectionCode = (check.libraryReceived || formatUnreadable (check)) ? rejectionCodeOf (check) : juce::String {};
     setVersionSwitch (state, comparison);
@@ -247,7 +279,7 @@ inline juce::String matchFailureText (reference_audition::MatchFailure failure)
     {
         case Failure::liveLevelUnavailable: return "Level match needs A measurements. Keep playing A, then select again.";
         case Failure::sourceLevelUnavailable: return "Source measurements are missing. Prepare this source again in Kirin OS.";
-        case Failure::ceilingExceeded: return "Level match exceeds the safe ceiling. A stays live.";
+        case Failure::ceilingExceeded: return "MATCH over safe limit. A plays. Choose another song.";
         case Failure::none: return {};
     }
     return {};

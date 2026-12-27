@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaFeedbackStrip.h"
 #include "../src/HyphaLanguage.h"
@@ -60,8 +61,8 @@ inline bool boundedPaint (juce::Component& component, const juce::String& full,
 inline bool retainedInFooter (observatory::View& view, const juce::String& full)
 {
     auto* button = dynamic_cast<juce::Button*> (&view.feedbackDetailsAnchor());
-    if (button == nullptr || button->getButtonText() != full || button->getTooltip() != full
-        || view.feedback() != full || view.getDescription() != full || ! button->onClick)
+    if (button == nullptr || button->getButtonText() != full || button->getTooltip() != i18n::tr (full) // shown language (v33z268)
+        || view.feedback() != full || view.getDescription() != i18n::tr (full) || ! button->onClick)
         return false;
     if (full.isEmpty()) return ! button->isVisible();
     int details = 0;
@@ -78,7 +79,7 @@ inline bool retainedInFooter (observatory::View& view, const juce::String& full)
         strip.setBounds (view.statusStripBounds());
         strip.setPresentationContext (view.presentationContext());
         strip.setFeedback (full);
-        return strip.text() == full && strip.getTitle() == full && strip.getTooltip() == full
+        return strip.text() == full && strip.getTitle() == i18n::tr (full) && strip.getTooltip() == i18n::tr (full)
             && boundedPaint (strip, full, view.presentationContext(), 6, 0);
     }
     if (view.statusStripBounds() != view.sessionBounds()
@@ -102,7 +103,8 @@ inline bool guideAndChainNotices()
         const i18n::ScopedLanguage scoped (language);
         for (const auto preset : observatory::sizePresets)
         {
-            observatory::View view (observatory::Role::post); view.setVisible (true);
+            const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+            auto& view = *viewHeap; view.setVisible (true);
             view.setSize (preset.width, preset.height);
             view.setGuide ("MASKING 03:18", "3150-3700 HZ", true);
             view.setChainReadout (chain, true);

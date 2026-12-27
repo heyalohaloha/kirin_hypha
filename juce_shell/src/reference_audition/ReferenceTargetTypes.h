@@ -11,6 +11,8 @@ struct TargetSnapshot
     juce::String issue;
     std::uint64_t revision = 0;
     std::uint64_t restoreEpoch = 1;
+    bool showingQueue = false;
+    int waiting = 0; // Session-only requests. Never part of the saved collection.
 };
 struct TargetRequest
 {

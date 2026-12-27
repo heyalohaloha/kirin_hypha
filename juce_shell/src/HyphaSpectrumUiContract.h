@@ -13,6 +13,12 @@ namespace hypha::ui_contract
 
     static_assert (deltaBlockedByMidSide (true, false, true));
     static_assert (! deltaBlockedByMidSide (false, false, true));
+    constexpr bool showLockedBandTrust (bool clearing, bool absolute, bool midSide, bool current,
+                                        float focusHz, float minHz, float maxHz) noexcept
+    {
+        return ! clearing && ! absolute && ! midSide && current && minHz > 0.0f && maxHz > minHz
+            && minHz <= focusHz && focusHz <= maxHz;
+    }
     constexpr int spectrumPresentationHz = 30;
     // Curve presentation follows VBlank; the source acquisition remains 30 Hz.
     constexpr int perceptualCurvePresentationHz = 5;
@@ -103,15 +109,15 @@ namespace hypha::ui_contract
     constexpr int spectrumHoverFrequencyX = 6;
     constexpr int spectrumHoverFrequencyWidth = 60;
     constexpr int spectrumHoverDeltaX = 68;
-    constexpr int spectrumHoverDeltaWidth = 52;
+    constexpr int spectrumHoverDeltaWidth = 56;
     constexpr int spectrumExpandedFrequencyX = 6;
-    constexpr int spectrumExpandedFrequencyWidth = 66;
-    constexpr int spectrumExpandedPreX = 74;
-    constexpr int spectrumExpandedPreWidth = 60;
-    constexpr int spectrumExpandedPostX = 136;
-    constexpr int spectrumExpandedPostWidth = 66;
-    constexpr int spectrumExpandedDeltaX = 204;
-    constexpr int spectrumExpandedDeltaWidth = 40;
+    constexpr int spectrumExpandedFrequencyWidth = 64;
+    constexpr int spectrumExpandedPreX = 72;
+    constexpr int spectrumExpandedPreWidth = 58;
+    constexpr int spectrumExpandedPostX = 130;
+    constexpr int spectrumExpandedPostWidth = 64;
+    constexpr int spectrumExpandedDeltaX = 194;
+    constexpr int spectrumExpandedDeltaWidth = 50;
     constexpr float spectrumHoverReadoutRadius = 4.5f;
     constexpr float spectrumHoverLineWidth = 0.75f;
     constexpr int spectrumFocusClearWidth = 12;
@@ -134,6 +140,7 @@ namespace hypha::ui_contract
     // POST peak hold: the curve and its legend word share one colour, COL_FLORA_BR at this alpha.
     constexpr float spectrumHoldAlpha = 0.58f;
     constexpr float spectrumMarkStrokeWidth = 1.50f;
+    constexpr float spectrumMarkEdgeWidth = 4.6f, spectrumMarkEdgeAlpha = 0.42f;
     constexpr float spectrumMarkButtonInactiveAlpha = 0.78f;
     constexpr float spectrumMarkButtonActiveAlpha = 0.98f;
     constexpr float spectrumMarkButtonInactiveBorderAlpha = 0.34f;

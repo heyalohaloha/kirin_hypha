@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaTimeHistoryPainter.h"
 #include "../src/HyphaTimeSnapshotPainter.h"
@@ -9,7 +10,8 @@ namespace hypha::tests
 inline void profileTimeHistoryPaint (const std::vector<KirinMeterHistoryEntry>& history)
 {
     if (juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_RENDER_PROFILE", {}) != "1") return;
-    observatory::View view (observatory::Role::post);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+    auto& view = *viewHeap;
     view.setSize (600, 400);
     view.setDomain (observatory::Domain::time);
     applyTimeSnapshotFixture (view, history);

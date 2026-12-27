@@ -1,0 +1,21 @@
+id	fixed file:line	producer_has_reason	source/how far	候補変更／不足条件
+1	HyphaHybridVuPainter.cpp:312	無い	value finiteのみ	各VU値の非数値理由の別fieldが必要。数値を作らない
+2	HyphaObservatoryLevelStrips.cpp:33	無い	available boolに集約。LevelStrips:169–172,391–394、現/累積状態とch有無は区別できるが個別clip理由なし	clip fieldの有効/無効理由と意図的ch不在を分けられるproducerが必要
+3	HyphaObservatoryLevelStrips.cpp:71	無い	:62–63 currentAvailable/ch数/finite、Frame:282–288の全体条件のみ	TP個別channelの不成立理由、numeric/meter同一世代の確認が必要
+4	HyphaObservatoryLevelStrips.cpp:256	無い	:249–250 TP currentAvailable/ch数/finite、個別理由無し	Surround各TPのproducer reasonと世代情報が必要
+5	HyphaObservatoryLevelStrips.cpp:265	無い	:258 clipAvailable cumulativeAvailable/ch数のみ	Surround個別clip値の累積無効理由が必要
+6	HyphaReferenceCueSummary.cpp:282	ある	:45–47 cueComparisonWindowReady、:92–102 kirinComparable、:263 gain / :278 band条件	compact cellに窓比較不可または音量未調整の既存条件をhover登録。個別band非数値は根拠なしで無文
+7	HyphaReferenceCueSummary.cpp:313	ある	同上、:297–300比較成立	wide cellに同じhover。測定済み値保持
+8	HyphaReferenceRangeStrips.cpp:71	無い	plain(double) finiteのみ	各項目のrange producerの欠損理由／呼出に伝えるfield
+9	HyphaReferenceRangeStrips.cpp:78	無い	signedText(double) finiteのみ	同上、符号/数値変換は変更不要
+10	HyphaReferenceRangeStrips.cpp:167	無い	共通dash literal; :172–175 個別bar.validのみ	各bar range無効理由が必要。共通glyph変更なし
+11	HyphaReferenceRangeStrips.cpp:188	ある	sides.aReadyと:406 A WINDOW NOT COMPARABLE/A WAITING	比較できないA窓のみwide/compact hoverへ既存語登録。other側や個別range不成立の原因は未確認
+12	HyphaReferenceVersionPage.cpp:314	ある	:97–108 sameSectionReady、:134 ready、:299 gain有限	同一窓比較不可/音量未調整のみcell hover。個別band非数値への原因追加なし
+13	HyphaRunSummary.cpp:120	無い	number(double) finiteのみ	履歴値ごとの無効理由またはsource observation validity reasonが必要
+14	HyphaRunSummary.cpp:198	無い	:93–99集計truePeakAvailable bool; .h:43	true peakが一件もfiniteでない理由を元historyで別保存する必要
+15	HyphaRunSummary.cpp:204	無い	:89,104 Range momentary.available、.h:20–24	有効件数不足/無音/欠測など区別されたRUN producer理由
+16	HyphaRunSummary.cpp:237	無い	wide同一TP集計、.h:43	上記14と同じ、レイアウトのみ別
+17	HyphaRunSummary.cpp:244	無い	wide同一Momentary Range bool	上記15と同じ、レイアウトのみ別
+18	HyphaSpectrumChromePainter.cpp:190	ある	:185–190 shapeObservation＋snapshotValid＋全deltaValid空、既存SHAPE — LOW ENERGY、JapaneseAnalysis.cpp:154	既に原因名が隣接して出る。追加不要、既存訳維持
+19	HyphaWidgets.cpp:37	無い	deriveLedStateのコメント内ダッシュ。実際はLED優先順位、原因欄ではない	非表示行。修正不要、個別理由のUI producer対象外
+20	PluginProcessor.cpp:433	無い	hyphaHandle nullの内部Inactive返却とコメント。UIの個別欠損理由として伝達されない	個別UIフィールドへproducer reasonを別搬送する仕様が必要。現用stateの挙動変更なし

@@ -19,6 +19,7 @@ struct State
     presentation::Context presentation = presentation::defaultContext();
     const std::array<double, bandCount>* drawn = nullptr;
     double drawnCeiling = 0;
+    bool held = false;
 };
 
 void paint (juce::Graphics&, juce::Rectangle<float>, const State&);

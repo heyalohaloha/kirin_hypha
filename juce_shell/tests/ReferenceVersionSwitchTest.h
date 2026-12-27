@@ -153,7 +153,9 @@ inline void testReferenceInitialVersionReadRetry (const juce::File& sandbox, boo
     c.selectA();
 }
 
-inline void testReferenceVersionSwitch (const juce::File& sandbox, bool edited = false, bool readRetry = false)
+template<class Exercise = std::nullptr_t>
+inline void testReferenceVersionSwitch (const juce::File& sandbox, bool edited = false, bool readRetry = false,
+                                       Exercise exercise = nullptr, int fixtureSeconds = 8)
 {
     namespace control = hypha::tests::reference_control;
     if (readRetry) for (bool cancel : {false, true}) testReferenceInitialVersionReadRetry (sandbox, cancel);
@@ -167,7 +169,7 @@ inline void testReferenceVersionSwitch (const juce::File& sandbox, bool edited =
     const auto root = sandbox.getChildFile (readRetry ? "version-switch-read-retry" : edited ? "version-switch-edited" : "version-switch");
     require (root.createDirectory().wasOk(), "version switch fixture directory");
     const auto base = makeWholeSongFixture (root, root.getChildFile ("input.wav"),
-        "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333");
+        "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333", 2, false, false, 12, fixtureSeconds);
     juce::Array<juce::var> entries;
     juce::StringArray ids;
     juce::var manifest;
@@ -199,11 +201,18 @@ inline void testReferenceVersionSwitch (const juce::File& sandbox, bool edited =
     int contentShift = 0;
     const auto feed = [&] (bool render, bool service = true)
     {
+        if (fixtureSeconds != 8) require (cursor >= 0 && cursor <= base.audio.getNumSamples() - 256
+            && cursor + contentShift >= 0 && cursor + contentShift <= base.audio.getNumSamples() - 256,
+            "fixture copies only an in-range A block");
         for (int ch = 0; ch < 2; ++ch) input.copyFrom (ch, 0, base.audio, ch, cursor + contentShift, 256);
         beginReferenceRtProbe();
         c.observeTransport (cursor, true, playing); c.observeAInput (input, cursor, true, playing, true);
         const bool sounded = render && c.renderSelectedB (input, cursor, true, true, true);
         require (endReferenceRtProbe() == 0, "version switch callback allocates nothing");
+        if constexpr (!std::is_same_v<Exercise, std::nullptr_t>)
+            if (render && !sounded) for (int ch = 0; ch < 2; ++ch)
+                require (std::memcmp (input.getReadPointer (ch), base.audio.getReadPointer (ch, cursor),
+                                     256 * sizeof (float)) == 0, "every waiting sample is dry A");
         if (sounded && !edited)
         {
             double error = 0.0, energy = 0.0;
@@ -233,6 +242,14 @@ inline void testReferenceVersionSwitch (const juce::File& sandbox, bool edited =
             quiet += sounded ? 0 : 1;
             sounding = sounded && now.selectedVersionId == id && now.versionReady && now.switchingSlot == 0 ? sounding + 1 : 0;
         }
+        if (sounding < 3)
+        {
+            const auto now = c.snapshot();
+            std::cout << "SWITCH_STUCK id=" << ids.indexOf (id) << " quiet=" << quiet << " cursor=" << cursor
+                      << " ready=" << now.versionReady << " switching=" << now.switchingSlot
+                      << " selected=" << ids.indexOf (now.selectedVersionId) << " stage=" << int (now.pendingAudition.stage)
+                      << " reason=" << now.pendingAudition.reasonCode << std::endl;
+        }
         require (sounding >= 3, "the chosen Version sounds without another click");
         return quiet;
     };
@@ -252,9 +269,16 @@ inline void testReferenceVersionSwitch (const juce::File& sandbox, bool edited =
             require (std::abs (input.getSample (ch, frame) - expected[static_cast<size_t> (frame * 2 + ch)] * gain) < 1.0e-4,
                      "the chosen format actually sounds at its known aligned position and gain");
     };
-    while (cursor < 192000) feed (false);
+    while (cursor < 192000) { feed (false); control::waitBehindWorkerFor (control::roleFor (c, {1}), {}); }
     require (c.snapshot().versionReady && c.requestAudition (1, -22, -6), "initial V is matched and explicitly started");
     require (feed (true), "positive control: initial V is audible");
+    if constexpr (!std::is_same_v<Exercise, std::nullptr_t>)
+    {
+        control::stopPageRefill (control::currentPagesFor (control::roleFor (c, {1}), {}));
+        require (((juce::Thread&) control::sourceVisual (c, {})).stopThread (-1), "fixture owns decoder observations");
+        exercise (c, base.audio, input, cursor, feed);
+        return;
+    }
     if (readRetry)
     {
         auto& runtime = control::roleFor (c, {1});
@@ -354,7 +378,8 @@ inline void testReferenceVersionSwitch (const juce::File& sandbox, bool edited =
     feed (true);  // 5 ms で A へ戻る
     for (int n = 0; n < 16; ++n) require (! feed (true), "A ends the audition and the switch");
     require (c.snapshot().switchingSlot == 0 && c.snapshot().selectedVersionId == ids[0], "the choice stays without sounding");
-    for (int n = 0; n < 1200 && ! c.snapshot().versionReady; ++n) feed (false);
+    for (int n = 0; n < 1200 && ! c.snapshot().versionReady; ++n)
+    { feed (false); control::waitBehindWorkerFor (control::roleFor (c, {1}), {}); }
     require (c.requestAudition (1, -22, -6), "the chosen Version starts when pressed");
     require (switchTo (ids[0]) <= 8, "the pressed Version sounds");
     // 止めると保つ音は無くなり、替える先の準備は続く。再生で新しい Version が鳴る。
@@ -439,7 +464,8 @@ inline void testReferenceVersionSwitch (const juce::File& sandbox, bool edited =
     moveContent (48000);
     moveContent (0);
     launch = std::launch::deferred;
-    for (int n = 0; n < 1200 && ! c.snapshot().versionReady; ++n) feed (false);
+    for (int n = 0; n < 1200 && ! c.snapshot().versionReady; ++n)
+    { feed (false); control::waitBehindWorkerFor (control::roleFor (c, {1}), {}); }
     require (c.requestAudition (1, -22, -6) && switchTo (audible) <= 8, "V starts on the replaced map");
     require (c.selectVersion (ids[0]) && switchTo (ids[0]) <= 8, "back to the first Version");
     // 替えている途中で鳴っている Version が Library から消えたら、残さず止めて、新しい Version へ進む。

@@ -1,0 +1,957 @@
+[
+  {
+    "code": "ML",
+    "part": 1,
+    "os": "Mac",
+    "daw": "Logic Pro",
+    "format": "AU",
+    "stages": [
+      {
+        "mode": "A",
+        "rows": [
+          {
+            "id": "M-ML-A2",
+            "row": 12
+          }
+        ]
+      },
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-ML-1",
+            "row": 162
+          },
+          {
+            "id": "A-ML-3",
+            "row": 164
+          },
+          {
+            "id": "A-ML-4",
+            "row": 165
+          },
+          {
+            "id": "A-ML-5",
+            "row": 166
+          },
+          {
+            "id": "A-ML-6",
+            "row": 167
+          },
+          {
+            "id": "A-ML-7",
+            "row": 168
+          },
+          {
+            "id": "A-ML-8",
+            "row": 169
+          },
+          {
+            "id": "A-ML-9",
+            "row": 170
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "MR",
+    "part": 1,
+    "os": "Mac",
+    "daw": "REAPER",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "A",
+        "rows": [
+          {
+            "id": "M-MR-A1",
+            "row": 34
+          },
+          {
+            "id": "M-MR-A2",
+            "row": 35
+          },
+          {
+            "id": "M-MR-A3",
+            "row": 36
+          },
+          {
+            "id": "M-MR-A4",
+            "row": 37
+          }
+        ]
+      },
+      {
+        "mode": "G",
+        "rows": [
+          {
+            "id": "M-MR-G1",
+            "row": 38
+          },
+          {
+            "id": "M-MR-G2",
+            "row": 39
+          },
+          {
+            "id": "M-MR-G3",
+            "row": 40
+          },
+          {
+            "id": "M-MR-G4",
+            "row": 41
+          }
+        ]
+      },
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-MR-3",
+            "row": 173
+          },
+          {
+            "id": "A-MR-4",
+            "row": 174
+          },
+          {
+            "id": "A-MR-5",
+            "row": 175
+          },
+          {
+            "id": "A-MR-6",
+            "row": 176
+          },
+          {
+            "id": "A-MR-7",
+            "row": 177
+          },
+          {
+            "id": "A-MR-8",
+            "row": 178
+          },
+          {
+            "id": "A-MR-9",
+            "row": 179
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "MA",
+    "part": 1,
+    "os": "Mac",
+    "daw": "Ableton Live",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "S",
+        "rows": [
+          {
+            "id": "M-MA-S1",
+            "row": 66
+          }
+        ]
+      },
+      {
+        "mode": "A",
+        "rows": [
+          {
+            "id": "M-MA-A1",
+            "row": 70
+          },
+          {
+            "id": "M-MA-A2",
+            "row": 71
+          },
+          {
+            "id": "M-MA-A3",
+            "row": 72
+          },
+          {
+            "id": "M-MA-A4",
+            "row": 73
+          }
+        ]
+      },
+      {
+        "mode": "G",
+        "rows": [
+          {
+            "id": "M-MA-G1",
+            "row": 74
+          },
+          {
+            "id": "M-MA-G2",
+            "row": 75
+          },
+          {
+            "id": "M-MA-G3",
+            "row": 76
+          },
+          {
+            "id": "M-MA-G4",
+            "row": 77
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "MA",
+    "part": 2,
+    "os": "Mac",
+    "daw": "Ableton Live",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-MA-1",
+            "row": 198
+          },
+          {
+            "id": "A-MA-2",
+            "row": 199
+          },
+          {
+            "id": "A-MA-3",
+            "row": 200
+          },
+          {
+            "id": "A-MA-4",
+            "row": 201
+          },
+          {
+            "id": "A-MA-5",
+            "row": 202
+          },
+          {
+            "id": "A-MA-6",
+            "row": 203
+          },
+          {
+            "id": "A-MA-7",
+            "row": 204
+          },
+          {
+            "id": "A-MA-8",
+            "row": 205
+          },
+          {
+            "id": "A-MA-9",
+            "row": 206
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "MB",
+    "part": 1,
+    "os": "Mac",
+    "daw": "Bitwig",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "S",
+        "rows": [
+          {
+            "id": "M-MB-S1",
+            "row": 78
+          }
+        ]
+      },
+      {
+        "mode": "A",
+        "rows": [
+          {
+            "id": "M-MB-A1",
+            "row": 82
+          },
+          {
+            "id": "M-MB-A2",
+            "row": 83
+          },
+          {
+            "id": "M-MB-A3",
+            "row": 84
+          },
+          {
+            "id": "M-MB-A4",
+            "row": 85
+          }
+        ]
+      },
+      {
+        "mode": "G",
+        "rows": [
+          {
+            "id": "M-MB-G1",
+            "row": 86
+          },
+          {
+            "id": "M-MB-G2",
+            "row": 87
+          },
+          {
+            "id": "M-MB-G3",
+            "row": 88
+          },
+          {
+            "id": "M-MB-G4",
+            "row": 89
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "MB",
+    "part": 2,
+    "os": "Mac",
+    "daw": "Bitwig",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-MB-1",
+            "row": 207
+          },
+          {
+            "id": "A-MB-2",
+            "row": 208
+          },
+          {
+            "id": "A-MB-3",
+            "row": 209
+          },
+          {
+            "id": "A-MB-4",
+            "row": 210
+          },
+          {
+            "id": "A-MB-5",
+            "row": 211
+          },
+          {
+            "id": "A-MB-6",
+            "row": 212
+          },
+          {
+            "id": "A-MB-7",
+            "row": 213
+          },
+          {
+            "id": "A-MB-8",
+            "row": 214
+          },
+          {
+            "id": "A-MB-9",
+            "row": 215
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "MS",
+    "part": 1,
+    "os": "Mac",
+    "daw": "Studio Pro",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "A",
+        "rows": [
+          {
+            "id": "M-MS-A1",
+            "row": 58
+          },
+          {
+            "id": "M-MS-A2",
+            "row": 59
+          },
+          {
+            "id": "M-MS-A3",
+            "row": 60
+          },
+          {
+            "id": "M-MS-A4",
+            "row": 61
+          }
+        ]
+      },
+      {
+        "mode": "G",
+        "rows": [
+          {
+            "id": "M-MS-G1",
+            "row": 62
+          },
+          {
+            "id": "M-MS-G2",
+            "row": 63
+          },
+          {
+            "id": "M-MS-G3",
+            "row": 64
+          },
+          {
+            "id": "M-MS-G4",
+            "row": 65
+          }
+        ]
+      },
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-MS-4",
+            "row": 192
+          },
+          {
+            "id": "A-MS-5",
+            "row": 193
+          },
+          {
+            "id": "A-MS-6",
+            "row": 194
+          },
+          {
+            "id": "A-MS-9",
+            "row": 197
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "MP",
+    "part": 1,
+    "os": "Mac",
+    "daw": "Pro Tools",
+    "format": "AAX",
+    "stages": [
+      {
+        "mode": "S",
+        "rows": [
+          {
+            "id": "M-MP-S1",
+            "row": 90
+          },
+          {
+            "id": "M-MP-S2",
+            "row": 91
+          },
+          {
+            "id": "M-MP-S3",
+            "row": 92
+          },
+          {
+            "id": "M-MP-S4",
+            "row": 93
+          }
+        ]
+      },
+      {
+        "mode": "A",
+        "rows": [
+          {
+            "id": "M-MP-A1",
+            "row": 94
+          },
+          {
+            "id": "M-MP-A2",
+            "row": 95
+          },
+          {
+            "id": "M-MP-A3",
+            "row": 96
+          },
+          {
+            "id": "M-MP-A4",
+            "row": 97
+          }
+        ]
+      },
+      {
+        "mode": "G",
+        "rows": [
+          {
+            "id": "M-MP-G1",
+            "row": 98
+          },
+          {
+            "id": "M-MP-G2",
+            "row": 99
+          },
+          {
+            "id": "M-MP-G3",
+            "row": 100
+          },
+          {
+            "id": "M-MP-G4",
+            "row": 101
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "MP",
+    "part": 2,
+    "os": "Mac",
+    "daw": "Pro Tools",
+    "format": "AAX",
+    "stages": [
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-MP-1",
+            "row": 216
+          },
+          {
+            "id": "A-MP-2",
+            "row": 217
+          },
+          {
+            "id": "A-MP-3",
+            "row": 218
+          },
+          {
+            "id": "A-MP-4",
+            "row": 219
+          },
+          {
+            "id": "A-MP-5",
+            "row": 220
+          },
+          {
+            "id": "A-MP-6",
+            "row": 221
+          },
+          {
+            "id": "A-MP-7",
+            "row": 222
+          },
+          {
+            "id": "A-MP-8",
+            "row": 223
+          },
+          {
+            "id": "A-MP-9",
+            "row": 224
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "WC",
+    "part": 1,
+    "os": "Windows",
+    "daw": "Cubase",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "S",
+        "rows": [
+          {
+            "id": "M-WC-S3",
+            "row": 116
+          }
+        ]
+      },
+      {
+        "mode": "G",
+        "rows": [
+          {
+            "id": "M-WC-G1",
+            "row": 122
+          }
+        ]
+      },
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-WC-1",
+            "row": 234
+          },
+          {
+            "id": "A-WC-4",
+            "row": 237
+          },
+          {
+            "id": "A-WC-6",
+            "row": 239
+          },
+          {
+            "id": "A-WC-9",
+            "row": 242
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "WN",
+    "part": 1,
+    "os": "Windows",
+    "daw": "Sonar",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "S",
+        "rows": [
+          {
+            "id": "M-WN-S1",
+            "row": 138
+          }
+        ]
+      },
+      {
+        "mode": "G",
+        "rows": [
+          {
+            "id": "M-WN-G1",
+            "row": 146
+          }
+        ]
+      },
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-WN-1",
+            "row": 252
+          },
+          {
+            "id": "A-WN-4",
+            "row": 255
+          },
+          {
+            "id": "A-WN-5",
+            "row": 256
+          },
+          {
+            "id": "A-WN-6",
+            "row": 257
+          },
+          {
+            "id": "A-WN-7",
+            "row": 258
+          },
+          {
+            "id": "A-WN-8",
+            "row": 259
+          },
+          {
+            "id": "A-WN-9",
+            "row": 260
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "WR",
+    "part": 1,
+    "os": "Windows",
+    "daw": "REAPER",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "S",
+        "rows": [
+          {
+            "id": "M-WR-S1",
+            "row": 102
+          }
+        ]
+      },
+      {
+        "mode": "A",
+        "rows": [
+          {
+            "id": "M-WR-A1",
+            "row": 106
+          },
+          {
+            "id": "M-WR-A2",
+            "row": 107
+          },
+          {
+            "id": "M-WR-A3",
+            "row": 108
+          },
+          {
+            "id": "M-WR-A4",
+            "row": 109
+          }
+        ]
+      },
+      {
+        "mode": "G",
+        "rows": [
+          {
+            "id": "M-WR-G1",
+            "row": 110
+          },
+          {
+            "id": "M-WR-G2",
+            "row": 111
+          },
+          {
+            "id": "M-WR-G3",
+            "row": 112
+          },
+          {
+            "id": "M-WR-G4",
+            "row": 113
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "WR",
+    "part": 2,
+    "os": "Windows",
+    "daw": "REAPER",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-WR-4",
+            "row": 228
+          },
+          {
+            "id": "A-WR-6",
+            "row": 230
+          },
+          {
+            "id": "A-WR-9",
+            "row": 233
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "WS",
+    "part": 1,
+    "os": "Windows",
+    "daw": "Studio Pro",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "S",
+        "rows": [
+          {
+            "id": "M-WS-S1",
+            "row": 126
+          }
+        ]
+      },
+      {
+        "mode": "A",
+        "rows": [
+          {
+            "id": "M-WS-A1",
+            "row": 130
+          },
+          {
+            "id": "M-WS-A2",
+            "row": 131
+          },
+          {
+            "id": "M-WS-A3",
+            "row": 132
+          },
+          {
+            "id": "M-WS-A4",
+            "row": 133
+          }
+        ]
+      },
+      {
+        "mode": "G",
+        "rows": [
+          {
+            "id": "M-WS-G1",
+            "row": 134
+          },
+          {
+            "id": "M-WS-G2",
+            "row": 135
+          },
+          {
+            "id": "M-WS-G3",
+            "row": 136
+          },
+          {
+            "id": "M-WS-G4",
+            "row": 137
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "WS",
+    "part": 2,
+    "os": "Windows",
+    "daw": "Studio Pro",
+    "format": "VST3",
+    "stages": [
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-WS-4",
+            "row": 246
+          },
+          {
+            "id": "A-WS-6",
+            "row": 248
+          },
+          {
+            "id": "A-WS-8",
+            "row": 250
+          },
+          {
+            "id": "A-WS-9",
+            "row": 251
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "WP",
+    "part": 1,
+    "os": "Windows",
+    "daw": "Pro Tools",
+    "format": "AAX",
+    "stages": [
+      {
+        "mode": "S",
+        "rows": [
+          {
+            "id": "M-WP-S1",
+            "row": 150
+          }
+        ]
+      },
+      {
+        "mode": "A",
+        "rows": [
+          {
+            "id": "M-WP-A1",
+            "row": 154
+          },
+          {
+            "id": "M-WP-A2",
+            "row": 155
+          },
+          {
+            "id": "M-WP-A3",
+            "row": 156
+          },
+          {
+            "id": "M-WP-A4",
+            "row": 157
+          }
+        ]
+      },
+      {
+        "mode": "G",
+        "rows": [
+          {
+            "id": "M-WP-G1",
+            "row": 158
+          },
+          {
+            "id": "M-WP-G2",
+            "row": 159
+          },
+          {
+            "id": "M-WP-G3",
+            "row": 160
+          },
+          {
+            "id": "M-WP-G4",
+            "row": 161
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "WP",
+    "part": 2,
+    "os": "Windows",
+    "daw": "Pro Tools",
+    "format": "AAX",
+    "stages": [
+      {
+        "mode": "APP",
+        "rows": [
+          {
+            "id": "A-WP-1",
+            "row": 261
+          },
+          {
+            "id": "A-WP-2",
+            "row": 262
+          },
+          {
+            "id": "A-WP-3",
+            "row": 263
+          },
+          {
+            "id": "A-WP-4",
+            "row": 264
+          },
+          {
+            "id": "A-WP-5",
+            "row": 265
+          },
+          {
+            "id": "A-WP-6",
+            "row": 266
+          },
+          {
+            "id": "A-WP-7",
+            "row": 267
+          },
+          {
+            "id": "A-WP-8",
+            "row": 268
+          },
+          {
+            "id": "A-WP-9",
+            "row": 269
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "code": "WA",
+    "part": 1,
+    "os": "Windows",
+    "daw": "Ableton Live",
+    "format": "VST3",
+    "stages": []
+  }
+]

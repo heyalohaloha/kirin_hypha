@@ -1,4 +1,4 @@
-//! Bounded raw-audio history used only to bridge a Keep control-plane handoff.
+//! Bounded raw-audio history used only to bridge a Record control-plane handoff.
 //!
 //! The Audio Thread still writes the existing fixed SPSC lanes. Measure Thread owns this buffer,
 //! stores raw f32 samples before Watch DSP, and moves the exact timestamp-selected suffix into the
@@ -71,6 +71,10 @@ impl RawPreRollHistory {
             return false;
         };
         if samples.is_empty() || !samples.len().is_multiple_of(self.channels) {
+            return false;
+        }
+        if samples.iter().any(|sample| !sample.is_finite()) {
+            self.clear();
             return false;
         }
         let frames = (samples.len() / self.channels) as u64;
@@ -232,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn delayed_keep_ack_replays_exact_7676_sample_prefix_into_promoted_epoch() {
+    fn delayed_record_ack_replays_exact_7676_sample_prefix_into_promoted_epoch() {
         const DELAY_FRAMES: usize = 7_676;
         let mut history = RawPreRollHistory::new((DELAY_FRAMES + 64) * 2, 2);
         let raw = (0..DELAY_FRAMES * 2)

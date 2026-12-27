@@ -34,6 +34,17 @@ constexpr int sideInset (int width) noexcept
 }
 constexpr int frameClearance = 12, edgeInset = 24, resultTitleHeight = 40, reservedRows = 3;
 
+constexpr bool stableCompactPreference (int width, int height, bool sources, bool approval,
+                                        bool roundsShown, bool votingComplete, int rounds) noexcept
+{
+    return width < 450 && height < 360 && sources && !approval && (roundsShown || votingComplete) && rounds > 1;
+}
+
+constexpr int requiredStatusBand (int reserved, int measured, bool votingComplete) noexcept
+{
+    return std::max (reserved, votingComplete ? measured : 0);
+}
+
 // The height the rows of a trial do not need. The title clears the frame line first; then the two edges, the
 // gaps between the rows, the title and the SOURCE row take a fixed measure of it. Whatever remains stays between
 // the guidance and the actions, so SOURCE keeps its place at the top and END at the bottom in every round.
@@ -66,4 +77,6 @@ static_assert (spacingFor (20, 200, 3, 20).top == frameClearance);
 static_assert (spacingFor (400, 600, 3, 22).top == edgeInset && spacingFor (400, 600, 3, 22).source == 120);
 static_assert (actionHeightFor (0, 2, 29) == 24);
 static_assert (actionHeightFor (10, 2, 29) == 29);
+static_assert (requiredStatusBand (25, 0, false) == requiredStatusBand (25, 25, true));
+static_assert (requiredStatusBand (25, 39, true) == 39);
 }

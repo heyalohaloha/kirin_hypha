@@ -2,9 +2,12 @@
 
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::AtomicU8;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+
+#[path = "io_thread_post_tick_latch.rs"]
+mod latch;
+pub(super) use latch::{RecordDeltaObservation, WatchLatch};
 
 use super::{
     compute_delta_for_pre_file, load_signal_state, read_pre_at, resolve_delta_for_non_active_post,
@@ -162,7 +165,7 @@ pub(super) fn compute_latched_display(
         pair_opt,
         recording,
         true,
-        latched,
+        &WatchLatch::from(latched),
     )
 }
 
@@ -177,13 +180,11 @@ fn compute_latched_display_for_post_project(
     _pair_opt: Option<&str>,
     recording: bool,
     allow_unlatched_resolution: bool,
-    latched: &Mutex<Option<LatchedPre>>,
+    latched: &WatchLatch<'_>,
 ) -> Result<(DeltaResult, bool, Option<SignalState>), String> {
-    let current = latched.lock().ok().and_then(|g| g.clone());
-
     if recording {
         // Record 中: ラッチ凍結（再解決/アンラッチしない）。
-        let Some(l) = current else {
+        let Some(l) = latched.source.lock().ok().and_then(|slot| slot.clone()) else {
             return Ok(delta_no_pre()); // ラッチ無しで Record（理論上稀）→ 従来 NoPre。
         };
         return match read_pre_at(&l.pre_json) {
@@ -198,15 +199,16 @@ fn compute_latched_display_for_post_project(
         };
     }
 
+    let Some(current) = latched.initial() else {
+        return Ok(delta_latched_idle());
+    };
     // Watch 中。
     // (1) 名前変更/クリア → 即アンラッチ。
     let keep = current
         .as_ref()
         .is_some_and(|l| l.name == pair_pre_name && !l.instance_id.is_empty());
-    if current.is_some() && !keep {
-        if let Ok(mut g) = latched.lock() {
-            *g = None;
-        }
+    if current.is_some() && !keep && !latched.replace(current.as_ref(), None) {
+        return Ok(delta_latched_idle());
     }
 
     // (2) ラッチ維持中。Watch lease・snapshot freshnessは計測可否だけを決め、ユーザーが
@@ -217,7 +219,7 @@ fn compute_latched_display_for_post_project(
         // previous DAW process deliberately leaves its JSON behind with a released lease; treating
         // that residue as a new deletion would discard the saved pair and re-enter name discovery.
         if l.readiness == crate::LatchedPreReadiness::RestoredWaiting
-            && !crate::pairing_scope::confirm_restored_latch_runtime(latched)
+            && !crate::pairing_scope::confirm_restored_latch_runtime(latched.source)
         {
             return Ok(delta_latched_idle());
         }
@@ -257,16 +259,17 @@ fn compute_latched_display_for_post_project(
             let pre_json = sel.pre_json.clone();
             let project_dir = sel.project_dir.clone();
             let daw_session_id = sel.daw_session_id.clone();
-            if let Ok(mut g) = latched.lock() {
-                *g = Some(LatchedPre {
-                    name: pair_pre_name.to_string(),
-                    instance_id: sel.instance_id,
-                    project_dir: project_dir.clone(),
-                    pre_json: pre_json.clone(),
-                    daw_session_id,
-                    host_process_id: sel.host_process_id,
-                    readiness: crate::LatchedPreReadiness::Confirmed,
-                });
+            let chosen = LatchedPre {
+                name: pair_pre_name.to_string(),
+                instance_id: sel.instance_id,
+                project_dir,
+                pre_json: pre_json.clone(),
+                daw_session_id,
+                host_process_id: sel.host_process_id,
+                readiness: crate::LatchedPreReadiness::Confirmed,
+            };
+            if !latched.replace(None, Some(chosen)) {
+                return Ok(delta_latched_idle());
             }
             // 初回ラッチ直後の同 tick 表示。
             match read_pre_at(&pre_json) {
@@ -289,7 +292,7 @@ fn compute_latched_display_for_post_project(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn run_tick(
+pub(super) fn run_tick<'a>(
     // B-059: PRE 選定は select_target_pre(kirin_root) に一本化。project_dir_hint / discovery
     // (単一最新 dir の throttle/cache) は不要化（caller は据え置きで `_` 受け）。
     _project_dir_hint: &Path,
@@ -303,7 +306,7 @@ pub(super) fn run_tick(
     // この POST が測っている配置。PRE と同じ map で測ったときだけ Δ を出す（B-976）。
     post_layout: &crate::plugin_data::MeasurementLayout,
     delta_result: &Arc<Mutex<DeltaResult>>,
-    signal_state_atom: &Arc<AtomicU8>,
+    signal_state_atom: &Arc<crate::SignalStateWord>,
     pair_pre_name: &str,
     pair_claimed_at: f64,
     pair_binding_generation: u64,
@@ -311,43 +314,57 @@ pub(super) fn run_tick(
     post_project_hash: &str,
     daw_session_id: &str,
     // B-108: recording=Record 中はラッチ凍結（アンラッチ/再選定しない）。latched=display と
-    // keep/Arm が共有する単一ラッチ（io_thread が毎 tick 維持、keep が resolve_arm_target で読む）。
+    // Record が共有する単一ラッチ（io_thread が毎 tick 維持、収録相手を resolve_arm_target で読む）。
     recording: bool,
-    latched: &Mutex<Option<LatchedPre>>,
+    latched: impl Into<WatchLatch<'a>>,
     comparison_audition_active: bool,
-) -> Result<(), String> {
+    display: Option<&crate::watch_link::LocalWatchDisplay>,
+    mut record: Option<&mut Option<RecordDeltaObservation>>,
+) -> Result<bool, String> {
+    let latched = latched.into();
     let state = load_signal_state(signal_state_atom);
 
-    fs::create_dir_all(instance_dir).map_err(|e| format!("create_dir_all: {e}"))?;
+    if !display.is_some_and(|d| d.settled(post_file)) {
+        fs::create_dir_all(instance_dir).map_err(|e| format!("create_dir_all: {e}"))?;
+    }
     let post = crate::sync_recovery::lock_recover(post_result, "POST Watch result").clone();
 
     if state != SignalState::Active {
         let mut delta_locked =
-            crate::sync_recovery::lock_recover(delta_result, "POST inactive delta");
+            crate::sync_recovery::lock_replace_poisoned(delta_result, "POST inactive delta");
         let previous_delta = delta_locked.clone();
         let mut next =
             resolve_delta_for_non_active_post(state, paired_pre_instance_id, &previous_delta);
-        attach_comparison_state(
-            &previous_delta,
-            &mut next,
-            ComparisonContext {
-                post_instance_id: instance_id,
-                pair_name: pair_pre_name,
-                pre_instance_id: paired_pre_instance_id,
-                binding_generation: pair_binding_generation,
-                claimed_at_bits: pair_claimed_at.to_bits(),
-                post: &post,
-                layout: post_layout,
-                audition_active: comparison_audition_active,
-                local_state: state,
-            },
-        );
-        *delta_locked = next;
+        let Some(pre_id) = latched.commit_local_observation(false, |pre| {
+            let pre_id = pre.map(|pre| pre.instance_id.as_str());
+            attach_comparison_state(
+                &previous_delta,
+                &mut next,
+                ComparisonContext {
+                    post_instance_id: instance_id,
+                    pair_name: pair_pre_name,
+                    pre_instance_id: pre_id,
+                    binding_generation: pair_binding_generation,
+                    claimed_at_bits: pair_claimed_at.to_bits(),
+                    post: &post,
+                    layout: post_layout,
+                    audition_active: comparison_audition_active,
+                    local_state: state,
+                },
+            );
+            RecordDeltaObservation::capture(
+                record.as_deref_mut(),
+                &next,
+                pre,
+                pair_binding_generation,
+            );
+            *delta_locked = next;
+            pre_id.unwrap_or_default().to_owned()
+        }) else {
+            return Ok(false);
+        };
+        drop(delta_locked);
 
-        // B-027 段階 3-B α-7-1 / Step 6: pair_pre_name は閉路 1 tick の snapshot。
-        // Q-A7 採用案 A (post.json schema 拡張による cross-instance 公開)。
-        // W-281: pair_claimed_at も同 tick snapshot を書き出す (後着優先 self check 軸)。
-        let paired_pre_instance_id = crate::paired_pre_instance_id(latched).unwrap_or_default();
         let json = serialize_post_json_minimal_with_daw_owner_and_pair_instance(
             instance_id,
             state,
@@ -355,14 +372,23 @@ pub(super) fn run_tick(
             pair_claimed_at,
             daw_session_id,
             watch_owner_id,
-            &paired_pre_instance_id,
+            &pre_id,
         );
+        if !latched.may_publish(&pre_id) {
+            return Ok(false);
+        }
+        if let Some(d) = display {
+            return d
+                .write_watch(json, state, post_file, watch_owner_id, true)
+                .map(|_| true)
+                .map_err(|e| format!("atomic write: {e}"));
+        }
         crate::atomic_file::write_bytes_atomic(post_file, json.as_bytes())
             .map_err(|e| format!("atomic write: {e}"))?;
-        return Ok(());
+        return Ok(true);
     }
 
-    // B-059: 表示=commit 一本化。commit (trigger_keep_internal) と同一の
+    // B-059: 表示=commit 一本化。commit (ペア選択) と同一の
     // `select_target_pre` で PRE を選定する。pair_pre_name 空 / 同名複数 / 不在 /
     // Inactive / 古t は None (= 表示 NoPre 沈黙 = commit 拒否)。
     let pair_opt = Some(pair_pre_name).filter(|s| !s.is_empty());
@@ -377,6 +403,7 @@ pub(super) fn run_tick(
     } else {
         let needs_resolution = !pair_pre_name.is_empty()
             && latched
+                .source
                 .lock()
                 .map(|binding| binding.is_none())
                 .unwrap_or(true);
@@ -398,7 +425,7 @@ pub(super) fn run_tick(
             pair_opt,
             recording,
             allow_unlatched_resolution,
-            latched,
+            &latched,
         )?
     };
 
@@ -407,37 +434,40 @@ pub(super) fn run_tick(
     //   古い凍結Δを復活させない。pair binding 自体は別管理なので維持される。
     // - それ以外 → resolve_delta_for_store（Active 保存 / active-pair fs-lag Stale は B-048 凍結保持
     //   / NoPre は last_active クリア）。
-    {
+    let pre_id = {
         let mut delta_locked =
-            crate::sync_recovery::lock_recover(delta_result, "POST active delta");
-        let prev_last_active = delta_locked.last_active.clone();
-        let mut next = if store_directly {
-            new_delta
-        } else {
-            resolve_delta_for_store(new_delta, prev_last_active)
+            crate::sync_recovery::lock_replace_poisoned(delta_result, "POST active delta");
+        let Some(pre_id) = latched.commit_local_observation(true, |pre| {
+            let pre_id = pre.map(|pre| pre.instance_id.as_str());
+            let mut next = if store_directly {
+                new_delta
+            } else {
+                resolve_delta_for_store(new_delta, delta_locked.last_active.clone())
+            };
+            attach_comparison_state(
+                &delta_locked,
+                &mut next,
+                ComparisonContext {
+                    post_instance_id: instance_id,
+                    pair_name: pair_pre_name,
+                    pre_instance_id: pre_id,
+                    binding_generation: pair_binding_generation,
+                    claimed_at_bits: pair_claimed_at.to_bits(),
+                    post: &post,
+                    layout: post_layout,
+                    audition_active: comparison_audition_active,
+                    local_state: SignalState::Active,
+                },
+            );
+            RecordDeltaObservation::capture(record, &next, pre, pair_binding_generation);
+            *delta_locked = next;
+            pre_id.unwrap_or_default().to_owned()
+        }) else {
+            return Ok(false);
         };
-        attach_comparison_state(
-            &delta_locked,
-            &mut next,
-            ComparisonContext {
-                post_instance_id: instance_id,
-                pair_name: pair_pre_name,
-                pre_instance_id: paired_pre_instance_id,
-                binding_generation: pair_binding_generation,
-                claimed_at_bits: pair_claimed_at.to_bits(),
-                post: &post,
-                layout: post_layout,
-                audition_active: comparison_audition_active,
-                local_state: SignalState::Active,
-            },
-        );
-        *delta_locked = next;
-    }
+        pre_id
+    };
 
-    // B-027 段階 3-B α-7-1 / Step 6: pair_pre_name は閉路 1 tick の snapshot
-    // (Q-A7 採用案 A 完成 / cross-instance 公開機構)。
-    // W-281: pair_claimed_at も同 tick snapshot (後着優先 self check 判定軸)。
-    let paired_pre_instance_id = crate::paired_pre_instance_id(latched).unwrap_or_default();
     let json = serialize_post_json_with_daw_owner_and_pair_instance(
         instance_id,
         state,
@@ -447,12 +477,21 @@ pub(super) fn run_tick(
         pair_claimed_at,
         daw_session_id,
         watch_owner_id,
-        &paired_pre_instance_id,
+        &pre_id,
     );
+    if !latched.may_publish(&pre_id) {
+        return Ok(false);
+    }
+    if let Some(d) = display {
+        return d
+            .write_watch(json, state, post_file, watch_owner_id, true)
+            .map(|_| true)
+            .map_err(|e| format!("atomic write: {e}"));
+    }
     crate::atomic_file::write_bytes_atomic(post_file, json.as_bytes())
         .map_err(|e| format!("atomic write: {e}"))?;
 
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]

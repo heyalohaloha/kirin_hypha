@@ -27,14 +27,14 @@ Windows 対応は、macOS/AU/VST3 の境界不具合を整理し、再発防止�
 ### B. 実装漏れ・境界契約不足
 
 - VST3 egui 経路と JUCE AU/FFI 経路で、同じ概念が別実装になっている箇所がある。
-- GUI 表示、Keep、All Keep、Delta、Record の選定ロジックが同じ不変条件を共有していない時期があった。
+- GUI 表示、Delta、Record の選定ロジックが同じ不変条件を共有していない時期があった。
 - 通常ゲートだけでは `kirin_hypha_ffi` の重い parity 検証が走らず、AU 実運用の失敗を先に捕まえにくい。
 - `StoragePaths::default_macos()` が広範囲に散っていたため、Windows 対応時に同種の漏れが出やすかった。
 
 ### C. 修正不足・片側修正
 
-- ある問題を display 側だけ、Keep 側だけ、egui 側だけ、または JUCE 側だけで直すと、別の入口で再発する。
-- 直近の PRE 候補問題も、候補メニューと Keep/Delta 確定側の意味論が分かれていたことが背景にある。
+- ある問題を display 側だけ、egui 側だけ、または JUCE 側だけで直すと、別の入口で再発する。
+- 直近の PRE 候補問題も、候補メニューと Pair/Delta 確定側の意味論が分かれていたことが背景にある。
 - UI の表示可否、pair name 空文字、named candidate、latched PRE の扱いが、実装箇所ごとに散っている。
 
 ### D. 配置・リリース手順由来
@@ -68,7 +68,7 @@ Windows 対応は、macOS/AU/VST3 の境界不具合を整理し、再発防止�
 
 5. Shell parity
    - nih-plug VST3 と JUCE AU で同じ状態を表示すること。
-   - ObservatoryのKeep／Stop状態とprototype editorの button visibility が一致すること。
+   - ObservatoryのStop状態とprototype editorの button visibility が一致すること。
    - FFI C ABI の enum / buffer / string truncate / null pointer safety。
 
 6. Windows readiness
@@ -81,7 +81,7 @@ Windows 対応は、macOS/AU/VST3 の境界不具合を整理し、再発防止�
 ### Step 1: 不変条件をコードの近くに固定する
 
 - `docs/` に pairing / identity / record / shell parity の不変条件表を置く。
-- PRE/POST 状態遷移を「表示」「Keep」「Delta」「Record」「All Keep」で同じ表にまとめる。
+- PRE/POST 状態遷移を「表示」「Delta」「Record」で同じ表にまとめる。
 - 不変条件ごとに、対応するテスト名を紐づける。
 
 完了条件:
@@ -89,8 +89,8 @@ Windows 対応は、macOS/AU/VST3 の境界不具合を整理し、再発防止�
 - 追加修正時に、どのテストを増やすべきか迷わない。
 
 進捗:
-- `docs/hypha_invariants.md` を作成し、PRE 状態 × {表示/Keep/Delta/Record/All Keep} 統一表と、
-  pairing / 表示 / record / all-keep / identity / license / shell-parity の不変条件を実在テスト名へ
+- `docs/hypha_invariants.md` を作成し、PRE 状態 × {表示/ペア/Delta/Record} 統一表と、
+  pairing / 表示 / record / identity / license / shell-parity の不変条件を実在テスト名へ
   紐づけた（INV-P/D/R/A/I/L/S）。唯一の未紐づけは INV-D8（要追加）として明示。
 
 ### Step 2: Pairing / discovery を最優先で分離する
@@ -103,14 +103,14 @@ Windows 対応は、macOS/AU/VST3 の境界不具合を整理し、再発防止�
 
 実施内容:
 - PRE candidate discovery、candidate menu、target selection、latch、record signal を小モジュールに分離する。
-- `display == commit == keep target` の不変条件を single source に寄せる。
+- `display == commit == selected PRE` の不変条件を single source に寄せる。
 - 今回の「Drum 既存 pair 後に Mix が候補から消える」系を scenario fixture 化する。
 
 追加するテスト:
 - 既存 pair あり + 新規 PRE 追加。
 - 同名 PRE が別セッションに2件。
-- stopped Inactive PRE を Keep でき、再生後 Delta が出る。
-- Bypassed PRE は候補・Keep から除外。
+- stopped Inactive PRE を 選択でき、再生後 Delta が出る。
+- Bypassed PRE は候補から除外。
 - latch 後に同名2件目が現れても既存 pair を維持。
 
 進捗:
@@ -122,14 +122,14 @@ Windows 対応は、macOS/AU/VST3 の境界不具合を整理し、再発防止�
 ### Step 3: Shell parity をゲート化する
 
 実施内容:
-- egui と JUCE が読む候補数、Keep可否、ボタン表示条件を Rust/FFI 側の共通 API に寄せる。
-- ObservatoryのKeep／Stop判断を、Rust側状態と比較できるテストにする（旧`PostControls`はB-982で削除済み）。
+- egui と JUCE が読む候補数、ボタン表示条件を Rust/FFI 側の共通 API に寄せる。
+- ObservatoryのStop判断を、Rust側状態と比較できるテストにする（旧`PostControls`はB-982で削除済み）。
 - FFI parity ignored suite を、変更ファイルに応じた必須ゲートとして明文化する。
 
 必須ゲート:
 - `cargo test --workspace`
 - `cargo clippy --workspace --all-targets --exclude baseview --exclude egui-baseview -- -D warnings`
-- `cargo test -p kirin_hypha_ffi --test parity -- --ignored --test-threads=1`
+- `cargo test -p kirin_hypha_ffi --test parity --locked --features native-test-support -- --ignored --test-threads=1`
 - JUCE shell 変更時: `scripts/verify_juce_patch_state.sh` と JUCE build smoke。
 
 ### Step 4: IO / thread / restore を分解する
@@ -172,16 +172,16 @@ Windows 着手条件:
 - `StoragePaths::default_macos()` は互換 wrapper として残し、呼び出し側移行前でも既存 macOS 挙動を維持。
 - production 呼び出し側を `StoragePaths::default_platform()` に移行し、`default_macos()` 直接参照は storage wrapper 内に限定。
 - Watch 通信 root は `PlatformPaths::current_kirin_tmp_root()` に集約し、production source で直接 `$TMPDIR/kirin` を組み立てないガードを追加。
-- `cargo run -p xtask -- diagnose-watch` を追加し、PRE/POST watch JSON、record_signal / all_keep / all_stop、plugin_data record 数を1コマンドで snapshot できるようにした。既定は直近履歴を最新順・行数上限付きで表示し、必要時だけ `--all-history` / `--max-rows 0` で全量確認する。
+- `cargo run -p xtask -- diagnose-watch` を追加し、PRE/POST watch JSON、record_signal / all_stop、plugin_data record 数を1コマンドで snapshot できるようにした。既定は直近履歴を最新順・行数上限付きで表示し、必要時だけ `--all-history` / `--max-rows 0` で全量確認する。
 - `diagnose-watch` に Findings を追加し、stale / bypassed PRE、同名PRE曖昧、POST target 不成立、pending signal 滞留を原因コード付きで表示できるようにした。
 - `diagnose-watch --format json` を追加し、summary / Findings / watch rows / signal rows / plugin_data rows を共有・比較しやすい機械可読形式で出力できるようにした。
 - JUCE/AU POST が呼ぶ C ABI 候補列挙で、既存の名前付き POST claim があっても別名の2つ目 PRE が候補から消えないことを FFI integration test で固定した。`Drum` / `Mix` は fixture 名であり、名前そのものの特別扱いはしない。
 - `diagnose-watch` で POST の pair が未選択でも新鮮な PRE 候補が見えている場合を `POST_PAIR_NOT_SELECTED` として分類し、PRE不在と shell 選択/表示側の問題を切り分けられるようにした。
-- JUCE/AU shell parity gate を `xtask` に追加し、候補メニューが現在の pair 名に依存せず PRE 候補を列挙すること、Keep 表示が選択済み pair にだけ依存すること、候補選択が processor と入力欄へ即反映されることを静的テストで固定した。
+- JUCE/AU shell parity gate を `xtask` に追加し、候補メニューが現在の pair 名に依存せず PRE 候補を列挙すること、候補選択が processor と入力欄へ即反映されることを静的テストで固定した。
 - FFI ignored integration に restore-order fixture を追加し、PRE name / POST pair target が `enable_*_writes` の前後どちらで復元されても watch JSON に反映されることを固定した。
 - `xtask` に RT-safety gate を追加し、JUCE `processBlock` が呼べる C ABI を allowlist 化し、FFI `push_samples` に filesystem / blocking lock / allocation 系が再混入しないことを静的テストで監視するようにした。
 - PRE/POST watch JSON 書込を共有 `atomic_file` 経由へ寄せ、固定名 `pre.json.tmp` / `post.json.tmp` の競合で rename source が消える経路を潰した。
-- `record_signal` / All Keep / All Stop / identity の atomic write も共有 `atomic_file` 経由へ寄せ、通信系JSONのtmp命名とcleanup規則を揃えた。
+- `record_signal` / All Stop / identity の atomic write も共有 `atomic_file` 経由へ寄せ、通信系JSONのtmp命名とcleanup規則を揃えた。
 - JUCE CMake を platform 分岐し、macOS は AU+VST3 / Windows は VST3-only + MSVC `.lib` 既定に分離し、`xtask windows-preflight` で崩れを検出できるようにした。
 - B-174 review で、Windows VST3 経路に残っていた clang/gcc 専用 `-include` を MSVC `/FI` 分岐へ修正し、preflight で再混入を検出するようにした。
 - CI に Windows VST3 preflight job を追加し、`windows-latest` 上で MSVC staticlib、`xtask windows-preflight`、JUCE PRE/POST VST3 target build を macOS AU release gate から分離して検証する入口を作った。

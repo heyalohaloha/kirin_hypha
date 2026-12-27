@@ -32,7 +32,12 @@ bool HoverHelpPreference::isEnabled()
 {
     const juce::ScopedLock lock (stateLock);
     const auto now = juce::Time::getApproximateMillisecondCounter();
-    if (! sessionOverride
+    if (ui_write::Queue::finished(pendingWrite))
+    {
+        sessionOverride = !ui_write::Queue::persisted(pendingWrite);
+        pendingWrite.reset(); lastRefreshMs = now;
+    }
+    if (! sessionOverride && !pendingWrite
         && (! haveRead || now - lastRefreshMs >= kRefreshIntervalMs))
     {
         refreshUnlocked();
@@ -50,6 +55,15 @@ bool HoverHelpPreference::setEnabled (bool enabled)
     const bool persisted = writeUnlocked (enabled);
     sessionOverride = ! persisted;
     return persisted;
+}
+
+ui_write::Receipt HoverHelpPreference::setEnabledDeferred (bool enabled)
+{
+    const juce::ScopedLock lock(stateLock);
+    cachedEnabled = enabled; haveRead = true; sessionOverride = true;
+    lastRefreshMs = juce::Time::getApproximateMillisecondCounter();
+    pendingWrite = ui_preferences::writeDeferred(file, kHoverHelpKey, enabled ? "1" : "0");
+    return pendingWrite;
 }
 
 void HoverHelpPreference::refreshNowForTest()

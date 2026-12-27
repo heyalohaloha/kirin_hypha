@@ -37,12 +37,17 @@ fn an_offline_take_after_realtime_passes_gets_its_own_trace_timeline() {
     callback(&tracker, 1_368_000, 72_000, false, false);
     let first_epoch = tracker.selected_capture_epoch(1).unwrap();
     let first = capture_plan::capture_chunk_plan(&tracker, 0, 144_000, 2, 48_000);
-    tracker.note_keep_chunk(first.keep_chunk(1, 72_000, RecordChunkRoute::Take, true));
+    tracker.note_record_chunk(first.record_chunk(1, 72_000, RecordChunkRoute::Take, true));
     for _ in 0..2 {
         let before = tracker.captured_frames_total();
         callback(&tracker, 0, 1_440_000, false, true);
         let plan = capture_plan::capture_chunk_plan(&tracker, before, 2_880_000, 2, 48_000);
-        tracker.note_keep_chunk(plan.keep_chunk(1, 1_440_000, RecordChunkRoute::KeepPass, true));
+        tracker.note_record_chunk(plan.record_chunk(
+            1,
+            1_440_000,
+            RecordChunkRoute::RecordPass,
+            true,
+        ));
     }
     let before = tracker.captured_frames_total();
     callback(&tracker, 0, 1_440_000, true, false);
@@ -104,7 +109,7 @@ fn an_offline_take_after_realtime_passes_gets_its_own_trace_timeline() {
         phases: &mut phases,
     }
     .prepare(true, true, Some(selected), plan, before);
-    tracker.note_keep_chunk(plan.keep_chunk(1, 1_440_000, RecordChunkRoute::Take, true));
+    tracker.note_record_chunk(plan.record_chunk(1, 1_440_000, RecordChunkRoute::Take, true));
     for slot in 1..=300 {
         let position = slot * 4_800;
         assert!(maybe_push_record_trace(
@@ -146,7 +151,7 @@ fn an_offline_take_after_realtime_passes_gets_its_own_trace_timeline() {
     assert_eq!(take[0].position_samples, Some(4_800));
     assert_eq!(take.last().unwrap().position_samples, Some(1_440_000));
     assert_sparse_resolution_preserves_the_offline_take(&samples);
-    let passes = tracker.keep_passes(1);
+    let passes = tracker.record_passes(1);
     assert_eq!(passes.iter().filter(|pass| pass.in_trace).count(), 1);
     assert_eq!(
         passes[0].trace_excluded_reason.as_deref(),
@@ -161,7 +166,7 @@ fn the_first_take_chunk_anchors_to_selection_without_replacing_its_prefix() {
     callback(&tracker, 100_000, 4_800, false, false);
     let selected = tracker.selected_capture_epoch(1).unwrap();
     let plan = capture_plan::capture_chunk_plan(&tracker, 4_800, 9_600, 2, 48_000);
-    tracker.note_keep_chunk(plan.keep_chunk(1, 4_800, RecordChunkRoute::Take, true));
+    tracker.note_record_chunk(plan.record_chunk(1, 4_800, RecordChunkRoute::Take, true));
     let queue = new_record_trace_queue();
     let (mut origin, mut native, mut offset, mut native_offset) = (0, 0, 0, 0);
     let mut position = Some(95_200);
@@ -205,7 +210,7 @@ fn the_first_take_chunk_anchors_to_selection_without_replacing_its_prefix() {
         "preserve the prefix's sample axis"
     );
     assert_eq!(trace_ms, 100);
-    let passes = tracker.keep_passes(1);
+    let passes = tracker.record_passes(1);
     assert!(
         passes.is_empty(),
         "an unreplaced single pass needs no exclusion journal"

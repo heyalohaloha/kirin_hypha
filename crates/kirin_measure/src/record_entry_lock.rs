@@ -15,6 +15,7 @@ use crate::plugin_data::Role;
 
 pub(crate) const RECORD_ENTRY_LOCK_SUBDIR: &str = "record_entry_lock";
 pub(crate) const RECORD_ENTRY_LOCK_SCHEMA: &str = "record_entry_lock.v1";
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) const RECORD_ENTRY_LOCK_STALE_MS: i64 = 15 * 60 * 1_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,6 +33,7 @@ struct RecordEntryLockFile {
     measure_preparation: Option<preparation::EntryPreparation>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone)]
 struct RecordEntrySnapshot {
     owner_id: String,
@@ -42,6 +44,7 @@ struct RecordEntrySnapshot {
 pub(crate) enum RecordEntryLockError {
     Io(io::Error),
     Serde(serde_json::Error),
+    #[cfg(any(test, feature = "test-support"))]
     InvalidSession,
     AlreadyActive {
         path: PathBuf,
@@ -55,6 +58,7 @@ impl std::fmt::Display for RecordEntryLockError {
         match self {
             Self::Io(e) => write!(f, "{e}"),
             Self::Serde(e) => write!(f, "{e}"),
+            #[cfg(any(test, feature = "test-support"))]
             Self::InvalidSession => write!(f, "record entry lock requires a session id"),
             Self::AlreadyActive {
                 path,
@@ -99,6 +103,9 @@ pub(crate) fn record_entry_claimed(
         && entry_lock_path(base_dir, project_hash, session_id, role, instance_id).exists()
 }
 
+// Only the test-support ACK handlers acquire a claim. The ordinary
+// readiness barrier still inspects ownership and preparation below.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn claim_record_entry(
     base_dir: &Path,
     project_hash: &str,
@@ -109,6 +116,7 @@ pub(crate) fn claim_record_entry(
     claim_record_entry_inner(base_dir, project_hash, session_id, role, instance_id, true)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn claim_record_entry_inner(
     base_dir: &Path,
     project_hash: &str,
@@ -153,6 +161,7 @@ fn claim_record_entry_inner(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn reclaim_or_reject_existing(
     path: PathBuf,
     role: Role,
@@ -184,11 +193,13 @@ fn reclaim_or_reject_existing(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 enum LinkOutcome {
     Created,
     AlreadyExists,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn link_entry_claim(
     dir: &Path,
     path: &Path,
@@ -203,6 +214,7 @@ fn link_entry_claim(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn build_temp_entry_claim(
     dir: &Path,
     role: Role,
@@ -214,6 +226,7 @@ fn build_temp_entry_claim(
     crate::atomic_claim::build_claim_temp(dir, &format!("{}__{}", role.dir_name(), iid), bytes)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn read_entry_snapshot(path: &Path) -> Result<Option<RecordEntrySnapshot>, RecordEntryLockError> {
     let bytes = match fs::read(path) {
         Ok(bytes) => bytes,
@@ -257,11 +270,13 @@ fn entry_lock_path(
     ))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn next_owner_id() -> String {
     // Separate AU/VST3 binaries have separate statics even inside one DAW.
     uuid::Uuid::new_v4().to_string()
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn now_epoch_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -274,6 +289,7 @@ mod tests;
 mod preparation;
 pub(crate) use preparation::{measure_preparation_samples, publish_measure_preparation};
 
+#[cfg(any(test, feature = "test-support"))]
 #[path = "record_entry_acquisition.rs"]
 mod acquisition;
 

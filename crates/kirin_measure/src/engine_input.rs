@@ -2,6 +2,30 @@
 use super::*;
 
 impl MeasureEngine {
+    /// 切った後の Record TRACE は、位置の時計を作り直して続ける（N1762）。
+    pub(crate) fn align_trace_after_nonfinite(&mut self) {
+        self.publication_clock = Some(MeterClockTracker::new());
+    }
+
+    pub(crate) fn trace_recovering_grid(&self) -> bool {
+        self.publication_clock.is_some() && self.content_grid.is_none()
+    }
+
+    pub(crate) fn push_trace_observed_at(
+        &mut self,
+        samples: &[f64],
+        clock: MeterClockStart,
+        mut observe: impl FnMut(u64, &MeasureResult, &[f64]),
+    ) -> Option<MeasureResult> {
+        self.push_observed_internal(
+            samples,
+            clock,
+            false,
+            |frames, result, pcm, _, _| observe(frames, result, pcm),
+            |_| {},
+        )
+    }
+
     /// The Meter Session's 10/100 ms facts, with the Max M confirmed up to the same boundary,
     /// and qualified content-grid candidates are read from the same EBU filter input. The latter
     /// never changes Session time. The TIME raw frame also freezes the Session summary at that boundary.
@@ -23,6 +47,11 @@ impl MeasureEngine {
         mut observe: impl FnMut(u64, &MeasureResult, &[f64], Option<f64>, Option<SessionSummary>),
         mut observe_content: impl FnMut(ContentWindowObservation),
     ) -> Option<MeasureResult> {
+        if samples.iter().any(|sample| !sample.is_finite()) {
+            // Measurement-thread only. No fabricated zero, partial PCM, or stale window.
+            self.cut_meter_gap();
+            return None;
+        }
         if let Some(grid) = self.content_grid.as_mut() {
             grid.push_span((samples.len() / self.n_channels) as u64, clock);
         }
@@ -54,7 +83,7 @@ impl MeasureEngine {
             self.chunk_buf.extend(self.accum.drain(..target));
             self.publish_buf.extend_from_slice(&self.chunk_buf);
 
-            // Crest/PSRの400ms窓も解析時刻に合わせて10msずつ進める。
+            // Crestの400ms窓も解析時刻に合わせて10msずつ進める。
             self.window_400ms.extend(self.chunk_buf.iter().copied());
             while self.window_400ms.len() > self.window_400ms_cap {
                 self.window_400ms.pop_front();
@@ -62,34 +91,71 @@ impl MeasureEngine {
             // EBUへは各sampleを一度だけ投入する。10ms内にcontent格子やclock runの
             // 境界で分割する。Meter SessionはDAW格子へ戻し、Watch/Recordのcadenceは保持する。
             let mut processed = 0;
-            let mut chunk_tp = 0.0_f64;
+            let already_fed = self.ebu_precounted.min(target);
+            self.ebu_precounted -= already_fed;
+            // Only give a carried peak to the segment closing its known prefix.
+            let mut chunk_tp = if self.ebu_precounted == 0 {
+                std::mem::take(&mut self.ebu_precounted_peak)
+            } else {
+                0.0
+            };
             while processed < self.chunk_buf.len() {
                 let remaining_frames = (self.chunk_buf.len() - processed) / self.n_channels;
                 let segment_frames = self.content_grid.as_ref().map_or(remaining_frames, |grid| {
                     grid.segment_frames(remaining_frames as u64) as usize
                 });
+                let segment_frames = if processed < already_fed {
+                    segment_frames
+                } else {
+                    self.psr_window.frames_to_boundary(segment_frames)
+                };
                 let end = processed + segment_frames * self.n_channels;
-                let added = self.ebu.add_frames_f64(&self.chunk_buf[processed..end]);
-                if let Err(error) = &added {
-                    log::warn!(
-                        "[engine] add_frames_f64 failed ({error:?}): segment is not measured"
+                let fresh = processed.max(already_fed);
+                let segment_tp = if fresh < end {
+                    match self.ebu.add_frames_f64(&self.chunk_buf[fresh..end]) {
+                        Ok(()) => {
+                            self.ebu_frames += ((end - fresh) / self.n_channels) as u64;
+                            Some(self.last_added_peak())
+                        }
+                        Err(error) => {
+                            self.true_peak_prefix_valid = false;
+                            log::warn!("[engine] add_frames_f64 failed ({error:?}): segment is not measured");
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                if fresh < end {
+                    self.psr_window.observe_chunk(
+                        segment_tp.unwrap_or(0.0),
+                        self.true_peak_prefix_valid && segment_tp.is_some(),
+                        ((end - fresh) / self.n_channels) as u64,
                     );
                 }
-                let segment_tp = (0..self.n_channels as u32)
-                    .filter_map(|ch| self.ebu.prev_true_peak(ch).ok())
-                    .fold(0.0_f64, f64::max);
-                chunk_tp = chunk_tp.max(segment_tp);
+                if let Some(peak) = segment_tp {
+                    chunk_tp = chunk_tp.max(peak);
+                }
                 if let Some(grid) = self.content_grid.as_mut() {
                     let observed_frames = self.analysis_frames + (end / self.n_channels) as u64;
                     if let Some(mut point) = grid.accept_segment(
                         segment_frames as u64,
                         observed_frames,
-                        added.is_ok().then_some(segment_tp),
+                        // The carried pre-pause samples have no fresh content-window provenance.
+                        if fresh == processed { segment_tp } else { None },
                     ) {
-                        point.lufs_m =
-                            self.ebu.loudness_momentary_cached().ok().filter(|value| {
-                                value.is_finite() && *value > LUFS_VALID_FLOOR_LUFS
-                            });
+                        point.lufs_m = self
+                            .gap_ebu_origin
+                            .is_none_or(|origin| {
+                                self.ebu_frames.saturating_sub(origin)
+                                    >= 4 * (self.publish_target / self.n_channels) as u64
+                            })
+                            .then(|| {
+                                self.ebu.loudness_momentary_cached().ok().filter(|value| {
+                                    value.is_finite() && *value > LUFS_VALID_FLOOR_LUFS
+                                })
+                            })
+                            .flatten();
                         observe_content(point);
                     }
                 }

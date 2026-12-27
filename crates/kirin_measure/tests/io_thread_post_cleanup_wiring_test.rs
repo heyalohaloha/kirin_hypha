@@ -119,7 +119,8 @@ fn io_thread_termination_does_not_delete_live_watch_files() {
 }
 
 /// Watch owner leases make old snapshots non-authoritative. Plugin startup must not make every
-/// instance recursively clean the shared `/tmp/kirin` or plugin_data history.
+/// instance recursively clean the shared `/tmp/kirin` or plugin_data history. The one exception is
+/// `instance_residue`: once per process, bounded, and only folders whose owner is provably gone.
 #[test]
 fn io_thread_startup_never_sweeps_shared_history() {
     let pre = read("src/io_thread_pre.rs");

@@ -96,7 +96,7 @@ pub(super) fn find_pre_json_mtime(kirin_root: &Path, pre_iid: &str) -> Option<Sy
 ///   1. `find_pre_json_mtime(kirin_root, pre_iid)` で PRE pre.json の最新 mtime を取得
 ///   2. `now - mtime > PRE_LIVENESS_STALE_SECS` (60 秒 / G-50-33) または mtime 不在を検出
 ///   3. 検出時も Record は維持する。stem/offline export 後は DAW が process 更新を止めるため、
-///      ここで `exit_record_full` すると Keep が利用者の Stop 前に消える。
+///      ここで `exit_record_full` すると Record が利用者の Stop 前に消える。
 #[cfg(test)]
 pub(super) fn poll_pre_liveness(
     kirin_root: &Path,

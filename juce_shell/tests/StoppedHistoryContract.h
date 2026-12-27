@@ -8,6 +8,7 @@
 #include "../src/HyphaSpectrumUiContract.h"
 #include "../src/HyphaTheme.h"
 #include "SpectrumTerrainShowcase.h"
+#include "ReplayAfterStopContract.h"
 
 #include <algorithm>
 #include <cmath>
@@ -146,6 +147,9 @@ inline void verifyLiveAndSharp()
         live.setSignalActive (false);
         bare.setSignalActive (false);
         requireDimmedHistory ("LIVE", playing, paintOf (live, width, height), paintOf (bare, width, height));
+        text_style::ShownTextLog log; // the kept line is named, and the words are above it
+        paintOf (live, width, height);
+        KIRIN_STOPPED_REQUIRE (log.texts().contains ("NO INPUT: LAST 6 SECONDS"));
     }
     {
         PerceptualComponent sharp, bare;
@@ -158,6 +162,9 @@ inline void verifyLiveAndSharp()
         sharp.setSignalActive (false);
         bare.setSignalActive (false);
         requireDimmedHistory ("SHARP", playing, paintOf (sharp, width, height), paintOf (bare, width, height));
+        text_style::ShownTextLog log; // the kept line is named, and the words are above it
+        paintOf (sharp, width, height);
+        KIRIN_STOPPED_REQUIRE (log.texts().contains ("NO INPUT: LAST 6 SECONDS"));
     }
 }
 
@@ -212,8 +219,8 @@ inline juce::Image monoPaint (const KirinMeterSession& meter, const mono_sum_his
     return image;
 }
 
-// SPACE's MONO: the six-second field stays when stopped, and the live curve holds a band's last
-// value for one second, no longer.
+// SPACE's MONO: nothing is drawn when stopped, and the live curve holds a
+// band's last value for one second, no longer.
 inline void verifyMono()
 {
     mono_sum_history::History history;
@@ -221,9 +228,14 @@ inline void verifyMono()
         KIRIN_STOPPED_REQUIRE (history.append (monoObservation (step * 4'800, -2.0f - 0.05f * (float) step)));
     const auto newest = monoObservation (60 * 4'800, -5.0f);
     const mono_sum_history::History empty;
-    // The six-second field's rows only; its frequency labels below stay at full strength.
-    requireDimmedHistory ("MONO", monoPaint (newest, history, true), monoPaint (newest, history, false),
-                          monoPaint (newest, empty, false), 128, 200);
+    // 止まった時は値が「—」なので、前に測った線を残さない（履歴があっても無くても同じ絵）。
+    {
+        const auto withHistory = monoPaint (newest, history, false);
+        const auto without = monoPaint (newest, empty, false);
+        for (int y = 0; y < withHistory.getHeight(); ++y)
+            for (int x = 0; x < withHistory.getWidth(); ++x)
+                KIRIN_STOPPED_REQUIRE (withHistory.getPixelAt (x, y) == without.getPixelAt (x, y));
+    }
 
     const auto silentNow = [] (uint64_t frames) {
         auto meter = monoObservation (frames, 0.0f);
@@ -243,7 +255,7 @@ inline void verifyMono()
     const auto nothingHeld = monoPaint (silentNow (480'000), none, true);
     const auto recent = withHistoryAt (0.5);
     const auto stale = withHistoryAt (1.5);
-    // Only the live curve's rows: the six-second field below keeps every stored observation.
+    // Only the curve's rows.
     int recentInk = 0;
     int staleInk = 0;
     for (int y = 20; y < 115; ++y)
@@ -263,5 +275,6 @@ inline void verifyStoppedHistoryContract()
     stopped_history_contract::verifyLiveAndSharp();
     stopped_history_contract::verifyFreq();
     stopped_history_contract::verifyMono();
+    replay_after_stop::verify();
 }
 }

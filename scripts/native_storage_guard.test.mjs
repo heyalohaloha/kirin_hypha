@@ -330,7 +330,7 @@ await suite.test('legacy whole-tree, narrowed v2 and changed-exclusion baselines
 });
 
 // Independent log-shaped expectations: adding an exclusion must also update this review fixture.
-const osPaths = ['Code Cache/js/data', 'GPUCache/data', 'DawnGraphiteCache/data',
+const osPaths = ['Code Cache/js/data', 'GPUCache/data', 'GPUPersistentCache/data', 'GrShaderCache/data_1', 'DawnGraphiteCache/data',
   'DawnWebGPUCache/data', 'GraphiteDawnCache/data', 'DevToolsActivePort', 'DIPS', 'DIPS-wal',
   'Local Storage/leveldb/LOG', 'Preferences', 'Session Storage/LOG',
   'SingletonCookie', 'SingletonLock', 'SingletonSocket', 'config.json', '.config.json.tmp-123-4', 'folder-scan/roots/fixture/objects/one'];

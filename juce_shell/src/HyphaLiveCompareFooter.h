@@ -1,10 +1,15 @@
 #pragma once
+#include "HyphaNamedComparisonEvidence.h"
 namespace hypha::observatory
 {
 // The live PRE / POST compare as the footer shows it (INV-LC4). PRE can be selected while POST
 // still sounds, until the correspondence at this position is proven: the PRE control says WAIT.
+// Which side the LISTEN / A/B line says is sounding (none: the line is not shown).
+enum class HeardSide : unsigned char { none, pre, post, preChosen, postChosen, postWhileWaiting };
+
 struct LiveCompareFooter
 {
+    HeardSide heard = HeardSide::none;
     bool entryEnabled = false; // this POST can open a session (host format, platform, layout)
     bool entrySupported = false; // this POST offers LISTEN and A/B at all (INV-LC9); greyed when not enabled
     const char* entryRefusal = ""; // why LISTEN and A/B cannot open now
@@ -22,14 +27,21 @@ struct LiveCompareFooter
     bool following = false;    // INV-LC16: AUTO keeps PRE's gain on POST's loudness
     bool compensationOff = false; // INV-LC8: the host's delay compensation is off; PRE waits
     const char* recoveryHelp = "";
+    live_compare_ui::NamedComparisonEvidence matchEvidence = live_compare_ui::NamedComparisonEvidence::none;
+    constexpr const char* heldMatchHelp() const noexcept
+    {
+        return matchHeld && ! matchOff && ! following && ! matchLimited
+            ? "Previous MATCH retained; current passage not yet confirmed. Use MENU to run MATCH again."
+            : nullptr;
+    }
     bool operator== (const LiveCompareFooter& other) const noexcept
     {
-        return candidate == other.candidate && finishing == other.finishing && blindAvailable == other.blindAvailable
+        return heard == other.heard && candidate == other.candidate && finishing == other.finishing && blindAvailable == other.blindAvailable
             && entryEnabled == other.entryEnabled && entrySupported == other.entrySupported
             && entryRefusal == other.entryRefusal && blindRefusal == other.blindRefusal && active == other.active
             && preSelected == other.preSelected && preWaiting == other.preWaiting
             && matched == other.matched && matchHeld == other.matchHeld && matchLimited == other.matchLimited
-            && matchOff == other.matchOff
+            && matchOff == other.matchOff && matchEvidence == other.matchEvidence
             && preGainTenthsDb == other.preGainTenthsDb && postHeldTenthsDb == other.postHeldTenthsDb
             && contentHeld == other.contentHeld && following == other.following
             && compensationOff == other.compensationOff && recoveryHelp == other.recoveryHelp;
@@ -37,3 +49,4 @@ struct LiveCompareFooter
 };
 
 }
+#include "HyphaLiveNowRow.h"

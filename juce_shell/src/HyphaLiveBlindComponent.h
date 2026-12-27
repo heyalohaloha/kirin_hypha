@@ -68,6 +68,8 @@ public:
     // SAVE IMAGE: the RESULT as it is now, with the remembered names.
     blind_image::Facts resultFacts() const;
     void openImageSheet();
+    // The production editor rechecks this exact revealed trial at delivery, not merely at its last UI tick.
+    std::function<bool (std::uint64_t, std::uint32_t)> onResultOwner;
     bool imageSheetOpen() const noexcept;
     blind_image::Sheet& imageSheet() noexcept { return *sheet; }
     // Writes the sheet's image to `file`; a failure stays on the sheet with its reason. Nothing once the RESULT ended.
@@ -89,8 +91,9 @@ private:
     bool currentRoundAnswered() const noexcept;
     double shownContentNoticeMs() const noexcept; // RESULT's estimate: as of its round's answer, else of REVEAL
     bool rememberNames();
+    void dismissImageSheet (bool userClosed);
     void chooseImageFile();
-    bool imageOpeningStands (std::uint32_t opening) const noexcept;
+    bool imageOpeningStands (std::uint32_t opening) const;
 
     std::shared_ptr<TrialMemory> memory = std::make_shared<TrialMemory>();
     int rounds = 1; // configured next trial; the memory holds the active one
@@ -99,10 +102,12 @@ private:
     bool playing = false, repeating = false, guessOn = false, namesRemembered = true;
     bool imageHeld = false;         // the sheet was opened on a trial the memory held
     std::uint32_t imageOpening = 0; // one number for each opening of the sheet
+    std::uint64_t imageGeneration = 0, imageEpoch = 0;
     float actualPost = 1.0f;
     juce::File preferences;
     juce::File lastImageFolder;
     std::unique_ptr<blind_image::Sheet> sheet;
     std::unique_ptr<juce::FileChooser> chooser;
+    std::unique_ptr<juce::AlertWindow> replaceDialog; // closed with this screen
 };
 }

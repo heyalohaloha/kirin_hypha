@@ -5,7 +5,10 @@
 #include "HyphaBlindResultSharedCapture.h"
 #include "HyphaComparisonSurfaceMaterial.h"
 #include "HyphaTextButton.h"
+#include "HyphaNameTextEditor.h"
 #include "HyphaTextLookAndFeel.h"
+#include "HyphaFaultNotice.h"
+#include "HyphaFaultTriggers.h"
 
 // SAVE IMAGE: over the BLIND RESULT, the image as it will be saved beside the two names it shows.
 // The names start as the ones used last (A and B, or PRE and POST); an empty field uses that default.
@@ -99,7 +102,10 @@ public:
     void setReason (const juce::String& text)
     {
         reason.setText (text, juce::dontSendNotification);
-        reason.setVisible (text.isNotEmpty());
+        issue = fault::fromNotice (text);
+        reason.setVisible (text.isNotEmpty() && issue == fault::Id::none);
+        setDescription (issue == fault::Id::none ? juce::String {} : fault::copy (issue).full());
+        repaint();
     }
     juce::String reasonShown() const { return reason.getText(); }
     juce::TextEditor& nameField (bool b) noexcept { return b ? fieldB : fieldA; }
@@ -108,6 +114,13 @@ public:
     void paint (juce::Graphics& g) override
     {
         comparison_surface::paintScreen (g, *this);
+        if (issue != fault::Id::none)
+        {
+            const auto room = previewArea.expanded (0, juce::jmax (0, (getHeight() - previewArea.getHeight()) / 2 - 4));
+            const auto context = presentation::forEditor (getWidth(), getHeight());
+            fault::Layout (issue, context, room.getWidth()).draw (g, room);
+            return;
+        }
         if (previewArea.isEmpty() || ! preview.isValid()) return;
         surface_material::paintPanel (g, previewArea.toFloat().expanded (3.0f), 0.96f, 5.0f, true);
         g.drawImage (preview, previewArea.toFloat());
@@ -155,6 +168,7 @@ public:
     }
 
 private:
+    fault::Id issue = fault::Id::none;
     void refreshPreview()
     {
         if (previewArea.isEmpty()) return;
@@ -166,7 +180,8 @@ private:
     TextLookAndFeel look;
     Facts frozen;
     juce::Label heading, labelA, labelB, reason;
-    juce::TextEditor fieldA, fieldB;
+    // Same pre-character Windows select-all contract as editable PRE names.
+    NameTextEditor fieldA, fieldB;
     HyphaTextButton save { "SAVE", true, text_style::LabelPolicy::fixed }, back { "BACK", true, text_style::LabelPolicy::fixed };
     juce::Rectangle<int> previewArea;
     juce::Image preview;

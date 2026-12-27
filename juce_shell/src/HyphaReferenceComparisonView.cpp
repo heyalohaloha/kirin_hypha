@@ -1,3 +1,5 @@
+#include "HyphaDisplayNumber.h"
+#include "HyphaCurveRuns.h"
 #include "HyphaReferenceComparisonView.h"
 #include "HyphaReferenceAComparison.h"
 #include "HyphaReferenceHelpText.h"
@@ -6,6 +8,7 @@
 #include "HyphaTheme.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTextStyle.h"
+#include "HyphaLanguage.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -49,12 +52,23 @@ void ComparisonView::update (std::shared_ptr<const reference_audition::VisualTim
 {
     context = presentation; hidden = concealed; preferences = std::move (saved);
     emptyMessage = std::move (message);
-    if (concealed) { data.reset(); waveformCache = {}; setTitle ({}); return; }
+    if (concealed)
+    {
+        data.reset();
+        waveformCache = {};
+        cacheRevision = 0;
+        pointedTime = dragAnchor = -1;
+        pointer = { -1.0f, -1.0f };
+        setTitle ({});
+        return;
+    }
     data = std::move (next); position = currentPosition;
     if (data && data->binding.key != key)
     {
         key = data->binding.key; following = true; start = 0; end = std::min (12.0, data->duration());
         cacheRevision = 0;
+        pointedTime = dragAnchor = -1;
+        pointer = { -1.0f, -1.0f };
         const auto choice = preferences ? preferences->get() : reference_audition::VisualViewChoice {};
         if (choice.valid() && data->binding.source && data->binding.aligned
             && choice.sourceHash == data->binding.source->sourceFileSha256 && choice.end <= data->duration())
@@ -110,7 +124,7 @@ void ComparisonView::resized()
     graph = viewLayout.graph;
     if (previous != waveform) cacheRevision = 0;
 }
-void ComparisonView::rebuild()
+void ComparisonView::rebuild (float dpi)
 {
     waveformCache = {};
     if (!data || !data->binding.source || !data->binding.overview || !data->binding.overview->waveform) return;
@@ -159,8 +173,11 @@ void ComparisonView::rebuild()
     // A single shared amplitude scale; peak is max and RMS is frame-weighted energy.
     // Pixel reduction affects the drawing only. Readouts always use actual bins.
     scale=std::pow(2.0,std::ceil(std::log2(scale)));
-    waveformCache=juce::Image(juce::Image::ARGB,columns,height,true);
-    juce::Graphics drawing(waveformCache);
+    const int pixelWidth = int (std::ceil (columns * dpi));
+    const int pixelHeight = int (std::ceil (height * dpi));
+    waveformCache = juce::Image (juce::Image::ARGB, pixelWidth, pixelHeight, true);
+    juce::Graphics drawing (waveformCache);
+    drawing.addTransform (juce::AffineTransform::scale (float (pixelWidth) / columns, float (pixelHeight) / height));
     // A は金、V は水色（ABCV の画面案。B・C の画面と同じ）。4・5 は前の回の A（薄く）。
     const std::array<juce::Colour,6> colours { COL_FLORA_BR.withAlpha(0.45f),COL_FLORA_BR.withAlpha(0.90f),
         COL_SPECTRUM_DELTA_BR.withAlpha(0.45f),COL_SPECTRUM_DELTA_BR.withAlpha(0.90f),COL_FLORA_BR.withAlpha(0.14f),COL_FLORA_BR.withAlpha(0.28f) };
@@ -170,14 +187,18 @@ void ComparisonView::rebuild()
         for (int x=0;x<columns;++x) if (std::isfinite(radii[layer][size_t(x)]))
         {
             const auto radius=std::max(0.5,radii[layer][size_t(x)]/scale*height*0.2);
-            drawing.fillRect(x,int(std::floor(center-radius)),1,juce::jmax(1,int(std::ceil(radius*2))));
+            drawing.fillRect (juce::Rectangle<float> (float (x), float (center - radius),
+                1.f, float (radius * 2)));
         }
     }
     cacheRevision=data->revision;
+    cacheDpi = dpi; cacheColumns = columns; cacheHeight = height;
 }
 juce::String ComparisonView::valuesAt (double seconds, bool compact) const
 {
-    if (!data || !data->binding.aligned || data->hop <= 0 || seconds < 0 || seconds > data->duration()) return "A  --    V  --";
+    if (!data || !data->binding.aligned || !data->binding.source || data->hop <= 0
+        || data->binding.source->audio.sampleRateHz <= 0 || !std::isfinite (seconds)
+        || seconds < 0 || seconds > data->duration()) return "A  --    V  --";
     const auto& source = *data->binding.source;
     // Values belong to completed bin endpoints; no interpolation or mean LUFS.
     const auto raw = seconds >= data->duration() ? double (data->bins.size()) - 1.0
@@ -192,10 +213,10 @@ juce::String ComparisonView::valuesAt (double seconds, bool compact) const
                            bin.b.frames ? (showingCrest ? bin.b.crest_db : bin.b.short_lufs + data->binding.gainDb) : none };
     };
     // 2026-10-04（A と V を両方読めるように）：その点に A か V が無ければ、見ている範囲の中の直前の
-    // 両方そろう点を出す（時刻を添えるので、どの点かは分かる）。それも無ければ、ある方だけを出す。
+    // 詳細だけは時刻とともに前の両方そろう点を出す。簡易表示の時刻は再生位置なので、欠測を維持する。
     auto index = size_t (raw);
     auto [a, b] = valuesOf (index);
-    if (!std::isfinite (a) || !std::isfinite (b))
+    if (!compact && (!std::isfinite (a) || !std::isfinite (b)))
     {
         const auto first = std::max (0.0, std::floor (start * source.audio.sampleRateHz / data->hop) - 1.0);
         for (auto i = double (index) - 1.0; i >= first; i -= 1.0)
@@ -209,15 +230,16 @@ juce::String ComparisonView::valuesAt (double seconds, bool compact) const
                                  : juce::String();
     if (compact) return both ? difference + (showingCrest ? " / CREST" : " / 3s") : juce::String ("A  --    V  --");
     const auto endpoint = double (std::min (source.audio.totalSampleFrames, (std::int64_t (index)+1)*data->hop)) / source.audio.sampleRateHz;
-    const auto value = [] (double v) { return std::isfinite (v) ? juce::String (v, 1) : juce::String ("--"); };
-    return juce::String (endpoint, 1) + "s  A " + value (a) + "   V " + value (b)
+    const auto value = [] (double v) { return std::isfinite (v) ? hypha::display_number::fixedAscii (v, 1) : juce::String ("--"); };
+    return hypha::display_number::fixedAscii (endpoint, 1) + "s  A " + value (a) + "   V " + value (b)
         + (both ? " / " + difference : juce::String());
 }
-void ComparisonView::setSameSection (const juce::String& checkLabel, double gainDb, std::vector<juce::String> views, bool listening, bool primaryOnly)
+void ComparisonView::setSameSection (const juce::String& checkLabel, double gainDb, std::vector<juce::String> views, bool listening, bool primaryOnly, juce::String playback, bool audible)
 {
     const bool sameGain = (std::isnan (sameSectionGain) && std::isnan (gainDb)) || std::abs (sameSectionGain - gainDb) < 1.0e-9;
-    if (sameSection == checkLabel && sameGain && sameSectionViews == views && sameSectionListening == listening && sameSectionPrimary == primaryOnly) return;
-    sameSection = checkLabel; sameSectionGain = gainDb; sameSectionViews = std::move (views); sameSectionListening = listening; sameSectionPrimary = primaryOnly;
+    if (sameSection == checkLabel && sameGain && sameSectionViews == views && sameSectionListening == listening && sameSectionPrimary == primaryOnly && versionPlays == playback && versionAudible == audible) return;
+    versionAudible = audible;
+    sameSection = checkLabel; sameSectionGain = gainDb; sameSectionViews = std::move (views); sameSectionListening = listening; sameSectionPrimary = primaryOnly; versionPlays = std::move (playback);
     resized(); repaint();
 }
 juce::String ComparisonView::helpAt (juce::Point<int> local) const
@@ -232,18 +254,29 @@ void ComparisonView::paint (juce::Graphics& g)
     if (hidden) return;
     const key_light::Scope light (*this);
     if (sameSection.isNotEmpty())
-    { paintVersionSameSection (g, getLocalBounds(), data.get(), sameSection, sameSectionGain, sameSectionViews, sameSectionListening, context, pointer, sameSectionPrimary); return; }
+    { paintVersionSameSection (g, getLocalBounds(), data.get(), sameSection, sameSectionGain, sameSectionViews, sameSectionListening, context, pointer, sameSectionPrimary, versionPlays, versionAudible); return; }
     surface_material::paintObservationWell (g, getLocalBounds().toFloat(), false); // framed by the page
     window_material::paintInterior (g, getLocalBounds().toFloat(), getLocalBounds().toFloat());
     g.setFont (labelFont (context, typography::TextRole::captureMetadata, typography::Composition::visualization));
     g.setColour (COL_TEXT_SECONDARY);
     const bool detail = !graph.isEmpty();
-    const auto heading = data && data->binding.aligned ? (data->binding.matched ? "MATCHED" : "ORIGINAL") : "V OVERVIEW";
+    const auto heading = data && data->binding.aligned
+        ? (data->binding.matchLimited ? i18n::tr ("Level limit reached")
+            : juce::String (data->binding.matched ? "MATCHED" : "ORIGINAL")) : juce::String ("V OVERVIEW");
     if (getHeight() >= 65) text_style::drawEllipsized (g, heading, juce::Rectangle<int> (7, 3, juce::jmax (0, getWidth() - 76), 18), juce::Justification::centredLeft);
     if (!data || !data->binding.overview || !data->binding.overview->waveform)
     { text_style::drawEllipsized (g, emptyMessage, getLocalBounds().reduced (6, 1), juce::Justification::centred); return; }
-    if (cacheRevision != data->revision) rebuild();
-    if (waveformCache.isValid()) g.drawImageAt (waveformCache, int(waveform.getX()), int(waveform.getY()));
+    const auto reportedDpi = g.getInternalContext().getPhysicalPixelScaleFactor();
+    const auto dpi = std::isfinite (reportedDpi) ? juce::jlimit (1.f, 2.f, reportedDpi) : 1.f;
+    const int columns = juce::jlimit (1, 900, int (std::ceil (waveform.getWidth())));
+    const int height = juce::jmax (1, int (std::ceil (waveform.getHeight())));
+    if (!waveformCache.isValid() || cacheRevision != data->revision || cacheDpi != dpi
+        || cacheColumns != columns || cacheHeight != height) rebuild (dpi);
+    if (waveformCache.isValid()) {
+        juce::Graphics::ScopedSaveState quality (g);
+        g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+        g.drawImage (waveformCache, { waveform.getX(), waveform.getY(), float (columns), float (height) });
+    }
     g.setColour (COL_TEXT_SECONDARY);
     if (waveform.getHeight() >= 24) text_style::drawText (g, "A", juce::Rectangle<float> (4, waveform.getY(), 12, waveform.getHeight()*0.5f), juce::Justification::centred);
     if (waveform.getHeight() >= 24) text_style::drawText (g, "V", juce::Rectangle<float> (4, waveform.getCentreY(), 12, waveform.getHeight()*0.5f), juce::Justification::centred);
@@ -289,8 +322,10 @@ void ComparisonView::paintDetails (juce::Graphics& g)
         const auto& pair = data->bins[i];
         const auto seconds = data->endpoint(i);
         if (!pair.pass || pair.pass != data->pass || seconds < start || seconds > end) continue;
-        const std::array<double,2> values { showingCrest ? pair.a.crest_db : pair.a.short_lufs,
-            pair.b.frames ? (showingCrest ? pair.b.crest_db : pair.b.short_lufs + data->binding.gainDb) : std::numeric_limits<double>::quiet_NaN() };
+        const auto missing = std::numeric_limits<double>::quiet_NaN();
+        const std::array<double,2> values {
+            pair.a.frames ? (showingCrest ? pair.a.crest_db : pair.a.short_lufs) : missing,
+            pair.b.frames ? (showingCrest ? pair.b.crest_db : pair.b.short_lufs + data->binding.gainDb) : missing };
         for (auto value : values) if (std::isfinite (value)) { low = std::min (low,value); high = std::max (high,value); }
     }
     if (std::isfinite (low))
@@ -307,27 +342,28 @@ void ComparisonView::paintDetails (juce::Graphics& g)
     for (int index = 0; index < viewLayout.axisLabelCount; ++index)
     {
         const auto& label = viewLayout.axisLabels[size_t (index)];
-        text_style::drawText (g, juce::String (maximum-(maximum-minimum)*label.fraction,1),
+        text_style::drawText (g, hypha::display_number::fixedAscii (maximum-(maximum-minimum)*label.fraction,1),
                              label.bounds, juce::Justification::centredLeft);
     }
     if (data && data->binding.aligned && end > start)
     {
         for (int side = 0; side < 2; ++side)
         {
-            juce::Path path; bool open = false; std::uint64_t pass = 0;
+            curve_runs::Trace path; bool open = false; std::uint64_t pass = 0;
             for (size_t i = 0; i < data->bins.size(); ++i)
             {
                 const auto& pair = data->bins[i]; const auto& bin = side == 0 ? pair.a : pair.b;
                 const double seconds = data->endpoint(i);
                 const double value = showingCrest ? bin.crest_db : bin.short_lufs + (side == 0 ? 0.0 : data->binding.gainDb);
-                if (!bin.frames || seconds < start || seconds > end || !pair.pass || pair.pass != data->pass || !std::isfinite (value)) { open = false; continue; }
+                if (!bin.frames || seconds < start || seconds > end || !pair.pass || pair.pass != data->pass || !std::isfinite (value)) { path.gap(); open = false; continue; }
                 const float x = chart.getX() + float ((seconds-start)/(end-start))*chart.getWidth();
                 const float y = chart.getBottom() - float (juce::jlimit (0.0, 1.0, (value-minimum)/(maximum-minimum)))*chart.getHeight();
-                if (open && pass == pair.pass) path.lineTo (x,y); else path.startNewSubPath (x,y);
+                if (! open || pass != pair.pass) path.gap();
+                path.add ({ x, y });
                 open = true; pass = pair.pass;
             }
             g.setColour (side == 0 ? COL_FLORA_BR : COL_SPECTRUM_DELTA_BR);
-            g.strokePath (path, juce::PathStrokeType (side == 0 ? 2.6f : 1.2f));  // A を太く下に（重なっても両方見える）
+            g.strokePath (path.path(), juce::PathStrokeType (side == 0 ? 2.6f : 1.2f));  // A を太く下に（重なっても両方見える）
         }
     }
     g.setColour (COL_TEXT_SECONDARY);

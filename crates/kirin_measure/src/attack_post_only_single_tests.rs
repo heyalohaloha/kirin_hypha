@@ -9,8 +9,9 @@ fn paired_post_only_single_updates_its_end_when_the_next_hit_is_detected() {
         let runtime = AttackRuntime::new(48000, 2).unwrap();
         runtime.set_band(selected_band);
         assert!(runtime.set_enabled(true));
+        runtime.set_audio_end_for_test(false);
         feed_onsets(&runtime, 0, 23000, &[20000]);
-        let (source, event) = wait(|| {
+        let (source, event) = on_publication(&runtime, || {
             let snapshot = runtime.try_observation_snapshot()?;
             let history = runtime.try_history()?;
             let event = history.events().next().copied()?;
@@ -28,10 +29,11 @@ fn paired_post_only_single_updates_its_end_when_the_next_hit_is_detected() {
         }
         selected.pair_kind = 2;
         selected.proof_token = [1; 32];
-        let token = runtime.request_single(selected).unwrap();
+        let token = on_publication(&runtime, || runtime.request_single(selected.clone()));
         feed_onsets(&runtime, 23000, 33000, &[20000, 24000]);
+        runtime.set_audio_end_for_test(true);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        let complete = wait(|| {
+        let complete = on_publication(&runtime, || {
             assert!(
                 std::time::Instant::now() < deadline,
                 "band={selected_band:?}, reply={:?}, events={:?}",
@@ -42,9 +44,10 @@ fn paired_post_only_single_updates_its_end_when_the_next_hit_is_detected() {
             );
             runtime
                 .poll_single(token)
-                .filter(|reply| reply.finish == AttackFinish::Full)
+                .filter(|reply| reply.finish != AttackFinish::Acquiring)
         });
-        let history = runtime.try_history().unwrap();
+        assert_eq!(complete.finish, AttackFinish::Full, "{:?}", complete.reason);
+        let history = on_publication(&runtime, || runtime.try_history());
         let next = history
             .events()
             .find(|hit| hit.event_sample > event.event_sample)

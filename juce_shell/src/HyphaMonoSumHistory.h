@@ -6,11 +6,12 @@
 
 #include "kirin_hypha_ffi.h"
 
-// Six seconds of MONO, one entry per exact 100 ms observation.
+// Six seconds of MONO, one entry per exact 100 ms observation. The curve holds a band's last value
+// from here and shows the last curve when stopped.
 //
 // The Meter Session publishes 32 bands at 10 Hz and keeps no history of them: a 32-band array in
-// the 10 Hz TIME history would hold 192,000 values where correlation holds 6,000. The six seconds
-// a user can see live are held here instead, which is why closing the editor loses them.
+// the 10 Hz TIME history would hold 192,000 values where correlation holds 6,000. They are held here
+// instead, which is why closing the editor loses them.
 namespace hypha::mono_sum_history
 {
 inline constexpr size_t capacity = 60u;
@@ -30,8 +31,7 @@ public:
     /// is not a new exact observation carrying measured bands.
     bool append (const KirinMeterSession& meter) noexcept
     {
-        if (meter.mono_sum_band_count != KIRIN_MONO_SUM_BAND_COUNT || meter.sample_rate == 0u)
-            return false;
+        if (meter.sample_rate == 0u) return false;
 
         if (count > 0u)
         {
@@ -39,14 +39,17 @@ public:
             // The same observation arriving again is not a new row. A session reset or a rate
             // change makes the stored ages meaningless, so the field starts over rather than
             // mixing two timelines.
-            if (meter.observed_frames == newest.observedFrames)
-                return false;
             if (meter.observed_frames < newest.observedFrames
                 || meter.sample_rate != newest.sampleRate
                 || meter.generation != generation
                 || meter.measurement_epoch != measurementEpoch)
                 clear();
+            else if (meter.observed_frames == newest.observedFrames)
+                return false;
         }
+        // An empty first packet may prove a new session, but is not a measured row.
+        if (meter.mono_sum_band_count != KIRIN_MONO_SUM_BAND_COUNT) return false;
+
         generation = meter.generation;
         measurementEpoch = meter.measurement_epoch;
 

@@ -21,10 +21,10 @@ inline constexpr std::uint8_t postBypassedReason = 12u;
 #endif
 inline const char* outputLatencyText() noexcept
 {
-    return "This DAW does not report output latency; this view is unavailable";
+    return "Output timing unverified. See POST sharpness in LIVE.";
 }
 inline const char* timingText() noexcept
 {
-    return "This DAW cannot verify timing; comparison is unavailable";
+    return "Loop timing unverified. Try turning the loop off.";
 }
 }

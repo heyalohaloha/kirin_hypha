@@ -100,7 +100,7 @@ impl RecordIngress {
             Err(poisoned) => poisoned.into_inner(),
         };
         // Generation reservation and lane publication are one control-plane transaction. Two IO
-        // workers may observe the same Keep request, but they must never both pass a stale
+        // workers may observe the same Record request, but they must never both pass a stale
         // `armed_generation == 0` check and let the later caller overwrite the first generation.
         let previous = self.armed_generation.load(Ordering::Acquire);
         if previous == generation {
@@ -300,14 +300,14 @@ impl RecordIngress {
             control.allocated = false;
             // The Measure reader keeps the unlinked file alive until the caller swaps back to its
             // Watch lane. Removing the seed here guarantees the completed multi-GB spool is freed
-            // immediately when that reader is dropped, not at the next Keep or plug-in teardown.
+            // immediately when that reader is dropped, not at the next Record or plug-in teardown.
             drop(control.spool.take());
         }
     }
 
     /// Terminalize a generation whose spool or Measure finalization failed. The failed TRACE stays
     /// unavailable and never advances the Record seal, but one local I/O fault must not permanently
-    /// reject every later explicit Keep for this plug-in instance.
+    /// reject every later explicit Record for this plug-in instance.
     pub fn mark_failed_from_measure(&self, generation: u64) -> bool {
         if generation == 0 || self.armed_generation.load(Ordering::Acquire) != generation {
             return false;

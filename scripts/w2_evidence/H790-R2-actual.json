@@ -1,0 +1,123 @@
+{
+  "previous": "fef2c41ac1e0e004c21d0254273607108ab527bf",
+  "candidate": "1998e7ca7074f07293328cc790c62917695d38a1",
+  "embedded": {
+    "added": [],
+    "removed": [],
+    "changed": [],
+    "declarationChanged": false,
+    "rows": [
+      {
+        "name": "bg_mycelium.png",
+        "path": "crates/hypha_gui/assets/bg_mycelium.png",
+        "sha256": "efb64c8ebf443d1e718e6624c9ade86c74f516e859814b53d7d60b78a54dfc3a",
+        "registeredSha256": "efb64c8ebf443d1e718e6624c9ade86c74f516e859814b53d7d60b78a54dfc3a",
+        "status": "verified",
+        "allowedUses": [
+          "binary",
+          "preview",
+          "source"
+        ],
+        "rightsEvidence": "Maintainer declaration 2026-10-05: created with Codex from textual instructions; no third-party image/photo/logo/UI/illustration inputs or specific product/design reproduction instructions. Corroborating generation/hash/copy records retained privately where available; record absence alone is not adverse evidence.",
+        "verified": true
+      },
+      {
+        "name": "hybrid_vu_chassis.png",
+        "path": "crates/hypha_gui/assets/hybrid_vu_chassis.png",
+        "sha256": "c649cbbd42bcb2fe1ebe021ef977a03bde583029c6ed5c32d5cc9b8039dc50a5",
+        "registeredSha256": "c649cbbd42bcb2fe1ebe021ef977a03bde583029c6ed5c32d5cc9b8039dc50a5",
+        "status": "verified",
+        "allowedUses": [
+          "binary",
+          "preview",
+          "source"
+        ],
+        "rightsEvidence": "Maintainer declaration 2026-11-22: the artwork uses only the two existing product images and text instructions, with no third-party image/photo/logo/UI/illustration inputs. Matching source/derivative and edit-lineage evidence is retained privately.",
+        "verified": true
+      },
+      {
+        "name": "hybrid_vu_chassis_single.png",
+        "path": "crates/hypha_gui/assets/hybrid_vu_chassis_single.png",
+        "sha256": "1e05a3a097d7f1eb10b51af919095f2e1c7195693443207e1b72cd278e2d9fc6",
+        "registeredSha256": "1e05a3a097d7f1eb10b51af919095f2e1c7195693443207e1b72cd278e2d9fc6",
+        "status": "verified",
+        "allowedUses": [
+          "binary",
+          "preview",
+          "source"
+        ],
+        "rightsEvidence": "Maintainer declaration 2026-11-22: the artwork uses only the two existing product images and text instructions, with no third-party image/photo/logo/UI/illustration inputs. Matching source/derivative and edit-lineage evidence is retained privately.",
+        "verified": true
+      },
+      {
+        "name": "observatory_understory.png",
+        "path": "crates/hypha_gui/assets/observatory_understory.png",
+        "sha256": "73c15942931313a327a3d4c07f6616826f22b4e69454c049da9a51d7f3989056",
+        "registeredSha256": "73c15942931313a327a3d4c07f6616826f22b4e69454c049da9a51d7f3989056",
+        "status": "verified",
+        "allowedUses": [
+          "binary",
+          "preview",
+          "source"
+        ],
+        "rightsEvidence": "Maintainer declaration 2026-10-05: created with Codex from textual instructions; no third-party image/photo/logo/UI/illustration inputs or specific product/design reproduction instructions. Corroborating generation/hash/copy records retained privately where available; record absence alone is not adverse evidence.",
+        "verified": true
+      }
+    ]
+  },
+  "nonEmbeddingCmake": {
+    "add_test": {
+      "added": 1,
+      "removed": 0
+    },
+    "add_executable": {
+      "added": 1,
+      "removed": 0
+    },
+    "target_link": {
+      "added": 0,
+      "removed": 0
+    },
+    "other": {
+      "added": 1,
+      "removed": 0
+    }
+  },
+  "embeddingRelatedLines": {
+    "added": 0,
+    "removed": 0
+  },
+  "includedCmake": [
+    {
+      "path": "juce_shell/cmake/LocalBlind.cmake",
+      "counts": {
+        "add_test": {
+          "added": 1,
+          "removed": 0
+        },
+        "add_executable": {
+          "added": 0,
+          "removed": 0
+        },
+        "target_link": {
+          "added": 0,
+          "removed": 0
+        },
+        "other": {
+          "added": 3,
+          "removed": 0
+        }
+      },
+      "embeddingRelatedChange": false,
+      "embeddingLines": {
+        "added": 0,
+        "removed": 0
+      }
+    }
+  ],
+  "reviewedBase": true,
+  "sameFour": true,
+  "decision": "hash を替えてよい（主管の最終候補レビュー用）",
+  "distributionApproved": false,
+  "newEmbedContractSha256": "151de1a33e4b5bea361184746fa497572998f37bde555100258019358c50e2bb"
+}

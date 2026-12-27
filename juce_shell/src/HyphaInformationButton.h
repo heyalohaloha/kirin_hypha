@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "HyphaSurfaceMaterial.h"
+#include "HyphaLanguage.h"
 #include "HyphaTheme.h"
 
 namespace hypha
@@ -13,11 +14,16 @@ public:
     InformationButton() : Button ("Hypha information")
     {
         setComponentID ("hypha-information");
-        setTitle ("Hypha information");
-        setDescription ("Loaded version, update information, and downloads");
+        refreshSpokenName();
         setTooltip ("Hypha information and downloads");
         setMouseCursor (juce::MouseCursor::PointingHandCursor);
         setWantsKeyboardFocus (true);
+    }
+
+    void resized() override
+    {
+        juce::Button::resized();
+        refreshSpokenName(); // applyLanguage relays a layout even when bounds do not change
     }
 
     // Focus can land here when a pressed control is hidden by a view change; only a Tab arrival
@@ -51,6 +57,13 @@ public:
     }
 
 private:
+    void refreshSpokenName()
+    {
+        const auto title = i18n::tr ("Hypha information");
+        const auto description = i18n::tr ("Loaded version, update information, and downloads");
+        if (getTitle() != title) setTitle (title);
+        if (getDescription() != description) setDescription (description);
+    }
     bool tabFocus = false;
 };
 }

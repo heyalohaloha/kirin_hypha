@@ -2,6 +2,10 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 #include "HyphaPresentationContext.h"
 #include "reference_audition/ReferenceCuePart.h"
 
@@ -35,7 +39,15 @@ inline constexpr const char* songUnsupportedText = "SONG works on Spectrum Check
 inline constexpr const char* songUnsupportedNotice = "SONG unavailable; using CUE";
 // 「A FROM START 2:41」。`slots` は値のある 100 ms の区切りの数。
 juce::String songALegend (int slots);
-// A と C の値が同じ帯域の並びで揃っているか（64 帯域、中心が 0.1% 以内）。
+inline juce::String referenceCueClock (double seconds)
+{
+    if (! std::isfinite (seconds) || seconds > static_cast<double> (std::numeric_limits<int>::max()))
+        return juce::String::fromUTF8 (u8"—");
+    const auto whole = static_cast<int> (std::floor (std::max (0.0, seconds)));
+    return juce::String (whole / 60) + ":" + juce::String (whole % 60).paddedLeft ('0', 2);
+}
+bool cueComparisonWindowReady (const State&) noexcept;
+// A と C の値が同じ帯域の並びで揃っているか（中心が一致）。
 bool kirinComparable (const State&) noexcept;
 void paintBandSummary (juce::Graphics&, juce::Rectangle<int>, const State&, presentation::Context);
 // 4 帯域の 1 段が `width` に名前と差の文を省略せずに収まるか（試験が 300% の C の画面の幅で確かめる）。
@@ -48,7 +60,9 @@ bool paintCueSpectrum (juce::Graphics&, juce::Rectangle<float> area, const State
 juce::String matchReadout (const State&);
 // A の窓に実際に入っている長さ：「A LAST 4 S」、1 分からは「A LAST 4:05」。`frames` は 100 ms のフレーム数。
 juce::String aWindowLegend (int frames);
-// 見比べの凡例：「A LAST 30 S / C CUE / TARGET RANGE」（A の窓が 3 秒に満たなければ A WAITING、音量をそろえられなければ
+// A の線には A 自身の窓だけを使い、差の表示とは別に判定する。
+bool aSpectrumReady (const State&) noexcept;
+// 見比べの凡例：「A LAST 30 s / C CUE / TARGET RANGE」（A の窓が 3 秒に満たなければ A NOT MEASURED、音量をそろえられなければ
 // LEVEL NOT MATCHED を足す）。
 juce::String cueSpectrumLegend (const State&, bool targetRange = true);
 // その図に描く凡例。図が低くて凡例が図を潰すときは目標の範囲の札を外す（帯は図に残る）。
@@ -58,7 +72,7 @@ juce::String cueChartLegend (juce::Rectangle<float> chart, const juce::String& h
 juce::String cuePartLegend (const char* side, reference_audition::CuePart, double startSeconds, double endSeconds, bool range);
 // 鳴っている B・C が曲のどこを鳴らしているか（2026-11-11。B・C は A の位置を追わず Kirin OS の決めた区間を繰り返す）：
 // 「B CHORUS 2:53-3:07 LOOP」。区間の名前も時刻も分からなければ空（状態の行は役の名前で言う）。V は A の位置を追うので空。
-// FOLLOW A では区間ではなく「B FOLLOW A」（ずらしがあれば「B FOLLOW A +0.25 S」）。
+// FOLLOW A では区間ではなく「B FOLLOWS A」（ずらしがあれば「B FOLLOWS A +0.25 s」）。
 juce::String playingSection (const State&);
 // FOLLOW A の手のずらし（秒）：「+0.25 S」「-1.20 S」「0.00 S」。
 juce::String followOffsetText (double seconds);

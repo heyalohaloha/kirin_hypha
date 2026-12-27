@@ -1,4 +1,5 @@
 #pragma once
+#include "HyphaDisplayNumber.h"
 #include "HyphaSpectrumGeometry.h"
 #include "HyphaSpectrumMagnitudeChrome.h"
 #include "HyphaSpectrumScope.h"
@@ -16,7 +17,7 @@ namespace hypha::spectrum_axes
         const float rounded = std::round (khz);
         return std::abs (khz - rounded) < 0.05f
                  ? juce::String (juce::roundToInt (rounded)) + "k"
-                 : juce::String (khz, 1) + "k";
+                 : hypha::display_number::fixedAscii (khz, 1) + "k";
     }
 
     // LOW spends the whole width on 20-300 Hz, so its lines fall where bass decisions are made.
@@ -40,18 +41,20 @@ namespace hypha::spectrum_axes
             const bool named = hz == 50.0f || hz == 100.0f || hz == 200.0f;
             const float x = spectrum_geometry::xForFrequency (hz, minimumHz, maximumHz, plot);
             g.setColour (COL_MUTED.withAlpha (named ? 0.16f : 0.09f));
-            g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
+            g.drawLine (x, plot.getBottom() - 4.0f * scale, x, plot.getBottom(), 1.0f);
             if ((named && scale > 1.125f) || scale > 1.375f)
             {
-                g.setColour (COL_MUTED.withAlpha (named ? 0.72f : 0.5f));
+                g.setColour (COL_TEXT_TERTIARY);
                 drawLabel (hz, juce::roundToInt (x) - scaledInt (15),
                            juce::Justification::centred);
             }
         }
-        g.setColour (COL_MUTED.withAlpha (0.9f));
+        g.setColour (COL_TEXT_TERTIARY);
         drawLabel (minimumHz, juce::roundToInt (plot.getX()), juce::Justification::centredLeft);
-        drawLabel (maximumHz, juce::roundToInt (plot.getRight()) - scaledInt (30),
-                   juce::Justification::centredRight);
+        text_style::drawText (g, axisFrequencyText (maximumHz) + " Hz",
+                              juce::roundToInt (plot.getRight()) - scaledInt (46),
+                              juce::roundToInt (plot.getBottom()) + scaledInt (1),
+                              scaledInt (46), scaledInt (10), juce::Justification::centredRight);
     }
 
     inline void paintAxes (juce::Graphics& g,
@@ -68,7 +71,7 @@ namespace hypha::spectrum_axes
         };
         g.setFont (monoFont (presentation, typography::TextRole::axis,
                              typography::Composition::visualization));
-        g.setColour (COL_MUTED.withAlpha (0.86f));
+        g.setColour (COL_TEXT_TERTIARY);
         if (absoluteObservation)
             spectrum_magnitude_chrome::paintAxis (g, plot, scale, true, true, presentation, range);
         else
@@ -84,11 +87,8 @@ namespace hypha::spectrum_axes
             {
                 const float y = spectrum_geometry::yForDeltaDb (db, plot);
                 g.setColour (COL_MUTED.withAlpha (0.18f));
-                g.drawHorizontalLine (juce::roundToInt (y), plot.getX(), plot.getRight());
+                g.drawLine (plot.getX(), y, plot.getX() + 4.0f * scale, y, 1.0f);
             }
-            // PRE and POST's absolute axis stands right of the plot, which takes that room at 100%.
-            if (! spectrum_geometry::viewOnly (scale))
-                spectrum_magnitude_chrome::paintAxis (g, plot, scale, false, false, presentation, range);
         }
         if (maximumHz <= spectrum_scope::lowMaximumHz)
         {
@@ -102,7 +102,7 @@ namespace hypha::spectrum_axes
             const float x = spectrum_geometry::xForFrequency (
                 hz, minimumHz, maximumHz, plot);
             g.setColour (COL_MUTED.withAlpha (0.13f));
-            g.drawVerticalLine (juce::roundToInt (x), plot.getY(), plot.getBottom());
+            g.drawLine (x, plot.getBottom() - 4.0f * scale, x, plot.getBottom(), 1.0f);
         }
         if (scale > 1.375f)
         {
@@ -120,7 +120,7 @@ namespace hypha::spectrum_axes
             }
         }
 
-        g.setColour (COL_MUTED.withAlpha (0.9f));
+        g.setColour (COL_TEXT_TERTIARY);
         text_style::drawText (g, axisFrequencyText (minimumHz), juce::roundToInt (plot.getX()),
                     juce::roundToInt (plot.getBottom()) + scaledInt (1),
                     scaledInt (30), scaledInt (10), juce::Justification::centredLeft);
@@ -132,19 +132,24 @@ namespace hypha::spectrum_axes
                         juce::roundToInt (plot.getBottom()) + scaledInt (1),
                         scaledInt (30), scaledInt (10), juce::Justification::centred);
         }
-        text_style::drawText (g, axisFrequencyText (maximumHz),
-                    juce::roundToInt (plot.getRight()) - scaledInt (30),
+        text_style::drawText (g, axisFrequencyText (maximumHz) + " Hz",
+                    juce::roundToInt (plot.getRight()) - scaledInt (46),
                     juce::roundToInt (plot.getBottom()) + scaledInt (1),
-                    scaledInt (30), scaledInt (10), juce::Justification::centredRight);
+                    scaledInt (46), scaledInt (10), juce::Justification::centredRight);
         if (scale > 1.125f)
         {
-            g.setColour (COL_MUTED.withAlpha (0.72f));
+            g.setColour (COL_TEXT_TERTIARY);
             for (float hz : { 100.0f, 10'000.0f })
             {
                 if (hz <= minimumHz || hz >= maximumHz)
                     continue;
                 const float x = spectrum_geometry::xForFrequency (
                     hz, minimumHz, maximumHz, plot);
+                // 右端の「22k Hz」に触れる目盛の字は出さない（線は残る）。
+                const auto font = g.getCurrentFont();
+                if (x + font.getStringWidthFloat (axisFrequencyText (hz)) * 0.5f + scaled (4.0f)
+                        > plot.getRight() - font.getStringWidthFloat (axisFrequencyText (maximumHz) + " Hz"))
+                    continue;
                 text_style::drawText (g, axisFrequencyText (hz),
                             juce::roundToInt (x) - scaledInt (15),
                             juce::roundToInt (plot.getBottom()) + scaledInt (1),

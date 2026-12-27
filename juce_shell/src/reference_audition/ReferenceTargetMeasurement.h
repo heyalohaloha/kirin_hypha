@@ -1,5 +1,7 @@
 #pragma once
 #include "ReferenceMeasuredTarget.h"
+#include "ReferenceExactPcmReader.h"
+#include "ReferenceDecodedLength.h"
 #include "ReferenceLiveWindowLoudness.h"
 #include "kirin_hypha_reference_visual_ffi.h"
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -20,7 +22,8 @@ inline TargetMeasurement measureTargetFile (const juce::File& file, const std::f
     const juce::ScopedNoDenormals noDenormals;
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+    if (knownIncompleteLosslessHeader (file)) return { {}, "The file ends early. Export it again." };
+    auto reader = exactPcmReader (formats, file);
     if (! reader) return { {}, "FILE UNREADABLE" };
     if (reader->numChannels < 1 || reader->numChannels > 2) return { {}, "MONO / STEREO" };
     if (! std::isfinite (reader->sampleRate) || reader->sampleRate < 40000.0 || reader->sampleRate > 768000.0
@@ -30,7 +33,12 @@ inline TargetMeasurement measureTargetFile (const juce::File& file, const std::f
     KirinSpectrumMeter spectrum;
     if (! spectrum.configure (rate, channels, 1)) return { {}, "SAMPLE RATE" };
     const int tick = rate / 10;
-    if (reader->lengthInSamples < tick) return { {}, "FILE TOO SHORT" };
+    const bool countLength = estimatedLossyFile(file);
+    if (!countLength && reader->lengthInSamples < tick) return { {}, "FILE TOO SHORT" };
+    const auto lengthLimit = countLength ? countingLengthLimit(*reader) : reader->lengthInSamples;
+    if (lengthLimit <= 0) return { {}, "FILE UNREADABLE" };
+    const auto progressFrames = std::max<std::int64_t> (1, reader->lengthInSamples); // the header's estimate
+    if (countLength) reader->lengthInSamples = lengthLimit;
     const auto originalSize = file.getSize();
     const auto originalTime = file.getLastModificationTime();
     std::unique_ptr<KirinReferenceVisualMeter, decltype (&kirin_reference_visual_drop)> level (
@@ -46,8 +54,13 @@ inline TargetMeasurement measureTargetFile (const juce::File& file, const std::f
     for (std::int64_t position = 0; position < reader->lengthInSamples;)
     {
         if (cancelled()) return { {}, {} };
-        const auto count = static_cast<int> (std::min<std::int64_t> (tick, reader->lengthInSamples - position));
-        if (! reader->read (&decoded, 0, count, position, true, channels == 2)) return { {}, "FILE UNREADABLE" };
+        auto count = static_cast<int> (std::min<std::int64_t> (tick, reader->lengthInSamples - position));
+        if (! reader->read (&decoded, 0, count, position, true, channels == 2))
+            return { {}, exactPcmEndedEarly (*reader) ? "The file ends early. Export it again." : "FILE UNREADABLE" };
+        // The platform decoder may have shortened its initial estimate at
+        // actual EOF. Ignore just the not-decoded remainder, never real zero.
+        count = actualFramesRead(*reader, position, count);
+        if (count == 0) break;
         for (int frame = 0; frame < count; ++frame)
             for (int channel = 0; channel < channels; ++channel)
             {
@@ -76,9 +89,12 @@ inline TargetMeasurement measureTargetFile (const juce::File& file, const std::f
             ++ticks;
         }
         position += count;
-        if (progress) progress (static_cast<double> (position) / static_cast<double> (reader->lengthInSamples));
+        if (progress) progress (std::min (1.0, static_cast<double> (position)
+            / static_cast<double> (std::min (progressFrames, reader->lengthInSamples))));
     }
     if (cancelled()) return { {}, {} };
+    if (countLength && reader->lengthInSamples >= lengthLimit) return { {}, "FILE UNREADABLE" };
+    if (reader->lengthInSamples <= 0 || ticks == 0) return { {}, "FILE TOO SHORT" };
     if (file.getSize() != originalSize || file.getLastModificationTime() != originalTime) return { {}, "FILE CHANGED" };
     MeasuredTarget target;
     target.id = "target-" + juce::Uuid().toString().removeCharacters ("-");
@@ -88,7 +104,7 @@ inline TargetMeasurement measureTargetFile (const juce::File& file, const std::f
     target.duration = static_cast<double> (reader->lengthInSamples) / rate;
     double integrated = 0.0;
     if (! kirin_reference_visual_seal (level.get(), &integrated, &peak)) return { {}, "MEASUREMENT UNAVAILABLE" };
-    target.integrated = std::isfinite (integrated) ? integrated : std::numeric_limits<double>::quiet_NaN();
+    target.integrated = std::isfinite (integrated) && reader->lengthInSamples >= rate*0.4 ? integrated : std::numeric_limits<double>::quiet_NaN();
     target.maximumTruePeak = 20.0 * std::log10 (std::max (peak, 1.0e-15));
     target.setCenters();
     target.spectrum.p10Db.resize (64); target.spectrum.medianDb.resize (64); target.spectrum.p90Db.resize (64);

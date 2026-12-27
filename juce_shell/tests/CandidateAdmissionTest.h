@@ -79,7 +79,7 @@ template<class Require> void verifyCandidatePreAdmission (Require require)
         {
             require (result == StartResult::preMultiMono, "either multi-mono PRE is refused");
             const auto& state = LiveTimingFixtureAccess::candidateStateForTest (post);
-            const auto* mapping = LiveTimingFixtureAccess::publishedRing (pre2);
+            const auto mapping = LiveTimingFixtureAccess::publishedRing (pre2);
             require (!post.candidateCompareActive() && !post.candidateMeasurementIsolated() && state.scope == 0
                 && state.token.load() == 0 && !post.liveCompareStatus().active && post.pairedPreInstanceId() == pre1.instanceId()
                 && mapping && mapping->ring() && mapping->ring()->header.candidate.owner.load() == 0,
@@ -99,17 +99,20 @@ template<class Require> void verifyCandidatePreAdmission (Require require)
                     require (label.isNotEmpty() && juce::MessageManager::callAsync ([button] { button->onClick(); }),
                              "open the PRE2 choice");
                     auto& modal = *juce::ModalComponentManager::getInstance();
-                    require (afterQueuedMessages ([&]
-                    {
-                        require (modal.getNumModalComponents() == 1
-                            && candidatePressMenuItem (*modal.getModalComponent (0), label), "choose PRE2 in the actual menu");
-                    }), "deliver PRE2 selection");
-                    require (afterQueuedMessages ([&]
+                    const auto confirm = [&]
                     {
                         require (modal.getNumModalComponents() == 1
                             && candidatePressMenuItem (*modal.getModalComponent (0), text_style::shownText ("START A/B")),
                             "confirm A/B in the actual menu");
-                    }), "deliver placement confirmation");
+                    };
+                    require (afterQueuedMessages ([&]
+                    {
+                        require (modal.getNumModalComponents() == 1
+                            && candidatePressMenuItem (*modal.getModalComponent (0), label), "choose PRE2 in the actual menu");
+                        // Posted behind the menu's queued result, as in enterCandidateThroughEditor.
+                        require (juce::MessageManager::callAsync ([&confirm] { confirm(); }), "queue the confirmation");
+                    }), "deliver PRE2 selection");
+                    require (afterQueuedMessages ([] {}), "deliver placement confirmation");
                     require (afterQueuedMessages ([] {}), "deliver the refused A/B start");
                     const auto* view = candidateView (*editor);
                     require (view && text_style::shownText (view->feedback()) == text_style::shownText ("PRE is multi-mono: insert it as stereo")
@@ -118,15 +121,6 @@ template<class Require> void verifyCandidatePreAdmission (Require require)
                 }
             render (80);
             for (auto& processor : processors) { awaitAnalysisInput (*processor); awaitAnalysisExchange (*processor, true); }
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
-            bool kept = post.keepPair();
-            while (!kept && std::chrono::steady_clock::now() < deadline)
-            { render (1); std::this_thread::sleep_for (std::chrono::milliseconds (100)); kept = post.keepPair(); }
-            require (kept, "normal Keep succeeds after refusal");
-            for (int i = 0; i < 48 && !post.isRecording(); ++i)
-            { render (1); for (auto& processor : processors) awaitAnalysisExchange (*processor, true); }
-            require (post.isRecording(), "normal Keep reaches Record after refusal");
-            post.stopPair(); render (20);
         }
         for (auto& processor : processors) processor->releaseResources();
         if (extra) extra->releaseResources();

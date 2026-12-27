@@ -298,7 +298,7 @@ Live Blindは固定PCMを追加保持しない。既存ring、renderer scratch�
 ## 10. 排他と保存
 
 - Live Blind、Exact 4 S、Reference B/C/Blindは同時に一つだけが出力を所有する。
-- Keep／Recordは正本入力を継続できるが、既存の開始排他と解析枠を回帰試験する。
+- Recordは正本入力を継続できるが、既存の開始排他と解析枠を回帰試験する。
 - Live BlindのSource、割当、回答、receipt、Gain、phaseをDAW state、Work、Record、plugin_dataへ保存しない。
 - Source切替、回答、Reveal、表示更新でparameter gesture、dirty通知、Undo項目を作らない。
 - project restore、processor再生成、editor reopenだけでBlindを再開しない。
@@ -390,7 +390,7 @@ R-12の通常A経路、0 samples、bit identity、試聴だけのB経路とい�
 | LB6 失効 | clock不成立、jump、PDC OFF、pair/rate/layout変更、guard、stop、seek、loop、gap、editor close | 当該blockからPOST、回答不可、同じ割当の自動再開0 |
 | LB7 秘匿 | active中の画面、通知、tooltip、accessibility、画像、statusを走査 | PRE／POST名、gain、割当、待ち側の漏洩0。失効理由とSource番号を結び付けない |
 | LB8 UI | 全5サイズ、英日、keyboard、screen reader、popup回答、END／RETURN、MATCH後の入口 | 操作欠落、重なり、省略、背後focus 0。終了時上昇量はtooltipだけに隠れない |
-| LB9 排他 | Exact、Reference B/C/Blind、Keep、Capture、別POSTと開始競合 | 出力ownerは1つ。旧commandが別ownerへ作用0 |
+| LB9 排他 | Exact、Reference B/C/Blind、Capture、別POSTと開始競合 | 出力ownerは1つ。旧commandが別ownerへ作用0 |
 | LB10 ライフサイクル | hide/show、project restore、processor再生成、CSPRNG失敗、PRE消失 | 自動再生0。同一processorでは実減衰と要求済み復帰を正しく保持。再生成で試聴を復元しない |
 | LB11 RT | source契約、allocation counter、最大block、可変block、mono/stereo | Audio Thread alloc/lock/I/O/wait 0。3ch以上はPOST |
 | LB12 数値 | S-1〜S-5、既知±6 dB、極性識別、非有限値、silence | source相関、gain誤差、ceiling、切替5 ms、出力sample数を期待値と照合 |

@@ -1,0 +1,13 @@
+row	MASTER行/ID	場面	固定before / candidate after	合成またはsource結果	実機境界
+1	関連APP選択 163 A-ML-2 / 172 A-MR-2 / 181 A-MC-2 / 190 A-MS-2 / 199 A-MA-2 / 208 A-MB-2 / 217 A-MP-2 / 226 A-WR-2 / 235 A-WC-2 / 244 A-WS-2 / 253 A-WN-2 / 262 A-WP-2	前回無し・音出力あり vs 開いているだけ	WinRunningApps.cpp.inc rank、Mac ProductPickerRows.h open: 出力あり優先→name、同名PID/birth tie	出力あり→静かなrow、一覧開く前のみ順位決定	出力ありは受信確認ではない
+2	同上	前回静かな生存app vs 現在音出力あり	WinProductOwner promotePreviousChoice exact PID+birth唯一→row1 before display; Mac通信変えず前回優先無し	Winのみ前回row1、事前選択無し	ホスト再起動の継続は要求外
+3	同上	前回音出力あり生存app	Win promotePreviousChoice exact→row1; Mac active/name順、同名tie	優先row1 Win、Macは現snapshot	同版実機未
+4	同上	前回PIDが再利用・同名別process	Win exact birth不一致でpromoteせず; Mac name同一でもPIDとbirth	再利用PIDを前回扱いしない	実機PID再利用未
+5	同上	前回アプリが閉じた	Win forward snapshotにない→昇格無し; Mac current rankingのみ	通常順位、勝手に選ばない	実機未
+6	同上	同名2app・enum順逆	Win rank PID+birth / menu duplicate compareIgnoreCase; Mac localizedStandardCompare+PID+birth/label PID	一覧名と選択名同じPID先頭表示、長い名の末尾省略でも区別、順固定	Windows/macOSの実フォント未
+7	関連APP別アプリ変更 166 A-ML-5 / 175 A-MR-5 / 184 A-MC-5 / 193 A-MS-5 / 202 A-MA-5 / 211 A-MB-5 / 220 A-MP-5 / 229 A-WR-5 / 238 A-WC-5 / 247 A-WS-5 / 256 A-WN-5 / 265 A-WP-5	開いている間に音出力順位や候補が変わる	Win sources/preview rows固定、Mac rows snapshot; click時fresh identity	40行のsnapshot index固定、再enumerationは押下後のみ	実機画面未
+8	同上	Win選択後アプリ終了	WinProductOwner winCurrentSource: acceptChoice→sourceClosed／preview→rejectReplacement; existing Reason::closed案内変更なし	誤相手を選ばず旧比較保持	実音未
+9	同上	Macクリックした行のアプリ終了・別候補あり	Rows confirm failure（terminated/reused birth）、Sheet re-present same window+epoch、新target、新snapshot、英日文+次行	最初の失敗はwire resultなし、fresh行の利用者押下だけtoken	helper native/画面未
+10	同上	Mac再取得後に候補0	Sheet productPickerContent 空なら既存No apps available、更新文は出さない	一覧開いたまま、明示Cancel可能	実機未
+11	同上	Mac古いButton/tagから遅延action、peer失効	Sheet keys containsObject+window一致、retireProductPicker、peerCurrent再チェック	old sender不採用、peer失効で結果なし	実機未
+12	同上	40個appの一覧とUI thread	Win worker winActiveAppSourcesアイコン20px/再検証後、UI menuはsnapshot imageのみ。Mac helperのwindow/NSWorkspace/HAL metadata/main thread、host RTではない	40行JS model 1000回（比較回数・順位）別結果。実時間測定は未。	主管指定実機40 app計時が必要

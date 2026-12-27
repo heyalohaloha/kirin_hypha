@@ -21,6 +21,42 @@ pub struct KirinPsbView {
     pub shares: [f64; 20],
 }
 
+/// # Safety
+/// Live handle under its UI owner; non-null view must be readable at this ABI size.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_watch_spectrum_psb(
+    handle: *mut KirinHyphaEngine,
+    view: *const KirinPsbView,
+    size: usize,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(engine) = (unsafe { handle.as_ref() }) else {
+            return;
+        };
+        let row = if size == std::mem::size_of::<KirinPsbView>() {
+            unsafe { view.as_ref() }
+        } else {
+            None
+        };
+        engine.watch_share.observe_spectrum_psb(
+            row.filter(|r| {
+                r.status == spectrum_status_to_abi(SpectrumViewStatus::Active)
+                    && r.has_data == 1
+                    && r.is_delta == 1
+                    && r.reserved == 0
+            })
+            .map(|r| kirin_measure::watch_link::PsbInput {
+                rate: r.sample_rate,
+                aperture: r.aperture_samples,
+                channels: r.channels,
+                end: r.presentation_end_samples,
+                state_epoch: r.state_epoch_samples,
+                shares: r.shares,
+            }),
+        );
+    }));
+}
+
 fn to_c_psb(snapshot: SpectrumViewSnapshot) -> KirinPsbView {
     use kirin_measure::phase_d::display::valid_shares;
     let mut out = KirinPsbView {
@@ -35,6 +71,12 @@ fn to_c_psb(snapshot: SpectrumViewSnapshot) -> KirinPsbView {
         state_epoch_samples: 0,
         shares: [f64::NAN; 20],
     };
+    if snapshot.analysis_mode == AnalysisViewMode::Absolute
+        && snapshot.status == SpectrumViewStatus::WarmingUp
+        && snapshot.absolute_timeline.newest().is_none()
+    {
+        out.reserved = snapshot.absolute_timeline.run_id;
+    }
     if snapshot.status != SpectrumViewStatus::Active {
         return out;
     }
@@ -42,6 +84,7 @@ fn to_c_psb(snapshot: SpectrumViewSnapshot) -> KirinPsbView {
         if let Some(frame) = snapshot.absolute_timeline.newest() {
             if let Some(shares) = frame.psb.filter(valid_shares) {
                 out.has_data = 1;
+                out.reserved = snapshot.absolute_timeline.run_id;
                 out.shares = shares;
                 out.sample_rate = frame.sample_rate;
                 out.aperture_samples = frame.aperture_samples;
@@ -51,7 +94,11 @@ fn to_c_psb(snapshot: SpectrumViewSnapshot) -> KirinPsbView {
         }
     } else if snapshot.analysis_mode == AnalysisViewMode::Perceptual {
         if let Some(frame) = snapshot.perceptual_difference {
-            if frame.channel_mode != SpectrumChannelMode::Lr {
+            // Never label an old exact pair with a newly selected channel layout.
+            if frame.channel_mode != SpectrumChannelMode::Lr
+                || frame.channels != snapshot.channels
+                || !matches!(frame.channels, 1 | 2)
+            {
                 return out;
             }
             if let Some((pre, post)) = frame
@@ -94,7 +141,36 @@ pub unsafe extern "C" fn kirin_hypha_poll_psb(
     .unwrap_or(false)
 }
 
+/// Typed UI read: 0 ready, 1 busy, 2 missing, 3 wrong shape. Output only on ready.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_poll_psb_typed(
+    handle: *mut KirinHyphaEngine,
+    out_size: u32,
+    out: *mut KirinPsbView,
+) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out.is_null() || out_size as usize != std::mem::size_of::<KirinPsbView>() {
+            return 3;
+        }
+        if handle.is_null() {
+            return 2;
+        }
+        let Some(snapshot) = (unsafe { &*handle }).spectrum.try_view() else {
+            return 1;
+        };
+        unsafe {
+            *out = to_c_psb(snapshot);
+        }
+        0
+    }))
+    .unwrap_or(2)
+}
+
 pub(super) fn to_c_perceptual(snapshot: SpectrumViewSnapshot) -> KirinPerceptualView {
+    to_c_perceptual_view(&snapshot)
+}
+
+fn to_c_perceptual_view(snapshot: &SpectrumViewSnapshot) -> KirinPerceptualView {
     let difference = (snapshot.analysis_mode == AnalysisViewMode::Perceptual)
         .then_some(snapshot.perceptual_difference)
         .flatten();
@@ -143,7 +219,9 @@ pub(super) fn empty_c_perceptual() -> KirinPerceptualView {
 }
 
 pub(super) fn to_c_perceptual_batch(snapshot: SpectrumViewSnapshot) -> KirinPerceptualBatch {
-    let latest = to_c_perceptual(snapshot.clone());
+    // The latest point is in this same snapshot; cloning it would also
+    // duplicate frequency history and owner names unrelated to SHARP.
+    let latest = to_c_perceptual_view(&snapshot);
     let mut frames = [empty_c_perceptual(); PERCEPTUAL_DIFFERENCE_TIMELINE_CAPACITY];
     let mut count = 0usize;
     if snapshot.status == SpectrumViewStatus::Active
@@ -224,7 +302,83 @@ pub(super) fn to_c_absolute_batch(snapshot: SpectrumViewSnapshot) -> KirinAbsolu
     KirinAbsoluteBatch {
         latest,
         count: count as u32,
-        reserved: 0,
+        reserved: snapshot.absolute_timeline.run_id,
         frames,
     }
+}
+
+#[path = "watch_time_sharp_ffi.rs"]
+mod watch_time_sharp;
+
+#[path = "watch_meter_detail_ffi.rs"]
+mod watch_meter_detail;
+
+#[path = "watch_chain_ab_ffi.rs"]
+mod watch_chain_ab;
+
+/// Private UI sidecar. The ordinary packets and Watch wire remain unchanged.
+#[repr(C)]
+pub struct KirinAbsoluteHandoff {
+    age_ms: f64,
+    waiting_run: u32,
+}
+
+/// # Safety
+/// The UI owner holds a live engine, a writable timing output, and exactly one
+/// correctly sized writable batch or PSB output. The outputs do not overlap.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_poll_run_typed(
+    handle: *mut KirinHyphaEngine,
+    out_size: u32,
+    batch: *mut KirinAbsoluteBatch,
+    psb: *mut KirinPsbView,
+    timing: *mut KirinAbsoluteHandoff,
+    watch_sharp: bool,
+) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if timing.is_null()
+            || batch.is_null() == psb.is_null()
+            || (!batch.is_null() && out_size as usize != std::mem::size_of::<KirinAbsoluteBatch>())
+            || (!psb.is_null() && out_size as usize != std::mem::size_of::<KirinPsbView>())
+        {
+            return 3;
+        }
+        let Some(engine) = (unsafe { handle.as_ref() }) else {
+            return 2;
+        };
+        let Some(snapshot) = engine.spectrum.try_view() else {
+            return 1;
+        };
+        let (age_ms, waiting_run) = snapshot
+            .absolute_timeline
+            .handoff_age()
+            .map_or((0.0, 0), |(age, run)| (age.as_secs_f64() * 1000.0, run));
+        // Start the deadline under the same handle access as the successful poll.
+        // The later stage call may already be busy, even on this editor tick.
+        if watch_sharp
+            && !batch.is_null()
+            && snapshot.analysis_mode == AnalysisViewMode::Absolute
+            && snapshot.status == SpectrumViewStatus::WarmingUp
+            && snapshot.absolute_timeline.newest().is_none()
+            && engine.heartbeat_live()
+            && !engine.is_recording()
+        {
+            engine
+                .watch_share
+                .observe_time_sharp_wait(snapshot.absolute_timeline.run_id);
+        }
+        unsafe {
+            *timing = KirinAbsoluteHandoff {
+                age_ms,
+                waiting_run,
+            };
+            if !batch.is_null() {
+                *batch = to_c_absolute_batch(snapshot);
+            } else {
+                *psb = to_c_psb(snapshot);
+            }
+        }
+        0
+    }))
+    .unwrap_or(2)
 }

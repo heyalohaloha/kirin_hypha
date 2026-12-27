@@ -1,32 +1,29 @@
+use super::tests::on_publication;
 use super::*;
 use crate::attack_perception::band::AttackBand;
 use std::thread;
-
-fn wait<T>(mut probe: impl FnMut() -> Option<T>) -> T {
-    let until = Instant::now() + Duration::from_secs(4);
-    while Instant::now() < until {
-        if let Some(value) = probe() {
-            return value;
-        }
-        thread::sleep(Duration::from_millis(2));
-    }
-    panic!("bounded observation publication");
-}
 
 #[test]
 fn observation_gate_preserves_latest_coverage_and_retirement() {
     let runtime = AttackRuntime::new(48_000, 2).unwrap();
     assert!(runtime.set_enabled(true));
     // Full real producer path: PCM coverage is newer than the latest complete ODF hop.
-    for start in (0..4_800).step_by(32) {
-        assert!(runtime.push_block_from_audio(&[0.1; 64], 2, Some(start)));
-        thread::sleep(Duration::from_millis(1));
-    }
-    let snapshot = wait(|| {
-        runtime
-            .try_observation_snapshot()
-            .filter(|s| s.source.is_some_and(|s| s.pcm_end >= 4_800))
-    });
+    // 全150ブロックを一度に送ると128枠を超える。32サンプルの入力と
+    // 48サンプルの計測区間の両方が終わる位置で区切り、公開通知を待つ。
+    let feed = |begin: i64, end: i64| {
+        for start in (begin..end).step_by(32) {
+            assert!(runtime.push_block_from_audio(&[0.1; 64], 2, Some(start)));
+        }
+        on_publication(&runtime, || {
+            runtime
+                .try_observation_snapshot()
+                .filter(|s| s.source.is_some_and(|s| s.pcm_end == end))
+        })
+    };
+    let first = feed(0, 3_072);
+    let snapshot = feed(3_072, 4_800);
+    assert!(snapshot.revision > first.revision);
+    assert_eq!(runtime.stats().dropped_blocks, 0);
     let mut worker = BandWorker::new();
     worker.observation_revision = snapshot.revision;
     worker.observation_published_at = Some(Instant::now());
@@ -57,7 +54,7 @@ fn observation_worker_keeps_up_with_32_sample_blocks_and_preserves_cadence() {
         let runtime = AttackRuntime::new(48_000, 2).unwrap();
         runtime.set_band(band);
         assert!(runtime.set_enabled(true));
-        wait(|| runtime.stats().worker_running.then_some(()));
+        on_publication(&runtime, || runtime.stats().worker_running.then_some(()));
         let started = Instant::now();
         let mut next_poll = started;
         let mut last_revision = None;
@@ -97,7 +94,7 @@ fn observation_worker_keeps_up_with_32_sample_blocks_and_preserves_cadence() {
                 thread::sleep(remaining);
             }
         }
-        let final_snapshot = wait(|| {
+        let final_snapshot = on_publication(&runtime, || {
             runtime
                 .try_observation_snapshot()
                 .filter(|s| s.source.is_some_and(|s| s.pcm_end == FRAMES as i64))
@@ -106,7 +103,8 @@ fn observation_worker_keeps_up_with_32_sample_blocks_and_preserves_cadence() {
         assert_eq!(stats.pushed_blocks, FRAMES / 32);
         assert_eq!(stats.dropped_blocks, 0);
         // ALL keeps onsets in the raw history; band observation `own` is band-only.
-        let detected_hits = runtime.try_history().unwrap().events().count();
+        let history = on_publication(&runtime, || runtime.try_history());
+        let detected_hits = history.events().count();
         assert!(detected_hits > 0, "real transients must be detected");
         let measured_hits = final_snapshot
             .own

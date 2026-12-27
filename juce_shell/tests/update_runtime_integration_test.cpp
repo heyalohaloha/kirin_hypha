@@ -3,6 +3,9 @@
 #include "../src/reference_audition/ReferenceRuntimeV2Repository.h"
 #include "ValidationStorageSandbox.h"
 #include "UpdateRecordFixture.h"
+extern "C" bool kirin_hypha_test_start_record (KirinHypha*);
+extern "C" bool kirin_hypha_test_record_ready (KirinHypha*);
+
 #include <atomic>
 #include <functional>
 #include <filesystem>
@@ -293,12 +296,12 @@ int main (int argc, char** argv)
         require (pair.pre && pair.post, "real PRE/POST C ABI engines are created in isolated storage");
         pair.drive (15);
         writeLicense (identity, "sense");
-        require (! kirin_hypha_keep (pair.post.get()), "user Keep rechecks disk and denies Sense during updater activity");
+        require (! kirin_hypha_test_start_record (pair.post.get()), "Record rechecks disk and denies Sense during updater activity");
         writeLicense (identity, "os");
-        require (kirin_hypha_keep (pair.post.get()), "user Keep rechecks disk and admits restored Os");
+        require (kirin_hypha_test_start_record (pair.post.get()), "Record rechecks disk and admits restored Os");
         waitFor ([&] {
             pair.heartbeat();
-            return kirin_hypha_keep_phase (pair.post.get()) == KIRIN_KEEP_PHASE_ARMED
+            return kirin_hypha_test_record_ready (pair.post.get())
                 && kirin_hypha_is_recording (pair.pre.get());
         }, "real paired Record reaches both-writer ARMED barrier");
         if (scenario != "off") require (checker.snapshot().busy && ! fetchFinished,

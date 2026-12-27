@@ -47,11 +47,11 @@ pub struct MeasureResult {
     pub tp_session_max: Option<f64>,
 
     /// Crest Factor: peak_dBFS − RMS_dBFS（400ms window）。
-    /// peak はサンプルピーク（True Peak ではない。PSR 計算との整合）。
+    /// peak はサンプルピーク（True Peak ではない）。
     pub crest: Option<f64>,
 
-    /// PSR: peak_dBFS − LUFS_S（3s Short-term Loudness）。
-    /// Watch GUI では非表示。IO Thread が /tmp/ に書き込む。
+    /// PSR: 3秒間の最大 True Peak (dBTP) − 同じ3秒の LUFS_S。
+    /// Watch/TIMEの現在値とIO/Recordへ渡す同じ観測。
     /// 3 秒未満は `None`。
     pub psr: Option<f64>,
 

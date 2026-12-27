@@ -1,11 +1,11 @@
 mod editor;
+mod legacy_pair_revision;
 mod vst3_identity;
-
 use kirin_measure::{
-    add_watch_ring_cursor_samples, daw_session_id, delete_broadcast, delete_stop_broadcast,
-    ensure_legacy_cleanup_done, identity_instance_attach, identity_instance_detach, live_window,
-    load_installation_id_safe, load_license_safe, mark_released, new_record_mark_queue,
-    new_record_take_tracker, new_record_trace_queue, peek_project_uuid, process_project_hash,
+    add_watch_ring_cursor_samples, daw_session_id, ensure_legacy_cleanup_done,
+    identity_instance_attach, identity_instance_detach, live_window, load_installation_id_safe,
+    load_license_safe, mark_released, new_record_mark_queue, new_record_take_tracker,
+    new_record_trace_queue, peek_project_uuid, process_project_hash,
     publish_watch_playback_pass_boundary, record_ring_capacity_samples,
     record_window_for_record_capture, reservation, reset_watch_ring_cursor, sanitize_name,
     set_daw_session_id, set_project_uuid, spawn_io_thread_post, spawn_measure_thread,
@@ -14,12 +14,12 @@ use kirin_measure::{
     LiveLicense, LivenessEvaluator, MeasureResult, PresentationLatencySamples,
     PresentationLatencySource, RecordIngress, RecordMarkQueue, RecordStateMachine, RecordTakeBlock,
     RecordTakeTracker, RecordTraceQueue, RecordWindow, ReleaseReason, SessionSummary, SignalState,
-    StoragePaths, TriggerPairResolutionFn, TriggerStopResolutionFn, WatchProducerHandoff,
-    WatchdogIo, WatchdogParams, N_CHANNELS,
+    StoragePaths, TriggerStopResolutionFn, WatchProducerHandoff, WatchdogIo, WatchdogParams,
+    N_CHANNELS,
 };
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -60,8 +60,7 @@ pub struct HyphaPost {
     /// プロセス単位 `daw_session_id`（record_signal content の cross-process 防壁）。
     /// §4-5 Step 1: 同位相で `Arc<RwLock<String>>` 化 (`read_daw_session_id_arc`)。
     daw_session_id: Arc<RwLock<String>>,
-    /// B-108: display と keep/Arm が共有する単一ラッチ。`spawn_io_thread_post` に渡して io_thread が
-    /// 毎 tick 維持し、editor の trigger_keep / broadcast 受信 closure が `resolve_arm_target` で読む。
+    /// IO Thread と共有する表示ラッチ。
     latched_pre: Arc<Mutex<Option<LatchedPre>>>,
     /// POST engine-lifetime pair authority. Initial/restarted IO workers and GUI share this lease.
     pair_owner: Arc<kirin_measure::PairOwnershipLease>,
@@ -92,12 +91,12 @@ pub struct HyphaPost {
     /// 現在の process mode が Offline か。initialize() が非RTで書き、process() がRTで読む。
     /// Offline は Record 計測の継続条件にだけ使う。Record 終了権限は持たせない。
     process_mode_offline: AtomicBool,
-    /// Audio-thread-local host mode edge. This survives the Keep ACK handoff so the offline
+    /// Host mode persists across Record entry so the offline
     /// boundary is producer-clocked even when Record begins a few callbacks later.
     capture_last_offline: bool,
 
     // ── SignalState（SS-1）────────────────────────────────────────────
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<kirin_measure::SignalStateWord>,
 
     // ── Heartbeat（SS-3 代替: process() 停止検出）────────────────────
     heartbeat: Arc<AtomicU32>,
@@ -109,11 +108,10 @@ pub struct HyphaPost {
     // ── Record モード ─────────────────────────────────────────────────
     record_sm: Arc<RecordStateMachine>,
     record_acknowledged: Arc<AtomicBool>,
-    /// pair_label（POST GUI に表示）。Keep 成功後の pair selection を保持する。
+    /// POST GUI のペア表示。
     /// Stop は Record session だけを閉じるため、この label をクリアしない。
     pair_label: Arc<Mutex<String>>,
-    /// trigger_keep が選定した PRE instance_id（v1.2 (a) cross-instance pair 復元キー）。
-    /// Keep 成功直後に Some へ更新し、Keep 失敗など pair 自体を破棄する経路だけ None に戻す。
+    /// 選択した PRE instance_id。
     /// POST IO Thread が Record 開始時に読み出して plugin_data の `paired_pre_instance_id` に書き込む。
     paired_pre_target: Arc<Mutex<Option<String>>>,
     license: LiveLicense,
@@ -195,24 +193,9 @@ struct HyphaPostParams {
     #[persist = "daw_session_uuid"]
     pub daw_session_uuid: RwLock<String>,
 
-    /// B-027 段階 2: pair PRE Name (G-115-43 論点 2 (b))。
-    /// 同 project_uuid 配下に複数 PRE が存在する場合の explicit pair 指定。
-    /// ASCII 0x20-0x7E のみ / 16 文字以内 / 空文字許容 (空 = filter 適用なし →
-    /// 従来 `pick_closest_pre` 単独経路 = B-027 段階 1 受入維持)。
-    /// PRE 側 `name` (B-023 段階 1 / `params.name`) と完全対称構造。
-    /// POST 自身の identity ではなく、どの PRE と pair したいかを示す filter 入力
-    /// (B-023 論点 4 (c) POST 独自命名禁止と整合)。
-    #[persist = "pair_pre_name"]
-    pub pair_pre_name: Arc<RwLock<String>>,
-
-    /// W-281 / G-115-249 / B-1: pair claim 時刻 (Unix epoch sec / f64)。
-    /// `pair_pre_name` 設定操作 (TextEdit Enter / ComboBox PRE 選択) のときのみ
-    /// 値が `epoch_secs_now()` で更新される。空文字書換 (手動クリア / IO Thread release)
-    /// 時は 0.0。post.json `pair_claimed_at` field に毎 tick snapshot 書込まれ、
-    /// ペア選択世代と固定所有権の一致確認 (`self_check_pair_claim`) の判定軸となる。
-    /// nih-plug `impl_persistent_arc!` 経由で `Arc<RwLock<f64>>` も chunk 永続化対応。
-    #[persist = "pair_claimed_at"]
-    pub pair_claimed_at: Arc<RwLock<f64>>,
+    // 旧 chunk の2つのキーを保ち、同じ書込み錠で復元する。
+    #[nested]
+    pair: legacy_pair_revision::PairFields,
 }
 
 impl Default for HyphaPostParams {
@@ -225,9 +208,7 @@ impl Default for HyphaPostParams {
             instance_id: Arc::new(RwLock::new(Uuid::new_v4().to_string())),
             project_uuid: RwLock::new(Uuid::new_v4().to_string()),
             daw_session_uuid: RwLock::new(Uuid::new_v4().to_string()),
-            pair_pre_name: Arc::new(RwLock::new(String::new())),
-            // W-281 / G-115-249: 初期値 0.0 (Default::default() / pair 未確立)。
-            pair_claimed_at: Arc::new(RwLock::new(0.0)),
+            pair: legacy_pair_revision::PairFields::default(),
         }
     }
 }
@@ -271,7 +252,7 @@ impl Default for HyphaPost {
             measure_alive: Arc::new(AtomicBool::new(true)),
             process_mode_offline: AtomicBool::new(false),
             capture_last_offline: false,
-            signal_state: Arc::new(AtomicU8::new(SignalState::Inactive as u8)),
+            signal_state: Arc::new(kirin_measure::SignalStateWord::new(SignalState::Inactive)),
             heartbeat,
             last_process_pos_samples: i64::MIN,
             liveness,
@@ -322,7 +303,7 @@ pub(crate) fn read_instance_id_arc(arc: &Arc<RwLock<String>>) -> String {
 /// §4-5 Step 1: `read_instance_id_arc` と同位相。`HyphaPost.project_hash` を Arc 化した
 /// ことで、editor() snapshot と initialize() snapshot の divergence
 /// (§4-4 R-9 主因 a) を構造的に解消する。各 use site で本関数を呼んで snapshot を
-/// 取り、`&str` 引数として下流関数 (`trigger_keep_internal` 等) に渡す。
+/// 取り、借用した文字列として下流へ渡す。
 pub(crate) fn read_project_hash_arc(arc: &Arc<RwLock<String>>) -> String {
     arc.read().ok().map(|g| g.clone()).unwrap_or_default()
 }
@@ -408,38 +389,7 @@ impl Drop for HyphaPost {
                     Err(e) => log::warn!("[POST cleanup #3] mark_released failed: {:?}", e),
                 }
 
-                // originator として配置した all_keep_signal/{POST_iid}.json broadcast を削除。
-                // delete_broadcast は冪等 (NotFound→Ok)。統合点 #2 (trigger_stop) / #4 (IO Thread
-                // terminate) と重複呼出されても安全。失敗時 warn のみ (Drop 内 panic は abort)。
-                match delete_broadcast(
-                    &paths.plugin_data_dir(),
-                    &project_hash_owned,
-                    &instance_id_owned,
-                ) {
-                    Ok(()) => log::info!(
-                        "[POST drop #3 broadcast] delete_broadcast succeeded: instance={}",
-                        instance_id_owned
-                    ),
-                    Err(e) => {
-                        log::warn!("[POST drop #3 broadcast] delete_broadcast failed: {:?}", e)
-                    }
-                }
-
-                // α-7' All Stop: own all_stop_signal/{POST_iid}.json も並列削除。
-                match delete_stop_broadcast(
-                    &paths.plugin_data_dir(),
-                    &project_hash_owned,
-                    &instance_id_owned,
-                ) {
-                    Ok(()) => log::info!(
-                        "[POST drop #3 stop_broadcast] delete_stop_broadcast succeeded: instance={}",
-                        instance_id_owned
-                    ),
-                    Err(e) => log::warn!(
-                        "[POST drop #3 stop_broadcast] delete_stop_broadcast failed: {:?}",
-                        e
-                    ),
-                }
+                // Peer Stop delivery outlives this instance (see POST I/O shutdown).
             }
             Err(e) => log::warn!("[POST cleanup #3] StoragePaths error: {:?}", e),
         }
@@ -508,17 +458,15 @@ impl Plugin for HyphaPost {
             // B-118: 単一鮮度評価器共有。editor は `playing かつ is_live()` で pair 変更をロックする
             // （playing 凍結値の false-release 防止 / processing 停止中は解除 / G-115-245: 3s）。
             liveness: Arc::clone(&self.liveness),
-            // B-027 段階 2: POST GUI に pair_pre_name 入力欄を追加。trigger_keep
-            // で `filter_candidates_by_name` の引数として読み出す。
-            pair_pre_name: Arc::clone(&self.params.pair_pre_name),
+            pair_pre_name: Arc::clone(&self.params.pair.name),
             // W-281 / G-115-249: pair_claimed_at 共有 (editor write / IO Thread read)。
-            pair_claimed_at: Arc::clone(&self.params.pair_claimed_at),
+            pair_claimed_at: Arc::clone(&self.params.pair.claimed_at),
             // W-281 / G-115-249 / D-2: pair release toast 通知 channel 共有。
             pair_release_notice: Arc::clone(&self.pair_release_notice),
             // B-025 Group B-2/B-3 / Gap-19/20: io_thread → GUI ステータス行通知 Arc。
             record_error_message: Arc::clone(&self.record_error_message),
-            // B-108: display/keep 共有ラッチ。trigger_keep が resolve_arm_target で読む。
             latched_pre: Arc::clone(&self.latched_pre),
+            legacy_pair_revision: Arc::clone(&self.params.pair.revision),
             pair_owner: Arc::downgrade(&self.pair_owner),
         })
     }
@@ -543,7 +491,7 @@ impl Plugin for HyphaPost {
         //    PRE が overwrite するが POST はもう adopt しない既知制約）
         sync_project_uuid_from_pre(&self.params);
         // B-128 (G-115-371 / D2): restore 受領点（egui）の同期 materialize（FFI set_identity と対称）。
-        // io_thread spawn / GUI keep より前に params の path-unsafe identity を new_v4 へ畳み、async な
+        // io_thread spawn / GUI 表示 より前に params の path-unsafe identity を new_v4 へ畳み、async な
         // io_thread normalize が走る前の窓で uncounted-quarantine Record に入る経路を閉じる（両殻 D2 統一）。
         kirin_measure::normalize_restore_cell(
             &self.params.instance_id,
@@ -592,28 +540,11 @@ impl Plugin for HyphaPost {
             *g = daw_session_id();
         }
 
-        // B-027 段階 2: chunk-restored pair_pre_name の正規化補助 (経路 1)。
-        // 主の正規化は editor 入力時 / GUI sanitize で都度かかるが、
-        // 永続化されている値自体を正規化済に保つため initialize() 後に 1 度だけ
-        // 書き戻す (PRE 側 lib.rs の B-023 段階 1 同パターン)。
-        // R-28 機能的沈黙: 違反値の検出で UI エラーを出さない。
-        let restored_pair_name = self
-            .params
-            .pair_pre_name
-            .read()
-            .ok()
-            .map(|g| g.clone())
-            .unwrap_or_default();
-        let sanitized_pair_name = sanitize_name(&restored_pair_name);
-        if sanitized_pair_name != restored_pair_name {
-            if let Ok(mut g) = self.params.pair_pre_name.write() {
-                *g = sanitized_pair_name;
-            }
-        }
-
-        // B-334: initialize() is not Stop authority while Record/KEEP is armed.
-        // Host re-initialization must not tear down the POST writer or pair state.
-        if self.record_sm.is_recording() {
+        // B-027 / v392f ⑤ / v392k: sanitize the restored selector once, or hold it during Record.
+        let recording = self.record_sm.is_recording();
+        legacy_pair_revision::checkpoint_or_hold(&self.params, &self.latched_pre, recording);
+        // B-334: initialize() is not Stop authority while Record keeps the POST writer and pair.
+        if recording {
             return true;
         }
 
@@ -701,75 +632,6 @@ impl Plugin for HyphaPost {
         // paired_pre_name を 1 秒間隔で読出して GUI 表示を更新する。
         let pair_label_arc = Arc::clone(&self.pair_label);
 
-        // B-027 段階 3-B α-7-4-D / Step 11: trigger_pair_resolution closure 構築。
-        // IO Thread sub-tick (io_thread_post.rs / Step 10 sub-tick L289 area) で broadcast
-        // 新規検出時のみ呼出され、editor::trigger_keep_internal を toast=None / now=0.0 で
-        // 実行する。crate 構造制約 (kirin_measure → hypha_post 逆依存不可) の回避経路:
-        //   - kirin_measure 側 spawn_io_thread_post は Arc<dyn Fn> を引数受領のみ
-        //   - closure 構築 (Arc capture 9 件) は本 lib.rs 側で完結
-        //   - editor::trigger_keep_internal は Step 11 で pub(crate) 昇格 (Q-11-D 案 (a))
-        // 申し送り #31 遅延約束追跡: license は Step 6 で IO Thread 引数追加 (実 use 待ち)
-        // → Step 11 で closure capture に直接移行 + spawn_io_thread_post 引数から撤去。
-        let trigger_pair_resolution: TriggerPairResolutionFn = {
-            let license_for_closure = self.license.clone();
-            let record_sm_for_closure = Arc::clone(&self.record_sm);
-            let instance_id_for_closure = Arc::clone(&self.params.instance_id);
-            // §4-5 Step 1: project_hash / daw_session_id を Arc capture (closure body
-            // 内で lazy-read snapshot を取る / chunk-restore 後の最新 cell 値が
-            // broadcast 受信側 trigger_keep_internal に渡る経路を構造保証する)。
-            let project_hash_for_closure = Arc::clone(&self.project_hash);
-            let daw_session_id_for_closure = Arc::clone(&self.daw_session_id);
-            let pair_label_for_closure = Arc::clone(&self.pair_label);
-            let paired_pre_target_for_closure = Arc::clone(&self.paired_pre_target);
-            let pair_pre_name_for_closure = Arc::clone(&self.params.pair_pre_name);
-            let measure_result_for_closure = Arc::clone(&self.measure_result);
-            let latched_for_closure = Arc::clone(&self.latched_pre);
-            Arc::new(
-                move |originator_iid: &str,
-                      started_at: &str,
-                      capture_generation: &kirin_measure::CaptureGeneration| {
-                    let iid_snapshot = read_instance_id_arc(&instance_id_for_closure);
-                    let project_hash_snapshot = read_project_hash_arc(&project_hash_for_closure);
-                    let daw_session_id_snapshot =
-                        read_daw_session_id_arc(&daw_session_id_for_closure);
-                    let pair_pre_name_snapshot = pair_pre_name_for_closure
-                        .read()
-                        .ok()
-                        .map(|g| g.clone())
-                        .unwrap_or_default();
-                    let m_snapshot = match measure_result_for_closure.lock() {
-                        Ok(g) => g.clone(),
-                        Err(poisoned) => poisoned.into_inner().clone(),
-                    };
-                    let entered = editor::trigger_keep_internal(
-                        license_for_closure.refresh_for_user_action(),
-                        &record_sm_for_closure,
-                        &iid_snapshot,
-                        &project_hash_snapshot,
-                        &daw_session_id_snapshot,
-                        &pair_label_for_closure,
-                        &paired_pre_target_for_closure,
-                        &m_snapshot,
-                        None,
-                        0.0,
-                        &pair_pre_name_snapshot,
-                        &latched_for_closure, // B-108: ラッチ済みならラッチ先を直接 target に使う
-                        None,
-                        Some(capture_generation),
-                    );
-                    if entered {
-                        log::info!(
-                            "[all_keep] trigger_keep_internal invoked: originator={} started_at={}",
-                            originator_iid,
-                            started_at
-                        );
-                    }
-                    entered
-                },
-            )
-        };
-
-        // α-7' All Stop: Stop broadcast 受信 closure。Keep と完全対称形 / toast=None /
         // editor::trigger_stop_internal を呼出して record_sm.exit_record + cleanup 一式実行。
         let trigger_stop_resolution: TriggerStopResolutionFn = {
             let record_sm_for_closure = Arc::clone(&self.record_sm);
@@ -797,35 +659,16 @@ impl Plugin for HyphaPost {
                 );
             })
         };
-        // Legacy egui shell also revalidates self-check at the ownership boundary. Its pair
-        // selector predates PairBinding generations, so generation is a sentinel and the release
-        // closure atomically rechecks current name + Record state before clearing exact links.
-        let pair_binding_generation: kirin_measure::PairBindingGenerationFn = Arc::new(|| 0);
-        let release_pair_binding_if_current: kirin_measure::ReleasePairBindingIfCurrentFn = {
-            let record_sm = Arc::clone(&self.record_sm);
-            let desired_name = Arc::clone(&self.params.pair_pre_name);
-            let recording_pre = Arc::clone(&self.paired_pre_target);
-            let latched_pre = Arc::clone(&self.latched_pre);
-            Arc::new(move |expected_name, _expected_generation| {
-                if record_sm.is_recording() {
-                    return false;
-                }
-                let Ok(mut name) = desired_name.write() else {
-                    return false;
-                };
-                if name.as_str() != expected_name {
-                    return false;
-                }
-                name.clear();
-                if let Ok(mut paired) = recording_pre.lock() {
-                    *paired = None;
-                }
-                if let Ok(mut latched) = latched_pre.lock() {
-                    *latched = None;
-                }
-                true
-            })
-        };
+        let pair_binding_generation =
+            legacy_pair_revision::generation_fn(&self.params.pair.revision, &self.params);
+        let release_pair_binding_if_current = legacy_pair_revision::release_callback(
+            &self.record_sm,
+            &self.params.pair.name,
+            &self.params.pair.claimed_at,
+            &self.paired_pre_target,
+            &self.latched_pre,
+            &self.params.pair.revision,
+        );
 
         // B-125: egui POST は oversized 経路を持たない（全 frame を per-sample で overflow に計上済）。
         // spawn 契約を満たすため常に 0 の専用ゼロカウンタを渡す（io 再起動跨ぎで同実体を共有）。
@@ -851,8 +694,7 @@ impl Plugin for HyphaPost {
             // Identity cells remain live across restore; restart shares these same Arcs.
             // Trigger callbacks preserve the legacy egui POST ownership boundary.
             Arc::clone(&daw_session_id_arc),
-            Arc::clone(&self.params.pair_pre_name),
-            Arc::clone(&trigger_pair_resolution),
+            Arc::clone(&self.params.pair.name),
             // α-7' All Stop: 末尾に trigger_stop_resolution 引数追加 (count 15)。
             Arc::clone(&trigger_stop_resolution),
             Arc::clone(&pair_binding_generation),
@@ -860,7 +702,7 @@ impl Plugin for HyphaPost {
             // B-025 Group B-2/B-3 / Gap-19/20: GUI ステータス行通知 Arc。
             Arc::clone(&self.record_error_message),
             // W-281 / G-115-249: pair_claimed_at + pair_release_notice 共有。
-            Arc::clone(&self.params.pair_claimed_at),
+            Arc::clone(&self.params.pair.claimed_at),
             Arc::clone(&self.pair_release_notice),
             // B-043: session_summary 共有 (Measure → IO Thread / Record→Watch 注入)。
             Arc::clone(&self.session_summary),
@@ -871,12 +713,12 @@ impl Plugin for HyphaPost {
             Arc::clone(&self.overflow), // B-076: per-Record dropped_samples
             Arc::clone(&oversized_drop), // B-125: egui は常に 0（per-sample で overflow に計上済）
             Arc::clone(&pair_owner),    // exact pair survives IO worker restart
-            Arc::clone(&self.latched_pre), // B-108: display/keep 共有ラッチ
+            Arc::clone(&self.latched_pre), // B-108: 表示とペア選択の 共有ラッチ
             None,
             None,
+            None,                             // Local Watch display is JUCE-shell-only.
             Arc::new(AtomicBool::new(false)), // JUCE-only analysis/REF gates.
         );
-
         // ── Watchdog Thread 起動 ──────────────────────────────────────
         let restart_io = {
             let instance_id_arc = Arc::clone(&instance_id_arc);
@@ -893,10 +735,8 @@ impl Plugin for HyphaPost {
             let paired_pre_target = Arc::clone(&self.paired_pre_target);
             let pair_label_arc = Arc::clone(&pair_label_arc);
             // Step 11: license capture 撤去 (closure 経由 / Q-11-C 案 (i)) /
-            // trigger_pair_resolution Arc capture 追加 (initial 経路と完全対称)。
             let daw_session_id_arc = Arc::clone(&daw_session_id_arc);
-            let pair_pre_name_arc = Arc::clone(&self.params.pair_pre_name);
-            let trigger_pair_resolution = Arc::clone(&trigger_pair_resolution);
+            let pair_pre_name_arc = Arc::clone(&self.params.pair.name);
             // α-7' All Stop: Watchdog restart 経路でも trigger_stop_resolution capture。
             let trigger_stop_resolution = Arc::clone(&trigger_stop_resolution);
             let pair_binding_generation = Arc::clone(&pair_binding_generation);
@@ -905,7 +745,7 @@ impl Plugin for HyphaPost {
             let record_error_message = Arc::clone(&self.record_error_message);
             // W-281 / G-115-249: restart 経路でも pair_claimed_at + pair_release_notice
             // を共有 (initial と完全対称 / restart 後も後着 self check 継続)。
-            let pair_claimed_at_arc = Arc::clone(&self.params.pair_claimed_at);
+            let pair_claimed_at_arc = Arc::clone(&self.params.pair.claimed_at);
             let pair_release_notice_arc = Arc::clone(&self.pair_release_notice);
             // B-043: restart 経路でも session_summary を共有 (initial と完全対称)。
             let session_summary = Arc::clone(&self.session_summary);
@@ -935,7 +775,6 @@ impl Plugin for HyphaPost {
                     Arc::clone(&pair_label_arc),
                     Arc::clone(&daw_session_id_arc),
                     Arc::clone(&pair_pre_name_arc),
-                    Arc::clone(&trigger_pair_resolution),
                     Arc::clone(&trigger_stop_resolution),
                     Arc::clone(&pair_binding_generation),
                     Arc::clone(&release_pair_binding_if_current),
@@ -950,9 +789,10 @@ impl Plugin for HyphaPost {
                     Arc::clone(&overflow), // B-076: per-Record dropped_samples
                     Arc::clone(&oversized_drop), // B-125: egui は常に 0
                     Arc::clone(&pair_owner), // exact pair survives IO worker restart
-                    Arc::clone(&latched_pre), // B-108: display/keep 共有ラッチ
+                    Arc::clone(&latched_pre), // B-108: 表示とペア選択の 共有ラッチ
                     None,
                     None,
+                    None,                             // Local Watch display is JUCE-shell-only.
                     Arc::new(AtomicBool::new(false)), // JUCE-only analysis/REF gates.
                 )
             }

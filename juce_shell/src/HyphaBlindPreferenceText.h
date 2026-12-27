@@ -2,6 +2,7 @@
 #include "HyphaBlindPreferenceTrial.h"
 #include "HyphaLanguage.h"
 #include <cmath>
+#include "HyphaDisplayDecimal.h"
 namespace hypha::blind_preference
 {
 inline juce::String sideName (bool sideA, bool candidate, const juce::String& nameA = {}, const juce::String& nameB = {}, bool image = false)
@@ -18,25 +19,26 @@ inline juce::String roundProgress (unsigned round, unsigned total)
 }
 inline juce::String signedDb (double value)
 {
-    const auto rounded = std::round(value * 10.0) / 10.0;
+    if (! std::isfinite (value)) return juce::String::fromUTF8 (u8"—");
+    const auto rounded = display_decimal::rounded (value, 1);
     return (rounded < 0 ? juce::String::fromUTF8(u8"−") : juce::String("+")) + juce::String(std::abs(rounded),1);
 }
 inline juce::String summaryLine (const Summary& summary, bool candidate,
     const juce::String& nameA = {}, const juce::String& nameB = {}, bool image = false)
 {
     if (summary.total() == 0) return {};
-    if (summary.tied()) return i18n::tr ("%1 each.").replace ("%1", juce::String (summary.a));
+    if (summary.tied()) return i18n::tr ("You chose each side %1 times.").replace ("%1", juce::String (summary.a));
     const auto name = sideName(summary.a > summary.b,candidate,nameA,nameB,image);
     const auto count = summary.a > summary.b ? summary.a : summary.b;
-    return i18n::tr ("You chose %1 in %2 of %3 rounds.").replace ("%1", name)
+    return i18n::tr ("You chose %1 in %2 of %3 answered rounds.").replace ("%1", name)
         .replace ("%2", juce::String (count)).replace ("%3", juce::String (summary.total()));
 }
 inline juce::String probabilityLine (const Summary& summary)
 {
     if (!summary.chance.available || summary.chance.roundedPerHundred() == 100) return {};
     if (summary.chance.lessThanOneInHundred())
-        return i18n::tr ("Picking one side this often at random happens fewer than 1 in 100 times.");
-    return i18n::tr ("Picking one side this often at random happens about %1 in 100 times.")
+        return i18n::tr ("Random repeats: this split or more uneven, under 1 in 100.");
+    return i18n::tr ("Random repeats: this split or more uneven, about %1 in 100.")
         .replace ("%1", juce::String (summary.chance.roundedPerHundred()));
 }
 }

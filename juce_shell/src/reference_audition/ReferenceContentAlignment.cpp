@@ -131,7 +131,7 @@ namespace hypha::reference_audition
         auto reader = revision_detail::snapshotReader (formats, source, &failure);
         if (!reader)
         { result.reason = "reference_alignment_source_unavailable"; return result; }
-        if (reader->lengthInSamples != source.audio.totalSampleFrames
+        if (reader->lengthInSamples != source.effectiveSampleFrames()
             || std::abs (reader->sampleRate - source.audio.sampleRateHz) > 0.001
             || reader->numChannels != static_cast<unsigned> (source.audio.channels)) return result;
         const auto positions = expectedSourceStart ? std::vector<std::int64_t> { *expectedSourceStart }

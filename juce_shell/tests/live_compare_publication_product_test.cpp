@@ -1,5 +1,6 @@
 #include "../src/PluginProcessor.h"
 #include "../src/HyphaLiveCompareRecoveryText.h"
+#include "../src/HyphaSavedStateWait.h"
 #include "../src/live_compare/LiveCompareRendererLease.h"
 #include "ReferenceValidationStorageSandbox.h"
 #include "LiveTimingFixtureAccess.h"
@@ -69,11 +70,13 @@ void normalBlock (Processor& processor, int channels)
 void selectPair (Processor& pre, Processor& post, Clock& clock, int channels)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+    auto due = std::chrono::steady_clock::now();
     while (! post.setPairCandidate (pre.instanceId(), {}))
     {
         require (std::chrono::steady_clock::now() < deadline, "real PRE is discovered for exact pairing");
         normalBlock (pre, channels); normalBlock (post, channels); clock.position += frames;
-        std::this_thread::sleep_for (std::chrono::milliseconds (20));
+        due += std::chrono::microseconds (frames * 1000000LL / 48000); // one block of audio
+        std::this_thread::sleep_until (due);
     }
     require (post.pairedPreInstanceId() == pre.instanceId(), "POST opens the actual PRE identity");
 }
@@ -98,7 +101,15 @@ void stateOnly (juce::AudioProcessor::WrapperType format, int channels)
     pre->setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
     LiveTimingFixtureAccess::serviceProcessorTimer (*pre);
     require (LiveTimingFixtureAccess::timingRingPublished (*pre)
-        && ! LiveTimingFixtureAccess::serviceTimerRunning (*pre), "PRE restore retains publication and acknowledges service without idle polling");
+        && ! LiveTimingFixtureAccess::liveCompareNeedsService (*pre),
+        "PRE restore retains publication and completes LIVE service");
+   #if ! defined (KIRIN_HYPHA_U07Q)
+    // Supported formats keep SIGNAL passive observation on the 4 Hz idle timer (B-10962).
+    require (LiveTimingFixtureAccess::signalEndpointNeedsService (*pre)
+        && LiveTimingFixtureAccess::serviceTimerRunning (*pre)
+        && LiveTimingFixtureAccess::serviceTimerInterval (*pre) == 250,
+        "PRE retains the SIGNAL idle service timer");
+   #endif
     require (post->startLiveCompare() == StartResult::noPair, "POST without pair stops before open");
     selectPair (*pre, *post, clock, channels);
     // Remove any real mapping the environment may have created; the positive start belongs only
@@ -139,8 +150,8 @@ void sharedRing (juce::AudioProcessor::WrapperType format, int channels)
     if (format == juce::AudioProcessor::wrapperType_AAX) clock.source = 3;
     auto pre = prepare (Processor::Role::Pre, format, channels, clock);
     require (LiveTimingFixtureAccess::timingRingPublished (*pre), "actual PRE prepare/enable must create OS shared memory");
-    const auto* owner = LiveTimingFixtureAccess::publishedRing (*pre);
-    const auto key = pairKeyForPreInstance (pre->instanceId().toStdString());
+    auto owner = LiveTimingFixtureAccess::publishedRing (*pre);
+    const auto key = runtimePairKey (pre->instanceId().toStdString(), w5ProcessId());
     require (owner != nullptr && owner->ring() != nullptr && owner->ring()->matches (key, 48000),
              "PRE key/rate/version matches its identity");
     const auto a = owner->ring()->header.timing.ownerA.load(), b = owner->ring()->header.timing.ownerB.load();
@@ -177,19 +188,58 @@ void sharedRing (juce::AudioProcessor::WrapperType format, int channels)
     selectPair (*pre, *post, clock, channels);
     require (post->startLiveCompare() == StartResult::started, "the next press starts on the enabled engine");
     post->stopLiveCompare(); post->serviceLiveCompare();
+    if (channels == 2)
+    {
+        bool changedLayout = false;
+        static bool* hookChangedLayout = nullptr;
+        hookChangedLayout = &changedLayout;
+        beforeListenPublicationForTest = +[]
+        {
+            auto layout = reprepared->getBusesLayout();
+            layout.inputBuses.set (0, juce::AudioChannelSet::mono());
+            layout.outputBuses.set (0, juce::AudioChannelSet::mono());
+            *hookChangedLayout = reprepared->setBusesLayout (layout);
+            reprepared->prepareToPlay (48000, frames);
+        };
+        const auto finalLayoutChanged = post->startLiveCompare();
+        beforeListenPublicationForTest = nullptr;
+        hookChangedLayout = nullptr;
+        require (changedLayout && finalLayoutChanged == StartResult::formatChanged
+            && ! hypha::live_compare_ui::startNeedsPreChoice (finalLayoutChanged)
+            && ! post->liveCompareStatus().active && ! LiveTimingFixtureAccess::timingRingPublished (*post)
+            && owner->ring()->header.demand.load() == 0,
+                 "same-rate POST mono re-prepare after open asks for another press without retaining demand");
+        auto layout = post->getBusesLayout();
+        layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
+        layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
+        require (post->setBusesLayout (layout), "POST returns to stereo for a fresh press");
+        post->prepareToPlay (48000, frames);
+        LiveTimingFixtureAccess::enableFixtureWrites (*post);
+        selectPair (*pre, *post, clock, channels);
+        require (post->startLiveCompare() == StartResult::started, "stable layout starts on retry");
+        post->stopLiveCompare(); post->serviceLiveCompare();
+    }
     SharedRingMapping wrongRate;
-    require (! wrongRate.open (key, 96000), "wrong-rate POST is rejected");
+    require (wrongRate.openForListen (key, 96000) == SharedRingMapping::OpenResult::rateMismatch
+        && wrongRate.ring() == nullptr && owner->ring()->header.demand.load() == 0,
+             "a live wrong-rate PRE does not open or acquire PCM demand");
+    owner.reset(); // allow the real PRE format writer to retire and collect.
+    pre->prepareToPlay (96000, frames); LiveTimingFixtureAccess::enableFixtureWrites (*pre);
+    require (LiveTimingFixtureAccess::timingRingPublished (*pre), "the same PRE publishes at 96 kHz before POST changes");
+    auto preOnlyChanged = post->startLiveCompare();
+    require (preOnlyChanged == StartResult::formatChanged && ! hypha::live_compare_ui::startNeedsPreChoice (preOnlyChanged)
+        && ! post->liveCompareStatus().active, "PRE-only rate mismatch asks for another press without replacing PRE");
     LiveTimingFixtureAccess::retirePreparedFormatRing (*pre);
     require (! LiveTimingFixtureAccess::timingRingPublished (*pre), "format change retires PRE owner");
     require (post->startLiveCompare() == StartResult::preUnavailable, "retired PRE cannot start another session");
-    // PRE and POST move to another rate during the press: PRE runs, its ring only refuses the old rate.
+    // PRE and POST move to a third rate during the press: PRE runs, its ring only refuses the old rate.
     // That is a format change to press again for, not a stopped PRE to pick again.
     static Processor* movedPre = nullptr;
     movedPre = pre.get();
     beforeRendererLeaseForTest = +[]
     {
-        movedPre->prepareToPlay (96000, frames); LiveTimingFixtureAccess::enableFixtureWrites (*movedPre);
-        reprepared->prepareToPlay (96000, frames);
+        movedPre->prepareToPlay (88200, frames); LiveTimingFixtureAccess::enableFixtureWrites (*movedPre);
+        reprepared->prepareToPlay (88200, frames);
     };
     const auto changed = post->startLiveCompare();
     beforeRendererLeaseForTest = nullptr;
@@ -197,6 +247,19 @@ void sharedRing (juce::AudioProcessor::WrapperType format, int channels)
     require (changed == StartResult::formatChanged && ! hypha::live_compare_ui::startNeedsPreChoice (changed)
         && ! post->liveCompareStatus().active, "a rate change during the start asks for the press again, not another PRE");
     pre->releaseResources(); post->releaseResources();
+}
+
+// An ID that another instance holds is decided only after the 2 s wait for its owner
+// to go away (N1811). The 30 s only keeps a broken build from hanging.
+void claimHeldIdentity (Processor& processor)
+{
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds (30);
+    while (! hypha::tests::fixtureStorageReady (processor) && std::chrono::steady_clock::now() < limit)
+    {
+        std::this_thread::sleep_for (std::chrono::milliseconds (10));
+        LiveTimingFixtureAccess::enableFixtureWrites (processor);
+    }
+    require (hypha::tests::fixtureStorageReady (processor), "copied identity is claimed before publication");
 }
 
 void duplicateState (juce::AudioProcessor::WrapperType format, int channels)
@@ -208,7 +271,7 @@ void duplicateState (juce::AudioProcessor::WrapperType format, int channels)
     const auto originalPre = pre->instanceId(), originalPost = post->instanceId();
     juce::MemoryBlock preState, postState;
     pre->getStateInformation (preState); post->getStateInformation (postState);
-    const auto recall = [&] (Processor::Role role, const juce::MemoryBlock& state)
+    const auto recall = [&] (Processor::Role role, const juce::MemoryBlock& state, bool heldElsewhere = false)
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (format);
         auto processor = std::make_unique<Processor> (role);
@@ -220,13 +283,15 @@ void duplicateState (juce::AudioProcessor::WrapperType format, int channels)
         processor->setPlayHead (&clock);
         hypha::tests::prepareFixtureProcessor (*processor, 48000, frames);
         LiveTimingFixtureAccess::enableFixtureWrites (*processor);
-        require (hypha::tests::fixtureStorageReady (*processor), "copied identity is claimed before publication");
+        require (hypha::tests::fixtureStorageReady (*processor) != heldElsewhere,
+                 heldElsewhere ? "a recalled copy waits for its held identity" : "a free identity is claimed at once");
+        if (heldElsewhere) claimHeldIdentity (*processor);
         if (role == Processor::Role::Pre)
             require (LiveTimingFixtureAccess::timingRingPublished (*processor), "recalled PRE publishes after prior ring retirement");
         return processor;
     };
-    auto copyPre = recall (Processor::Role::Pre, preState);
-    auto copyPost = recall (Processor::Role::Post, postState);
+    auto copyPre = recall (Processor::Role::Pre, preState, true);
+    auto copyPost = recall (Processor::Role::Post, postState, true);
     const auto copiedPre = copyPre->instanceId(), copiedPost = copyPost->instanceId();
     require (copiedPre != originalPre && copiedPost != originalPost, "live state copies receive distinct IDs");
     require (pre->instanceId() == originalPre && post->instanceId() == originalPost,
@@ -310,10 +375,11 @@ void identityIoFailure (const juce::File& sandbox)
         && processor.instanceId() == restoredId, "recovery claims retained identity");
 }
 
+#include "SavedStateWaitTest.h"
 void identityBoundary()
 {
     Clock clock;
-    const auto create = [&] (const juce::String& id, Processor::Role role = Processor::Role::Pre)
+    const auto create = [&] (const juce::String& id, Processor::Role role = Processor::Role::Pre, bool heldElsewhere = false)
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
         auto processor = std::make_unique<Processor> (role);
@@ -325,7 +391,11 @@ void identityBoundary()
         processor->setPlayHead (&clock);
         hypha::tests::prepareFixtureProcessor (*processor, 48000, frames);
         LiveTimingFixtureAccess::enableFixtureWrites (*processor);
-        require (hypha::tests::fixtureStorageReady (*processor), "boundary identity claimed");
+        // An ID that another instance holds is decided only after the 2 s wait for its
+        // owner to go away (N1811); an ID of its own, however alike, is claimed at once.
+        require (hypha::tests::fixtureStorageReady (*processor) != heldElsewhere,
+                 heldElsewhere ? "a held boundary identity waits" : "a boundary identity of its own is claimed at once");
+        if (heldElsewhere) claimHeldIdentity (*processor);
         return processor;
     };
     const auto prefix = juce::String::repeatedString ("x", 63), full = prefix + "y";
@@ -334,7 +404,7 @@ void identityBoundary()
              "complete readback keeps 64-byte identity distinct from 63-byte prefix");
     require (LiveTimingFixtureAccess::timingRingPublished (*first)
         && LiveTimingFixtureAccess::timingRingPublished (*second), "both distinct full keys publish");
-    auto copy = create (full);
+    auto copy = create (full, Processor::Role::Pre, true);
     require (copy->instanceId() != full && copy->instanceId() != prefix, "full identity copy rekeys");
     juce::MemoryBlock state; second->getStateInformation (state);
     auto saved = juce::AudioProcessor::getXmlFromBinary (state.getData(), static_cast<int> (state.getSize()));
@@ -383,7 +453,7 @@ try
         return EXIT_SUCCESS;
     }
     juce::ScopedJuceInitialiser_GUI initialise;
-    if (duplicate) { identityIoFailure (sandbox.directory()); identityBoundary(); }
+    if (duplicate) { identityIoFailure (sandbox.directory()); identityBoundary(); savedStateArrivesLate(); }
     int cases = 0;
     for (auto format : { juce::AudioProcessor::wrapperType_VST3,
                         juce::AudioProcessor::wrapperType_AAX,

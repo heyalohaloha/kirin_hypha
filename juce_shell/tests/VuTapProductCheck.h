@@ -59,7 +59,7 @@ void verifyVuTapProduct()
                 if (std::chrono::steady_clock::now() < due) std::this_thread::sleep_until (due);
             };
             juce::AudioProcessor::setTypeOfNextNewPlugin (wrapper);
-            Processor processor (role); Clock clock; processor.setPlayHead (&clock);
+            auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; Clock clock; processor.setPlayHead (&clock);
             hypha::tests::prepareFixtureProcessor (processor, 48000, 512);
             auto editor = std::unique_ptr<KirinHyphaEditor> (dynamic_cast<KirinHyphaEditor*> (processor.createEditorIfNeeded()));
             require (editor != nullptr, "VU shipping editor opens");

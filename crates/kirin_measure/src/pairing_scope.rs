@@ -2,18 +2,21 @@
 //!
 //! This module owns PRE discovery scope, target selection, and latch semantics. It deliberately
 //! does not write record_signal files or enter/exit Record. It only answers which PRE a POST
-//! should see, keep, or keep latched.
-
-use std::collections::HashSet;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+//! can discover, select or retain as its latched target.
 
 use crate::pre_candidates::{
     enumerate_active_pre_pair_candidates, enumerate_live_pre_pair_choices,
     filter_candidates_by_name, scan_pre_candidates_in, PreCandidate,
 };
 use crate::SignalState;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+mod inventory;
+mod legacy_inventory;
+use inventory::live_pre_choices_from_inventory;
+pub(crate) use inventory::{live_pre_choices_from_inventory_with_scope, PairScopeEvidence};
+pub(crate) use legacy_inventory::resolve_owned_claim_from_pair_inventory;
 
 fn post_pair_names_in_project(kirin_root: &Path, post_project_hash: &str) -> HashSet<String> {
     if post_project_hash.is_empty() {
@@ -72,7 +75,7 @@ pub fn discover_pre_dirs_for_post_project(
 ///
 /// This intentionally lists all fresh PRE candidates to preserve the historical API. Shipping
 /// dropdowns should use [`enumerate_active_pre_pair_candidates_for_post_project_in_session`] so the
-/// visible choices match what Keep can actually arm.
+/// visible choices match what Record can actually arm.
 pub fn enumerate_active_pre_pair_candidates_for_post_project(
     kirin_root: &Path,
     _post_project_hash: &str,
@@ -192,7 +195,7 @@ fn candidate_is_in_post_scope(
 
 /// PRE candidates that the current POST can actually arm.
 ///
-/// The dropdown must not show a PRE that `Keep` will reject. DAW identity is preferred when all
+/// The dropdown must not show a PRE that `Record` will reject. DAW identity is preferred when all
 /// visible POST shelves in this host agree on it. If hosts restore DAW IDs per instance, a same-host
 /// single POST shelf is kept together. When another POST shelf makes the host ambiguous, fallback
 /// closes.
@@ -216,6 +219,7 @@ pub fn enumerate_active_pre_pair_candidates_for_post_project_in_session(
         .collect()
 }
 
+#[cfg(test)]
 fn explicit_candidate_is_in_post_scope(
     kirin_root: &Path,
     candidate: &PreCandidate,
@@ -240,7 +244,7 @@ fn explicit_candidate_is_in_post_scope(
 
 /// Live PRE runtimes offered for an explicit click in the current POST.
 ///
-/// Unlike the automatic/Keep resolver, this list does not discard a leased runtime solely because
+/// Unlike the automatic/Record resolver, this list does not discard a leased runtime solely because
 /// its measurement timestamp is stale. Exact selection records the instance ID, while the Pair
 /// status remains Waiting until fresh snapshots resume.
 pub fn enumerate_live_pre_pair_choices_for_post_project_in_session(
@@ -248,22 +252,15 @@ pub fn enumerate_live_pre_pair_choices_for_post_project_in_session(
     post_project_hash: &str,
     post_daw_session_id: &str,
 ) -> Vec<PreCandidate> {
-    let host_process_id = crate::post_candidates::current_host_process_id();
-    enumerate_live_pre_pair_choices(kirin_root)
-        .into_iter()
-        .filter(|candidate| {
-            explicit_candidate_is_in_post_scope(
-                kirin_root,
-                candidate,
-                post_project_hash,
-                post_daw_session_id,
-                host_process_id,
-            )
-        })
-        .collect()
+    live_pre_choices_from_inventory(
+        kirin_root,
+        &enumerate_live_pre_pair_choices(kirin_root),
+        post_project_hash,
+        post_daw_session_id,
+    )
 }
 
-/// Display/Keep shared PRE selection result.
+/// Display/Record shared PRE selection result.
 #[derive(Clone, Debug)]
 pub struct SelectedPre {
     pub instance_id: String,
@@ -277,35 +274,14 @@ pub struct SelectedPre {
     pub host_process_id: Option<u32>,
 }
 
-/// Resolve one exact PRE chosen by the user. No name ambiguity or metric freshness gate is applied.
-pub fn select_live_pre_pair_choice_by_instance_for_post_project_in_session(
-    kirin_root: &Path,
-    instance_id: &str,
-    post_project_hash: &str,
-    post_daw_session_id: &str,
-) -> Option<(SelectedPre, String)> {
-    let candidate = enumerate_live_pre_pair_choices_for_post_project_in_session(
-        kirin_root,
-        post_project_hash,
-        post_daw_session_id,
-    )
-    .into_iter()
-    .find(|candidate| candidate.instance_id == instance_id)?;
-    let project_dir = candidate_project_dir(&candidate)?;
-    let name = candidate.name.clone().unwrap_or_default();
-    Some((
-        SelectedPre {
-            instance_id: candidate.instance_id,
-            pre_json: candidate.path,
-            project_dir,
-            daw_session_id: candidate.daw_session_id,
-            host_process_id: candidate.host_process_id,
-        },
-        name,
-    ))
-}
+#[path = "pairing_exact_identity.rs"]
+mod exact_identity;
+pub use exact_identity::{
+    resolve_exact_live_pre_pair_choice,
+    select_live_pre_pair_choice_by_instance_for_post_project_in_session, DuplicatePreIdentity,
+};
 
-/// Resolve a POST's published pair claim for All Keep/readiness checks.
+/// Resolve a POST's published pair claim for owner lookup.
 ///
 /// Current POSTs publish an exact PRE instance. That identity is authoritative and is never
 /// reinterpreted as a same-name replacement. Legacy name-only POSTs keep the strict fresh+unique
@@ -392,7 +368,8 @@ fn collect_selected_pre_from_dirs(
 
     let mut valid: Vec<ScopedSelectedPre> = Vec::new();
     for c in named {
-        let Ok(content) = fs::read_to_string(&c.path) else {
+        // Recheck the candidate under the same automatic-commit budget.
+        let Ok(content) = crate::pair_commit_budget::read_text(&c.path) else {
             continue;
         };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) else {
@@ -695,7 +672,7 @@ pub fn select_target_pre(kirin_root: &Path, pair_pre_name: &str) -> Option<Selec
     select_target_pre_core(kirin_root, pair_pre_name, true)
 }
 
-/// Strict PRE selection for Arm/Keep (non-bypassed + fresh + unique).
+/// Strict PRE selection for Arm/Record (non-bypassed + fresh + unique).
 pub fn select_target_pre_for_arm(kirin_root: &Path, pair_pre_name: &str) -> Option<SelectedPre> {
     select_target_pre_core(kirin_root, pair_pre_name, false)
 }
@@ -725,7 +702,7 @@ pub fn select_target_pre_for_post_project_in_session(
     )
 }
 
-/// POST-project-scoped Arm/Keep target selection.
+/// POST-project-scoped Arm/Record target selection.
 pub fn select_target_pre_for_arm_for_post_project(
     kirin_root: &Path,
     pair_pre_name: &str,
@@ -734,7 +711,7 @@ pub fn select_target_pre_for_arm_for_post_project(
     select_target_pre_core_for_post_project(kirin_root, pair_pre_name, post_project_hash, "", false)
 }
 
-/// POST-project-scoped Arm/Keep target selection with DAW document identity.
+/// POST-project-scoped Arm/Record target selection with DAW document identity.
 pub fn select_target_pre_for_arm_for_post_project_in_session(
     kirin_root: &Path,
     pair_pre_name: &str,
@@ -758,7 +735,7 @@ pub enum LatchedPreReadiness {
     RestoredWaiting,
 }
 
-/// Established PRE<->POST latch shared by display ticks and Keep/Arm.
+/// Established PRE<->POST latch shared by display ticks and Record/Arm.
 #[derive(Clone, Debug)]
 pub struct LatchedPre {
     /// Pair name at latch time.
@@ -801,7 +778,7 @@ pub struct LatchedPreState {
 /// stays bound to this file until the POST pair name changes or a confirmed current owner
 /// explicitly releases its lease. A restored locator is not confirmed by previous-process residue.
 pub fn read_pre_at(pre_json: &Path) -> Option<LatchedPreState> {
-    let content = fs::read_to_string(pre_json).ok()?;
+    let content = crate::watch_snapshot_lease::watch_bus::peer::latest_pre(pre_json)?;
     let v: serde_json::Value = serde_json::from_str(&content).ok()?;
     let instance_id = v
         .get("instance_id")
@@ -934,7 +911,7 @@ fn selected_from_latch_for_post_project(
     }
 }
 
-/// Resolve Arm/Keep target, preferring an established matching latch.
+/// Resolve Arm/Record target, preferring an established matching latch.
 ///
 /// Once the user has paired by name, the latched instance is stronger than transient `pre.json`
 /// freshness/name reads. A stale or temporarily missing PRE may fail to acknowledge Record later,
@@ -952,7 +929,7 @@ pub fn resolve_arm_target(
     select_target_pre_for_arm(kirin_root, pair_pre_name)
 }
 
-/// Resolve POST-project-scoped Arm/Keep target, preferring an established matching latch.
+/// Resolve POST-project-scoped Arm/Record target, preferring an established matching latch.
 pub fn resolve_arm_target_for_post_project(
     kirin_root: &Path,
     pair_pre_name: &str,
@@ -973,7 +950,7 @@ pub fn resolve_arm_target_for_post_project(
     select_target_pre_core_for_post_project(kirin_root, pair_pre_name, post_project_hash, "", false)
 }
 
-/// Resolve POST-project-scoped Arm/Keep target with DAW document identity.
+/// Resolve POST-project-scoped Arm/Record target with DAW document identity.
 pub fn resolve_arm_target_for_post_project_in_session(
     kirin_root: &Path,
     pair_pre_name: &str,

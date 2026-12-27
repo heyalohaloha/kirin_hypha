@@ -25,7 +25,7 @@ const REQUEST_CAPACITY: usize = 2_048;
 const READY_CAPACITY: usize = 2_048;
 const SPECTRUM_CAPACITY: usize = 16_384;
 const PERCEPTUAL_CAPACITY: usize = 4_096;
-const ATTACK_CAPACITY: usize = 196_608;
+const ATTACK_CAPACITY: usize = super::ATTACK_SNAPSHOT_MAX_BYTES as usize;
 const LOCAL_BLIND_REQUEST_CAPACITY: usize = 4_096;
 const LOCAL_BLIND_ARMED_CAPACITY: usize = 2_048;
 const SLOTS: [AnalysisSlot; 7] = [
@@ -282,10 +282,10 @@ fn mapping_name(instance_dir: &Path) -> String {
         .to_string_lossy()
         .replace('\\', "/")
         .to_ascii_lowercase();
-    // v2 has unsynchronised readers, while v3 has no Local Blind control slots. Never let an
-    // older binary join a different mapped layout.
+    // v5 grows the ATTACK slot to the codec capacity. v4 has the smaller slot;
+    // never let an older binary join a different mapped layout.
     format!(
-        "Local\\KirinHyphaAnalysis-v4-{}",
+        "Local\\KirinHyphaAnalysis-v5-{}",
         hex::encode(Sha256::digest(normalized.as_bytes()))
     )
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "ReferenceComparisonLayoutContract.h"
 #include "../src/HyphaLanguage.h"
@@ -125,7 +126,8 @@ inline void verify()
             const auto context = presentation::forEditor (preset.width, preset.height);
             juce::Component root; root.getProperties().set (key_light::rootProperty, true);
             root.setSize (preset.width, preset.height);
-            observatory::View shell (observatory::Role::post); root.addAndMakeVisible (shell);
+            const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+            auto& shell = *shellHeap; root.addAndMakeVisible (shell);
             shell.setBounds (root.getLocalBounds()); shell.setDomain (observatory::Domain::reference);
             shell.setExternalAnalysisBodyActive (true);
             reference_ui::Component panel; root.addAndMakeVisible (panel);

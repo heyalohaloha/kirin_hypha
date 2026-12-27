@@ -2,6 +2,7 @@
 #include "LiveCompareWindows.h"
 
 #include "kirin_hypha_reference_ffi.h"
+#include "kirin_hypha_display_ffi.h"
 
 #include <algorithm>
 #include <cmath>
@@ -51,6 +52,7 @@ MatchPlan planMatch (const MatchResult& result, double heldPostDb) noexcept
         plan.failure = MatchFailure::invalidPlan;
         return plan;
     }
+    plan.measuredSeconds = std::isfinite (result.seconds) && result.seconds > 0.0 ? result.seconds : 0.0;
     plan.prePeakDbtp = result.prePeakDbtp;
     plan.generation = result.generation;
     plan.generationBound = result.generationBound;
@@ -131,6 +133,7 @@ MatchResult computeMatch (const Ring& ring, const PostRenderer& renderer, std::u
                           double maximumSeconds, double minimumSeconds)
 {
     MatchResult result;
+    if (! kirin_hypha_metric_rate_supported (sampleRate, 2)) { result.failure = MatchFailure::unsupportedRate; return result; }
     const auto view = renderer.historyView();
    #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
     if (duringLiveMatchReadLeaseForTest) duringLiveMatchReadLeaseForTest (false);
@@ -157,6 +160,16 @@ MatchResult computeMatch (const Ring& ring, const PostRenderer& renderer, std::u
     }
     if (! analyse (post, pre, frames, sampleRate, result))
     {
+        // Only named UI may use this optional hint. Failure/action and the
+        // exact PATH proof used on successful MATCH remain unchanged.
+        if (renderer.historyStillValid (view, postStart)
+            && ring.header.run.load (std::memory_order_acquire) == view.preRun)
+        {
+            const auto hint = finiteSignalHint (pre.data(), post.data(), pre.size());
+            if (renderer.historyStillValid (view, postStart)
+                && ring.header.run.load (std::memory_order_acquire) == view.preRun)
+                result.signalHint = hint;
+        }
         result.failure = MatchFailure::notEnoughSignal;
         return result;
     }

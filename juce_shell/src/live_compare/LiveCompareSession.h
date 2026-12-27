@@ -1,4 +1,5 @@
 #pragma once
+#include "../AudibleRate.h"
 #include "LiveCompareCorrespondence.h"
 #include "LiveCompareRecovery.h"
 #include "LiveCompareGuardRecovery.h"
@@ -20,10 +21,10 @@ namespace hypha::live_compare
 class PreFeeder
 {
 public:
-    bool feed (Ring& ring, const BlockClock& block, const float* const* input, int channels) noexcept
+    bool feed (Ring& ring, const BlockClock& block, const float* const* input, int channels, W5Published* out = nullptr) noexcept
     {
         if (ring.header.timing.sequence.load (std::memory_order_relaxed) == 0) publisher.reset();
-        const auto continuity = timing.observe (ring.header.timing, block, ring.header.sampleRate.load (std::memory_order_relaxed));
+        const auto continuity = timing.observe (ring.header.timing, block, ring.header.sampleRate.load (std::memory_order_relaxed), out);
         if (ring.header.demand.load (std::memory_order_acquire) == 0
             && ring.header.candidate.readers.load (std::memory_order_acquire) == 0)
         {
@@ -48,8 +49,9 @@ class PostLevel
 public:
     void configure (double sampleRate) noexcept
     {
-        const auto frames = [sampleRate] (double seconds)
-        { return static_cast<float> (std::max (1.0, sampleRate * seconds)); };
+        const auto rate = knownRate.update (sampleRate);
+        const auto frames = [rate] (double seconds)
+        { return static_cast<float> (std::max (1.0, rate * seconds)); };
         downStep.store (1.0f / frames (0.05), std::memory_order_relaxed);
         upStep.store (1.0f / frames (0.5), std::memory_order_relaxed);
         quickStep.store (1.0f / frames (0.005), std::memory_order_relaxed);
@@ -71,12 +73,18 @@ public:
     void apply (float* const* io, int channels, int frames, float target) noexcept
     {
         if (target >= 1.0f && current >= 1.0f)
+        {
+            // Finite samples remain bit-identical; a malformed audible sample cannot leak.
+            for (int channel = 0; channel < channels; ++channel)
+                for (int i = 0; i < frames; ++i)
+                    if (! std::isfinite (io[channel][i])) io[channel][i] = 0.0f;
             return;
+        }
         for (int i = 0; i < frames; ++i)
         {
             const float gain = next (target);
             for (int channel = 0; channel < channels; ++channel)
-                io[channel][i] *= gain;
+                io[channel][i] = hypha::finiteAudibleSample (io[channel][i] * gain);
         }
     }
 
@@ -90,6 +98,7 @@ public:
 private:
     bool reapplyFromUnity = false, quick = false; // Audio Thread only; END retains its upward ramp.
     float current = 1.0f; // Audio Thread only
+    hypha::AudibleRate knownRate; // configuration owner only
     std::atomic<float> downStep { 1.0f / 2400.0f }, upStep { 1.0f / 24000.0f }, quickStep { 1.0f / 240.0f };
 };
 
@@ -101,7 +110,7 @@ struct RenderReport
     RecoveryReason reason = RecoveryReason::none;
     bool preAudible = false;   // PRE weight above zero at the end of the block
     bool preWaiting = false;   // PRE is selected but POST sounds because the block is not proven
-    bool alignWaiting = false; // both anonymous sources lack current content confirmation
+    bool alignWaiting = false, hearingAtPosition = false, hearingBounded = false, observedK = false; // output may be stable without the new address
     bool guardTripped = false; // PRE was not finite or, raised, peaked above the ceiling
     // BLIND only: below 1 when a raised PRE would have peaked above the ceiling. From this block the
     // trial matches on the quieter side: PRE back at unity, POST lowered by the same ratio.
@@ -112,7 +121,6 @@ struct RenderReport
     TimelineBreak loss = TimelineBreak::none;
     AudibleSource audibleSource = AudibleSource::none;
 };
-
 // POST, Audio Thread output (INV-LC4, INV-LC14). PRE sounds only in blocks whose every frame is proven and passes
 // the guard. Returning to PRE fades symmetrically over proven samples; losing the proof switches to POST at the
 // block start and never uses unproven PRE samples. The approved gain applies to the PRE copy, ramped when it
@@ -125,12 +133,15 @@ public:
     void prepare (int maximumFrames, double sampleRate)
     {
         candidateTransition.reset();
+        sampleRate = preparedRate.update (sampleRate);
         capacity = std::max (0, maximumFrames);
         left = std::make_unique<float[]> (static_cast<std::size_t> (capacity));
         right = std::make_unique<float[]> (static_cast<std::size_t> (capacity));
         fadeFrames = std::max (1, static_cast<int> (sampleRate * fadeSeconds + 0.5));
         preLevel.configure (sampleRate);
+        preLevel.settle (1.0f); // new renderer session, not a rate-only update
         guardRecovery.configure (sampleRate);
+        guardRecovery.reset();
         std::int64_t frames = 1;
         while (static_cast<double> (frames) < sampleRate * historySeconds)
             frames <<= 1;
@@ -144,7 +155,7 @@ public:
         matchOffsetValid.store (false, std::memory_order_relaxed);
         consumer.reset();
         alignment.newSession(); // each new session confirms its own content, retaining only the value
-        weight = 0.0f;
+        weight = 0.0f; blindPostCommand = 0;
     }
     bool adoptInitialTiming (const Ring& ring, const BlockClock& block, const TimingEvidence& evidence) noexcept
     { return consumer.adoptInitialTiming (ring, block, evidence); }
@@ -156,8 +167,7 @@ public:
         invalidateHistory(); // no old measurement/approval window survives re-entry
         projectKnown.store (false, std::memory_order_release);
     }
-    void revokeTiming() noexcept { weight = 0.0f; consumer.revoke(); invalidateHistory(); }
-
+    void revokeTiming() noexcept { weight = 0.0f; blindPostCommand = 0; consumer.revoke(); invalidateHistory(); }
     // MATCH (non-RT) reads the POST input history, contiguous over [start, end) of POST's clock,
     // and the K that mapped the latest block, then verifies the history was not overwritten.
     struct HistoryView
@@ -202,7 +212,6 @@ public:
         std::int64_t runStart = 0, offset = 0;
         bool known = false;
     };
-
     bool projectView (ProjectView& out) const noexcept
     {
         const auto before = projectRunStart.load (std::memory_order_acquire);
@@ -222,6 +231,8 @@ public:
                          std::uint64_t candidateToken = 0, bool candidateReceiver = false,
                          bool lowerOnCeiling = false, LiveMatchSpan::CaptureToken spanToken = {UINT64_MAX}) noexcept
     {
+        align.firstPreFromPost = blind && preSelected && weight <= 0.0f && blindPostCommand != 0
+            && (blindPostCommand >> 32) == (align.blindCommand >> 32) && blindPostCommand != align.blindCommand;
         auto report = renderBlock (ring, pairKey, sampleRate, block, io, channels, preSelected,
             preGain, post, postTarget, ceilingLinear, blind, timingBlock, diagnosticDecision, align, candidateToken,
             lowerOnCeiling, spanToken.epoch == UINT64_MAX ? wholeMatch.captureToken() : spanToken);
@@ -237,6 +248,8 @@ public:
             }
         }
         else candidateTransition.reset();
+        blindPostCommand = blind && !preSelected && report.verdict == Verdict::accepted && report.stableSource
+            && report.gainSettled && report.audibleSource == RenderReport::AudibleSource::post ? align.blindCommand : 0;
         return report;
     }
     RenderReport renderBlock (const Ring& ring, std::uint64_t pairKey, std::uint32_t sampleRate,
@@ -269,12 +282,12 @@ public:
         align.context = alignOwner (align.context, ring);
         std::int64_t mapped = 0, readable = std::numeric_limits<std::int64_t>::max(); // INV-LC28: PRE's run reaches this far back
         if (consumer.calibrated() && checkedClockSubtract (block.clock, consumer.offset(), mapped))
-            checkedClockSubtract (mapped, ring.header.runStart.load (std::memory_order_acquire), readable);
+            checkedClockSubtract (mapped, ring.provenFrom(), readable);
         const auto aligned = alignment.update (align, blind, preSelected, weight, readable, static_cast<std::int64_t> (sampleRate),
                                           block.playing ? block.frames : 0);
         const auto decision = consumer.process (ring, pairKey, sampleRate, block, scratch, 2, alignment.value(), { &alignment, &weight });
-        if (align.verify) alignment.readiness.observe (align.enabled, block.playing, decision.kValid, decision.k);
-        alignment.observed (decision.verdict == Verdict::accepted, alignClockProven (decision), aligned);
+        if (align.verify) alignment.readiness.observe (align.enabled, block.playing, decision.kValid, decision.k, decision.invalidatedByDisagreement);
+        report.observedK = block.playing && alignClockProven (decision); alignment.observed (decision.verdict == Verdict::accepted, alignClockProven (decision), aligned);
         if (diagnosticDecision != nullptr) *diagnosticDecision = decision;
         std::int64_t inputStart = 0, inputEnd = 0;
         const bool inputPosition = decision.kValid && checkedClockSubtract (block.clock, decision.k, inputStart)
@@ -338,7 +351,9 @@ public:
             return report;
         }
         if (align.verify && aligned.current) alignment.confirmApplied (aligned.revision);
-        // Validate the raw wanted gain before peak(): std::max(current, NaN) can hide NaN.
+        report.hearingAtPosition = blind && alignment.hearsRequested (aligned);
+        report.hearingBounded = blind && alignment.hearsBounded (aligned);
+        // Validate the raw gain: std::max(current, NaN) can hide NaN.
         const bool validGain = std::isfinite (preGain) && preGain > 0.0f
             && std::isfinite (ceilingLinear) && ceilingLinear > 0.0f;
         if (validGain && weight <= 0.0f)
@@ -417,7 +432,7 @@ public:
             for (int channel = 0; channel < channels; ++channel)
             {
                 const float pre = scratch[std::min (channel, 1)][i] * gain;
-                io[channel][i] = io[channel][i] * postGain + pre * weight;
+                io[channel][i] = hypha::finiteAudibleSample (io[channel][i] * postGain + pre * weight);
             }
         }
         // Even if a ramp reaches its target during this block, its samples came through the
@@ -428,9 +443,8 @@ public:
         return report;
     }
 
-    // Message thread (INV-LC28): the content value for later blocks; 0 reads PRE at K alone.
-    void requestAlign (AlignValue value, AlignContext context = {}, std::uint64_t measured = 0, bool resend = false) noexcept
-    { alignment.request (value, context, measured, resend); }
+    void requestAlign (AlignValue value, AlignContext context = {}, std::uint64_t measured = 0, bool resend = false, HearingAnswer hearing = HearingAnswer::checked) noexcept
+    { alignment.request (value, context, measured, resend, hearing); }
     std::uint64_t alignRevision() const noexcept { return alignment.readiness.generation(); }
     std::int64_t alignClockK() const noexcept { return alignment.readiness.clockK(); }
     bool alignPending() const noexcept { return alignment.readiness.pending(); }
@@ -441,8 +455,8 @@ public:
     std::int64_t alignFrames (AlignContext context) const noexcept { return alignment.displayed (context); }
 
     // Audio Thread: the host stopped processing the session (end, format change).
-    void silenceTransition() noexcept { weight = 0.0f; }
-    void bypassTransition() noexcept { candidateTransition.reset(); weight = 0.0f; }
+    void silenceTransition() noexcept { weight = 0.0f; blindPostCommand = 0; }
+    void bypassTransition() noexcept { candidateTransition.reset(); weight = 0.0f; blindPostCommand = 0; }
     bool fadeToInput (float* const* io, int channels, int frames) noexcept // PRE2 outside render()
     { candidateTransition.apply (io, channels, frames, fadeFrames, false, true, false); weight = 0.0f; return candidateTransition.pending(); }
     int matchSecondsRemaining() const noexcept { return candidateMatchSeconds.load (std::memory_order_acquire); }
@@ -450,6 +464,7 @@ public:
 
 private:
     std::atomic<int> candidateMatchSeconds { 8 };
+    hypha::AudibleRate preparedRate; // configuration owner only
     GuardRecovery guardRecovery;
     CandidateTransition candidateTransition;
     static constexpr double fadeSeconds = 0.005; // the symmetric transition of Local Blind (INV-S25)
@@ -478,23 +493,8 @@ private:
             if (! (std::fabs (left[i]) <= limit) || ! (std::fabs (right[i]) <= limit)) return i;
         return frames;
     }
-
 #include "LiveCompareRendererHistory.h"
 
-    Consumer consumer;
-    GainRamp preLevel;
-    std::unique_ptr<float[]> left, right;
-    int capacity = 0;
-    int fadeFrames = 240;
-    float weight = 0.0f;
-    std::unique_ptr<std::atomic<float>[]> history;
-    std::int64_t historyFrames = 0;
-    std::atomic<std::int32_t> historyBlockFrames { 0 };
-    std::atomic<std::int64_t> historyStart { 0 }, historyEnd { 0 }, matchOffset { 0 };
-    std::atomic<std::int64_t> projectRunStart { 0 }, projectOffset { 0 };
-    std::atomic<bool> projectKnown { false };
-    std::atomic<bool> matchOffsetValid { false };
-    RendererAlignment alignment;
-    std::atomic<std::uint64_t> historySequence { 0 }, historyProof { 0 }, historyPreRun { 0 }, historyPreClock { 0 }, historyCompensationProof { 0 };
+#include "LiveCompareRendererMembers.h"
 };
 }

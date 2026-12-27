@@ -110,3 +110,185 @@ fn mono_and_stereo_keep_the_loudness_the_default_map_gave_them() {
         "mono {mono} LUFS and one stereo channel {stereo_left} LUFS must agree"
     );
 }
+
+#[test]
+fn n1762_mono_one_side_and_two_sides_have_the_independent_sum() {
+    for rate in [44100u32, 48000, 88200, 96000, 176400, 192000] {
+        let mut results = Vec::new();
+        for mode in 0..4 {
+            let layout = if mode == 0 {
+                ChannelLayout::mono()
+            } else {
+                ChannelLayout::stereo()
+            };
+            let channels = layout.channel_count();
+            let mut engine = MeasureEngine::new(rate, layout).unwrap();
+            let mut frame = 0usize;
+            while frame < rate as usize * 4 {
+                let end = (frame + 4096).min(rate as usize * 4);
+                let samples: Vec<f64> = (frame..end)
+                    .flat_map(|i| {
+                        let tone =
+                            0.1 * (std::f64::consts::TAU * 997.0 * i as f64 / rate as f64).sin();
+                        (0..channels).map(move |ch| match mode {
+                            0 | 3 => tone,
+                            1 if ch == 0 => tone,
+                            2 if ch == 1 => tone,
+                            _ => 0.,
+                        })
+                    })
+                    .collect();
+                engine.push(&samples);
+                frame = end;
+            }
+            results.push(engine.finalize());
+        }
+        let mono = results[0].lufs_i.unwrap();
+        for row in &results[1..3] {
+            assert!((row.lufs_i.unwrap() - mono).abs() < 0.01);
+        }
+        assert!((results[3].lufs_i.unwrap() - mono - 10.0_f64 * 2.0_f64.log10()).abs() < 0.02);
+        let peak = results[0].max_true_peak.unwrap();
+        for row in &results[1..] {
+            assert!((row.max_true_peak.unwrap() - peak).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
+fn n1762_nonfinite_gap_then_ten_seconds_finite_recovery() {
+    let mut failures = 0;
+    for rate in [44100u32, 48000, 88200, 96000, 176400, 192000] {
+        for channels in [1usize, 2] {
+            let layout = if channels == 1 {
+                ChannelLayout::mono()
+            } else {
+                ChannelLayout::stereo()
+            };
+            let finite: Vec<f64> = (0..rate as usize * 10)
+                .flat_map(|i| {
+                    let v = 0.1 * (std::f64::consts::TAU * 997.0 * i as f64 / rate as f64).sin();
+                    (0..channels).map(move |_| v)
+                })
+                .collect();
+            let mut base = MeasureEngine::new(rate, layout).unwrap();
+            for chunk in finite.chunks(4096 * channels) {
+                base.push(chunk);
+            }
+            let expected = base.finalize();
+            for bad in [
+                f64::NAN,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                10.0_f64.powf(24. / 20.),
+                (1e39_f64 as f32) as f64,
+            ] {
+                for whole in [false, true] {
+                    let mut engine = MeasureEngine::new(rate, layout).unwrap();
+                    let mut block = vec![0.0; 64 * channels];
+                    for i in 0..if whole { 64 } else { 1 } {
+                        block[i * channels] = bad;
+                    }
+                    engine.push(&block);
+                    for chunk in finite.chunks(4096 * channels) {
+                        engine.push(chunk);
+                    }
+                    let recovered = engine.finalize();
+                    let ok = if bad.is_finite() {
+                        recovered.max_true_peak.is_some_and(|peak| peak >= 23.9)
+                    } else {
+                        recovered
+                            .lufs_i
+                            .zip(expected.lufs_i)
+                            .is_some_and(|(a, b)| (a - b).abs() < 0.1)
+                            && recovered
+                                .max_true_peak
+                                .zip(expected.max_true_peak)
+                                .is_some_and(|(a, b)| (a - b).abs() < 0.1)
+                    };
+                    failures += usize::from(!ok);
+                    println!("rate={rate} ch={channels} bad={bad} whole={whole} expected={expected:?} actual={recovered:?} pass={ok}");
+                }
+            }
+        }
+    }
+    assert_eq!(failures, 0, "all 120 gap rows evaluated");
+}
+
+#[test]
+fn n1762_gap_must_not_republish_partial_windows_or_erase_prior_max() {
+    let rate = 48000u32;
+    let mut engine = MeasureEngine::new(rate, ChannelLayout::mono()).unwrap();
+    let tone: Vec<f64> = (0..rate as usize * 4)
+        .map(|i| 0.5 * (std::f64::consts::TAU * 997. * i as f64 / rate as f64).sin())
+        .collect();
+    engine.push(&tone);
+    let previous = engine.finalize().max_true_peak.unwrap();
+    assert!(engine.push(&[f64::NAN]).is_none());
+    let quieter: Vec<f64> = tone.iter().map(|x| x * 0.1).collect();
+    for (i, slot) in quieter.chunks(rate as usize / 10).enumerate() {
+        let result = engine.push(slot).unwrap();
+        if i < 3 {
+            assert!(
+                result.lufs_m.is_none() && result.true_peak.is_none() && result.crest.is_none()
+            );
+        } else {
+            assert!(result.lufs_m.is_some() && result.true_peak.is_some());
+        }
+        if i < 29 {
+            assert!(result.lufs_s.is_none() && result.psr.is_none());
+        } else {
+            assert!(result.lufs_s.is_some() && result.psr.is_some());
+        }
+    }
+    assert!((engine.finalize().max_true_peak.unwrap() - previous).abs() < 0.1);
+}
+
+#[test]
+fn n1762_physical_trace_grid_after_one_missing_sample_never_shifts() {
+    for rate in [44100u32, 48000, 88200, 96000, 176400, 192000] {
+        let mut engine = MeasureEngine::new(rate, ChannelLayout::mono()).unwrap();
+        let step = u64::from(rate / 10);
+        let start = step * 10 + 1;
+        engine.push(
+            &(0..rate as usize)
+                .map(|i| 0.1 * (std::f64::consts::TAU * 997.0 * i as f64 / rate as f64).sin())
+                .collect::<Vec<_>>(),
+        );
+        engine.cut_meter_gap();
+        engine.align_trace_after_nonfinite();
+        let mut endpoints = Vec::new();
+        let mut pos = start;
+        let samples: Vec<_> = (0..rate as usize * 4)
+            .map(|i| 0.1 * (std::f64::consts::TAU * 997.0 * i as f64 / rate as f64).sin())
+            .collect();
+        for chunk in samples.chunks(4096) {
+            let before = engine.total_frames();
+            let pending = engine.pending_frames();
+            let clock = crate::MeterClockStart {
+                position_samples: Some(pos as i64),
+                epoch: Some(1),
+                source: crate::CaptureClockSource::ProjectTimeline,
+                ..Default::default()
+            };
+            engine.push_trace_observed_at(chunk, clock, |n, result, _| {
+                let endpoint = pos + (n - before).saturating_sub(pending);
+                endpoints.push((endpoint, result.lufs_m.is_some(), result.lufs_s.is_some()));
+            });
+            pos += chunk.len() as u64;
+        }
+        assert!(!endpoints.is_empty());
+        assert!(endpoints.iter().all(|(end, _, _)| end % step == 0));
+        assert_eq!(endpoints[0].0, step * 11);
+        assert!(endpoints
+            .iter()
+            .filter(|(end, _, _)| end - start < step * 4)
+            .all(|(_, m, _)| !*m));
+        assert!(endpoints
+            .iter()
+            .filter(|(end, _, _)| end - start < step * 30)
+            .all(|(_, _, s)| !*s));
+        assert!(endpoints.iter().any(|(end, m, _)| *end == step * 15 && *m));
+        assert!(endpoints.iter().any(|(end, _, s)| *end == step * 41 && *s));
+    }
+}

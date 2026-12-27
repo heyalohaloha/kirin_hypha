@@ -2,8 +2,22 @@
 
 namespace hypha::pre_display
 {
+void Controller::setName (const juce::String& name)
+{
+    const juce::ScopedLock lock (identityLock);
+    identity.name = name.substring (0, 64);
+}
+
+DisplaySnapshot Controller::displaySnapshot() const
+{
+    noteRead();
+    const juce::ScopedLock lock (displayLock);
+    return display;
+}
+
 ConnectionRequest Controller::pendingConnection() const
 {
+    noteRead();
     const juce::ScopedLock lock (connectionLock);
     return connectionRequest;
 }

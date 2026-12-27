@@ -35,6 +35,12 @@ void checkList (KeysPanel& panel, const std::string& cell)
     }
     require (panel.findChildWithID ("keys-close")->getRight() <= panel.getWidth(), "CLOSE is inside: " + cell);
 }
+
+juce::String helpOf (hypha::HoverHelpTooltipWindow& tip, juce::Component& control)
+{
+    auto* client = dynamic_cast<juce::TooltipClient*> (&control);
+    return tip.composeTip (control, client != nullptr ? client->getTooltip() : juce::String());
+}
 }
 
 void verifyShortcutMarks()
@@ -47,7 +53,7 @@ void verifyShortcutMarks()
     {
         auto* control = view.findChildWithID (id);
         require (control != nullptr, std::string ("control missing: ") + id);
-        return tip.getTipFor (*control);
+        return helpOf (tip, *control);
     };
     HoverHelpPreference::shared().overrideForTest (true);
     require (tipOf ("observatory-time").startsWith ("TIME Shift+2"), "a tab shows its key, whatever its size");
@@ -78,7 +84,7 @@ void verifyShortcutMarks()
     {
         auto* control = reference.findChildWithID (id);
         require (control != nullptr, std::string ("reference control missing: ") + id);
-        return tip.getTipFor (*control);
+        return helpOf (tip, *control);
     };
     require (refTip ("reference-a").startsWith ("A 1"), "A shows 1");
     require (refTip ("reference-ref").startsWith ("B 2"), "B shows 2");
@@ -90,9 +96,9 @@ void verifyShortcutMarks()
     auto* sourceOne = dynamic_cast<juce::TextButton*> (blind.findChildWithID ("live-blind-source-1"));
     require (sourceOne != nullptr, "blind source button exists");
     sourceOne->setTooltip (sourceOne->getButtonText());
-    require (tip.getTipFor (*sourceOne) == "SOURCE 1 1", "source hint shows its key once, without a duplicate title");
-    require (tip.getTipFor (*blind.findChildWithID ("live-blind-reveal")).startsWith ("REVEAL Shift+E"), "REVEAL shows its key");
-    require (tip.getTipFor (*blind.findChildWithID ("live-blind-end")).startsWith ("END T"), "END shows T");
+    require (helpOf (tip, *sourceOne) == "SOURCE 1 1", "source hint shows its key once, without a duplicate title");
+    require (helpOf (tip, *blind.findChildWithID ("live-blind-reveal")).startsWith ("REVEAL Shift+E"), "REVEAL shows its key");
+    require (helpOf (tip, *blind.findChildWithID ("live-blind-end")).startsWith ("END T"), "END shows T");
    #endif
     HoverHelpPreference::shared().overrideForTest (false);
     require (tipOf ("observatory-time").isEmpty(), "hover help off stays off");
@@ -103,6 +109,15 @@ void verifyShortcutMarks()
     auto* hybrid = view.findChildWithID ("observatory-time");
     const auto line = rig.editor->helpLineAt (rig.editor->getLocalPoint (hybrid, hybrid->getLocalBounds().getCentre()));
     require (line.mark == "TIME Shift+2", "the help line carries the key");
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    auto* blindEntry = view.findChildWithID ("observatory-local-blind");
+    if (blindEntry != nullptr && blindEntry->isVisible())
+    {
+        const auto at = rig.editor->getLocalPoint (blindEntry, blindEntry->getLocalBounds().getCentre());
+        if (const auto footerLine = rig.editor->helpLineAt (at); footerLine.text.isNotEmpty())
+            require (footerLine.mark == "Key E", "a footer control's line names only its key, not a cut-looking BLIND E");
+    }
+   #endif
     HelpLineBar bar;
     bar.setBounds (0, 0, 260, 24);
     bar.show (juce::String::repeatedString ("A long help sentence ", 12), { 0, 0, 260, 24 }, { 0, 0, 260, 24 },

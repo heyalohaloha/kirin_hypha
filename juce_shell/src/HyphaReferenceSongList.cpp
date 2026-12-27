@@ -1,3 +1,5 @@
+#include "HyphaDisplayNumber.h"
+#include "HyphaMiddleEllipsis.h"
 #include "HyphaReferenceSongList.h"
 
 #include "HyphaReferenceGainText.h"
@@ -16,15 +18,15 @@ constexpr int barWidth = 8;  // 入りきらない時の送りの帯
 juce::String number (double value)
 {
     if (! std::isfinite (value)) return juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94"));
-    return juce::String (value, 1);
+    return hypha::display_number::fixedAscii (value, 1);
 }
 
 // 番号・曲名・LUFS-I・MATCH・状態の列。見出しと行で同じ区切り。
-std::array<juce::Rectangle<int>, 5> columns (juce::Rectangle<int> row, int width)
+std::array<juce::Rectangle<int>, 5> columns (juce::Rectangle<int> row, int width, int statusWidth = 64)
 {
     auto rest = row;
     const auto index = rest.removeFromLeft (22);
-    const auto state = rest.removeFromRight (juce::jmax (64, width / 6));
+    const auto state = rest.removeFromRight (juce::jmax (statusWidth, width / 6));
     const auto gain = rest.removeFromRight (juce::jmax (52, width / 7));
     const auto lufs = rest.removeFromRight (juce::jmax (52, width / 7));
     return { index, rest.reduced (4, 0), lufs, gain, state };
@@ -107,13 +109,12 @@ void SongList::placeToggles()
     while (toggles.size() < static_cast<size_t> (juce::jmax (0, shown.visible)))
     {
         auto toggle = std::make_unique<NumberToggle>();
-        // The box reads its row when pressed: a press can redraw the list (and move what each box shows).
-        toggle->onClick = [this, slot = static_cast<int> (toggles.size())]
+        // Visible controls are reused, but an in-flight pointer press still
+        // belongs only to the row it started on.
+        toggle->onClick = [this, button = toggle.get()]
         {
-            const auto index = static_cast<size_t> (firstRow + slot);
-            if (index >= items.size() || ! onToggle) return;
-            const auto id = items[index].id;
-            onToggle (id);
+            const auto id = button->clickedRow();
+            if (id.isNotEmpty() && onToggle) onToggle (id);
         };
         toggle->addMouseListener (this, false);
         addChildComponent (*toggle);
@@ -125,6 +126,7 @@ void SongList::placeToggles()
         const auto index = firstRow + static_cast<int> (slot);
         const bool used = overlayAll && static_cast<int> (slot) < shown.visible && index < static_cast<int> (items.size())
             && items[static_cast<size_t> (index)].id.isNotEmpty();
+        toggle.bindRow (used ? items[static_cast<size_t> (index)].id : juce::String {});
         toggle.setVisible (used);
         if (! used) continue;
         const auto& row = items[static_cast<size_t> (index)];
@@ -134,13 +136,14 @@ void SongList::placeToggles()
     }
 }
 
-void SongList::setLive (double loudness, int seconds)
+void SongList::setLive (double loudness, int seconds, bool followA)
 {
     const bool same = (std::isnan (loudness) && std::isnan (liveLoudness)) || std::abs (loudness - liveLoudness) < 0.05;
-    if (same && seconds == liveSeconds) return;
+    if (same && seconds == liveSeconds && followA == liveFollowsA) return;
     const bool moved = std::isfinite (loudness) != liveShown();
     liveLoudness = loudness;
     liveSeconds = seconds;
+    liveFollowsA = followA;
     if (moved) scrollTo (firstRow);  // the A row takes a row's room
     repaint();
 }
@@ -151,7 +154,14 @@ void SongList::paint (juce::Graphics& g)
     surface_material::paintPanel (g, area, 0.72f);
     const auto shown = layout();
     const auto width = shown.rows.getWidth();
-    const auto header = columns (shown.header.withWidth (width), width);
+    // The 42% list still has to show the exact A/B transition states without shrinking type.
+    const auto stateFont = monoFont (context, typography::TextRole::unit, typography::Composition::information);
+    const auto native = nativeTextFontLike (stateFont);
+    const auto sixNativeGlyphs = 6.0f * native.getStringWidthFloat (juce::String::charToString (0x4e2d));
+    int statusWidth = juce::jmax (64, static_cast<int> (std::ceil (sixNativeGlyphs)) + 3);
+    for (const auto* label : { "SWITCHING", "PLAYING", "READY", "OS READY", "NOT FOUND", "CHECKING" })
+        statusWidth = juce::jmax (statusWidth, static_cast<int> (std::ceil (text_style::shownWidth (stateFont, label))) + 3);
+    const auto header = columns (shown.header.withWidth (width), width, statusWidth);
     g.setColour (COL_TEXT_TERTIARY);
     g.setFont (labelFont (context, typography::TextRole::unit, typography::Composition::information));
     text_style::drawEllipsized (g, "SONG", header[1], juce::Justification::centredLeft);
@@ -162,12 +172,17 @@ void SongList::paint (juce::Graphics& g)
     if (liveShown())
     {
         // A の行（金）：B の曲の LUFS-I と並べて読む。押せない（選ぶのは B の曲だけ）。
-        const auto cells = columns (shown.live.withWidth (width), width);
+        const auto cells = columns (shown.live.withWidth (width), width, statusWidth);
         g.setFont (monoFont (context, typography::TextRole::unit, typography::Composition::information));
         g.setColour (COL_FLORA_BR);
         text_style::drawEllipsized (g, "A", cells[0], juce::Justification::centred);
         g.setFont (labelFont (context, typography::TextRole::body, typography::Composition::information));
-        text_style::drawEllipsized (g, "A LAST " + juce::String (liveSeconds) + " S", cells[1], juce::Justification::centredLeft);
+        // 0 秒は「まだ測っていない」。秒の数でなく言葉で言う（図の凡例と同じ言葉）。
+        const auto window = liveSeconds <= 0 ? juce::String ("A NOT MEASURED")
+            : liveFollowsA && liveSeconds >= 60
+                ? "A ALL " + juce::String (liveSeconds / 60) + ":" + juce::String (liveSeconds % 60).paddedLeft ('0', 2)
+                : "A LAST " + juce::String (liveSeconds) + " s";
+        text_style::drawEllipsized (g, window, cells[1], juce::Justification::centredLeft);
         g.setFont (monoFont (context, typography::TextRole::unit, typography::Composition::information));
         text_style::drawEllipsized (g, number (liveLoudness), cells[2], juce::Justification::centredRight);
         g.setColour (COL_FLORA_BR.withAlpha (0.25f));
@@ -185,13 +200,19 @@ void SongList::paint (juce::Graphics& g)
             g.setColour (COL_SPECTRUM_DELTA.withAlpha (0.85f));
             g.fillRect (bounds.removeFromLeft (2).toFloat());
         }
-        const auto cells = columns (bounds, width);
+        const auto cells = columns (bounds, width, statusWidth);
         g.setFont (monoFont (context, typography::TextRole::unit, typography::Composition::information));
         g.setColour (COL_MUTED);
         if (! overlayAll) text_style::drawEllipsized (g, juce::String (static_cast<int> (index) + 1), cells[0], juce::Justification::centred);
         g.setColour (row.selected ? COL_SPECTRUM_DELTA_BR : COL_OBSERVATORY_VALUE);
         g.setFont (labelFont (context, typography::TextRole::body, typography::Composition::information));
-        text_style::drawEllipsizedKeepingVersion (g, row.title, cells[1], juce::Justification::centredLeft);
+        const auto namePolicy = ! row.target && row.id.isNotEmpty() ? text_style::LabelPolicy::fixed : text_style::LabelPolicy::localized;
+        if (row.title.contains (juce::String::fromUTF8 (u8" · v")))  // 版の番号を残す切り方
+            text_style::drawEllipsizedKeepingVersion (g, row.title, cells[1], juce::Justification::centredLeft, namePolicy);
+        else
+            text_style::drawText (g, text_style::middleEllipsized (text_style::shownText (row.title, namePolicy),
+                                                                   g.getCurrentFont(), static_cast<float> (cells[1].getWidth())),
+                                  cells[1].toFloat(), juce::Justification::centredLeft, false, text_style::LabelPolicy::fixed);
         g.setFont (monoFont (context, typography::TextRole::unit, typography::Composition::information));
         g.setColour (COL_TEXT_SECONDARY);
         text_style::drawEllipsized (g, number (row.lufsI), cells[2], juce::Justification::centredRight);
@@ -199,10 +220,11 @@ void SongList::paint (juce::Graphics& g)
         g.setColour (row.playing ? COL_SPECTRUM_DELTA : COL_MUTED);
         if (row.preparation != "NOT FOUND" && row.preparation != "ANALYSIS FAILED" && std::isfinite (row.gainDb)) text_style::drawEllipsized (g, gainText (row.gainDb), cells[3], juce::Justification::centredRight);
         const bool missing = row.preparation == "NOT FOUND" || row.preparation == "ANALYSIS FAILED";  // Kirin OS がファイルを確かめられない（待っても進まない）
-        g.setColour (row.playing ? COL_SPECTRUM_DELTA : row.switching || (row.preparing && ! missing) ? COL_FLORA : COL_MUTED);
+        // 見つからないは、C の表の同じ言葉と同じ金（灰色に落とさない）。
+        g.setColour (row.playing ? COL_SPECTRUM_DELTA : missing ? COL_FLORA_BR : row.switching || row.preparing ? COL_FLORA : COL_MUTED);
         // 目標は測った値だけ（音は無い）。
         text_style::drawEllipsized (g, row.target ? juce::String ("DATA") : std::isfinite (row.lowerAOfferDb) && row.lowerAOfferDb < 0.0
-                                       ? "A " + gainText (row.lowerAOfferDb) : missing ? row.preparation : row.playing ? "PLAYING" : row.switching ? "SWITCHING" : ! row.preparing ? (row.loaded ? "READY" : "OS READY")
+                                       ? "A " + gainText (row.lowerAOfferDb) : missing ? row.preparation : row.playing ? "PLAYING" : row.verifyingSource ? "CHECKING" : row.switching ? "SWITCHING" : ! row.preparing ? (row.loaded ? "READY" : "OS READY")
                                        : row.preparation.isNotEmpty() ? row.preparation : "PREPARING",
                                     cells[4], juce::Justification::centredRight);
     }

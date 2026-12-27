@@ -2,10 +2,18 @@ use super::tests::function_body;
 
 #[test]
 fn producer_meter_activity_and_take_promotion_avoid_blocking_operations() {
-    let activity = include_str!("../../crates/kirin_measure/src/record_take_meter_activity.rs");
-    let render = include_str!("../../crates/kirin_measure/src/record_take_render.rs");
-    let promotion = include_str!("../../crates/kirin_measure/src/record_take_promotion.rs");
-    let mapping = include_str!("../../crates/kirin_measure/src/record_take_audio_mapping.rs");
+    let activity = source_fixture!(include_str!(
+        "../../crates/kirin_measure/src/record_take_meter_activity.rs"
+    ));
+    let render = source_fixture!(include_str!(
+        "../../crates/kirin_measure/src/record_take_render.rs"
+    ));
+    let promotion = source_fixture!(include_str!(
+        "../../crates/kirin_measure/src/record_take_promotion.rs"
+    ));
+    let mapping = source_fixture!(include_str!(
+        "../../crates/kirin_measure/src/record_take_audio_mapping.rs"
+    ));
     for (source, signature) in [
         (activity, "pub fn note_meter_active("),
         (activity, "pub fn rebind_meter_active_after_clock_reset("),
@@ -44,13 +52,17 @@ fn producer_meter_activity_and_take_promotion_avoid_blocking_operations() {
 // window, PRE supplies its own callback clock for gaps, and the tap stays atomics and arithmetic.
 #[test]
 fn hybrid_vu_tap_ends_on_unmeasured_callbacks_and_stays_lock_free() {
-    let tap = include_str!("../../juce_shell/src/HyphaVuLiveTap.h");
-    let processor = concat!(
+    let tap = source_fixture!(include_str!("../../juce_shell/src/HyphaVuLiveTap.h"));
+    let processor = source_fixture!(concat!(
         include_str!("../../juce_shell/src/ProcessorAudioCallback.h"),
         include_str!("../../juce_shell/src/PluginProcessor.cpp")
-    );
-    let ingress = include_str!("../../juce_shell/src/PluginProcessorMeasurementIngress.cpp");
-    let precision = include_str!("../../juce_shell/src/PluginProcessorPrecision.cpp");
+    ));
+    let ingress = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorMeasurementIngress.cpp"
+    ));
+    let precision = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorPrecision.cpp"
+    ));
     let block = function_body(
         processor,
         "void KirinHyphaProcessorBase::processBlock (juce::AudioBuffer<float>&",
@@ -108,10 +120,14 @@ fn hybrid_vu_tap_ends_on_unmeasured_callbacks_and_stays_lock_free() {
 
 #[test]
 fn space_live_copy_is_optional_bounded_and_outside_persisted_facts() {
-    let tap = include_str!("../../juce_shell/src/HyphaSpaceLiveTap.h");
-    let ingress = include_str!("../../juce_shell/src/PluginProcessorMeasurementIngress.cpp");
-    let display = include_str!("../../juce_shell/src/HyphaSpaceLiveDisplay.h");
-    let prepare = include_str!("../../juce_shell/src/PluginProcessorFormat.cpp");
+    let tap = source_fixture!(include_str!("../../juce_shell/src/HyphaSpaceLiveTap.h"));
+    let ingress = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorMeasurementIngress.cpp"
+    ));
+    let display = source_fixture!(include_str!("../../juce_shell/src/HyphaSpaceLiveDisplay.h"));
+    let prepare = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorFormat.cpp"
+    ));
     assert!(prepare.contains("spaceLiveTap.prepare (sampleRate);"));
     assert!(ingress.contains("if (spaceLiveTap.enabled() && ! isNonRealtime())"));
     let feed = function_body(
@@ -142,12 +158,15 @@ fn space_live_copy_is_optional_bounded_and_outside_persisted_facts() {
     assert!(
         push.find("chunkPosition.apply").unwrap() < push.find("position != (advancing").unwrap()
     );
-    let editor = include_str!("../../juce_shell/src/PluginEditorLifecycle.cpp");
+    let editor = source_fixture!(concat!(
+        include_str!("../../juce_shell/src/PluginEditorLifecycle.cpp"),
+        include_str!("../../juce_shell/src/PluginEditorLifecycleWatchPart.h")
+    ));
     let tick = function_body(editor, "void KirinHyphaEditor::timerCallback()");
     assert!(
         tick.find("observatoryView.refreshSpaceVisibility();")
             .unwrap()
-            < tick.find("if (!isVisible()").unwrap()
+            < tick.find("if (!showing)").unwrap()
     );
     assert!(
         function_body(ingress, "void KirinHyphaProcessorBase::feedNoMeasurement")
@@ -201,9 +220,12 @@ fn space_live_copy_is_optional_bounded_and_outside_persisted_facts() {
     assert!(display.contains("owner.isEnabled()"));
     assert!(display.contains("void componentEnablementChanged"));
     assert!(!display.contains("kirin_hypha_"));
-    let view = include_str!("../../juce_shell/src/HyphaObservatoryView.h");
+    let view = source_fixture!(concat!(
+        include_str!("../../juce_shell/src/HyphaObservatoryView.h"),
+        include_str!("../../juce_shell/src/HyphaObservatoryLayoutAccessors.h")
+    ));
     assert!(view.contains("repaint (spaceTraceBounds())"));
-    let painter = include_str!("../../juce_shell/src/HyphaSpacePainter.cpp");
+    let painter = source_fixture!(include_str!("../../juce_shell/src/HyphaSpacePainter.cpp"));
     let native = function_body(painter, "bool Display::nativeShowing (");
     for property in [
         "window",
@@ -220,11 +242,16 @@ fn space_live_copy_is_optional_bounded_and_outside_persisted_facts() {
 
 #[test]
 fn candidate_comparison_isolates_normal_input_and_has_bounded_rt_receipts() {
-    let callback = include_str!("../../juce_shell/src/ProcessorAudioCallback.h");
+    let callback = source_fixture!(include_str!(
+        "../../juce_shell/src/ProcessorAudioCallback.h"
+    ));
+    assert!(callback.contains(
+        "const bool measurementIsolated = role == Role::Post && candidateMeasurementIsolated();"
+    ));
     let branch = callback
-        .split("if (role == Role::Post && candidateMeasurementIsolated())")
-        .nth(1)
-        .unwrap()
+        .split_once("if (measurementIsolated)")
+        .expect("candidate measurement isolation branch")
+        .1
         .split("#if KIRIN_HYPHA_GUIDE_TRANSPORT")
         .next()
         .unwrap();
@@ -237,7 +264,9 @@ fn candidate_comparison_isolates_normal_input_and_has_bounded_rt_receipts() {
     assert!(
         branch.find("processLiveCompare (").unwrap() < branch.find("pushPairedAnalysis (").unwrap()
     );
-    let receiver = include_str!("../../juce_shell/src/live_compare/CandidateReceiver.h");
+    let receiver = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/CandidateReceiver.h"
+    ));
     let rt = receiver.split("    void process (").nth(1).unwrap();
     for forbidden in [
         "make_unique",
@@ -257,17 +286,24 @@ fn candidate_comparison_isolates_normal_input_and_has_bounded_rt_receipts() {
     assert!(!rt.contains("block.positionInterpolated"));
     assert!(rt.contains("allowed, 1.0f, unity, 1.0f, std::numeric_limits<float>::max()"));
     assert!(rt.contains("receipt.publish (token, run, verifiedStart, verifiedEnd"));
-    let realtime = include_str!("../../juce_shell/src/PluginProcessorLiveCompareRealtime.cpp");
+    let realtime = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorLiveCompareRealtime.cpp"
+    ));
     assert!(
         realtime.find("liveCompare.feeder.feed (").unwrap()
             < realtime.find("processCandidateReceiver (").unwrap()
     );
-    let renderer = include_str!("../../juce_shell/src/live_compare/LiveCompareSession.h");
+    let renderer = source_fixture!(concat!(
+        include_str!("../../juce_shell/src/live_compare/LiveCompareSession.h"),
+        include_str!("../../juce_shell/src/live_compare/LiveCompareRendererMembers.h")
+    ));
     assert!(renderer.contains("ring.header.candidate.covers (candidateToken, decision.run"));
     assert!(renderer.contains("checkedClockSubtract (block.clock, decision.k, inputStart)"));
     assert!(renderer.contains("inputStart, inputEnd"));
     assert!(!renderer.contains("decision.preStart, decision.preStart + block.frames"));
-    let drain = include_str!("../../juce_shell/src/live_compare/CandidateReturn.h");
+    let drain = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/CandidateReturn.h"
+    ));
     let drain_rt = format!(
         "{}{}{}{}{}",
         function_body(drain, "bool reached ("),
@@ -308,7 +344,9 @@ fn candidate_comparison_isolates_normal_input_and_has_bounded_rt_receipts() {
         "state.returnContinuity.observe (candidateToken, block, timing, returnTimingFresh)"
     ));
     assert!(realtime.contains("candidateReturnReached (*ring, candidateToken, block, timing,"));
-    let control = include_str!("../../juce_shell/src/live_compare/CandidateProcessorControl.h");
+    let control = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/CandidateProcessorControl.h"
+    ));
     assert!(control.contains("if (!state.receiver.withdraw()) return;"));
     assert!(control.contains("current->token, current->lastOutput, current->lastGeneration"));
     let observation = function_body(drain, "bool reached (const BlockClock&");
@@ -326,7 +364,9 @@ fn candidate_comparison_isolates_normal_input_and_has_bounded_rt_receipts() {
         !rt.contains("hardwareA"),
         "hardware placement alone cannot forbid verified audio"
     );
-    let blind = include_str!("../../juce_shell/src/PluginProcessorLiveBlind.cpp");
+    let blind = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorLiveBlind.cpp"
+    ));
     let needs_service = function_body(
         blind,
         "bool KirinHyphaProcessorBase::liveCompareNeedsService()",
@@ -335,22 +375,36 @@ fn candidate_comparison_isolates_normal_input_and_has_bounded_rt_receipts() {
         needs_service
             .find("ScopedTryLock ownership (handleLock)")
             .unwrap()
-            < needs_service.find("liveCompare.ring.control()").unwrap()
+            < needs_service
+                .find("liveCompare.ring.borrowControl()")
+                .unwrap()
     );
     assert!(needs_service.contains("if (! ownership.isLocked()) return true;"));
 }
 
-// INV-LC6 (2026-09-28): the live compare never keeps the host awake. PRE and POST report no tail
-// and AAX never asks for AlwaysProcess; after a host sleep the correspondence rules return PRE.
+// INV-LC6 (2026-09-28, 2026-12-18 B-11502): AU and AAX report no tail and AAX never asks for
+// AlwaysProcess. Only VST3 reports an infinite tail, so a host that suspends a silent, stopped
+// plug-in (Cubase by default) keeps calling it for stopped AUTO / SIGNAL; after a host sleep the
+// correspondence rules still return PRE.
 #[test]
 fn live_compare_never_reports_an_infinite_tail() {
-    let processor = concat!(
+    let processor = source_fixture!(concat!(
         include_str!("../../juce_shell/src/ProcessorAudioCallback.h"),
         include_str!("../../juce_shell/src/PluginProcessor.cpp")
+    ));
+    let tail = function_body(
+        processor,
+        "double KirinHyphaProcessorBase::getTailLengthSeconds() const",
     );
-    assert!(processor
-        .contains("double KirinHyphaProcessorBase::getTailLengthSeconds() const { return 0.0; }"));
-    let cmake = include_str!("../../juce_shell/CMakeLists.txt");
+    assert!(tail.contains(
+        "return wrapperType == wrapperType_VST3 ? std::numeric_limits<double>::infinity() : 0.0;"
+    ));
+    assert_eq!(
+        tail.matches("return ").count(),
+        1,
+        "AU and AAX keep a zero tail"
+    );
+    let cmake = source_fixture!(include_str!("../../juce_shell/CMakeLists.txt"));
     assert!(!cmake.contains("JucePlugin_AAXDisableDynamicProcessing=1"));
     assert!(!cmake.contains("AAX_eProperty_Constraint_AlwaysProcess"));
 }

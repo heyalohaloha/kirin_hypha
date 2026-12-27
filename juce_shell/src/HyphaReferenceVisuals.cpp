@@ -1,4 +1,9 @@
 #include "HyphaReferenceVisuals.h"
+#include "HyphaCurveRuns.h"
+#include "HyphaReferenceCBandPlot.h"
+#include "HyphaReferenceCheckNow.h"
+#include "HyphaReferenceHelp.h"
+#include "HyphaReferenceHelpText.h"
 #include "HyphaReferenceAWindowControl.h"
 #include "HyphaReferenceChartReading.h"
 #include "HyphaReferenceWindowMaterial.h"
@@ -6,6 +11,7 @@
 #include "HyphaReferenceComponent.h"
 #include "HyphaReferenceLegend.h"
 #include "HyphaReferenceCueSummary.h"
+#include "HyphaReferenceSpectrumDisplay.h"
 #include "HyphaReferenceFrequencyTicks.h"
 #include "HyphaReferenceRangeStrips.h"
 #include "HyphaReferenceVisualLayout.h"
@@ -20,6 +26,8 @@ namespace hypha::reference_ui
 {
 namespace
 {
+using c_band_plot::logX;
+using c_band_plot::paintInsideCBands;
 using Measurement = reference_audition::RuntimeDetailedMeasurement;
 using NullableSeries = reference_audition::RuntimeNullableIntegerSeries;
 
@@ -35,11 +43,35 @@ juce::Rectangle<float> chartArea (juce::Graphics& g, juce::Rectangle<float> area
                                   const juce::String& heading,
                                   const juce::String& detail,
                                   presentation::Context presentation, juce::Rectangle<float> window,
-                                  int legendFirstExtra = 0)
+                                  int legendFirstExtra = 0, const State* playback = nullptr)
 {
     panel (g, area);
     window_material::paintInterior (g, window, area);
+    const auto header = referenceHeaderLayout (area, heading, detail, presentation, legendFirstExtra);
     paintReferenceHeader (g, area, heading, detail, presentation, legendFirstExtra);
+    if (playback != nullptr && header.height == 28.0f)
+    {
+        const auto legend = labelFont (presentation, typography::TextRole::legend, typography::Composition::visualization);
+        const auto cells = referenceLegendCells (legend, referenceLegendParts (detail), header.legend.getWidth(), legendFirstExtra);
+        auto available = header.legend;
+        int used = 0;
+        for (const auto& cell : cells) used = std::max (used, cell.area.getRight());
+        available.removeFromLeft (used + 8);
+        const auto font = labelFont (presentation, typography::TextRole::readout, typography::Composition::information);
+        for (const auto& candidate : checkNowLines (*playback))
+        {
+            // Header already contains the comparison legend. Keep only the playback clause.
+            const auto prefix = i18n::current() == i18n::Language::japanese ? juce::String (" ") : juce::String ("  /  ");
+            const auto divider = prefix + i18n::tr ("Compared: %1 and %2").upToFirstOccurrenceOf ("%1", false, false);
+            const auto text = candidate.upToFirstOccurrenceOf (divider, false, false);
+            if (text_style::shownWidth (font, text, text_style::LabelPolicy::fixed) <= float (available.getWidth()))
+            {
+                g.setFont (minimumLabelFont (font, font.getHeight())); g.setColour (COL_NORMAL);
+                text_style::drawText (g, text, available.toFloat(), juce::Justification::centredRight, false, text_style::LabelPolicy::fixed);
+                break;
+            }
+        }
+    }
     auto chart = area.reduced (10.0f, 8.0f);
     g.setColour (COL_MUTED.withAlpha (0.10f));
     for (int line = 1; line < 4; ++line)
@@ -56,7 +88,8 @@ void unavailable (juce::Graphics& g, juce::Rectangle<float> area,
     g.setColour (presentation.referenceCheck ? COL_NORMAL : COL_TEXT_SECONDARY.withAlpha (0.92f));
     g.setFont (labelFont (presentation, typography::TextRole::status,
                           typography::Composition::visualization));
-    text_style::drawEllipsized (g, "NO DATA", area.toNearestInt(),
+    const bool midCheck = presentation.referenceCheck && presentation.density == observatory::Density::observatory;
+    text_style::drawEllipsized (g, midCheck ? i18n::tr ("Graph is unavailable.") : juce::String ("NO DATA"), area.toNearestInt(),
                                 juce::Justification::centred);
 }
 
@@ -68,34 +101,21 @@ float dbY (double db, juce::Rectangle<float> area)
         * area.getHeight();
 }
 
-float logX (double frequency, double minimum, double maximum,
-            juce::Rectangle<float> area)
-{
-    if (minimum <= 0.0 || maximum <= minimum || frequency <= 0.0)
-        return area.getX();
-    const auto normalized = std::log (juce::jlimit (minimum, maximum, frequency) / minimum)
-                          / std::log (maximum / minimum);
-    return area.getX() + static_cast<float> (normalized) * area.getWidth();
-}
-
 template <typename Values>
 juce::Path spectrumPath (const std::vector<double>& frequencies, const Values& values,
                          double minimumHz, double maximumHz,
                          juce::Rectangle<float> area, double divisor)
 {
-    juce::Path path;
-    bool started = false;
+    curve_runs::Trace trace;
     const auto count = std::min (frequencies.size(), values.size());
     for (size_t index = 0; index < count; ++index)
     {
         if (frequencies[index] < minimumHz || frequencies[index] > maximumHz)
             continue;
-        const auto x = logX (frequencies[index], minimumHz, maximumHz, area);
-        const auto y = dbY (static_cast<double> (values[index]) / divisor, area);
-        if (! started) { path.startNewSubPath (x, y); started = true; }
-        else path.lineTo (x, y);
+        trace.add ({ logX (frequencies[index], minimumHz, maximumHz, area),
+                     dbY (static_cast<double> (values[index]) / divisor, area) });
     }
-    return path;
+    return trace.path();
 }
 
 juce::Path nullableSpectrumPath (const std::vector<double>& frequencies,
@@ -103,24 +123,19 @@ juce::Path nullableSpectrumPath (const std::vector<double>& frequencies,
                                  double minimumHz, double maximumHz,
                                  juce::Rectangle<float> area)
 {
-    juce::Path path;
-    bool started = false;
+    curve_runs::Trace trace;
     const auto count = std::min (frequencies.size(), values.size());
     for (size_t index = 0; index < count; ++index)
     {
         if (! values[index] || frequencies[index] < minimumHz || frequencies[index] > maximumHz)
         {
-            started = false;
+            trace.gap();
             continue;
         }
-        const auto point = juce::Point<float> {
-            logX (frequencies[index], minimumHz, maximumHz, area),
-            dbY (static_cast<double> (*values[index]) / 1000.0, area),
-        };
-        if (! started) { path.startNewSubPath (point); started = true; }
-        else path.lineTo (point);
+        trace.add ({ logX (frequencies[index], minimumHz, maximumHz, area),
+                     dbY (static_cast<double> (*values[index]) / 1000.0, area) });
     }
-    return path;
+    return trace.path();
 }
 
 // The curves of the chart that are not profile summaries, as it draws them.
@@ -157,13 +172,22 @@ bool drawSpectrum (juce::Graphics& g, juce::Rectangle<float> bounds,
     const double minimumHz = 20.0;
     const double maximumHz = lowOnly ? 300.0 : 20'000.0;
     // C の Cue の値があれば「Cue 対 A の同じ長さの直近」を同じ定義・同じ音量で比べる。
-    if (state.separateComparisons && state.comparisonSlot == 2 && state.cueKirin)
+    if (state.separateComparisons && state.comparisonSlot == 2
+        && (state.cueKirin || (limitedReference (state.sourceSampleRateHz) && aSpectrumReady (state))))
     {
         const juce::String heading = lowOnly ? "LOW FREQUENCY" : "SPECTRUM";
-        const auto cueArea = chartArea (g, bounds, heading, cueChartLegend (bounds, heading, state, presentation), presentation, window,
-                                        AWindowControl::arrowWidth);
+        auto cueArea = chartArea (g, bounds, heading, cueChartLegend (bounds, heading, state, presentation), presentation, window,
+                                  AWindowControl::arrowWidth, &state);
+        const bool insideBands = ! lowOnly && presentation.logicalWidth >= 600
+            && cueComparisonWindowReady (state) && std::isfinite (chartGainDb (state));
         paintFrequencyTicks (g, cueArea, minimumHz, maximumHz, presentation);  // どこが何 Hz か（2026-10-04）
-        if (paintCueSpectrum (g, cueArea, state, minimumHz, maximumHz, presentation)) return true;
+        if (paintCueSpectrum (g, cueArea, state, minimumHz, maximumHz, presentation))
+        {
+            auto bandRow = cueArea.withTrimmedBottom (14.0f).withTrimmedTop (juce::jmax (0.0f, cueArea.getHeight() - 30.0f));
+            // Keep the measured tooltip above the optional numerical overlay.
+            if (insideBands && ! cueArea.contains (state.chartPointer)) paintInsideCBands (g, bandRow, state, presentation);
+            return true;
+        }
         unavailable (g, cueArea, presentation);
         return false;
     }
@@ -204,8 +228,7 @@ bool drawSpectrum (juce::Graphics& g, juce::Rectangle<float> bounds,
         && state.liveSpectrumMinimumHz > 0.0f
         && state.liveSpectrumMaximumHz > state.liveSpectrumMinimumHz)
     {
-        juce::Path live;
-        bool started = false;
+        curve_runs::Trace live;
         const auto count = state.liveSpectrumDbfs.size();
         for (size_t index = 0; index < count; ++index)
         {
@@ -217,11 +240,10 @@ bool drawSpectrum (juce::Graphics& g, juce::Rectangle<float> bounds,
                 logX (frequency, minimumHz, maximumHz, area),
                 dbY (state.liveSpectrumDbfs[index], area),
             };
-            if (! started) { live.startNewSubPath (point); started = true; }
-            else live.lineTo (point);
+            live.add (point);
         }
         g.setColour (COL_FLORA_BR.withAlpha (0.92f));
-        g.strokePath (live, juce::PathStrokeType (1.25f));
+        g.strokePath (live.path(), juce::PathStrokeType (1.25f));
         drew = true;
     }
     if (! drew) unavailable (g, area, presentation);
@@ -320,11 +342,10 @@ bool drawTimeline (juce::Graphics& g, juce::Rectangle<float> bounds,
         unavailable (g, area, presentation);
         return false;
     }
-    juce::Path path;
-    bool started = false;
+    curve_runs::Trace path;
     for (size_t index = 0; index < series->size(); ++index)
     {
-        if (! (*series)[index]) { started = false; continue; }
+        if (! (*series)[index]) { path.gap(); continue; }
         const auto normalized = juce::jlimit (0.0, 1.0,
             (static_cast<double> (*(*series)[index]) - minimum) / (maximum - minimum));
         const auto point = juce::Point<float> {
@@ -332,11 +353,10 @@ bool drawTimeline (juce::Graphics& g, juce::Rectangle<float> bounds,
                               / static_cast<float> (std::max<size_t> (1, series->size() - 1)),
             area.getBottom() - static_cast<float> (normalized) * area.getHeight(),
         };
-        if (! started) { path.startNewSubPath (point); started = true; }
-        else path.lineTo (point);
+        path.add (point);
     }
     g.setColour (COL_SPECTRUM_DELTA.withAlpha (0.88f));
-    g.strokePath (path, juce::PathStrokeType (1.35f));
+    g.strokePath (path.path(), juce::PathStrokeType (1.35f));
     return true;
 }
 
@@ -352,18 +372,17 @@ bool drawTransient (juce::Graphics& g, juce::Rectangle<float> bounds, const Stat
         return false;
     }
     const auto& values = state.detailedMeasurement->transient->onsetStrengthQ15;
-    juce::Path path;
-    path.startNewSubPath (area.getX(), area.getBottom());
+    curve_runs::Trace path;
     for (size_t index = 0; index < values.size(); ++index)
     {
         const auto x = area.getX() + area.getWidth() * static_cast<float> (index)
                                   / static_cast<float> (std::max<size_t> (1, values.size() - 1));
         const auto y = area.getBottom() - area.getHeight()
             * static_cast<float> (values[index]) / 32'767.0f;
-        path.lineTo (x, y);
+        path.add ({ x, y });
     }
     g.setColour (COL_SPECTRUM_DELTA.withAlpha (0.86f));
-    g.strokePath (path, juce::PathStrokeType (1.2f));
+    g.strokePath (path.path(), juce::PathStrokeType (1.2f));
     return true;
 }
 
@@ -383,10 +402,18 @@ void paintOne (juce::Graphics& g, juce::Rectangle<float> area,
     else drawTimeline (g, area, state, binding, presentation, window);
 }
 
-size_t visibleViews (const State& state)
+size_t visibleViewIndex (const State& state, presentation::Context context, size_t index)
+{
+    if (state.separateComparisons && state.comparisonSlot == 2 && state.checkDetailsOpen
+        && context.density == observatory::Density::standard && ! state.viewBindings.empty())
+        return static_cast<size_t> (juce::jlimit (0, static_cast<int> (std::min<size_t> (3, state.viewBindings.size())) - 1, state.checkChartIndex));
+    return index;
+}
+
+size_t visibleViews (const State& state, presentation::Context context)
 {
     const auto count = std::min<size_t> (3, state.viewBindings.size());
-    return state.separateComparisons && state.comparisonSlot == 2 && ! state.checkDetailsOpen
+    return state.separateComparisons && state.comparisonSlot == 2 && (! state.checkDetailsOpen || context.density == observatory::Density::standard)
         ? std::min<size_t> (1, count) : count;
 }
 
@@ -404,17 +431,23 @@ std::array<juce::Rectangle<float>, 3> visibleCells (juce::Rectangle<float> area,
 }
 }
 
+size_t referencePrimaryViewIndex (const State& state, presentation::Context context) noexcept
+{
+    return visibleViewIndex (state, context, 0);
+}
+
 std::array<juce::Rectangle<int>, 3> referenceAWindowAreas (juce::Rectangle<float> area, const State& state,
                                                            presentation::Context presentation)
 {
     std::array<juce::Rectangle<int>, 3> areas {};
-    if (! configuredReferenceViewsFit (area, state) || ! state.separateComparisons || state.comparisonSlot != 2 || ! state.cueKirin)
+    if (! configuredReferenceViewsFit (area, state) || ! state.separateComparisons || state.comparisonSlot != 2
+        || (! state.cueKirin && ! (limitedReference (state.sourceSampleRateHz) && aSpectrumReady (state))))
         return areas;
-    const auto count = visibleViews (state);
+    const auto count = visibleViews (state, presentation);
     const auto cells = visibleCells (area, count, state);
     for (size_t index = 0; index < count; ++index)
     {
-        const auto& binding = state.viewBindings[index];
+        const auto& binding = state.viewBindings[visibleViewIndex (state, presentation, index)];
         if (binding != "spectrum_full" && binding != "spectrum_low") continue;
         const juce::String heading = binding == "spectrum_low" ? "LOW FREQUENCY" : "SPECTRUM";
         areas[index] = referenceHeaderFirstCell (cells[index], heading, cueChartLegend (cells[index], heading, state, presentation),
@@ -433,7 +466,7 @@ bool paintConfiguredReferenceViews (juce::Graphics& g, juce::Rectangle<float> ar
 {
     if (! configuredReferenceViewsFit (area, state))
         return false;
-    const auto count = visibleViews (state);
+    const auto count = visibleViews (state, presentation);
     const auto cells = visibleCells (area, count, state);
     {
         const juce::Graphics::ScopedSaveState saved (g);
@@ -445,7 +478,7 @@ bool paintConfiguredReferenceViews (juce::Graphics& g, juce::Rectangle<float> ar
         window_material::paintInterior (g, area, area);
     }
     for (size_t index = 0; index < count; ++index)
-        paintOne (g, cells[index], state, state.viewBindings[index], presentation, area);
+        paintOne (g, cells[index], state, state.viewBindings[visibleViewIndex (state, presentation, index)], presentation, area);
     return true;
 }
 }

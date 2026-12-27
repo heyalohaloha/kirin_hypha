@@ -1,0 +1,219 @@
+plan	ordinal_0based	recipe	nominal_hz_not_actual	input_cdbfs	repeats	source	status
+QUICK	0	Safety			1	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	1	Sync			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	2	Sweep			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	3	Pink			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	4	Gain	100.79368399158986	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	5	Gain	100.79368399158986	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	6	Gain	100.79368399158986	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	7	Gain	1015.9366732596479	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	8	Gain	1015.9366732596479	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	9	Gain	1015.9366732596479	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	10	Gain	8127.493386077178	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	11	Gain	8127.493386077178	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	12	Gain	8127.493386077178	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	13	Static	1000	-4200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	14	Static	1000	-3600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	15	Static	1000	-3000	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	16	Static	1000	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	17	Static	1000	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	18	Static	1000	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	19	Static	1000	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	20	Static	1000	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	21	AttackRelease			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	22	Step			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	23	Harmonics18			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	24	HarmonicSweep			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	25	Smpte			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	26	Alias			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	27	Left			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	28	Right			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	29	Mid			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	30	Side			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	31	Loudness			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	32	TruePeak			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+QUICK	33	Cpu			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	0	Safety			1	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	1	Sync			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	2	Sweep			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	3	Pink			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	4	Gain	25.198420997897465	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	5	Gain	25.198420997897465	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	6	Gain	25.198420997897465	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	7	Gain	25.198420997897465	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	8	Gain	25.198420997897465	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	9	Gain	31.748021039363987	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	10	Gain	31.748021039363987	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	11	Gain	31.748021039363987	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	12	Gain	31.748021039363987	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	13	Gain	31.748021039363987	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	14	Gain	40.0	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	15	Gain	40.0	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	16	Gain	40.0	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	17	Gain	40.0	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	18	Gain	40.0	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	19	Gain	50.39684199579493	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	20	Gain	50.39684199579493	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	21	Gain	50.39684199579493	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	22	Gain	50.39684199579493	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	23	Gain	50.39684199579493	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	24	Gain	63.49604207872798	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	25	Gain	63.49604207872798	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	26	Gain	63.49604207872798	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	27	Gain	63.49604207872798	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	28	Gain	63.49604207872798	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	29	Gain	80.0	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	30	Gain	80.0	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	31	Gain	80.0	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	32	Gain	80.0	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	33	Gain	80.0	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	34	Gain	100.79368399158986	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	35	Gain	100.79368399158986	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	36	Gain	100.79368399158986	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	37	Gain	100.79368399158986	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	38	Gain	100.79368399158986	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	39	Gain	126.99208415745595	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	40	Gain	126.99208415745595	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	41	Gain	126.99208415745595	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	42	Gain	126.99208415745595	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	43	Gain	126.99208415745595	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	44	Gain	160.0	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	45	Gain	160.0	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	46	Gain	160.0	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	47	Gain	160.0	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	48	Gain	160.0	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	49	Gain	201.58736798317972	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	50	Gain	201.58736798317972	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	51	Gain	201.58736798317972	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	52	Gain	201.58736798317972	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	53	Gain	201.58736798317972	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	54	Gain	253.9841683149119	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	55	Gain	253.9841683149119	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	56	Gain	253.9841683149119	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	57	Gain	253.9841683149119	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	58	Gain	253.9841683149119	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	59	Gain	320.0	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	60	Gain	320.0	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	61	Gain	320.0	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	62	Gain	320.0	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	63	Gain	320.0	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	64	Gain	403.1747359663593	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	65	Gain	403.1747359663593	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	66	Gain	403.1747359663593	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	67	Gain	403.1747359663593	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	68	Gain	403.1747359663593	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	69	Gain	507.96833662982397	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	70	Gain	507.96833662982397	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	71	Gain	507.96833662982397	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	72	Gain	507.96833662982397	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	73	Gain	507.96833662982397	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	74	Gain	640.0	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	75	Gain	640.0	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	76	Gain	640.0	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	77	Gain	640.0	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	78	Gain	640.0	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	79	Gain	806.3494719327186	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	80	Gain	806.3494719327186	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	81	Gain	806.3494719327186	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	82	Gain	806.3494719327186	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	83	Gain	806.3494719327186	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	84	Gain	1015.9366732596479	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	85	Gain	1015.9366732596479	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	86	Gain	1015.9366732596479	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	87	Gain	1015.9366732596479	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	88	Gain	1015.9366732596479	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	89	Gain	1280.0	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	90	Gain	1280.0	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	91	Gain	1280.0	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	92	Gain	1280.0	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	93	Gain	1280.0	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	94	Gain	1612.6989438654373	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	95	Gain	1612.6989438654373	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	96	Gain	1612.6989438654373	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	97	Gain	1612.6989438654373	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	98	Gain	1612.6989438654373	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	99	Gain	2031.8733465192959	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	100	Gain	2031.8733465192959	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	101	Gain	2031.8733465192959	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	102	Gain	2031.8733465192959	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	103	Gain	2031.8733465192959	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	104	Gain	2560.0	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	105	Gain	2560.0	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	106	Gain	2560.0	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	107	Gain	2560.0	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	108	Gain	2560.0	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	109	Gain	3225.3978877308746	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	110	Gain	3225.3978877308746	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	111	Gain	3225.3978877308746	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	112	Gain	3225.3978877308746	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	113	Gain	3225.3978877308746	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	114	Gain	4063.7466930385917	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	115	Gain	4063.7466930385917	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	116	Gain	4063.7466930385917	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	117	Gain	4063.7466930385917	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	118	Gain	4063.7466930385917	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	119	Gain	5120.0	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	120	Gain	5120.0	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	121	Gain	5120.0	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	122	Gain	5120.0	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	123	Gain	5120.0	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	124	Gain	6450.795775461753	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	125	Gain	6450.795775461753	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	126	Gain	6450.795775461753	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	127	Gain	6450.795775461753	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	128	Gain	6450.795775461753	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	129	Gain	8127.493386077178	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	130	Gain	8127.493386077178	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	131	Gain	8127.493386077178	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	132	Gain	8127.493386077178	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	133	Gain	8127.493386077178	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	134	Gain	10240.0	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	135	Gain	10240.0	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	136	Gain	10240.0	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	137	Gain	10240.0	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	138	Gain	10240.0	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	139	Gain	12901.591550923506	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	140	Gain	12901.591550923506	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	141	Gain	12901.591550923506	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	142	Gain	12901.591550923506	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	143	Gain	12901.591550923506	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	144	Gain	16254.986772154356	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	145	Gain	16254.986772154356	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	146	Gain	16254.986772154356	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	147	Gain	16254.986772154356	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	148	Gain	16254.986772154356	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	149	Static	1000	-3600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	150	Static	1000	-3300	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	151	Static	1000	-3000	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	152	Static	1000	-2700	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	153	Static	1000	-2400	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	154	Static	1000	-2100	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	155	Static	1000	-1800	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	156	Static	1000	-1500	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	157	Static	1000	-1200	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	158	Static	1000	-900	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	159	Static	1000	-600	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	160	Static	1000	-300	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	161	Static	1000	0	3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	162	AttackRelease			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	163	Step			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	164	Burst			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	165	Harmonics18			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	166	Harmonics6			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	167	NoiseFloor			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	168	Thdn			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	169	Smpte			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	170	TwinTone			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	171	HarmonicSweep			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	172	Alias			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	173	Left			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	174	Right			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	175	Mid			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	176	Side			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	177	Loudness			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	178	TruePeak			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	179	TruePeakPair			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	180	Cpu			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	181	LowHarmonics			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	182	LowModulation			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed
+FULL	183	LowStep			3	measure_auto_refinement.rs:71–149;measure_auto_session.rs:31–44	stage_only_numeric_metrics_unclosed

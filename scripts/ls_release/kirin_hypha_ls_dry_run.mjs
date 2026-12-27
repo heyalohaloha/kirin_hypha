@@ -21,6 +21,7 @@ Options:
                               Start from ${STATE_TEMPLATE}.
   --with-apple-verification   Run pkgutil/spctl/stapler verification on PKGs.
   --with-ls-api               Read product, variant and file metadata through the LS API.
+  --without-ls-targets        Verify the PKG only; the release does not use Lemon Squeezy.
   --print-artifacts-json      Print current artifact values for manual state updates.
   --json                      Output machine-readable JSON.
   --help                      Show this help.
@@ -32,6 +33,7 @@ export function parseArgs(argv) {
     state: null,
     withAppleVerification: false,
     withLsApi: false,
+    withoutLsTargets: false,
     printArtifactsJson: false,
     json: false,
     help: false,
@@ -47,6 +49,8 @@ export function parseArgs(argv) {
       opts.withAppleVerification = true;
     } else if (arg === '--with-ls-api') {
       opts.withLsApi = true;
+    } else if (arg === '--without-ls-targets') {
+      opts.withoutLsTargets = true;
     } else if (arg === '--print-artifacts-json') {
       opts.printArtifactsJson = true;
     } else if (arg === '--json') {
@@ -57,6 +61,7 @@ export function parseArgs(argv) {
       throw new Error(`unknown option: ${arg}`);
     }
   }
+  if (opts.withoutLsTargets && opts.withLsApi) throw new Error('--without-ls-targets cannot read the LS API');
   if (!opts.help && !opts.state) {
     throw new Error(`--state is required; copy ${STATE_TEMPLATE} to an ignored release_state/*.state.json file`);
   }
@@ -319,7 +324,7 @@ async function main() {
 
   const currentArtifacts = verifyLocal(state, checks);
   if (opts.withAppleVerification) verifyAppleArtifacts(state, checks);
-  const lsProducts = verifyLsTargetsState(state, checks);
+  const lsProducts = opts.withoutLsTargets ? [] : verifyLsTargetsState(state, checks);
   if (opts.withLsApi) checks.push(...await lsApiChecks(lsProducts, currentArtifacts));
   if (opts.printArtifactsJson) console.log(JSON.stringify(currentArtifacts, null, 2));
 

@@ -29,10 +29,10 @@ Signing and release qualification retain their independent mandatory gates.
 
 For the complete workflow **through the homepage update**, use the same entry's
 [`--release` mode](../hypha_release_entry.md). It coordinates the approved signing/notarization
-producers, same-commit Windows installer, the acceptance steps, Lemon Squeezy verification,
-immutable GitHub Release, EN/JA homepage links, staged production deployment and public download
-hash checks. Human host and Lemon Squeezy checkpoints and explicit publication authorization remain
-mandatory.
+producers, same-commit Windows installer, exact signed host acceptance, GitHub Releases,
+the English and Japanese homepage, and public download hash checks. The 1.1.60 route does not
+use Lemon Squeezy. Follow the normal no-LS route through postrelease, and keep human host
+checks and explicit publication authorization.
 
 ```bash
 node scripts/build_hypha.mjs --release --help

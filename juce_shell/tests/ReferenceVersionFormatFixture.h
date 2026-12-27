@@ -5,12 +5,14 @@
 namespace hypha::tests::version_formats
 {
 inline juce::var publish (const juce::File& root, const juce::AudioBuffer<float>& original,
-                         int rate, bool flac, int delay, int number, float addedTone = 0.0f)
+                         int rate, bool flac, int delay, int number, float addedTone = 0.0f,
+                         juce::File alternate = {})
 {
     const auto version = juce::String::repeatedString (juce::String (number), 8)
         + "-3333-4333-8333-333333333333";
     const juce::String recording = "22222222-2222-4222-8222-222222222222";
-    const auto file = root.getChildFile ("version-" + juce::String (number) + (flac ? ".flac" : ".wav"));
+    const auto file = alternate == juce::File()
+        ? root.getChildFile ("version-" + juce::String (number) + (flac ? ".flac" : ".wav")) : alternate;
     const int ratio = rate / 48000;
     juce::AudioBuffer<float> pcm (2, original.getNumSamples() * ratio + delay);
     pcm.clear();

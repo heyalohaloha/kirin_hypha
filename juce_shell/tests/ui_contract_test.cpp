@@ -212,9 +212,6 @@ int main()
     static_assert (KIRIN_PAIR_STATUS_UNPAIRED == 0u);
     static_assert (KIRIN_PAIR_STATUS_WAITING == 1u);
     static_assert (KIRIN_PAIR_STATUS_PAIRED == 2u);
-    static_assert (KIRIN_KEEP_PHASE_IDLE == 0u);
-    static_assert (KIRIN_KEEP_PHASE_PREPARING == 1u);
-    static_assert (KIRIN_KEEP_PHASE_ARMED == 2u);
     static_assert (KIRIN_DELTA_MODE_ACTIVE == 0u);
     static_assert (KIRIN_DELTA_MODE_STALE == 1u);
     static_assert (KIRIN_DELTA_MODE_NO_PRE == 2u);
@@ -288,6 +285,23 @@ int main()
     // remain Active and feed zero samples through the meter; one complete LUFS-S window of silence
     // ends the grace. Transport/Record exclusion resets the gate immediately.
     signalState::WatchSilenceGate silenceGate;
+    {
+        using Host = signalState::HostComponentActivation;
+        const auto started = Host::Clock::time_point {};
+        Host host;
+        const auto first = host.stamp (started);
+        host.observe (false, started + std::chrono::seconds (1));
+        const auto off = host.stamp (started + std::chrono::seconds (1));
+        host.observe (false, started + std::chrono::milliseconds (1150));
+        const auto restored = host.stamp (started + std::chrono::milliseconds (1200));
+        if (! first.active || off.active || off.offAgeNanos != 0 || off.generation <= first.generation
+            || restored.active || restored.generation != off.generation || restored.offAgeNanos != 200'000'000)
+            return 1;
+        host.observe (true, started + std::chrono::milliseconds (1201));
+        const auto resumed = host.stamp (started + std::chrono::milliseconds (1201));
+        if (! resumed.active || resumed.generation <= restored.generation || resumed.offAgeNanos != 0)
+            return 1;
+    }
     static_assert (signalState::WatchSilenceGate::eligible (false, false, true));
     static_assert (! signalState::WatchSilenceGate::eligible (true, false, true));
     static_assert (! signalState::WatchSilenceGate::eligible (false, true, true));

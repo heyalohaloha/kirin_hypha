@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HyphaDisplayNumber.h"
 #include "HyphaBlindResultImage.h"
 #include "HyphaBlindScreen.h"
 
@@ -16,15 +17,15 @@ inline blind_ui::Screen captureScreen (const Facts& facts)
     screen.audible = facts.selected;
     const auto nameA = cleanName (facts.nameA, defaultName (facts.candidate, false));
     const auto nameB = cleanName (facts.nameB, defaultName (facts.candidate, true));
-    screen.sourceOne = "1: " + (facts.firstPre ? nameA : nameB);
-    screen.sourceTwo = "2: " + (facts.firstPre ? nameB : nameA);
+    screen.sourceOne = facts.showAssignment ? "1: " + (facts.firstPre ? nameA : nameB) : juce::String ("SOURCE 1");
+    screen.sourceTwo = facts.showAssignment ? "2: " + (facts.firstPre ? nameB : nameA) : juce::String ("SOURCE 2");
     if (facts.preference.total() > 0)
     {
         screen.preferenceResultText = blind_preference::summaryLine (facts.preference, facts.candidate, nameA, nameB, true);
         const auto chance = blind_preference::probabilityLine (facts.preference);
         if (chance.isNotEmpty()) screen.preferenceResultText += "\n" + chance;
     }
-    else if (facts.guess == 1 || facts.guess == 2)
+    else if (facts.showAssignment && (facts.guess == 1 || facts.guess == 2))
     {
         screen.guessShown = true;
         screen.guessAnswer = facts.guess;
@@ -36,8 +37,10 @@ inline blind_ui::Screen captureScreen (const Facts& facts)
     cleaned.nameA = nameA;
     cleaned.nameB = nameB;
     juce::StringArray notes;
-    if (facts.loweredDb > 0.05) notes.add (i18n::tr ("Lowered " + juce::String (facts.loweredDb, 1) + " dB to avoid clipping"));
+    if (facts.loweredDb > 0.05) notes.add (i18n::tr ("Lowered " + hypha::display_number::fixedAscii (facts.loweredDb, 1) + " dB to avoid clipping"));
     if (facts.note.isNotEmpty()) notes.add (detail::noteWithNames (cleaned));
+    if (facts.preference.total() > 0 && !facts.showAssignment)
+        notes.add (i18n::tr ("Only answered rounds count. The unanswered sources stay anonymous."));
     if (screen.preferenceResultText.isNotEmpty())
         screen.preferenceResultNote = notes.joinIntoString ("\n");
     else if (notes.size() > 0)

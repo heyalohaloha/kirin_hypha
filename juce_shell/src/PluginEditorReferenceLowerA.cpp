@@ -15,11 +15,11 @@ void KirinHyphaEditor::approveOfferedLowerA (const hypha::reference_audition::Lo
     const auto result = processorRef.approveReferenceLowerA (offer);
     if (result == Approval::lowered) return;
     if (result == Approval::postInUse)
-        showToast ("PRE / POST LISTEN is using POST. End it or press RETURN, then press the role again.");
+        showRefusal ("PRE / POST LISTEN is using POST. End it or press RETURN, then press the role again.");
     else if (result == Approval::stale)
-        showToast ("The offer changed. Press the role again.");
+        showRefusal ("The choice changed. Press again.");
     else
-        showToast ("A was not lowered. Press the role again.");
+        showRefusal ("A was not lowered. Press the role again.");
 }
 
 // 下げている量（読みは下げた後の A の基準にする）と、見ているページの役の承認を状態に入れる。承認の申し出は見ている

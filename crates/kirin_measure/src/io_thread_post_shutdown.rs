@@ -2,8 +2,6 @@
 
 use std::sync::{Arc, Mutex, RwLock};
 
-use crate::all_keep_signal;
-use crate::all_stop_signal;
 use crate::engine::SessionSummary;
 use crate::record::RecordStateMachine;
 use crate::record_signal;
@@ -28,7 +26,8 @@ pub(super) fn shutdown_post_io(
     if let Some(mut ctx) = recording {
         // The Measure Thread is also tearing down, so this is an instant check with no wait.
         let sealed = record_sm.seal() > ctx.seal_at_start;
-        let summary = take_session_summary(session_summary);
+        // A seal, not a populated shared slot, makes the summary final (see close::final_record_summary).
+        let summary = take_session_summary(session_summary).filter(|_| sealed);
         ctx.writer.add_integrity_reason("lifecycle_shutdown");
         if !sealed {
             ctx.writer.mark_integrity_degraded();
@@ -39,11 +38,12 @@ pub(super) fn shutdown_post_io(
 
     let final_iid = super::identity::read_instance_id_arc(instance_id);
     let final_project_hash = super::identity::read_project_hash_arc(project_hash);
-    // Do not delete post.json, temp siblings, or the instance directory here.
+    // Do not delete post.json, temp siblings, or the instance directory here by path.
     // Pluginval and some DAWs can tear down and recreate the same restored instance_id quickly;
-    // deleting this path can remove the replacement IO thread's live write.
-    // Dropping this thread's unique WatchSnapshotLease makes the old snapshot immediately
-    // invisible, while legacy readers/snapshots keep the mtime expiry path.
+    // deleting the shared path blindly can remove the replacement IO thread's live write.
+    // Dropping this thread's unique WatchSnapshotLease removes only what still names this owner,
+    // and only while no other runtime holds the directory (`instance_residue`). Legacy readers
+    // keep the mtime expiry path.
 
     match StoragePaths::default_platform() {
         Ok(paths) => {
@@ -76,35 +76,9 @@ pub(super) fn shutdown_post_io(
                 }
             }
 
-            match all_keep_signal::delete_broadcast(
-                &paths.plugin_data_dir(),
-                &final_project_hash,
-                &final_iid,
-            ) {
-                Ok(()) => log::info!(
-                    "[POST shutdown #4 broadcast] delete_broadcast succeeded: instance={}",
-                    final_iid
-                ),
-                Err(error) => log::warn!(
-                    "[POST shutdown #4 broadcast] delete_broadcast failed: {:?}",
-                    error
-                ),
-            }
-
-            match all_stop_signal::delete_stop_broadcast(
-                &paths.plugin_data_dir(),
-                &final_project_hash,
-                &final_iid,
-            ) {
-                Ok(()) => log::info!(
-                    "[POST shutdown #4 stop_broadcast] delete_stop_broadcast succeeded: instance={}",
-                    final_iid
-                ),
-                Err(error) => log::warn!(
-                    "[POST shutdown #4 stop_broadcast] delete_stop_broadcast failed: {:?}",
-                    error
-                ),
-            }
+            // A Stop is an instruction for peers, not an originator-owned live lease.
+            // Leave it readable after this instance exits. Receivers independently check
+            // the exact generation (or the existing bounded legacy freshness interval).
         }
         Err(error) => log::warn!("[POST cleanup #4] StoragePaths error: {:?}", error),
     }

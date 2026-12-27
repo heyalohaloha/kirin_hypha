@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::pre_discovery::PostDiscoveryState;
 use crate::storage::PlatformPaths;
 
-use crate::io_thread_post::tick::run_tick;
+use crate::io_thread_post::tick::{run_tick, WatchLatch};
 
 #[path = "io_thread_post_record_delta.rs"]
 mod record_delta;
@@ -17,6 +17,12 @@ pub(super) struct PostSnapshotLocation {
     project_dir: PathBuf,
     pub(super) instance_dir: PathBuf,
     post_file: PathBuf,
+    pub(super) watch_bound: bool,
+}
+
+pub(super) enum PostCycle {
+    Ordinary { comparison_audition_active: bool },
+    Watch,
 }
 
 pub(super) struct PostSnapshotPublisher {
@@ -56,13 +62,16 @@ impl PostSnapshotPublisher {
         let project_dir = self.kirin_root.join(&*guarded_project);
         let instance_dir = project_dir.join(&*guarded_instance);
         let post_file = instance_dir.join("post.json");
-        if let Err(error) = self.watch_lease.bind(&instance_dir) {
-            log::warn!("[IOThread POST] watch lease bind error: {}", error);
-        }
+        let watch_bound = self
+            .watch_lease
+            .bind(&instance_dir)
+            .map_err(|error| log::warn!("[IOThread POST] watch lease bind error: {}", error))
+            .is_ok();
         PostSnapshotLocation {
             project_dir,
             instance_dir,
             post_file,
+            watch_bound,
         }
     }
 
@@ -72,10 +81,22 @@ impl PostSnapshotPublisher {
         runtime: &PostObservationRuntime,
         identity: &PostObservationIdentity,
         pair: &PostPairSnapshot,
-        latched_pre: &std::sync::Arc<std::sync::Mutex<Option<crate::LatchedPre>>>,
-        comparison_audition_active: bool,
+        latched_pre: WatchLatch<'_>,
+        cycle: PostCycle,
     ) -> bool {
         let (recording, stable_generation) = runtime.stable_record_generation();
+        let (comparison_audition_active, stable_generation) = match cycle {
+            PostCycle::Ordinary {
+                comparison_audition_active,
+            } => (comparison_audition_active, stable_generation),
+            PostCycle::Watch => (
+                runtime
+                    .comparison_audition_active
+                    .load(std::sync::atomic::Ordering::Acquire),
+                None,
+            ),
+        };
+        let mut observation = None;
         let written = match run_tick(
             &location.project_dir,
             &self.kirin_root,
@@ -97,32 +118,39 @@ impl PostSnapshotPublisher {
             recording,
             latched_pre,
             comparison_audition_active,
+            if location.watch_bound {
+                runtime.watch_display.as_deref()
+            } else {
+                None
+            },
+            stable_generation.map(|_| &mut observation),
         ) {
-            Ok(()) => true,
+            Ok(written) => written,
             Err(error) => {
                 log::warn!("[IOThread POST] tick error: {}", error);
                 false
             }
         };
 
-        if written {
-            if let Some(generation) = stable_generation {
-                let delta = crate::sync_recovery::lock_recover(
-                    &runtime.delta_result,
-                    "POST Record display delta",
-                )
-                .clone();
+        if let (true, Some(generation), Some(observed)) = (written, stable_generation, observation)
+        {
+            let pair = observed.pair.as_ref();
+            // These values were cloned under the existing exact Commit; a replacement
+            // discovered during IO is never allowed to label them.
+            if latched_pre.still_attributes_to(observed.pair_generation, pair) {
                 let delta = self.record_delta.resolve(
                     generation,
-                    delta,
+                    observed.delta,
                     self.meter_history.as_deref(),
                     runtime.record_sm.record_delta_boundary(generation),
                 );
-                runtime.record_sm.publish_record_display_delta(
-                    generation,
-                    delta,
-                    crate::paired_pre_instance_id(latched_pre),
-                );
+                if latched_pre.still_attributes_to(observed.pair_generation, pair) {
+                    runtime.record_sm.publish_record_display_delta(
+                        generation,
+                        delta,
+                        observed.pair,
+                    );
+                }
             }
         }
 

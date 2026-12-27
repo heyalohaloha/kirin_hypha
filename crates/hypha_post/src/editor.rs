@@ -16,7 +16,6 @@
 //! Record時は左列=Δ、右列=絶対値。NoPre時はΔが`---`、右列はPOST絶対値で埋める。
 //! ペアリング表示は pair_label から取得（サブ3 で IO Thread から配信）。
 //!
-//! - `Keep` → PRE候補0件/排他違反はtoast、成功時は`try_enter_record` → `write_pending`
 //! - `Stop` → `record_sm.exit_record()` + reasoned `mark_released`
 //! - Sense hint → `open::that(SENSE_UPSELL_URL)` でブラウザ起動
 //!
@@ -30,23 +29,20 @@ use hypha_gui::{
     val_color, BackgroundTexture, PlaybackMaxTracker, BG, COL_FLORA, COL_FLORA_BRIGHT, COL_MUTED,
     COL_NORMAL,
 };
+#[cfg(test)]
+use kirin_measure::format_pair_label;
 use kirin_measure::reservation; // B-127 (G-115-365): egui parity — per-pairing O_EXCL frame
 use kirin_measure::{
-    all_keep_signal_path, all_stop_signal_path, count_distinct_pairings, current_host_process_id,
-    delete_broadcast, enumerate_live_pre_pair_choices_for_post_project_in_session,
-    enumerate_owned_post_pair_candidates_for_operation_group,
-    enumerate_ready_post_pair_candidates_for_operation_group, exit_record_preserve_pair,
-    format_pair_label, live_post_project_uuids_for_operation_group, load_signal_state,
-    lookup_section_label, mark_released_with_reason, pair_lock_active, pair_owner_instance_dir,
+    all_stop_signal_path, current_host_process_id,
+    enumerate_live_pre_pair_choices_for_post_project_in_session,
+    enumerate_owned_post_pair_candidates_for_operation_group, exit_record_preserve_pair,
+    live_post_project_uuids_for_operation_group, load_signal_state, lookup_section_label,
+    mark_released_with_reason, pair_lock_active, pair_owner_instance_dir,
     pair_status_from_owned_binding_with_intent, pair_status_or_last_known, read_current_v2_preset,
-    resolve_arm_target_for_post_project_in_session, sanitize_name, show_save_button,
-    show_stop_record_button, write_broadcast_for_generation,
-    write_pending_claiming_expected_and_clock_for_generation, write_stop_broadcast,
-    CaptureGeneration, CaptureGenerationMember, CaptureGenerationTransaction, DeltaMode,
-    DeltaResult, DeltaSnapshot, LatchedPre, License, LiveLicense, LivenessEvaluator, MeasureResult,
+    sanitize_name, show_stop_record_button, write_stop_broadcast, DeltaMode, DeltaResult,
+    DeltaSnapshot, LatchedPre, License, LiveLicense, LivenessEvaluator, MeasureResult,
     PairOwnershipBinding, PairOwnershipLease, PairStatus, PlatformPaths, PostCandidate,
     PreCandidate, PresetFileV2, RecordStateMachine, ReleaseReason, SignalState, StoragePaths,
-    CAPTURE_PRODUCER_READY_TIMEOUT, MAX_ACTIVE_PER_PROJECT, SENSE_RECORD_HINT, SENSE_UPSELL_URL,
 };
 use nih_plug::prelude::Editor;
 use nih_plug_egui::{
@@ -54,7 +50,7 @@ use nih_plug_egui::{
     egui::{self, Grid, Key, Label, RichText, Sense, Stroke, TextEdit, TextStyle, Vec2},
     EguiState,
 };
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock, Weak};
 use std::time::Duration;
 
@@ -147,25 +143,19 @@ fn replace_pair_selection(
     claimed_at: f64,
     new_latch: Option<LatchedPre>,
 ) {
-    // Keep the selector write-locked until both exact-instance slots have been
-    // detached. IO readers can therefore observe either the complete old
-    // binding or the complete new unbound selector, never a new name carrying
-    // the previous PRE instance.
+    // Keep the selector write guard through exact locator, time, and revision publication.
     let mut name = state
         .pair_pre_name
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if *name == new_name {
-        let requested_exact = new_latch.as_ref().map(|pre| pre.instance_id.as_str());
-        let current_exact = state
+        let current = state
             .latched_pre
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_ref()
-            .map(|pre| pre.instance_id.clone());
-        let same_exact = requested_exact.is_some() && current_exact.as_deref() == requested_exact;
-        let same_name_only =
-            requested_exact.is_none() && (!new_name.is_empty() || current_exact.is_none());
+            .unwrap_or_else(|error| error.into_inner());
+        let same_exact =
+            super::legacy_pair_revision::same_exact(new_latch.as_ref(), current.as_ref());
+        let same_name_only = new_latch.is_none() && (!new_name.is_empty() || current.is_none());
         if same_exact || same_name_only {
             return;
         }
@@ -217,10 +207,8 @@ fn replace_pair_selection(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(selected);
     }
-    *state
-        .pair_claimed_at
-        .write()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = claimed_at;
+    kirin_measure::pair_claim_index::write_pair_claimed_at(&state.pair_claimed_at, claimed_at);
+    super::legacy_pair_revision::advance_to(&state.legacy_pair_revision, &name, claimed_at);
     drop(name);
 
     if let (Some(pre), Ok(paths)) = (released_pre.as_deref(), StoragePaths::default_platform()) {
@@ -250,11 +238,6 @@ fn apply_pair_combo_dropdown_visuals(ui: &mut egui::Ui) {
 // ── Toast ─────────────────────────────────────────────────────────────────
 
 /// 一時通知（warning / 情報）。3 秒で自動消去。
-///
-/// B-027 段階 3-B α-7-4-D / Step 11: `trigger_keep_internal` を `pub(crate)` 昇格した
-/// 結果、`Option<&mut Option<Toast>>` 引数の型推論で `Toast` 型自体が crate 外側
-/// (lib.rs) からも参照される (`None` 値の型解決) ため `pub(crate)` 昇格。フィールドは
-/// 引き続き private (lib.rs 側からは Toast の構造に触らず `None` 渡しのみ)。
 pub(crate) struct Toast {
     message: String,
     until: f64,
@@ -277,8 +260,8 @@ impl Toast {
 
 pub struct PostEditorState {
     /// B-022 段階 1: chunk-restore 後の最新 instance_id を毎フレーム lazy-read するため
-    /// `Arc<RwLock<String>>` を共有保持する。trigger_keep / trigger_stop /
-    /// trigger_keep/stop の各 use site で `read_instance_id_arc(&self.instance_id)` を
+    /// 復元後も同じ Arc から instance_id を読む。
+    /// Stop で `read_instance_id_arc(&self.instance_id)` を
     /// 呼び出してから渡す。
     pub instance_id: Arc<RwLock<String>>,
     /// プロセス単位 `project_hash`（plugin_data path のルートセグメント）。
@@ -292,16 +275,15 @@ pub struct PostEditorState {
     pub measure: Arc<Mutex<MeasureResult>>,
     pub delta: Arc<Mutex<DeltaResult>>,
     pub measure_alive: Arc<AtomicBool>,
-    pub signal_state: Arc<AtomicU8>,
+    pub signal_state: Arc<kirin_measure::SignalStateWord>,
     /// Record 状態機械（サブ2-B: ボタンから操作）。
     pub record_sm: Arc<RecordStateMachine>,
     /// Record 信号が PRE から ACK されたか（false = Standby, true = Active）
     pub record_acknowledged: Arc<AtomicBool>,
-    /// ペアリング表示用ラベル。Keep 成功後は "pair: PRE_xxxxxxxx" を保持する。
+    /// 選択中のペアの表示名。
     /// Stop は Record session だけを閉じるため、この label をクリアしない。
     pub pair_label: Arc<Mutex<String>>,
-    /// trigger_keep が選定した PRE instance_id（v1.2 (a) cross-instance pair 復元キー）。
-    /// Keep 成功直後に Some へ更新し、Keep 失敗など pair 自体を破棄する経路だけ None に戻す。
+    /// 選択した PRE instance_id。
     /// POST IO Thread が `run_record_tick` で読み出して plugin_data の
     /// `paired_pre_instance_id` field に書き込む。
     pub paired_pre_target: Arc<Mutex<Option<String>>>,
@@ -330,12 +312,12 @@ pub struct PostEditorState {
     pub liveness: Arc<LivenessEvaluator>,
 
     /// B-027 段階 2: pair PRE Name (HyphaPostParams.pair_pre_name と Arc 共有)。
-    /// 編集確定時に `write()` で sanitize 後の値を書き込み、trigger_keep で
-    /// `read()` した値を `filter_candidates_by_name` の引数に渡す。
+    /// 編集確定時に sanitize 後の値を書き込む。
     pub pair_pre_name: Arc<RwLock<String>>,
 
-    /// B-108: display/keep 共有ラッチ。trigger_keep が `resolve_arm_target` で読む（io_thread と同実体）。
+    /// IO Thread と共有する表示ラッチ。
     pub latched_pre: Arc<Mutex<Option<LatchedPre>>>,
+    pub legacy_pair_revision: Arc<super::legacy_pair_revision::LegacyPairRevision>,
     /// Engine-owned pair authority shared with initial and restarted IO workers.
     pub pair_owner: Weak<PairOwnershipLease>,
 
@@ -407,6 +389,7 @@ impl PostEditorState {
             pair_release_notice: args.pair_release_notice,
             record_error_message: args.record_error_message,
             latched_pre: args.latched_pre,
+            legacy_pair_revision: args.legacy_pair_revision,
             pair_owner: args.pair_owner,
             bg: BackgroundTexture::new(),
             prev_ack: false,
@@ -433,7 +416,6 @@ struct PairMenuSnapshot {
     daw_session_id: String,
     pre_candidates: Vec<PreCandidate>,
     owned_post_candidates: Vec<PostCandidate>,
-    ready_post_count: usize,
 }
 
 fn refresh_pair_menu_snapshot_if_needed(
@@ -468,13 +450,6 @@ fn refresh_pair_menu_snapshot_if_needed(
             daw_session_id,
             current_host_process_id(),
         ),
-        ready_post_count: enumerate_ready_post_pair_candidates_for_operation_group(
-            &kirin_root,
-            project_hash,
-            daw_session_id,
-            current_host_process_id(),
-        )
-        .len(),
     };
 }
 
@@ -493,11 +468,11 @@ pub struct PostEditorArgs {
     pub measure: Arc<Mutex<MeasureResult>>,
     pub delta: Arc<Mutex<DeltaResult>>,
     pub measure_alive: Arc<AtomicBool>,
-    pub signal_state: Arc<AtomicU8>,
+    pub signal_state: Arc<kirin_measure::SignalStateWord>,
     pub record_sm: Arc<RecordStateMachine>,
     pub record_acknowledged: Arc<AtomicBool>,
     pub pair_label: Arc<Mutex<String>>,
-    /// v1.2 (a): trigger_keep が選定した PRE instance_id を IO Thread に渡す共有スロット。
+    /// 選択した PRE instance_id を IO Thread に渡す。
     pub paired_pre_target: Arc<Mutex<Option<String>>>,
     pub license: LiveLicense,
     pub preset_available: Arc<AtomicBool>,
@@ -518,8 +493,9 @@ pub struct PostEditorArgs {
     pub pair_release_notice: Arc<RwLock<Option<String>>>,
     /// B-025 Group B-2/B-3 / Gap-19/20: io_thread → GUI ステータス行通知 Arc。
     pub record_error_message: Arc<RwLock<Option<String>>>,
-    /// B-108: display/keep 共有ラッチ。
+    /// IO Thread と共有する表示ラッチ。
     pub latched_pre: Arc<Mutex<Option<LatchedPre>>>,
+    pub legacy_pair_revision: Arc<super::legacy_pair_revision::LegacyPairRevision>,
     /// Engine-owned pair authority shared with the plugin runtime.
     pub pair_owner: Weak<PairOwnershipLease>,
 }
@@ -566,11 +542,8 @@ pub fn create_post_editor(args: PostEditorArgs) -> Option<Box<dyn Editor>> {
                 .unwrap_or_default();
             let project_hash_snapshot = read_project_hash_arc(&state.project_hash);
             let post_instance_id = read_instance_id_arc(&state.instance_id);
-            let pair_claimed_at = state
-                .pair_claimed_at
-                .read()
-                .map(|value| *value)
-                .unwrap_or(0.0);
+            let pair_claimed_at =
+                kirin_measure::pair_claim_index::read_pair_claimed_at_now(&state.pair_claimed_at);
             let kirin_root = PlatformPaths::current_kirin_tmp_root();
             let pair_owner = state.pair_owner.upgrade();
             let observed_pair_status = pair_owner.as_ref().and_then(|pair_owner| {
@@ -786,13 +759,12 @@ fn draw_post(
             // B-027 段階 2 / 3-A: タイトル行直下に pair PRE Name 入力欄 + ComboBox dropdown。
             // ComboBox は kirin_root 配下の **全** active PRE 候補を flatten 列挙し
             // (G-115-49 / α-2 撤回: cdylib 隔離下で project_uuid filter は構造的不成立)、
-            // 選択で pair_pre_name を確定する (Keep manual 経由)。
+            // 選択で pair_pre_name を確定する。
             // `draw_pair_pre_name_field` の直近右側に並べ、自由入力（Name 検索）と
             // 一覧選択の両系統を提供する。
             //
             // W-280 / G-115-248 + B-115: pair_locked（playing かつ live）を 2 関数に伝播し、
             // 実再生中（processBlock 進行中）の pair 変更を block する。ComboBox 全体は囲わない
-            // (All Stop / All Keep は機能性維持 / 判断 2 / 約束5原則 #5)。
             ui.horizontal(|ui| {
                 ui.add_space(10.0);
                 draw_pair_pre_name_field(ui, state, pair_locked);
@@ -881,7 +853,7 @@ fn draw_post(
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
                     ui.label(
-                        RichText::new("Keeping")
+                        RichText::new("Recording")
                             .size(13.0)
                             .color(COL_FLORA)
                             .monospace(),
@@ -1292,8 +1264,7 @@ fn row_pair(
 ///
 /// 空 + 通常モード時の fallback は **空表示** (PRE 側のような UUID8 fallback は出さない)。
 /// 理由: POST 自身の identity ではないため fallback 識別子は概念的に存在しない
-/// (B-023 論点 4 (c) POST 独自命名禁止 と整合)。空文字時は trigger_keep の
-/// filter も pass-through (B-027 段階 1 受入維持)。
+/// (B-023 論点 4 (c) POST 独自命名禁止 と整合)。
 fn draw_pair_pre_name_field(ui: &mut egui::Ui, state: &mut PostEditorState, pair_locked: bool) {
     // W-280 / G-115-248 + B-115: pair_locked=true（playing かつ live）で全体 disable + tooltip。
     // TextEdit / Label / focus 関連全て囲い込みの内側で発火するため、
@@ -1414,10 +1385,7 @@ fn draw_pair_pre_combo(
             );
             let pre_candidates = state.pair_menu_snapshot.pre_candidates.clone();
             let post_candidates = state.pair_menu_snapshot.owned_post_candidates.clone();
-            let ready_post_count = state.pair_menu_snapshot.ready_post_count;
             apply_pair_combo_dropdown_visuals(ui);
-            // α-7' All Stop 行 (recording=true 時のみ / All Keep と排他表示 / 琥珀明度色)。
-            // click handler 順序 = broadcast 先発火 → 自身 trigger_stop (Keep の対称形)。
             if recording {
                 ui.push_id("hypha_post_all_stop_row", |ui| {
                     let label = RichText::new("All Stop: recording POSTs")
@@ -1432,7 +1400,7 @@ fn draw_pair_pre_combo(
 
                         log::info!("[POST all_stop] click: originator={}", instance_id);
 
-                        // 1. broadcast 先発火 (Keep と完全対称)。
+                        // 他の POST にも停止を通知する。
                         trigger_all_stop_broadcast(
                             &instance_id,
                             &project_hash_snapshot,
@@ -1455,127 +1423,12 @@ fn draw_pair_pre_combo(
                 });
             }
 
-            // B-027 段階 3-B α-7-3 / Step 9: All Keep 行 (先頭 / N>=1 時のみ表示)。
-            // (broadcast 失敗で自身まで pair 不可になることを構造的に回避)。
-            // α-7': recording=true 時は All Keep 行を非表示 (Record 中は Keep 不要)。
-            let n_ready = if state.license.load() == License::Os {
-                ready_post_count
-            } else {
-                0
-            };
-            if !recording && n_ready >= 1 {
-                ui.push_id("hypha_post_all_keep_row", |ui| {
-                    let label = all_keep_dropdown_label(n_ready);
-                    if ui.selectable_label(false, label).clicked() {
-                        // 内部構築: instance_id (lazy-read) / m (Measure snapshot) /
-                        // pair_pre_name_snapshot (RwLock read) — draw_button_row L774
-                        // 既存 trigger_keep 呼出と同経路。
-                        // §4-5 Step 1: project_hash / daw_session_id も同位相で
-                        // lazy-read snapshot (Arc 化済 / chunk-restore 後の最新 cell 値)。
-                        let instance_id = read_instance_id_arc(&state.instance_id);
-                        let project_hash_snapshot = read_project_hash_arc(&state.project_hash);
-                        let daw_session_id_snapshot =
-                            read_daw_session_id_arc(&state.daw_session_id);
-                        let m = state.measure.lock().map(|g| g.clone()).unwrap_or_default();
-                        let pair_pre_name_snapshot = state
-                            .pair_pre_name
-                            .read()
-                            .map(|g| g.clone())
-                            .unwrap_or_default();
-
-                        log::info!(
-                            "[POST all_keep] click: originator={} n_ready={}",
-                            instance_id,
-                            n_ready
-                        );
-
-                        // 1. broadcast 先発火 (#20 (i) / Step 8 実装済 fn)
-                        let prepared = trigger_all_keep_broadcast(
-                            &instance_id,
-                            &project_hash_snapshot,
-                            &daw_session_id_snapshot,
-                            &mut state.toast,
-                            now,
-                        );
-                        if let Some((capture_generation, mut transaction)) = prepared {
-                            // 2. Arm the originator while every receiver still sees an
-                            // uncommitted generation. The global pointer is promoted only when
-                            // this exact member also entered successfully.
-                            let entered = trigger_keep(
-                                state.license.refresh_for_user_action(),
-                                &state.record_sm,
-                                &instance_id,
-                                &project_hash_snapshot,
-                                &daw_session_id_snapshot,
-                                &state.pair_label,
-                                &state.paired_pre_target,
-                                &m,
-                                &mut state.toast,
-                                now,
-                                &pair_pre_name_snapshot,
-                                &state.latched_pre,
-                                None,
-                                Some(&capture_generation),
-                            );
-                            let committed = entered
-                                && transaction
-                                    .commit_when_ready(CAPTURE_PRODUCER_READY_TIMEOUT)
-                                    .is_ok();
-                            if !committed {
-                                // Transaction Drop releases and broadcasts to the immutable exact
-                                // roster. Close only this editor's in-memory originator state here.
-                                trigger_stop_internal(
-                                    &state.record_sm,
-                                    &project_hash_snapshot,
-                                    &instance_id,
-                                    &state.pair_label,
-                                    &state.paired_pre_target,
-                                    ReleaseReason::ManualStop,
-                                    None,
-                                    now,
-                                );
-                                state.toast = Some(Toast::new(
-                                    "All Keep failed to arm every PRE and POST",
-                                    now,
-                                ));
-                            }
-                        }
-
-                        // §4-5 Step 4 診断: click handler 後続処理 (trigger_keep →
-                        // write_pending → record_sm 遷移) を経た frame 末尾で broadcast
-                        // file が依然として存在することを確認。frame 内 ms 単位削除
-                        // (sandbox / OS / 内部の隠し経路) を切り分ける目的。
-                        if let Ok(paths) = StoragePaths::default_platform() {
-                            let bp = all_keep_signal_path(
-                                &paths.plugin_data_dir(),
-                                &project_hash_snapshot,
-                                &instance_id,
-                            );
-                            match std::fs::metadata(&bp) {
-                                Ok(meta) => log::info!(
-                                    "[POST all_keep] post-frame metadata ok: path={} len={}",
-                                    bp.display(),
-                                    meta.len()
-                                ),
-                                Err(e) => log::warn!(
-                                    "[POST all_keep] post-frame metadata FAILED: path={} err={}",
-                                    bp.display(),
-                                    e
-                                ),
-                            }
-                        }
-                    }
-                });
-            }
-
-            if recording || n_ready >= 1 {
+            if recording {
                 ui.separator();
             }
 
             // ── 既存 PRE candidates 列挙 ───────────────────────────────────
             // W-280 / G-115-248: PRE 候補行ループのみ add_enabled_ui で囲う。
-            // All Stop / All Keep 行 (上記) は囲いの外で機能維持 (判断 2 / 約束5原則 #5)。
-            // ComboBox 全体は囲わない (再生中も Stop/All Keep は機能性必要)。
             let current_instance_id_for_status = read_instance_id_arc(&state.instance_id);
             let current_pair_pre_name_for_status = state
                 .pair_pre_name
@@ -1585,7 +1438,7 @@ fn draw_pair_pre_combo(
             let current_pre_instance_id = kirin_measure::paired_pre_instance_id(&state.latched_pre);
             let pre_inner = ui.add_enabled_ui(!pair_locked, |ui| {
                 ui.label(
-                    RichText::new("Pair choices (not Keep targets)")
+                    RichText::new("Pair choices")
                         .size(11.0)
                         .color(COL_MUTED)
                         .monospace(),
@@ -1608,7 +1461,7 @@ fn draw_pair_pre_combo(
                     // ID 不一致 → clicked() event 喪失 (#5-A-3 異常 2) を起こす。
                     // push_id で外側スコープ ID を固定すると本問題が構造的に解消する。
                     ui.push_id(&cand.path, |ui| {
-                        let keep_status = candidate_keep_status(
+                        let pair_status = candidate_pair_status(
                             &cand.instance_id,
                             cand_name,
                             &current_instance_id_for_status,
@@ -1616,13 +1469,13 @@ fn draw_pair_pre_combo(
                             current_pre_instance_id.as_deref(),
                             &post_candidates,
                         );
-                        let label_text = candidate_dropdown_label(cand, keep_status);
-                        let row_enabled = !matches!(keep_status, CandidateKeepStatus::InUseByOther);
+                        let label_text = candidate_dropdown_label(cand, pair_status);
+                        let row_enabled = !matches!(pair_status, CandidatePairStatus::InUseByOther);
                         let clicked = ui
                             .add_enabled_ui(row_enabled, |ui| {
                                 ui.selectable_label(
                                     false,
-                                    candidate_dropdown_rich_text(label_text, keep_status),
+                                    candidate_dropdown_rich_text(label_text, pair_status),
                                 )
                                 .clicked()
                             })
@@ -1651,26 +1504,21 @@ fn draw_pair_pre_combo(
     ui.spacing_mut().icon_width = previous_icon_width;
 }
 
-fn all_keep_dropdown_label(n_ready: usize) -> String {
-    let plural = if n_ready == 1 { "" } else { "s" };
-    format!("All Keep: {n_ready} ready POST{plural}")
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum CandidateKeepStatus {
+enum CandidatePairStatus {
     Available,
-    KeepReady,
+    Selected,
     InUseByOther,
 }
 
-fn candidate_keep_status(
+fn candidate_pair_status(
     candidate_instance_id: &str,
     name: &str,
     current_instance_id: &str,
     current_pair_pre_name: &str,
     current_pre_instance_id: Option<&str>,
     post_candidates: &[PostCandidate],
-) -> CandidateKeepStatus {
+) -> CandidatePairStatus {
     let resolved_current_pre_instance_id = post_candidates
         .iter()
         .find(|candidate| candidate.instance_id == current_instance_id)
@@ -1684,52 +1532,52 @@ fn candidate_keep_status(
                     && c.pair_pre_name.as_deref() == Some(name)))
     });
     if claimed_by_other {
-        CandidateKeepStatus::InUseByOther
+        CandidatePairStatus::InUseByOther
     } else if resolved_current_pre_instance_id == Some(candidate_instance_id)
         || (resolved_current_pre_instance_id.is_none()
             && !name.is_empty()
             && name == current_pair_pre_name)
     {
-        CandidateKeepStatus::KeepReady
+        CandidatePairStatus::Selected
     } else {
-        CandidateKeepStatus::Available
+        CandidatePairStatus::Available
     }
 }
 
 /// ComboBox dropdown 1 行の表示文字列を組み立てる。
 ///
-/// `Some(name)` → `"Can Keep: snare"`、名前なし → instance ID 先頭8文字。
-fn candidate_dropdown_label(cand: &PreCandidate, keep_status: CandidateKeepStatus) -> String {
+/// `Some(name)` → `"Available: snare"`、名前なし → instance ID 先頭8文字。
+fn candidate_dropdown_label(cand: &PreCandidate, pair_status: CandidatePairStatus) -> String {
     let name_part = cand
         .name
         .as_deref()
         .filter(|name| !name.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| cand.instance_id.chars().take(8).collect());
-    let prefix = match keep_status {
-        CandidateKeepStatus::Available => "Can Keep",
-        CandidateKeepStatus::KeepReady => "Keep ready",
-        CandidateKeepStatus::InUseByOther => "In use",
+    let prefix = match pair_status {
+        CandidatePairStatus::Available => "Available",
+        CandidatePairStatus::Selected => "Selected",
+        CandidatePairStatus::InUseByOther => "In use",
     };
     format!("{prefix}: {name_part}")
 }
 
-fn candidate_dropdown_rich_text(label_text: String, keep_status: CandidateKeepStatus) -> RichText {
-    let color = match keep_status {
-        CandidateKeepStatus::Available => COL_NORMAL,
-        CandidateKeepStatus::KeepReady => COL_FLORA_BRIGHT,
-        CandidateKeepStatus::InUseByOther => COL_MUTED,
+fn candidate_dropdown_rich_text(label_text: String, pair_status: CandidatePairStatus) -> RichText {
+    let color = match pair_status {
+        CandidatePairStatus::Available => COL_NORMAL,
+        CandidatePairStatus::Selected => COL_FLORA_BRIGHT,
+        CandidatePairStatus::InUseByOther => COL_MUTED,
     };
-    RichText::new(candidate_dropdown_display_text(label_text, keep_status))
+    RichText::new(candidate_dropdown_display_text(label_text, pair_status))
         .size(12.0)
         .color(color)
         .monospace()
 }
 
-fn candidate_dropdown_display_text(label_text: String, keep_status: CandidateKeepStatus) -> String {
-    match keep_status {
-        CandidateKeepStatus::KeepReady => format!("✓ {label_text}"),
-        CandidateKeepStatus::Available | CandidateKeepStatus::InUseByOther => label_text,
+fn candidate_dropdown_display_text(label_text: String, pair_status: CandidatePairStatus) -> String {
+    match pair_status {
+        CandidatePairStatus::Selected => format!("✓ {label_text}"),
+        CandidatePairStatus::Available | CandidatePairStatus::InUseByOther => label_text,
     }
 }
 
@@ -1740,16 +1588,15 @@ fn draw_button_row(
     recording: bool,
     license: License,
     state: &mut PostEditorState,
-    m: &MeasureResult,
+    _m: &MeasureResult,
     now: f64,
-    pair_status: PairStatus,
+    _pair_status: PairStatus,
 ) {
     // B-022 段階 1: chunk-restore 後の最新値を 1 フレーム 1 回 lazy-read。
     // ボタン押下が同フレーム内で発火するため、各 trigger_* に同じ値を渡せる。
     // §4-5 Step 1: project_hash / daw_session_id も同位相で 1 フレーム 1 回 lazy-read。
     let instance_id = read_instance_id_arc(&state.instance_id);
     let project_hash_snapshot = read_project_hash_arc(&state.project_hash);
-    let daw_session_id_snapshot = read_daw_session_id_arc(&state.daw_session_id);
     ui.horizontal(|ui| {
         ui.add_space(10.0);
         if recording {
@@ -1773,56 +1620,6 @@ fn draw_button_row(
                     now,
                 );
             }
-        } else {
-            // Watch: [Keep or Sense hint]（License::Unknown は空行）
-            if show_save_button(license) {
-                let width = ui.available_width() - 10.0;
-                if ui
-                    .add_enabled(
-                        pair_status != PairStatus::Unpaired,
-                        egui::Button::new("Keep").min_size(Vec2::new(width, 26.0)),
-                    )
-                    .clicked()
-                {
-                    log::info!("[hypha-fork] button clicked: Keep");
-                    // B-027 段階 2: 押下時点の pair_pre_name を lazy-read。
-                    // 編集モード途中で Keep 押下されても直前の確定値を使う
-                    // (編集中の `edit_buffer` は未確定として扱う)。
-                    let pair_pre_name_snapshot = state
-                        .pair_pre_name
-                        .read()
-                        .ok()
-                        .map(|g| g.clone())
-                        .unwrap_or_default();
-                    trigger_keep(
-                        state.license.refresh_for_user_action(),
-                        &state.record_sm,
-                        &instance_id,
-                        &project_hash_snapshot,
-                        &daw_session_id_snapshot,
-                        &state.pair_label,
-                        &state.paired_pre_target,
-                        m,
-                        &mut state.toast,
-                        now,
-                        &pair_pre_name_snapshot,
-                        &state.latched_pre, // B-108: ラッチ先を直接 target に使う
-                        None,
-                        None,
-                    );
-                }
-            } else if license == License::Sense {
-                let resp = ui.add(
-                    egui::Button::new(RichText::new(SENSE_RECORD_HINT).size(11.0).color(COL_FLORA))
-                        .frame(false)
-                        .min_size(Vec2::new(ui.available_width() - 10.0, 26.0)),
-                );
-                if resp.clicked() {
-                    log::info!("[hypha-fork] button clicked: SenseHint");
-                    trigger_open_upsell(&mut state.toast, now);
-                }
-            }
-            // License::Unknown は空行（状態不明のため Sense hint も出さない。R-28 / ZSA）
         }
     });
 }
@@ -1831,10 +1628,8 @@ fn draw_button_row(
 
 // 本 crate からは re-export 経由で参照する (use 文上部 / 単一情報源).
 
-/// pair_label を設定（Record 開始成功時）。
-///
-/// B-023 段階 4: 2 引数化（paired_pre_name, target_id）。Keep 時は
-/// PRE Name 不明（IO Thread 経由で後刻取得）なので空文字を渡し、
+#[cfg(test)]
+/// Pair label used by the legacy state tests.
 /// `format_pair_label` の UUID8 fallback で `pair: <8 文字>` を表示する。
 /// `format_pair_label` は `kirin_measure` re-export（単一情報源）。
 fn set_pair_label(pair_label: &Arc<Mutex<String>>, paired_pre_name: &str, target_id: &str) {
@@ -1843,488 +1638,12 @@ fn set_pair_label(pair_label: &Arc<Mutex<String>>, paired_pre_name: &str, target
     }
 }
 
-/// Keep タップ: PRE 候補 / 排他 / license を事前チェックし、
-/// record_signal pending を作る。RecordStateMachine は PRE ACK 後に POST IO Thread が入れる。
-/// 成功時は pair_label を `pair: PRE_xxxxxxxx` で設定する（POST GUI 表示用）。
-/// 同時に `paired_pre_target` に `target_id` を保存し、IO Thread が次回の writer_start で
-/// plugin_data の `paired_pre_instance_id` field に書き込めるようにする（v1.2 (a)）。
-/// Keep は expected WAV metadata を要求せず、今回の Record session だけを開始する。
-/// Drop 後の WAV metadata が同じ session を正本 sample 境界へ収束させる。
-///
-/// B-027 段階 2: `pair_pre_name` 非空時は `filter_candidates_by_name` で候補を
-/// 絞り込む。空文字時は filter pass-through (B-027 段階 1 受入維持)。
-///
-/// B-027 段階 3-B α-7-4-D Step 1: 本関数は wrapper 化 (外側シグネチャ完全不変)。
-/// 実装は [`trigger_keep_internal`] に分離。Some(toast) 経由で既存 behavior 完全保持。
-/// broadcast 受信側 (Step 11) からは `trigger_keep_internal` を `toast = None` で
-/// 直接呼出して toast 嵐 (N 倍 toast) を抑制する。
-#[allow(clippy::too_many_arguments)]
-fn trigger_keep(
-    license: License,
-    record_sm: &Arc<RecordStateMachine>,
-    instance_id: &str,
-    project_hash: &str,
-    daw_session_id: &str,
-    pair_label: &Arc<Mutex<String>>,
-    paired_pre_target: &Arc<Mutex<Option<String>>>,
-    m: &MeasureResult,
-    toast: &mut Option<Toast>,
-    now: f64,
-    pair_pre_name: &str,
-    // B-108: ラッチ済みならラッチ先を直接 Arm target に使う（resolve_arm_target 内で分岐）。
-    latched: &Mutex<Option<LatchedPre>>,
-    started_at_position_samples: Option<i64>,
-    capture_generation: Option<&CaptureGeneration>,
-) -> bool {
-    trigger_keep_internal(
-        license,
-        record_sm,
-        instance_id,
-        project_hash,
-        daw_session_id,
-        pair_label,
-        paired_pre_target,
-        m,
-        Some(toast),
-        now,
-        pair_pre_name,
-        latched,
-        started_at_position_samples,
-        capture_generation,
-    )
-}
-
-/// `trigger_keep` の内部実装 (B-027 段階 3-B α-7-4-D Step 1)。
-///
-/// `toast: Option<&mut Option<Toast>>` で None 時は toast 抑制。Step 11 で IO Thread
-/// broadcast 受信側 (α-7 All Keep) から本関数を `toast = None` で直接呼出し、N 倍
-/// toast 嵐を構造的に防ぐ。`log::*` は不変 (toast 抑制でも log は残す)。
-///
-/// POST 単独 Record を作らないため、本関数は `record_sm.try_enter_record*` を呼ばない。
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn trigger_keep_internal(
-    license: License,
-    record_sm: &Arc<RecordStateMachine>,
-    instance_id: &str,
-    project_hash: &str,
-    daw_session_id: &str,
-    pair_label: &Arc<Mutex<String>>,
-    paired_pre_target: &Arc<Mutex<Option<String>>>,
-    // B-059: 距離 auto-pick 廃止により POST メトリクスは選定に不要（未ラッチ時は
-    // name + freshness で一意選定）。caller 据え置きのため `_` 受け。
-    _m: &MeasureResult,
-    mut toast: Option<&mut Option<Toast>>,
-    now: f64,
-    pair_pre_name: &str,
-    // B-108: ラッチ済みならラッチ先を直接 Arm target に使う（同名2台目でも結合不変）。未ラッチ時のみ
-    // select_target_pre_for_arm にフォールバック（resolve_arm_target 内で分岐）。
-    latched: &Mutex<Option<LatchedPre>>,
-    started_at_position_samples: Option<i64>,
-    capture_generation: Option<&CaptureGeneration>,
-) -> bool {
-    // 1. ストレージパス解決
-    let paths = match StoragePaths::default_platform() {
-        Ok(p) => p,
-        Err(e) => {
-            log::warn!("[POST keep] StoragePaths error: {:?}", e);
-            if let Some(t) = toast.as_mut() {
-                **t = Some(Toast::new("Kirin OS not installed", now));
-            }
-            return false;
-        }
-    };
-    let plugin_data_dir = paths.plugin_data_dir();
-    let tmp_base = PlatformPaths::current_kirin_tmp_root();
-
-    // 2 + 4. PRE 選定（B-059: 表示=commit 一本化）
-    //
-    // B-104/B-231: ラッチ済みなら instance_id を権威にする。未ラッチ時だけ
-    // `select_target_pre_for_arm`（非Bypassed + t<NO_PRE_SECS + Name 一致で一意 1 件 / Active
-    // 要求なし）へフォールバックする。pair_pre_name 空 / 同名複数 / 不在 / Bypassed / 古t は
-    // None → "No PRE Paired"。
-    let target = match resolve_arm_target_for_post_project_in_session(
-        &tmp_base,
-        pair_pre_name,
-        project_hash,
-        daw_session_id,
-        latched,
-    ) {
-        Some(sel) => sel,
-        None => {
-            log::info!(
-                "[POST keep] no armable PRE for pair_pre_name=\"{}\" (none/ambiguous/bypassed/stale)",
-                pair_pre_name
-            );
-            if let Some(t) = toast.as_mut() {
-                **t = Some(Toast::new("No PRE Paired", now));
-            }
-            return false;
-        }
-    };
-    let target_id = target.instance_id.clone();
-
-    if record_sm.is_recording() {
-        log::info!("[POST keep] already recording — ignored");
-        return false;
-    }
-    if !matches!(license, License::Os) {
-        log::info!("[POST keep] license denied: {:?}", license);
-        if let Some(t) = toast.as_mut() {
-            **t = Some(Toast::new("Record requires Kirin OS license", now));
-        }
-        return false;
-    }
-    // 5. G-115-365: per-pairing O_EXCL 枠を確保（cross-process atomic / FFI resolve_and_enter_keep
-    // と同一 parity）。pairing key = (target_id=PRE iid, instance_id=POST iid)。cap 真実源は枠の
-    // 物理存在のみ（count_distinct_pairings = reservation::count_frames）。reserve→枠数>MAX で
-    // 13 ペア目を hard reject（R-28 通知）。reserve Err（write_all 失敗等）= 枠取れず = reject。
-    let reservation_created =
-        match reservation::reserve_pairing(&plugin_data_dir, project_hash, &target_id, instance_id)
-        {
-            Ok(reservation::ReserveOutcome::Created) => true,
-            Ok(reservation::ReserveOutcome::AlreadyReserved) => false,
-            Ok(
-                reservation::ReserveOutcome::PreInUse | reservation::ReserveOutcome::AuditionInUse,
-            ) => {
-                if let Some(t) = toast.as_mut() {
-                    **t = Some(Toast::new("PRE or Blind Compare already in use", now));
-                }
-                return false;
-            }
-            Err(_) => {
-                if let Some(t) = toast.as_mut() {
-                    **t = Some(Toast::new("Maximum 12 pairs reached", now));
-                }
-                return false;
-            }
-        };
-    if count_distinct_pairings(&plugin_data_dir, project_hash) > MAX_ACTIVE_PER_PROJECT {
-        if reservation_created {
-            reservation::release_pairing(&plugin_data_dir, project_hash, &target_id, instance_id);
-        }
-        if let Some(t) = toast.as_mut() {
-            **t = Some(Toast::new("Maximum 12 pairs reached", now));
-        }
-        return false;
-    }
-
-    if let Some(generation) = capture_generation {
-        let Some(member) = generation.member(project_hash, instance_id) else {
-            if reservation_created {
-                reservation::release_pairing(
-                    &plugin_data_dir,
-                    project_hash,
-                    &target_id,
-                    instance_id,
-                );
-            }
-            return false;
-        };
-        if !member.pre_instance_id.is_empty() && member.pre_instance_id != target_id {
-            if reservation_created {
-                reservation::release_pairing(
-                    &plugin_data_dir,
-                    project_hash,
-                    &target_id,
-                    instance_id,
-                );
-            }
-            return false;
-        }
-    }
-
-    let owned_generation = capture_generation.is_none().then(|| {
-        CaptureGeneration::new_single_named(
-            project_hash.to_string(),
-            instance_id.to_string(),
-            target_id.clone(),
-            daw_session_id.to_string(),
-            current_host_process_id(),
-            Some(pair_pre_name.to_string()),
-        )
-    });
-    let generation = match capture_generation.or(owned_generation.as_ref()) {
-        Some(generation) => generation,
-        None => return false,
-    };
-    let mut owned_transaction = if owned_generation.is_some() {
-        let mut transaction =
-            match CaptureGenerationTransaction::begin(&plugin_data_dir, generation) {
-                Ok(transaction) => transaction,
-                Err(error) => {
-                    if reservation_created {
-                        reservation::release_pairing(
-                            &plugin_data_dir,
-                            project_hash,
-                            &target_id,
-                            instance_id,
-                        );
-                    }
-                    if let Some(t) = toast.as_mut() {
-                        **t = Some(Toast::new(
-                            match error {
-                                kirin_measure::CaptureGenerationError::Io(ref error)
-                                    if error.kind() == std::io::ErrorKind::WouldBlock =>
-                                {
-                                    "Another Keep is active"
-                                }
-                                _ => "Failed to start record",
-                            },
-                            now,
-                        ));
-                    }
-                    return false;
-                }
-            };
-        if transaction.stage().is_err() {
-            if reservation_created {
-                reservation::release_pairing(
-                    &plugin_data_dir,
-                    project_hash,
-                    &target_id,
-                    instance_id,
-                );
-            }
-            if let Some(t) = toast.as_mut() {
-                **t = Some(Toast::new("Failed to start record", now));
-            }
-            return false;
-        }
-        Some(transaction)
-    } else {
-        None
-    };
-
-    // 6. record_signal を pending で書き込み（A-3 修正後: post_instance_id を path 識別子に）
-    let write_result = write_pending_claiming_expected_and_clock_for_generation(
-        &plugin_data_dir,
-        project_hash,
-        instance_id,
-        target_id.clone(),
-        daw_session_id.to_string(),
-        started_at_position_samples,
-        generation,
-    );
-    match write_result {
-        Ok(_) => {
-            log::info!(
-                "[POST keep] write_pending ok: requested_by={} target={} daw={}",
-                instance_id,
-                target_id,
-                daw_session_id
-            );
-            // 7. pair_label を表示用に設定（Keep 時は PRE Name 不明 → UUID8 fallback）
-            // B-023 段階 4: PRE 側 ack 後 IO Thread の poll が paired_pre_name を
-            // 取得して同 Arc を `pair: <name>` に上書きする（最大 1 秒遅延）。
-            set_pair_label(pair_label, "", &target_id);
-            // 8. v1.2 (a): paired_pre_target を保存（IO Thread が writer_start 時に消費）
-            if let Ok(mut g) = paired_pre_target.lock() {
-                *g = Some(target_id.clone());
-            }
-            if let Ok(mut g) = latched.lock() {
-                *g = Some(LatchedPre {
-                    name: pair_pre_name.to_string(),
-                    instance_id: target_id.clone(),
-                    project_dir: target.project_dir,
-                    pre_json: target.pre_json,
-                    daw_session_id: target.daw_session_id,
-                    host_process_id: target.host_process_id,
-                    readiness: kirin_measure::LatchedPreReadiness::Confirmed,
-                });
-            }
-            if let Some(transaction) = owned_transaction.as_mut() {
-                if transaction
-                    .commit_when_ready(CAPTURE_PRODUCER_READY_TIMEOUT)
-                    .is_err()
-                {
-                    let _ = mark_released_with_reason(
-                        &plugin_data_dir,
-                        project_hash,
-                        instance_id,
-                        ReleaseReason::ManualStop,
-                    );
-                    reservation::release_pairing(
-                        &plugin_data_dir,
-                        project_hash,
-                        &target_id,
-                        instance_id,
-                    );
-                    if let Ok(mut g) = paired_pre_target.lock() {
-                        *g = None;
-                    }
-                    record_sm.exit_record();
-                    if let Some(t) = toast.as_mut() {
-                        **t = Some(Toast::new("Failed to arm PRE and POST", now));
-                    }
-                    return false;
-                }
-            }
-            true
-        }
-        Err(e) => {
-            log::warn!("[POST keep] write_pending failed: {}", e);
-            // G-115-365: write_pending 失敗時も自分で取った枠を戻す（孤児を残さない）。
-            if reservation_created {
-                reservation::release_pairing(
-                    &plugin_data_dir,
-                    project_hash,
-                    &target_id,
-                    instance_id,
-                );
-            }
-            if let Ok(mut g) = paired_pre_target.lock() {
-                *g = None;
-            }
-            if let Some(t) = toast.as_mut() {
-                **t = Some(Toast::new("Failed to start record", now));
-            }
-            false
-        }
-    }
-}
-
-/// All Keep broadcast を filesystem に書込んで同じ explicit-pair operation group の他 POST に通知する
-/// (B-027 段階 3-B α-7-4-D Step 2)。
-///
-/// Originator (= ComboBox 「All Keep: N ready POST(s)」を click した POST) のみが呼出す。
-/// 受信側 (Step 10-11 で実装) は io_thread_post.rs sub-tick で
-/// project-local current broadcast / `trigger_keep_internal(toast=None)` を経由
-/// して各々 pair 確定する (toast 嵐回避)。
-///
-/// - #19 (i): Err 経路では `record_sm` を触らず log::warn! + toast のみ。自身の
-///   `trigger_keep` は ComboBox click handler 順序 (#20 (i)) で本関数の **後** に実行
-///   されるため、broadcast 失敗で自身まで pair 不可になることはない。
-/// - #21 (i): log 文言は DEV INBOX §2-α-7-4-D Step 2 擬似コード踏襲。
-///
-/// # cdylib 越境通信
-/// 含まない (filesystem 経由のみ / `OnceLock` 不触 / 申し送り #22 適合)。
-///
-/// Step 9 (ComboBox 先頭行 click handler) で呼出経路実装まで dead_code lint が立つ
-/// → `#[allow(dead_code)]` 付与 (Step 9 完了時に削除予定 / 既存 Step 5/6 と同位相)。
-#[allow(dead_code)]
-fn trigger_all_keep_broadcast(
-    originator_instance_id: &str,
-    project_hash: &str,
-    daw_session_id: &str,
-    toast: &mut Option<Toast>,
-    now: f64,
-) -> Option<(CaptureGeneration, CaptureGenerationTransaction)> {
-    let paths = match StoragePaths::default_platform() {
-        Ok(p) => p,
-        Err(e) => {
-            log::warn!("[POST all_keep] StoragePaths resolve failed: {:?}", e);
-            *toast = Some(Toast::new("Kirin OS not installed", now));
-            return None;
-        }
-    };
-    let plugin_data_dir = paths.plugin_data_dir();
-    let kirin_root = PlatformPaths::current_kirin_tmp_root();
-    let ready = enumerate_ready_post_pair_candidates_for_operation_group(
-        &kirin_root,
-        project_hash,
-        daw_session_id,
-        current_host_process_id(),
-    );
-    let members = ready
-        .iter()
-        .filter_map(|candidate| {
-            Some((
-                CaptureGenerationMember {
-                    project_hash: candidate.project_uuid.clone(),
-                    post_instance_id: candidate.instance_id.clone(),
-                    pre_instance_id: candidate.paired_pre_instance_id.clone()?,
-                    record_session_id: String::new(),
-                },
-                candidate.pair_pre_name.clone(),
-            ))
-        })
-        .collect();
-    let generation = CaptureGeneration::new_for_named_members(
-        originator_instance_id.to_string(),
-        daw_session_id.to_string(),
-        current_host_process_id(),
-        members,
-    );
-    if !generation.is_valid() {
-        *toast = Some(Toast::new("No PRE Paired", now));
-        return None;
-    }
-    let mut transaction = match CaptureGenerationTransaction::begin(&plugin_data_dir, &generation) {
-        Ok(transaction) => transaction,
-        Err(e) => {
-            log::warn!("[POST all_keep] generation busy/stage failed: {e}");
-            let message = match &e {
-                kirin_measure::CaptureGenerationError::Io(error)
-                    if error.kind() == std::io::ErrorKind::WouldBlock =>
-                {
-                    "Another Keep is active"
-                }
-                _ => "All Keep failed (file write error)",
-            };
-            *toast = Some(Toast::new(message, now));
-            return None;
-        }
-    };
-    if transaction.stage().is_err() {
-        *toast = Some(Toast::new("All Keep failed (file write error)", now));
-        return None;
-    }
-    let project_hashes = generation
-        .members
-        .iter()
-        .map(|member| member.project_hash.clone())
-        .collect::<std::collections::BTreeSet<_>>();
-
-    for target_project_hash in project_hashes {
-        match write_broadcast_for_generation(
-            &plugin_data_dir,
-            &target_project_hash,
-            originator_instance_id,
-            daw_session_id.to_string(),
-            current_host_process_id(),
-            &generation,
-        ) {
-            Ok(broadcast) => {
-                let broadcast_path = all_keep_signal_path(
-                    &plugin_data_dir,
-                    &target_project_hash,
-                    originator_instance_id,
-                );
-                log::info!(
-                    "[POST all_keep] broadcast written: originator={} started_at={} path={}",
-                    originator_instance_id,
-                    broadcast.started_at,
-                    broadcast_path.display()
-                );
-                match std::fs::metadata(&broadcast_path) {
-                    Ok(meta) => log::info!(
-                        "[POST all_keep] post-write metadata ok: path={} len={}",
-                        broadcast_path.display(),
-                        meta.len()
-                    ),
-                    Err(e) => log::warn!(
-                        "[POST all_keep] post-write metadata FAILED: path={} err={}",
-                        broadcast_path.display(),
-                        e
-                    ),
-                }
-            }
-            Err(e) => {
-                log::warn!("[POST all_keep] broadcast write failed: {:?}", e);
-                *toast = Some(Toast::new("All Keep failed (file write error)", now));
-                return None;
-            }
-        }
-    }
-    Some((generation, transaction))
-}
-
 /// Stop タップ: Watch へ戻し、record_signal を released に更新する。
 /// Pair selection は保持する。Stop は Record session の終了であり、Unpair ではない。
 ///
 /// α-7' All Stop: Some(toast) wrapper として `trigger_stop_internal` に委譲。
 /// broadcast 受信側 (lib.rs trigger_stop_resolution closure) からは toast=None で
-/// 直接呼出して toast 嵐を構造的に防ぐ (`trigger_keep` / `trigger_keep_internal` と同パターン)。
+/// 直接呼出して toast の重複を防ぐ。
 #[allow(clippy::too_many_arguments)]
 fn trigger_stop(
     record_sm: &Arc<RecordStateMachine>,
@@ -2349,7 +1668,7 @@ fn trigger_stop(
 }
 
 /// `trigger_stop` 内部実装 (α-7')。toast を Option 化し broadcast 受信側から
-/// `toast = None` で呼出可能にする (`trigger_keep_internal` と同パターン)。
+/// `toast = None` でも停止できる。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn trigger_stop_internal(
     record_sm: &Arc<RecordStateMachine>,
@@ -2399,35 +1718,6 @@ pub(crate) fn trigger_stop_internal(
             // PRE は reason 付き `released` だけを明示 Stop 理由として観測して Watch へ戻る。
             // missing を Stop 代替にすると一時的な scan/read miss でも Record が閉じ得るため、
             // lifecycle cleanup は Drop / IO Thread shutdown の冪等 delete に限定する。
-
-            // originator として配置した all_keep_signal/{POST_iid}.json broadcast を削除。
-            // delete_broadcast は冪等 (all_keep_signal.rs:211-215 / NotFound→Ok)。統合点
-            // #3 (Drop) / #4 (IO Thread terminate) と重複呼出されても安全。
-            // 失敗時 warn のみ (設計判断 #8)。
-            match delete_broadcast(&plugin_data_dir, project_hash, instance_id) {
-                Ok(()) => log::info!(
-                    "[POST cleanup #2 broadcast] delete_broadcast succeeded: instance={}",
-                    instance_id
-                ),
-                Err(e) => log::warn!(
-                    "[POST cleanup #2 broadcast] delete_broadcast failed: {:?}",
-                    e
-                ),
-            }
-
-            // α-7' Step 6 (主バグ修正 / R-9 真因): all_stop_signal の #2 統合点 (trigger_stop)
-            // からの delete を **撤去**。理由: All Stop click handler は同 frame で
-            // `trigger_all_stop_broadcast` (write) → `trigger_stop` (cleanup) を呼ぶため、
-            // ここで delete_stop_broadcast を発火させると **originator が write した自身の
-            // all_stop_signal broadcast を ms 単位で自爆削除** し、受信側 1 秒 sub-tick が
-            // 構造的に scan 不能になる (Hpha0504 実機: 5/5 receivers all miss)。
-            //
-            // all_stop_signal の lifecycle は #3 (Drop) + #4 (IO Thread shutdown) のみで
-            // 管理する。orphan broadcast は 30-sec stale fallback (`is_stop_broadcast_stale`)
-            // で受信側が無視するため永久残存しない。
-            //
-            // 注: all_keep_signal の #2 delete (上の `delete_broadcast`) はそのまま保持
-            // (Record セッション中 broadcast 寿命 > 1 sec で安全 / Pass 15 既存破壊禁止)。
         }
         Err(e) => {
             log::warn!("[POST stop] StoragePaths error: {:?}", e);
@@ -2436,7 +1726,7 @@ pub(crate) fn trigger_stop_internal(
     }
 }
 
-/// All Stop broadcast を filesystem に書込 (α-7')。`trigger_all_keep_broadcast` と完全対称。
+/// All Stop broadcast を filesystem に書き込む。
 ///
 /// originator (= All Stop ボタンを押した POST) が 1 回だけ呼ぶ。受信側
 /// (`io_thread_post.rs` sub-tick) は同 DAW session の `all_stop_signal/*.json` を全件
@@ -2499,17 +1789,6 @@ fn trigger_all_stop_broadcast(
     }
     if !wrote_any {
         *toast = Some(Toast::new("All Stop failed (file write error)", now));
-    }
-}
-
-/// Sense hint タップ: ブラウザで URL を開く。
-fn trigger_open_upsell(toast: &mut Option<Toast>, now: f64) {
-    match open::that(SENSE_UPSELL_URL) {
-        Ok(()) => log::info!("[POST sense-hint] opened {}", SENSE_UPSELL_URL),
-        Err(e) => {
-            log::warn!("[POST sense-hint] open failed: {}", e);
-            *toast = Some(Toast::new("Could not open browser", now));
-        }
     }
 }
 
@@ -2730,7 +2009,7 @@ mod tests {
 
     // ── B-027 段階 3-A: ComboBox dropdown label ─────────────────────────
 
-    /// `Some(name)` 持ち候補は `"Can Keep: <name>"` で描画され、UUID は出さない。
+    /// `Some(name)` 持ち候補は `"Available: <name>"` で描画され、UUID は出さない。
     #[test]
     fn dropdown_label_with_name_hides_instance_id() {
         let cand = PreCandidate {
@@ -2744,8 +2023,8 @@ mod tests {
             daw_session_id: None,
         };
         assert_eq!(
-            candidate_dropdown_label(&cand, CandidateKeepStatus::Available),
-            "Can Keep: snare"
+            candidate_dropdown_label(&cand, CandidatePairStatus::Available),
+            "Available: snare"
         );
     }
 
@@ -2763,8 +2042,8 @@ mod tests {
             daw_session_id: None,
         };
         assert_eq!(
-            candidate_dropdown_label(&cand, CandidateKeepStatus::Available),
-            "Can Keep: abcdef12"
+            candidate_dropdown_label(&cand, CandidatePairStatus::Available),
+            "Available: abcdef12"
         );
     }
 
@@ -2782,13 +2061,13 @@ mod tests {
             daw_session_id: None,
         };
         assert_eq!(
-            candidate_dropdown_label(&cand, CandidateKeepStatus::Available),
-            "Can Keep: kick"
+            candidate_dropdown_label(&cand, CandidatePairStatus::Available),
+            "Available: kick"
         );
     }
 
     #[test]
-    fn dropdown_label_marks_keep_readiness_and_in_use() {
+    fn dropdown_label_marks_selection_and_in_use() {
         let cand = PreCandidate {
             instance_id: "abcdef12-3456-7890".into(),
             lufs_m: None,
@@ -2800,24 +2079,24 @@ mod tests {
             daw_session_id: None,
         };
         assert_eq!(
-            candidate_dropdown_label(&cand, CandidateKeepStatus::KeepReady),
-            "Keep ready: Music"
+            candidate_dropdown_label(&cand, CandidatePairStatus::Selected),
+            "Selected: Music"
         );
         assert_eq!(
             candidate_dropdown_display_text(
-                candidate_dropdown_label(&cand, CandidateKeepStatus::KeepReady),
-                CandidateKeepStatus::KeepReady,
+                candidate_dropdown_label(&cand, CandidatePairStatus::Selected),
+                CandidatePairStatus::Selected,
             ),
-            "✓ Keep ready: Music"
+            "✓ Selected: Music"
         );
         assert_eq!(
-            candidate_dropdown_label(&cand, CandidateKeepStatus::InUseByOther),
+            candidate_dropdown_label(&cand, CandidatePairStatus::InUseByOther),
             "In use: Music"
         );
     }
 
     #[test]
-    fn candidate_keep_status_distinguishes_current_other_and_available() {
+    fn candidate_pair_status_distinguishes_current_other_and_available() {
         let claims = vec![
             PostCandidate {
                 instance_id: "self-post".into(),
@@ -2841,7 +2120,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            candidate_keep_status(
+            candidate_pair_status(
                 "pre-music",
                 "Music",
                 "self-post",
@@ -2849,10 +2128,10 @@ mod tests {
                 Some("pre-music"),
                 &claims,
             ),
-            CandidateKeepStatus::KeepReady
+            CandidatePairStatus::Selected
         );
         assert_eq!(
-            candidate_keep_status(
+            candidate_pair_status(
                 "pre-drum",
                 "Drum",
                 "self-post",
@@ -2860,10 +2139,10 @@ mod tests {
                 Some("pre-music"),
                 &claims,
             ),
-            CandidateKeepStatus::InUseByOther
+            CandidatePairStatus::InUseByOther
         );
         assert_eq!(
-            candidate_keep_status(
+            candidate_pair_status(
                 "pre-vocal",
                 "Vocal",
                 "self-post",
@@ -2871,12 +2150,12 @@ mod tests {
                 Some("pre-music"),
                 &claims,
             ),
-            CandidateKeepStatus::Available
+            CandidatePairStatus::Available
         );
     }
 
     #[test]
-    fn candidate_keep_status_prefers_in_use_when_other_post_claims_same_pair() {
+    fn candidate_pair_status_prefers_in_use_when_other_post_claims_same_pair() {
         let claims = vec![PostCandidate {
             instance_id: "other-post".into(),
             project_uuid: "p".into(),
@@ -2888,13 +2167,13 @@ mod tests {
             path: std::path::PathBuf::new(),
         }];
         assert_eq!(
-            candidate_keep_status("pre-music", "Music", "self-post", "", None, &claims,),
-            CandidateKeepStatus::InUseByOther
+            candidate_pair_status("pre-music", "Music", "self-post", "", None, &claims,),
+            CandidatePairStatus::InUseByOther
         );
     }
 
     #[test]
-    fn candidate_keep_status_allows_distinct_instances_with_the_same_name() {
+    fn candidate_pair_status_allows_distinct_instances_with_the_same_name() {
         let claims = vec![PostCandidate {
             instance_id: "self-post".into(),
             project_uuid: "p".into(),
@@ -2906,7 +2185,7 @@ mod tests {
             path: std::path::PathBuf::new(),
         }];
         assert_eq!(
-            candidate_keep_status(
+            candidate_pair_status(
                 "pre-music-b",
                 "Music",
                 "self-post",
@@ -2914,12 +2193,12 @@ mod tests {
                 Some("pre-music-a"),
                 &claims,
             ),
-            CandidateKeepStatus::Available
+            CandidatePairStatus::Available
         );
     }
 
     #[test]
-    fn candidate_keep_status_uses_resolved_self_claim_after_pre_recreation() {
+    fn candidate_pair_status_uses_resolved_self_claim_after_pre_recreation() {
         let claims = vec![PostCandidate {
             instance_id: "self-post".into(),
             project_uuid: "p".into(),
@@ -2931,7 +2210,7 @@ mod tests {
             path: std::path::PathBuf::new(),
         }];
         assert_eq!(
-            candidate_keep_status(
+            candidate_pair_status(
                 "pre-music-recreated",
                 "Music",
                 "self-post",
@@ -2939,87 +2218,7 @@ mod tests {
                 Some("pre-music-deleted"),
                 &claims,
             ),
-            CandidateKeepStatus::KeepReady
-        );
-    }
-
-    #[test]
-    fn all_keep_dropdown_label_names_ready_posts() {
-        assert_eq!(all_keep_dropdown_label(1), "All Keep: 1 ready POST");
-        assert_eq!(all_keep_dropdown_label(2), "All Keep: 2 ready POSTs");
-    }
-
-    // ── B-027 段階 3-B α-7-4-D Step 1: trigger_keep_internal toast 抑制機構 ──────
-    //
-    // 本 module section は trigger_keep_internal 内 8 箇所の `if let Some(t) =
-    // toast.as_mut() { **t = Some(Toast::new(...)) }` パターンが意図通り機能する
-    // ことを直接検証する。
-    //
-    // パターンの正しさが保証されれば、trigger_keep_internal 内 8 site (StoragePaths
-    // err / discover empty / candidates empty / name filter empty / exclusion conflict /
-    // pick_closest_pre None / LicenseDenied / write_pending fail) すべてで toast 抑制
-    // が同等動作する (ロジック完全保持 + Option-aware 化)。
-    //
-    // 実環境での 5 path 完全 integration テスト (受入手順書の test 1-5) は、
-    // (i) /tmp/kirin/ がプロセス共有でテスト隔離不可 (ii) HOME env が process-global
-    // で並列テスト不可 — の 2 制約で deferred。ロジック完全保持と wrapper シグネチャ
-    // 不変は build success + clippy clean + 既存 trigger_keep 呼出箇所 (editor.rs:774)
-    // の compile 通過で確証。
-
-    /// Some(toast) で `if let Some(t) = ... { **t = Some(...) }` パターンが
-    /// 内側 Toast を設定すること (trigger_keep wrapper 経由 = 既存 behavior と等価)。
-    #[test]
-    fn toast_suppression_some_sets_inner_toast() {
-        let mut inner: Option<Toast> = None;
-        let mut wrapped: Option<&mut Option<Toast>> = Some(&mut inner);
-        if let Some(t) = wrapped.as_mut() {
-            **t = Some(Toast::new("Maximum 12 pairs reached", 0.0));
-        }
-        assert!(inner.is_some(), "Some 経路で inner Toast が設定されるべき");
-        assert_eq!(inner.as_ref().unwrap().message, "Maximum 12 pairs reached");
-    }
-
-    /// None で `if let Some(t) = ... { ... }` パターンが内側を変更しないこと
-    /// (broadcast 受信側 / Step 11 = toast 抑制)。
-    #[test]
-    fn toast_suppression_none_leaves_inner_unchanged() {
-        let mut wrapped: Option<&mut Option<Toast>> = None;
-        // パターンは何もしない (silent skip)
-        if let Some(t) = wrapped.as_mut() {
-            **t = Some(Toast::new("should-not-appear", 0.0));
-        }
-        assert!(wrapped.is_none(), "None は変化しない");
-    }
-
-    /// 同 `Option<&mut Option<Toast>>` を複数経路で再使用可能 (as_mut() 再 borrow)。
-    /// trigger_keep_internal は 1 関数内で最大 8 経路の toast 設定を行うため、
-    /// 各経路で再 borrow できる必要がある。
-    #[test]
-    fn toast_suppression_rebborrowable_across_multiple_paths() {
-        let mut inner: Option<Toast> = None;
-        let mut wrapped: Option<&mut Option<Toast>> = Some(&mut inner);
-
-        // 1 回目: 上限 conflict 想定の path
-        if let Some(t) = wrapped.as_mut() {
-            **t = Some(Toast::new("first-path", 0.0));
-        }
-        // 2 回目: 別 path (LicenseDenied 想定) — 同 wrapped で再 borrow 可能
-        if let Some(t) = wrapped.as_mut() {
-            **t = Some(Toast::new("second-path", 1.0));
-        }
-        // 3 回目: write_pending 失敗想定の path
-        if let Some(t) = wrapped.as_mut() {
-            **t = Some(Toast::new("third-path", 2.0));
-        }
-
-        assert_eq!(
-            inner.as_ref().unwrap().message,
-            "third-path",
-            "最後に書込まれた値が残るべき (再 borrow 健全性確認)"
-        );
-        assert!(
-            (inner.as_ref().unwrap().until - (2.0 + TOAST_DURATION_SECS)).abs() < 1e-9,
-            "until = now + TOAST_DURATION_SECS"
+            CandidatePairStatus::Selected
         );
     }
 }

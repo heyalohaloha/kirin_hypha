@@ -305,6 +305,10 @@ impl AttackRuntime {
         }
         self.publish_band(worker, drained);
         self.publish_observations(worker);
+        #[cfg(test)]
+        if drained && idle {
+            self.test_receipt.notify_drained_band_pass();
+        }
     }
 
     /// The worker stopped: no ring, no results.

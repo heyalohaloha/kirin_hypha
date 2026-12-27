@@ -5,10 +5,13 @@
 #include "HyphaPresentationContext.h"
 
 #include <array>
+#include <cstddef>
 
 namespace hypha::reference_ui
 {
 struct State;
+
+std::size_t referencePrimaryViewIndex (const State&, presentation::Context) noexcept;
 
 bool configuredReferenceViewsFit (juce::Rectangle<float>, const State&) noexcept;
 

@@ -29,6 +29,15 @@ public:
     // Caller is the message thread. Host save/restore and the audio path never perform this I/O.
     int read (const juce::String& scope, juce::uint32 now)
     {
+        if (ui_write::Queue::finished(pendingWrite))
+        {
+            if (pendingScope == scope && ui_write::Queue::persisted(pendingWrite))
+            {
+                cachedScope = scope; cachedValue = pendingValue; readAt = now; haveRead = true;
+            }
+            pendingWrite.reset();
+        }
+        if (scope == cachedScope && pendingWrite && scope == pendingScope) return cachedValue;
         if (scope.isEmpty()) return cachedValue; // transient locator contention keeps adopted calibration
         if (scope == cachedScope && haveRead && now - readAt < refreshMs) return cachedValue;
         cachedScope = scope;
@@ -50,6 +59,20 @@ public:
     {
         return setUsingWriter (scope, value, now, [] (const juce::File& file, const juce::String& text)
             { return writeAtomicText (file, text); });
+    }
+
+    ui_write::Receipt setDeferred (const juce::String& scope, int value)
+    {
+        if (!validScope(scope) || !valid(value)) return {};
+        const auto target = fileFor(scope), directory = root;
+        const auto text = encoded(scope,value);
+        pendingScope = scope; pendingValue = value;
+        pendingWrite = ui_write::Queue::shared().submit(target.getFullPathName().toStdString(), {}, true, {},
+            [directory, target, text](const ui_write::Queue::Guard&)
+            {
+                return directory.createDirectory().wasOk() && writeAtomicText(target,text);
+            });
+        return pendingWrite;
     }
 
     // Same publication and cache rule with an injectable writer; fixtures never exhaust a disk.
@@ -77,6 +100,9 @@ private:
     static juce::String encoded (const juce::String& scope, int value)
     { return "KIRIN_HYPHA_VU_CALIBRATION_V1\n" + scope + "\n" + juce::String (value) + "\n"; }
 
+    ui_write::Receipt pendingWrite;
+    juce::String pendingScope;
+    int pendingValue = defaultDbfs;
     juce::File root;
     juce::String cachedScope;
     int cachedValue = defaultDbfs;

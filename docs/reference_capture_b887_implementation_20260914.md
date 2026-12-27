@@ -21,7 +21,7 @@ ReferenceのLIVE表示、保持Aへの変更照合、明示Capture、比較試�
 物理的な上限は既存OS leaseの2枠のままである。
 画面を閉じても、進行中のjobが終わるまではその利用権を保持する。
 engineの再生成時は旧jobの終了を待ってから新しい所有者で解析する。
-観測だけで試聴のactive、Keep禁止、Δ抑止を発生させない。
+観測だけで試聴のactive、収録の禁止、Δ抑止を発生させない。
 
 表示用入力のRTコピーを既存Capture queueへ集約した。
 そのworkerが変更照合とLIVEへの配信を行い、Bの読み込みと変換は別の既存workerに残す。
@@ -52,7 +52,7 @@ PARTIAL、過去の確認、再取得失敗は別の事実として残す。
 | R3 描画 | 差と失敗を同時表示。主表示の画素変化をassertし、全5サイズの2行配置、PARTIAL、LAST、Blind秘匿を確認 |
 | keyboard | Returnの連続入力を1操作として扱い、離して押したCancelは受理 |
 | 既存Capture | 保存/復元、固定Gain、B不在、欠損B、seek、clock/rate/channel変更、非有限値、queue飽和を検証 |
-| FFI | 対象admission試験5件pass。観測がΔ/Keepに作用せず、Capture/Reference/Blindの排他を維持 |
+| FFI | 対象admission試験5件pass。観測がΔ/Recordに作用せず、Capture/Reference/Blindの排他を維持 |
 
 対象実行ログは `target/b887/capture-repair.log`、`visual-repair.log`、`ffi-admission-tests.log`、`ui-entry-final.log` にある。
 描画は同ディレクトリの `render-actual-bounds/capture-*.png` と `render-actual-bounds/capture-failure-*.png` に保存し、300と900の通常/複合状態を目視確認した。

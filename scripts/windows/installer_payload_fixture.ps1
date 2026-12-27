@@ -108,6 +108,26 @@ try {
   Set-AaxTree $source $sample
   Set-AaxTree $installed $sample
 
+  # Bundles with the exact same large binary can still carry stale resources.
+  $ownedName = "Kirin Hypha POST.vst3"
+  $ownedSrc = Join-Path $source $ownedName
+  $ownedDst = Join-Path $installed $ownedName
+  foreach ($bundle in @($ownedSrc, $ownedDst)) {
+    $resources = Join-Path $bundle "Contents\Resources"
+    New-Item -ItemType Directory -Path $resources -Force | Out-Null
+    Set-Content -LiteralPath (Join-Path $resources "moduleinfo.json") -Value "current" -Encoding ascii
+  }
+  Assert-HyphaOwnedBundleBytes $ownedDst $ownedSrc "POST VST3"
+  $script:passed += 1
+  $wrong = Join-Path $ownedDst "Contents\Resources\moduleinfo.json"
+  Set-Content -LiteralPath $wrong -Value "old" -Encoding ascii
+  Reject "old installed resource" { Assert-HyphaOwnedBundleBytes $ownedDst $ownedSrc "POST VST3" } "installed tree entry differs"
+  Set-Content -LiteralPath $wrong -Value "current" -Encoding ascii
+  $extra = Join-Path $ownedDst "Contents\Resources\old-copy.dat"
+  Set-Content -LiteralPath $extra -Value "extra" -Encoding ascii
+  Reject "old extra installed resource" { Assert-HyphaOwnedBundleBytes $ownedDst $ownedSrc "POST VST3" } "installed tree count differs"
+  Remove-Item -LiteralPath $extra
+
   # The complete six-record set written through the real qualification writer.
   $six = @(Get-SignatureRecord "installer" $sample "signed") +
     @(foreach ($role in @("PRE", "POST")) { Get-SignatureRecord "installed $role VST3 binary" $sample "signed" }) +
@@ -123,7 +143,9 @@ try {
     ci_validation = [ordered]@{ status = "pending" }; external_validation = [ordered]@{ status = "pending" }
     distribution = [ordered]@{ aax_included = $true; public_ready = $false } }
   $fresh = { ($base | ConvertTo-Json -Depth 6) | ConvertFrom-Json }
-  Write-HyphaInstallerQualification (& $fresh) $manifestFile "signed" $six $true $matrix
+  Reject "AAX cannot certify user scope" { Write-HyphaInstallerQualification (& $fresh) $manifestFile "signed" $six $true $matrix @("current-user", "all-users") } "exactly the installer variant"
+  Reject "missing fresh scope cannot certify" { Write-HyphaInstallerQualification (& $fresh) $manifestFile "signed" $six $true $matrix @() } "exactly the installer variant"
+  Write-HyphaInstallerQualification (& $fresh) $manifestFile "signed" $six $true $matrix @("all-users")
   $written = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
   $targets = @($written.signing.verification.targets)
   if ($targets.Count -ne 6 -or @($targets | Where-Object { $_ -is [string] }).Count -ne 0) {
@@ -158,7 +180,7 @@ try {
   $rehearsal = @(& $unsignedRecord "installer") + @(& $unsignedRecord "installed PRE VST3 binary") +
     @(& $unsignedRecord "installed POST VST3 binary") + @(Assert-AaxPayload $installed $source $paceOk) +
     @(& $unsignedRecord "installed uninstaller")
-  Write-HyphaInstallerQualification (& $fresh) $manifestFile "unsigned" $rehearsal $true $matrix
+  Write-HyphaInstallerQualification (& $fresh) $manifestFile "unsigned" $rehearsal $true $matrix @("all-users")
   $written = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
   if ($written.signing.status -cne "verified_unsigned_ci_candidate" -or $written.distribution.public_ready -ne $false) {
     throw "A rehearsal with signed AAX must stay an unsigned, non-public candidate"

@@ -109,7 +109,8 @@ fn service_publishes_only_after_the_same_binding_snapshot_is_revalidated() {
         &mut owned,
         &mut next_publish,
         |expected_pre, expected_claimed_at| {
-            expected_pre == Some("pre-1") && expected_claimed_at.to_bits() == 1.0f64.to_bits()
+            (expected_pre == Some("pre-1") && expected_claimed_at.to_bits() == 1.0f64.to_bits())
+                .then_some(())
         },
     );
 
@@ -145,7 +146,7 @@ fn service_does_not_publish_before_post_snapshot_or_after_binding_changes() {
             &pair_owner,
             &mut owned,
             &mut next_publish,
-            |_, _| validation_result,
+            |_, _| validation_result.then_some(()),
         );
 
         assert!(owned.is_none());

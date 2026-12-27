@@ -19,7 +19,15 @@
  * 整数の 0 は `channels` 未満では「clip が無かった」という測定結果であり、
  * 以降では「測っていない」である。両者を分けるのは値ではなく `channels` である。 */
 
-/* Record/Keepから独立した常設メーターセッション。値なしはNaN。
+/* RUN の画面が一度に見せる再生の数。 */
+#define KIRIN_METER_RUN_EXTRAS 6u
+typedef struct {
+  uint64_t run_id;       /* 履歴の run_id */
+  double true_peak_dbtp; /* 停止の前の端の True Peak。値なしは NaN */
+  uint32_t clip_events[KIRIN_MAX_CHANNELS];
+} KirinMeterRunExtra;
+
+/* Recordから独立した常設メーターセッション。値なしはNaN。
  * current/session値はobserved_framesの同一100ms境界から生成される。 */
 typedef struct {
   uint64_t generation;
@@ -27,7 +35,7 @@ typedef struct {
   uint64_t observed_frames; /* 全指標が共有する100ms測定境界 */
   uint32_t sample_rate;
   uint8_t state;            /* KIRIN_METER_SESSION_* */
-  uint8_t reserved[3];
+  uint8_t reserved[3];      /* [0]: 現在の再生区間に完成した観測がある=1（停止・再開で0）。[1..]=0 */
   double lufs_m;
   double lufs_s;
   double lufs_i;
@@ -72,8 +80,13 @@ typedef struct {
   /* 測定区間。engine が別の layout / sample rate で作られるたびに進む。
    * 区間をまたいだ値を同じ測定として並べないための識別子であり、時刻ではない。 */
   uint64_t measurement_epoch;
-  /* 曲の PSR：reset からの最大の 400 ms sample peak − 最大の S。値なしは NaN（ABI 8 で末尾に追加）。 */
+  /* 曲の PSR：reset からの最も大きい S の同じ3秒窓の最大True Peak − S。値なしは NaN（ABI 8 で末尾に追加）。 */
   double song_psr;
+  /* 停止の前の端（100 ms に満たない音）で、まだ観測していない頭打ちの回数（ABI 9）。
+   * 表示で clip_events に足す。clip_events と履歴の点は変えない。 */
+  uint64_t tail_clip_events[KIRIN_MAX_CHANNELS];
+  /* RUN の行に足す、点の合計に入らない分（古い順。run_id が 0 は空き）。 */
+  KirinMeterRunExtra run_extras[KIRIN_METER_RUN_EXTRAS];
 } KirinMeterSession;
 
 #endif

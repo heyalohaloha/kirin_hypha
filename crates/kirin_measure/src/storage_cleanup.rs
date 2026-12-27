@@ -29,20 +29,23 @@ pub fn cleanup_legacy_v1(paths: &StoragePaths) -> CleanupReport {
         .join("default")
         .join("MIX");
 
-    for target in [&legacy_mix, &legacy_preset, &legacy_tmp] {
+    for (kind, target) in [
+        ("MIX", &legacy_mix),
+        ("preset", &legacy_preset),
+        ("temporary MIX", &legacy_tmp),
+    ] {
         if !target.exists() {
             continue;
         }
         match fs::remove_dir_all(target) {
             Ok(()) => {
-                log::info!("[cleanup_v1] removed: {}", target.display());
+                log::info!("[cleanup_v1] removed legacy {kind}");
                 removed += 1;
             }
             Err(error) => {
                 log::warn!(
-                    "[cleanup_v1] failed to remove {}: {}",
-                    target.display(),
-                    error
+                    "[cleanup_v1] legacy {kind} removal failed: {:?}",
+                    error.kind()
                 );
                 errors += 1;
             }
@@ -63,9 +66,8 @@ pub fn cleanup_legacy_v1(paths: &StoragePaths) -> CleanupReport {
     }
     if let Err(error) = fs::write(&flag, b"cleanup v1 completed\n") {
         log::warn!(
-            "[cleanup_v1] failed to write flag {}: {}",
-            flag.display(),
-            error
+            "[cleanup_v1] could not write completion flag: {:?}",
+            error.kind()
         );
         errors += 1;
     }

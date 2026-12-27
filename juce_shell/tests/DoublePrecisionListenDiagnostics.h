@@ -53,7 +53,7 @@ struct DoublePrecisionListenDiagnostics
                   << " observation=" << listenReasonName (state.observation)
                   << " reentry=" << state.timingReentryPending << " generation=" << state.sessionGeneration
                   << " gain=" << state.gain << " postTarget=" << state.postTarget << " postActual=" << state.postActual << '\n';
-        const auto* mapping = LiveTimingFixtureAccess::publishedRing (pre);
+        const auto mapping = LiveTimingFixtureAccess::publishedRing (pre);
         const auto* ring = mapping != nullptr ? mapping->ring() : nullptr;
         if (ring == nullptr) { std::cerr << "  PRE ring unavailable\n"; return; }
         const auto& h = ring->header;

@@ -1,3 +1,4 @@
+#include "../HyphaJsonText.h"
 #include "UpdateStore.h"
 #include "../AtomicFile.h"
 #include <cerrno>
@@ -112,7 +113,7 @@ juce::String encode (const Store::State& state)
     value->setProperty ("last_sequence", static_cast<juce::int64> (state.lastSequence));
     value->setProperty ("wire", state.wire);
     value->setProperty ("dismissed_version", state.dismissedVersion);
-    return juce::JSON::toString (juce::var (value), true);
+    return hypha::json_text::toString (juce::var (value), true);
 }
 }
 

@@ -1,15 +1,21 @@
 #include "PreDisplayController.h"
+#include "../HyphaThreadName.h"
 
 #include "PreDisplayPresence.h"
 #include "PreDisplayProjection.h"
 #include "PreDisplayProtocol.h"
 #include "PreDisplayRepository.h"
+#include "PreDisplaySharedRead.h"
 
 namespace hypha::pre_display
 {
     namespace
     {
         constexpr int guideScanEveryPolls = 5;
+        constexpr int quietPollMs = 800;
+        // 同じ答えを分け合う長さ。画面が読んでいる間は 30 ms、読み手がいない間は 400 ms。
+        constexpr std::uint32_t readShareMs = 30, quietShareMs = 400;
+        constexpr std::uint32_t readHoldMs = 1500;
     }
 
     struct Controller::WorkerState
@@ -21,6 +27,7 @@ namespace hypha::pre_display
         ClockReaderState clock;
         GuideRepository repository;
         int pollsUntilGuideScan = 0;
+        LeaseSchedule leases;
     };
 
     Controller::Controller (const ClockTap& clockTapIn, juce::File transportRootIn)
@@ -84,20 +91,22 @@ namespace hypha::pre_display
         notify();
     }
 
-    void Controller::setName (const juce::String& name)
+    bool Controller::beingRead() const noexcept
     {
-        const juce::ScopedLock lock (identityLock);
-        identity.name = name.substring (0, 64);
+        return everRead.load (std::memory_order_acquire)
+            && juce::Time::getMillisecondCounter() - lastReadMs.load (std::memory_order_acquire) < readHoldMs;
     }
 
-    DisplaySnapshot Controller::displaySnapshot() const
+    void Controller::noteRead() const noexcept
     {
-        const juce::ScopedLock lock (displayLock);
-        return display;
+        const bool was = beingRead();
+        lastReadMs.store (juce::Time::getMillisecondCounter(), std::memory_order_release);
+        everRead.store (true, std::memory_order_release);
+        if (! was) const_cast<Controller*> (this)->notify();  // 読み始めはすぐ映し直す
     }
 
     void Controller::run()
-    {
+    { ::hypha::nameThisThread ("hypha-predisp");
         while (! threadShouldExit())
         {
             RuntimeIdentity currentIdentity;
@@ -113,17 +122,24 @@ namespace hypha::pre_display
                 workerState->clock.refresh (clockTap, now);
                 GuideReceipt receipt;
                 bool scannedGuide = false;
-                if (workerState->pollsUntilGuideScan <= 0)
+                const bool read = beingRead();
+                if (! read || workerState->pollsUntilGuideScan <= 0)
                 {
+                    sharedReadWindowMs = read ? readShareMs : quietShareMs;
                     const auto pending = workerState->repository.pendingConnection (now, currentIdentity);
+                    bool asked = false; // 新しい接続の依頼には、画面を閉じていても次の期限を待たずに居る事を知らせる
                     {
                         const juce::ScopedLock lock (connectionLock);
+                        asked = pending.validAt (now) && pending.observedAtMs != connectionRequest.observedAtMs;
                         connectionRequest = pending;
                     }
-                    writeCapability (root, currentIdentity, now);
-                    writePresence (root, currentIdentity,
-                                   workerState->clock.snapshot(),
-                                   workerState->clock.observedAtMs(), now);
+                    workerState->leases.service (now, read, currentIdentity, [&] (bool unread)
+                    {
+                        const auto lease = unread ? unreadLeaseMs : readLeaseMs;
+                        const bool capability = writeCapability (root, currentIdentity, now, lease);
+                        return writePresence (root, currentIdentity, workerState->clock.snapshot(),
+                                              workerState->clock.observedAtMs(), now, lease) && capability;
+                    }, asked);
                     receipt = workerState->repository.refresh (workerState->guide, currentIdentity);
                     scannedGuide = true;
                     workerState->pollsUntilGuideScan = guideScanEveryPolls;
@@ -149,7 +165,7 @@ namespace hypha::pre_display
                             .getChildFile (currentIdentity.runtimeInstanceId + ".json"));
                 }
             }
-            wait (static_cast<int> (projectionPollMs));
+            wait (beingRead() ? static_cast<int> (projectionPollMs) : quietPollMs);
         }
     }
 

@@ -9,8 +9,13 @@ mod time_access;
 pub use time_access::reduce_time_history;
 
 pub use crate::meter_history_decimation::TimeHistoryCountOverflow;
+#[cfg(test)]
 use crate::meter_history_decimation::{checked_decimate_history, decimate_history};
+use crate::meter_history_decimation::{checked_decimate_history_mode, decimate_history_mode};
+#[path = "meter_history_mean.rs"]
+mod mean;
 use crate::{CaptureClockSource, MeasureResult};
+pub(crate) use mean::{Mean, MeanKind, MetricMode};
 
 pub const HISTORY_10_HZ_CAPACITY: usize = 10 * 60 * 10;
 pub const HISTORY_1_HZ_CAPACITY: usize = 2 * 60 * 60;
@@ -59,12 +64,13 @@ pub struct MeterHistoryEntry {
     pub last_timeline_endpoint_samples: Option<i64>,
     pub timeline_source: CaptureClockSource,
     /// New contiguous sample-clip runs first observed inside this history point, per input role.
+    /// A point also carries the runs of the same run's preceding partial (unpublished) cell.
     pub clip_event_count: [u32; METER_HISTORY_CHANNELS],
     pub lufs_m: MeterHistoryRange,
     pub lufs_s: MeterHistoryRange,
     pub true_peak: MeterHistoryRange,
     pub correlation: MeterHistoryRange,
-    /// The engine's PSR at this point: 400 ms sample peak against the 3 s Short-term loudness.
+    /// The engine's PSR at this point: maximum true peak and Short-term loudness in the same complete 3 s window.
     /// It follows the music. PLR is a whole-session fact read from the session snapshot, so
     /// it is not repeated in every point.
     pub psr: MeterHistoryRange,
@@ -128,6 +134,7 @@ impl MeterHistoryRange {
 }
 
 struct HistoryTier {
+    mode: MetricMode,
     resolution: MeterHistoryResolution,
     target_observations: u16,
     capacity: usize,
@@ -140,8 +147,10 @@ impl HistoryTier {
         resolution: MeterHistoryResolution,
         target_observations: u16,
         capacity: usize,
+        mode: MetricMode,
     ) -> Self {
         Self {
+            mode,
             resolution,
             target_observations,
             capacity,
@@ -163,7 +172,7 @@ impl HistoryTier {
         if let Some(pending) = self.pending.as_mut() {
             pending.push(point);
         } else {
-            self.pending = Some(BucketAccumulator::new(point));
+            self.pending = Some(BucketAccumulator::new(point, self.mode));
         }
         if self
             .pending
@@ -205,7 +214,7 @@ impl HistoryTier {
             .copied()
             .chain(pending)
             .skip(available.saturating_sub(selected));
-        decimate_history(points, selected, max_output, self.resolution)
+        decimate_history_mode(points, selected, max_output, self.resolution, self.mode)
     }
 
     fn clear(&mut self) {
@@ -215,6 +224,7 @@ impl HistoryTier {
 }
 
 pub struct MeterHistory {
+    mode: MetricMode,
     exact_capacity: usize,
     exact: VecDeque<MeterHistoryEntry>,
     one_second: HistoryTier,
@@ -226,13 +236,23 @@ pub struct MeterHistory {
 
 impl MeterHistory {
     pub fn new() -> Self {
-        Self::with_config(
+        Self::with_mode(MetricMode::Absolute)
+    }
+    pub(crate) fn new_delta() -> Self {
+        Self::with_mode(MetricMode::Delta)
+    }
+    fn with_mode(mode: MetricMode) -> Self {
+        let mut x = Self::with_config(
             HISTORY_10_HZ_CAPACITY,
             HISTORY_1_HZ_CAPACITY,
             HISTORY_0_1_HZ_CAPACITY,
             10,
             100,
-        )
+        );
+        x.mode = mode;
+        x.one_second.mode = mode;
+        x.ten_seconds.mode = mode;
+        x
     }
 
     fn with_config(
@@ -243,6 +263,7 @@ impl MeterHistory {
         ten_second_observations: u16,
     ) -> Self {
         Self {
+            mode: MetricMode::Absolute,
             exact_capacity,
             last: None,
             segment: 0,
@@ -252,11 +273,13 @@ impl MeterHistory {
                 MeterHistoryResolution::Hz1,
                 one_second_observations,
                 one_second_capacity,
+                MetricMode::Absolute,
             ),
             ten_seconds: HistoryTier::aggregate(
                 MeterHistoryResolution::Hz0_1,
                 ten_second_observations,
                 ten_seconds_capacity,
+                MetricMode::Absolute,
             ),
         }
     }
@@ -339,7 +362,7 @@ impl MeterHistory {
                     .iter()
                     .copied()
                     .skip(self.exact.len().saturating_sub(selected));
-                decimate_history(points, selected, max_output, resolution)
+                decimate_history_mode(points, selected, max_output, resolution, self.mode)
             }
             MeterHistoryResolution::Hz1 => {
                 self.one_second.recent_decimated(max_entries, max_output)

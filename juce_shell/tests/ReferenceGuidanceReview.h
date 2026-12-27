@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "CompactReviewShowcase.h"
 #include "../src/HyphaReferenceAccessPanel.h"
@@ -15,7 +16,8 @@ namespace reference_review
 inline juce::Image render (const Case& item, int width, int height)
 {
     using namespace compact_review;
-    observatory::View shell (observatory::Role::post);
+    const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+    auto& shell = *shellHeap;
     shell.setSize (width, height);
     shell.setObservatoryFrame (frame(), true);
     shell.setWatchDisplay (watch(), true);

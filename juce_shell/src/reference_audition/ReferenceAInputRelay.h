@@ -1,4 +1,5 @@
 #pragma once
+#include "ReferenceBlockLimit.h"
 
 #include "ReferenceVisualObservation.h"
 
@@ -43,7 +44,7 @@ public:
         }
         const int frames = input.getNumSamples(), channels = input.getNumChannels();
         constexpr auto limit = std::numeric_limits<std::int64_t>::max() / 4;
-        if (! feed || ! playing || ! valid || ! inputAllowed || frames < 1 || frames > 8192 || channels < 1 || channels > 2
+        if (! feed || ! playing || ! valid || ! inputAllowed || frames < 1 || frames > referenceBlockFrames || channels < 1 || channels > 2
             || position < -limit || position > limit)
             return;
         const auto generation = licensed ? visual.inputGeneration() : 0;

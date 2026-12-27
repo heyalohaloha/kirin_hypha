@@ -1,5 +1,6 @@
 #pragma once
 #include "../src/PluginProcessor.h"
+#include "../src/HyphaObservatoryContract.h"
 #include "TestProcessorStorage.h"
 #include "AaxStateHostFixture.h"
 #include "EditorProductChecks.h"
@@ -8,7 +9,7 @@ namespace hypha::tests::editor_product
 {
 struct AlignMenuChoice { using Type = void (KirinHyphaEditor::*) (int); friend Type privateMember (AlignMenuChoice); };
 template struct PrivateAccess<AlignMenuChoice, &KirinHyphaEditor::handleOperationsMenu>;
-struct AlignMenu { using Type = juce::PopupMenu (KirinHyphaEditor::*)(); friend Type privateMember (AlignMenu); };
+struct AlignMenu { using Type = juce::PopupMenu (KirinHyphaEditor::*)(const KirinHyphaProcessorBase::DeviceBufferMenu&); friend Type privateMember (AlignMenu); };
 template struct PrivateAccess<AlignMenu, &KirinHyphaEditor::operationsMenu>;
 }
 
@@ -54,7 +55,7 @@ void verifyAutoAlignState (juce::AudioProcessor::WrapperType wrapper, Require re
             using namespace hypha::tests::editor_product;
             editor.reset (dynamic_cast<KirinHyphaEditor*> (original.createEditorIfNeeded()));
             require (editor != nullptr, "OFF is chosen in the shipping editor");
-            const auto menu = (editor.get()->*privateMember (AlignMenu {}))();
+            const auto menu = (editor.get()->*privateMember (AlignMenu {}))(KirinHyphaProcessorBase::DeviceBufferMenu {});
             bool offered = false;
             for (juce::PopupMenu::MenuItemIterator item (menu, true); item.next();)
                 if (item.getItem().itemID == 44) offered = item.getItem().isEnabled && item.getItem().isTicked;
@@ -96,6 +97,125 @@ void verifyAutoAlignState (juce::AudioProcessor::WrapperType wrapper, Require re
             restored.setStateInformation (defaults.getData(), static_cast<int> (defaults.getSize()));
             require (restored.liveCompareAutoAlign(), "an older state without the setting restores ON");
             require (!restored.liveCompareStatus().active, "restoring settings cannot grant output authority");
+            const auto app = restored.postAppSnapshot();
+            require (app.generation == 0 && app.matchPercent == 0 && ! app.hearingApp
+                     && app.selectedPid <= 1 && ! app.initialAppGainKnown
+                     && app.originalWindowTicksPerSource == 0,
+                     "a fresh restored processor cannot claim a live APP target, gain, accepted window or audition");
+            if (role == Processor::Role::Post)
+            {
+                namespace obs = hypha::observatory;
+                const auto level = obs::stateValue (obs::Domain::level);
+                const auto measure = obs::stateValue (obs::Domain::measure);
+                namespace nav = hypha::analysis_navigation;
+                const auto time = obs::stateValue (obs::Domain::time);
+                original.setObservatoryDomainPreference (time);
+                for (auto page : {nav::Page::meters, nav::Page::run, nav::Page::perceptual, nav::Page::absolute})
+                {
+                    original.setTimePagePreference (page);
+                    juce::MemoryBlock savedTime;
+                    if (aax) savedTime = hypha::tests::aax_state::save (*aax, require);
+                    else original.getStateInformation (savedTime);
+                    const auto serial = restored.legacyTimeRestoreSerial();
+                    if (aax) hypha::tests::aax_state::restore (restored, savedTime, require);
+                    else restored.setStateInformation (savedTime.getData(), static_cast<int> (savedTime.getSize()));
+                    require (restored.observatoryDomainPreference() == time
+                        && restored.legacyTimeRestoreSerial() != serial && restored.timePagePreference() == page,
+                        "same TIME domain restores exactly the requested public child display");
+                    require (!restored.liveCompareStatus().active && restored.measureFilePresentation() == 0
+                        && restored.signalUserGeneration() == 0,
+                        "a restored TIME display cannot resume audition, file results or SIGNAL");
+                }
+                {
+                    juce::XmlElement oldTime ("KirinHyphaState");
+                    oldTime.setAttribute ("display_state_version", 5);
+                    oldTime.setAttribute ("observatory_domain", static_cast<int> (time));
+                    juce::MemoryBlock savedTime;
+                    juce::AudioProcessor::copyXmlToBinary (oldTime, savedTime);
+                    if (aax) hypha::tests::aax_state::restore (restored, savedTime, require);
+                    else restored.setStateInformation (savedTime.getData(), static_cast<int> (savedTime.getSize()));
+                    require (restored.timePagePreference() == nav::Page::meters,
+                        "a legacy TIME slot with no child field still reopens History");
+                }
+                original.setObservatoryDomainPreference (measure);
+                for (uint8_t mode = 0; mode != 3; ++mode)
+                {
+                    original.setMeasureModePreference (mode);
+                    juce::MemoryBlock view;
+                    if (aax) view = hypha::tests::aax_state::save (*aax, require);
+                    else original.getStateInformation (view);
+                    if (aax) hypha::tests::aax_state::restore (restored, view, require);
+                    else restored.setStateInformation (view.getData(), static_cast<int> (view.getSize()));
+                    juce::MemoryBlock commonChunk;
+                    original.getStateInformation (commonChunk);
+                    const auto xml = juce::AudioProcessor::getXmlFromBinary (commonChunk.getData(),
+                        static_cast<int> (commonChunk.getSize()));
+                    require (xml != nullptr && xml->hasTagName ("KirinHyphaState")
+                        && xml->getStringAttribute ("observatory_post_page") == "measure",
+                        "the current POST stores the Measure page in a distinct extension");
+                    // Mirror exactly the old 1.1.58:113–114 and 1.1.59:115–116 state readers.
+                    const auto oldDomain = juce::jlimit (0, 4, xml->getIntAttribute ("observatory_domain", 0));
+                    require (oldDomain == level, "released old readers land on LEVEL, never REFERENCE");
+                    require (restored.observatoryDomainPreference() == measure
+                             && restored.measureModePreference() == mode
+                             && !restored.restoredMeasureModeDefaulted()
+                             && restored.measureFilePresentation() == 0
+                             && restored.signalUserGeneration() == 0,
+                             "AUTO, SOUND and SIGNAL restore a view, not output permission or a live result");
+                }
+            }
+            // Historical v1.1.58/59 use display state version 5. Omission is reserved here
+            // for partial old-state-shaped controls, not an assertion the old writer omitted size.
+            for (bool oldHasMatchSpan : { false, true })
+                for (const auto* size : { "", "not known", "0", "4" })
+                {
+                    juce::XmlElement old ("KirinHyphaState");
+                    old.setAttribute ("display_state_version", 5);
+                    old.setAttribute ("loudness_view", "S");
+                    old.setAttribute ("live_auto_align", 0);
+                    if (oldHasMatchSpan) old.setAttribute ("live_match_all_played", 1);
+                    if (size[0] != '\0') old.setAttribute ("observatory_size", size);
+                    old.setAttribute ("keep", 1); // obsolete/unknown, not a format claim
+                    old.createNewChildElement ("Keep")->setAttribute ("armed", 1);
+                    juce::MemoryBlock preset;
+                    juce::AudioProcessor::copyXmlToBinary (old, preset);
+                    if (aax) hypha::tests::aax_state::restore (restored, preset, require);
+                    else restored.setStateInformation (preset.getData(), static_cast<int> (preset.getSize()));
+                    juce::MemoryBlock back; restored.getStateInformation (back);
+                    const auto rewritten = juce::AudioProcessor::getXmlFromBinary (
+                        back.getData(), static_cast<int> (back.getSize()));
+                    const auto width = size[0] == '0' ? 300 : size[0] == '4' ? 900 : 600;
+                    require (rewritten && rewritten->getIntAttribute ("observatory_width") == width
+                        && rewritten->getStringAttribute ("loudness_view") == "S"
+                        && ! restored.liveCompareAutoAlign()
+                        && restored.wholeMatchPreferred() == oldHasMatchSpan
+                        && ! rewritten->hasAttribute ("keep") && rewritten->getChildByName ("Keep") == nullptr
+                        && ! restored.liveCompareStatus().active && restored.measureFilePresentation() == 0,
+                        "legacy display facts survive; absent size uses 200%; unknown Keep is not re-saved or resumed");
+                }
+            // Tagged v1.1.59 (PluginProcessorState.cpp:28–49) used version 5 and
+            // wrote explicit dimensions. Start with a passive historical display choice.
+            juce::XmlElement shippedShape ("KirinHyphaState");
+            shippedShape.setAttribute ("display_state_version", 5);
+            shippedShape.setAttribute ("observatory_domain", 0);
+            shippedShape.setAttribute ("observatory_target", 1);
+            shippedShape.setAttribute ("observatory_size", 2);
+            shippedShape.setAttribute ("observatory_width", 600);
+            shippedShape.setAttribute ("observatory_height", 400);
+            shippedShape.setAttribute ("loudness_view", "S");
+            juce::MemoryBlock shippedBytes;
+            juce::AudioProcessor::copyXmlToBinary (shippedShape, shippedBytes);
+            if (aax) hypha::tests::aax_state::restore (restored, shippedBytes, require);
+            else restored.setStateInformation (shippedBytes.getData(), static_cast<int> (shippedBytes.getSize()));
+            juce::MemoryBlock migrated; restored.getStateInformation (migrated);
+            const auto savedShape = juce::AudioProcessor::getXmlFromBinary (
+                migrated.getData(), static_cast<int> (migrated.getSize()));
+            require (savedShape && savedShape->getIntAttribute ("observatory_domain") == 0
+                && savedShape->getIntAttribute ("observatory_width") == 600
+                && savedShape->getIntAttribute ("observatory_height") == 400
+                && savedShape->getStringAttribute ("loudness_view") == "S"
+                && ! restored.liveCompareStatus().active && restored.measureFilePresentation() == 0,
+                "the tagged display shape remains passive and does not create a result");
             restored.releaseResources();
         }
         if (role == Processor::Role::Post)

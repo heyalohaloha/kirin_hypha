@@ -1,0 +1,16 @@
+prior_id	fixed original file:line	分類	足す欄または保護境界	日本語	English
+1	HyphaHybridVuPainter.cpp:312	イ	数値だけ。VU/loudnessの元測定状態と理由を数値producerから渡す設計が必要。NaN理由推測なし。	未確定	Unverified
+2	HyphaObservatoryLevelStrips.cpp:33	ア	表示専用readoutReasons.known(frame/channel/session)をclip cellへ。個別値理由なしは空。	このチャンネルは構成にありません。／測定セッションがありません。	This channel is not present. / No meter session is available.
+3	HyphaObservatoryLevelStrips.cpp:71	ア	同じ表示欄をTP currentのframe/ch/bypass/stall/current availabilityだけで使用。finite不成立だけなら空。	現在のメーターは更新されていません。	The current meter is not updating.
+4	HyphaObservatoryLevelStrips.cpp:256	ア	Surround TPに同じ表示欄、数値やchannel mapping変更なし。	現在のメーター値を取得できません。	Current meter readings are unavailable.
+5	HyphaObservatoryLevelStrips.cpp:265	ア	Surround累積clip cellに同じ欄。current停止で累積を無効にしない。	測定セッションがありません。	No meter session is available.
+8	HyphaReferenceRangeStrips.cpp:71	イ	数値フォーマッタ。range producerの無効理由やvalidCountの意味を変える分類は担当判断。	未確定	Unverified
+9	HyphaReferenceRangeStrips.cpp:78	イ	符号付き数値フォーマッタ、同上。	未確定	Unverified
+10	HyphaReferenceRangeStrips.cpp:167	イ	共通dash literal。各range producerの欠損コードなし。	未確定	Unverified
+13	HyphaRunSummary.cpp:120	イ	number(double)汎用変換。duration/sample clockなど個別原因をここで推測しない。	未確定	Unverified
+14	HyphaRunSummary.cpp:198	ア	表示専用readoutReasonsにtruePeakAvailable=falseからNo valid true-peak observation。音無しとは言わない。	この区間では有効なトゥルーピークが得られていません。	No valid true-peak observation in this run.
+15	HyphaRunSummary.cpp:204	ア	同じ欄に既存range.available=falseからNo valid momentary range。測定数/重み/値の定義を変更なし。	この区間では有効なモーメンタリの範囲が得られていません。	No valid momentary range in this run.
+16	HyphaRunSummary.cpp:237	ア	wide TP同じ欄。	この区間では有効なトゥルーピークが得られていません。	No valid true-peak observation in this run.
+17	HyphaRunSummary.cpp:244	ア	wide momentary同じ欄。	この区間では有効なモーメンタリの範囲が得られていません。	No valid momentary range in this run.
+19	HyphaWidgets.cpp:37	イ	LED優先順位のコメント、値表示ではない。C ABI active/record semanticに変更なし。	非UI	Not a display field
+20	PluginProcessor.cpp:433	イ	内部handle null fallback inactive、engine lifetime/stateを変えず担当判断まで保持。	非UI	Not a display field

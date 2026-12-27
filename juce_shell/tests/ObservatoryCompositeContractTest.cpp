@@ -364,7 +364,8 @@ void verifyObservatoryCompositeContract()
         observatory::presentationContract (observatory::sizePresets[4]).family
         == observatory::ExperienceFamily::observatory);
 
-    observatory::View shell (observatory::Role::post);
+    const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+    auto& shell = *shellHeap;
     shell.setLocalBlindEntryEnabled (true);
     shell.setSize (600, 400);
     shell.setObservatoryFrame (activeFrame(), true);

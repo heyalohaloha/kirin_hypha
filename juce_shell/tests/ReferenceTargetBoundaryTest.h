@@ -4,9 +4,103 @@
 
 namespace
 {
+void testFullTargetQueue (const ref::TargetCollection& full, const ref::MeasuredTarget& captured, const juce::File& file)
+{
+    ref::TargetService service;
+    service.restore (full);
+    const auto oldEpoch = service.snapshot().restoreEpoch;
+    require (service.add (captured, oldEpoch) && service.importFiles ({ file.getFullPathName() }, oldEpoch),
+             "a full project accepts a capture and a subsequent drop");
+    service.restore (full);
+    const auto epoch = service.snapshot().restoreEpoch;
+    require (oldEpoch != epoch && service.snapshot().waiting == 0, "restore drops both kinds of pending work");
+
+    auto window = captured;
+    require (service.add (window, epoch), "a new A window waits in the restored project");
+    window = {}; // the live display may no longer contain that measurement
+    const auto next = file.getSiblingFile ("another-target.wav");
+    require (file.copyFileTo (next), "create a second identifiable drop in the sandbox");
+    require (service.importFiles ({ file.getFullPathName() }, epoch)
+             && service.importFiles ({ next.getFullPathName() }, epoch), "two drops follow the saved window");
+    require (! service.cancel (oldEpoch) && ! service.remove (full.items.front().id, oldEpoch)
+             && ! service.importFiles ({ next.getFullPathName() }, oldEpoch)
+             && service.snapshot().waiting == 3, "late commands cannot affect the restored queue");
+    for (size_t i = 0; i < 3; ++i)
+    {
+        require (service.remove (full.items[i].id, epoch) && service.waitUntilIdle (30000),
+                 "one vacant slot resumes one request");
+        const auto state = service.snapshot();
+        require (! state.measuring && state.waiting == 2 - static_cast<int> (i)
+                 && state.collection.items.size() == full.items.size(), "the worker consumes exactly one slot");
+        const auto& last = state.collection.items.back();
+        if (i == 0)
+            require (last.id == captured.id && last.name == captured.name && last.channels == captured.channels
+                     && last.integrated == captured.integrated
+                     && last.maximumTruePeak == captured.maximumTruePeak && last.duration == captured.duration
+                     && last.spectrum.centersHz == captured.spectrum.centersHz
+                     && last.spectrum.p10Db == captured.spectrum.p10Db && last.spectrum.p90Db == captured.spectrum.p90Db
+                     && last.spectrum.balanceDb == captured.spectrum.balanceDb
+                     && last.spectrum.medianDb == captured.spectrum.medianDb, "the original A facts precede both files");
+        else
+            require (last.name == (i == 1 ? file : next).getFileNameWithoutExtension(),
+                     "drops resume in user order even when the names sort in reverse");
+    }
+}
+
+void testDeferredTargetFailure (const ref::TargetCollection& full, const juce::File& bad, const juce::File& good)
+{
+    enum class Action { finish, cancel, restore };
+    const auto replacement = good.getSiblingFile ("replacement-target.wav");
+    require (good.copyFileTo (replacement), "create a distinct target for a new request");
+    for (const auto action : { Action::finish, Action::cancel, Action::restore })
+    {
+        juce::WaitableEvent reached, release;
+        std::atomic<double> now { 1000.0 };
+        std::atomic<bool> timedOut { false };
+        int commits = 0;
+        ref::TargetService service ({}, {}, [&] { return now.load(); });
+        service.restore (full);
+        service.setBeforePublishForTest ([&] {
+            if (++commits != 2) return;
+            reached.signal();
+            if (! release.wait (30000)) timedOut = true;
+        });
+        require (service.importFiles ({ bad.getFullPathName(), good.getFullPathName() })
+                 && service.remove (full.items.front().id) && reached.wait (30000),
+                 "the first failed read gives its only slot to the second file");
+        now = 9000.0;
+        const auto during = service.snapshot();
+        const bool accepted = service.importFiles ({ good.getFullPathName() });
+        if (action == Action::cancel) service.cancel();
+        if (action == Action::restore) service.restore (full);
+        const bool restarted = action == Action::finish || (service.importFiles ({ replacement.getFullPathName() })
+            && (action == Action::cancel || service.remove (full.items.back().id)));
+        release.signal();
+        require (during.measuring && during.issue.isEmpty() && accepted && restarted
+                 && service.waitUntilIdle (30000) && ! timedOut.load(), "the held decode settles after the next command");
+        const auto result = service.snapshot();
+        require (! result.measuring && result.collection.items.size() == full.items.size()
+                 && result.collection.items.back().name == (action == Action::finish ? good : replacement).getFileNameWithoutExtension(),
+                 "only one completed file fills the open slot");
+        if (action != Action::finish)
+        {
+            require (result.waiting == 0 && result.issue.isEmpty()
+                     && (result.collection.find (full.items.front().id) != nullptr) == (action == Action::restore),
+                     "a new request survives while the old file and its failure are discarded");
+            continue;
+        }
+        now = 38999.0; // a failure stays long enough to be read
+        require (result.waiting == 1 && result.issue == "FILE UNREADABLE"
+                 && service.snapshot().issue == result.issue, "a later drop cannot dismiss an unseen failure");
+        now = 39000.0;
+        require (service.snapshot().issue == "1 QUEUED / REMOVE A TARGET TO CONTINUE",
+                 "the queue returns thirty seconds after progress releases the row");
+    }
+}
+
 void testTargetLoudnessComposition()
 {
-    for (const int rate : { 40000, 44100, 48000, 96000, 192000 })
+    for (const int rate : { 40000, 44100, 48000, 88200, 96000, 176400, 192000 })
         for (const int channels : { 1, 2 })
         {
             const int tick = rate / 10;
@@ -40,7 +134,27 @@ void testTargetLoudnessComposition()
                 double integrated = 0, peak = 0;
                 require (kirin_reference_visual_seal (oracle, &integrated, &peak), "isolated oracle seal");
                 kirin_reference_visual_drop (oracle);
-                require (std::abs (window.window (count).lufs - integrated) < 0.0001,
+                auto lufs = window.window (count).lufs;
+                if (rate > 48000)
+                {
+                    // Above 48 kHz the meter first drops what is above 24 kHz (BS.1770-6), which delays its
+                    // loudness by half that FIR (about 1.56 ms). The composed window has no such delay, so its
+                    // edges sit elsewhere: up to 0.004 LU on these gain steps. Compare at the same moment.
+                    require (std::abs (lufs - integrated) < 0.005, "the low-pass delay moves a window by no more than its edges");
+                    const int order = juce::roundToInt (300.0 * rate / 96000.0), late = (order + order % 2) / 2;
+                    ref::TargetLoudnessWindow aligned;
+                    std::vector<float> held (static_cast<size_t> (late * channels)), shifted;
+                    for (int block = 60 - count; block < 60; ++block)
+                    {
+                        fill (block);
+                        shifted = held;
+                        shifted.insert (shifted.end(), pcm.begin(), pcm.end() - late * channels);
+                        held.assign (pcm.end() - late * channels, pcm.end());
+                        aligned.push (shifted.data(), rate, channels);
+                    }
+                    lufs = aligned.window (count).lufs;
+                }
+                require (std::abs (lufs - integrated) < 0.0001,
                          "numeric filter-state composition matches a fresh full-file meter across rates, channels, gates and window lengths");
             }
             window.reset();
@@ -71,7 +185,7 @@ void testTargetLoudnessBoundaries (const juce::File& sandbox)
             ref::ReferenceComparisonController controller (sandbox.getChildFile (label));
             controller.configure ({ label, {}, 42, true }, rate, channels);
             controller.setPresented (true);
-            control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline && s.visualTimeline->observing; });
+            control::awaitAInput (controller);
             controller.selectVisualSlot (2);
             require (controller.selectAWindow (controller.snapshot().aWindowTarget, ref::AWindowChoice::seconds3), "real C three-second selection");
             juce::AudioBuffer<float> block (channels, tick);
@@ -190,7 +304,7 @@ void testMakeTargetRestoreCrossing (const juce::File& sandbox)
     ref::ReferenceComparisonController controller (sandbox.getChildFile ("target-restore"));
     controller.configure ({ "target-restore", {}, 42, true }, 48000, 2);
     controller.setPresented (true);
-    control::await ([&] { const auto state = controller.snapshot(); return state.visualTimeline && state.visualTimeline->observing; });
+    control::awaitAInput (controller);
     juce::AudioBuffer<float> block (2, 4800);
     block.clear();
     for (int tick = 0; tick < 30; ++tick)
@@ -233,14 +347,14 @@ void testMakeTargetAfterReset (const juce::File& sandbox)
         ref::ReferenceComparisonController controller (sandbox.getChildFile ("reset-make-" + juce::String (channels)));
         controller.configure ({ "reset-make", {}, 42, true }, 48000, channels);
         controller.setPresented (true); controller.selectVisualSlot (2);
-        control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline && s.visualTimeline->observing; });
+        control::awaitAInput (controller);
         require (controller.selectAWindow (controller.snapshot().aWindowTarget, ref::AWindowChoice::seconds3), "RESET/MAKE three-second window");
         juce::AudioBuffer<float> old (channels, 7200); // End halfway through the continuous range meter's tick.
         for (int c = 0; c < channels; ++c)
             for (int n = 0; n < old.getNumSamples(); ++n) old.setSample (c, n, 0.8f);
         controller.observeTransport (0, true, true);
         controller.observeAInput (old, 0, true, true, true);
-        control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline->aKirin && s.visualTimeline->aKirin->frames == 1; });
+        control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline && s.visualTimeline->aKirin && s.visualTimeline->aKirin->frames == 1; });
         require (controller.resetAWindow (controller.snapshot().aWindowTarget), "real RESET entrance");
         control::await ([&] { return ! controller.snapshot().visualTimeline->aKirin; });
         ref::KirinSpectrumMeter spectrum;
@@ -261,7 +375,7 @@ void testMakeTargetAfterReset (const juce::File& sandbox)
             const auto position = 7200 + tick * 4800;
             controller.observeTransport (position, true, true);
             controller.observeAInput (block, position, true, true, true);
-            control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline->aKirin && s.visualTimeline->aKirin->frames == tick + 1; });
+            control::await ([&] { const auto s = controller.snapshot(); return s.visualTimeline && s.visualTimeline->aKirin && s.visualTimeline->aKirin->frames == tick + 1; });
             if (tick == 28) require (! controller.makeTarget(), "real MAKE rejects 2.9 seconds after RESET");
         }
         require (controller.makeTarget(), "real MAKE accepts exactly three seconds after a half-tick RESET");

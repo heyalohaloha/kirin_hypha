@@ -104,7 +104,7 @@ fn released_post_runtime_cannot_block_pair_scope_for_thirty_seconds() {
 /// B-131 (G-115-380) 感度確証: `"` / `\` を含む pair_pre_name の POST が
 /// serialize → scan の往復で pairing 候補から **消えない**。
 /// 旧: 生補間 → 不正 JSON → `scan_post_candidates_in` が無言 skip → pairing 消失
-/// （PRE 選択済でも対 POST が候補から欠落し All Keep / pair が成立しない R-28 欠陥）。
+/// （PRE 選択済でも対 POST が候補から欠落し pair が成立しない R-28 欠陥）。
 #[test]
 fn scan_in_survives_special_char_pair_pre_name() {
     let root = unique_root("scan_special");

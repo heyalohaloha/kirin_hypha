@@ -51,9 +51,17 @@ fn resumed_pair_cannot_compare_the_old_window_with_a_new_instances_window() {
                 local.last().unwrap().wire.continuous_frames,
                 (slot as u64 + 1) * 4800
             );
-            if slot < 3 {
-                assert!(state.point.is_none());
-            }
+            // The old window started POST's clock elsewhere: without a reported latency nothing
+            // proves that both clocks agree, so there is neither a comparison nor a reason to wait.
+            assert_eq!(
+                state.reference_window_pending,
+                reported_latency && (3..29).contains(&slot)
+            );
+            assert_eq!(
+                state.point.is_some(),
+                reported_latency && slot >= 3,
+                "only a proven clock compares, from the exact 400 ms CREST boundary"
+            );
             if let Some(point) = &state.point {
                 if slot < 29 {
                     assert!(point.wire.values[3].is_none());
@@ -65,6 +73,27 @@ fn resumed_pair_cannot_compare_the_old_window_with_a_new_instances_window() {
             }
         }
         assert_eq!(post.snapshot().active_frames, 62 * 4800);
+        state.fail(TimeComparisonReason::Stopped);
+        assert!(!state.reference_window_pending);
+        let mut silence = pre.time_raw_tail(32);
+        for point in &mut silence {
+            point.wire.crest = None;
+            point.wire.continuous_frames = 4800 * 29;
+        }
+        let mut no_signal = TimeComparisonState::default();
+        let remote = TimePublication {
+            span: silence[0].wire.span,
+            points: silence.into_iter().map(|p| p.wire).collect(),
+        };
+        no_signal.ingest(
+            Some(&remote),
+            &post.time_raw_tail(32),
+            &mut MeterHistory::new(),
+        );
+        assert!(
+            !no_signal.reference_window_pending,
+            "missing real paired CREST is not a positive window reason"
+        );
     }
 }
 
@@ -122,4 +151,41 @@ fn grid_endpoints_need_a_shared_clock_origin_when_latency_is_unreported() {
         .time_raw_tail(1)
         .iter()
         .all(|p| p.wire.clock_origin == Some(0)));
+}
+
+// H810 native candidate: real MeterSession and pair ingestion; no DAW.
+// Reported zero latency uses the common project-timeline clock.
+#[test]
+fn h810_known_constant_gain_over_seven_lengths() {
+    for (gain, expected) in [(0.2, 0.0), (0.2 * 10f64.powf(-6.0 / 20.0), -6.0)] {
+        for slots in [2, 4, 10, 20, 30, 50, 100] {
+            let mut pre = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 1).unwrap();
+            let mut post = MeterSession::new_in_epoch(48000, ChannelLayout::mono(), 2).unwrap();
+            let mut state = TimeComparisonState::default();
+            let mut history = MeterHistory::new();
+            for slot in 0..slots {
+                push(&mut pre, slot * 4800, 0.2, true);
+                push(&mut post, slot * 4800, gain, true);
+                // 送る側と同じ点数。64 点は 1 通の上限を超えて届かない扱いになる。
+                let remote = pre.time_raw_tail(METER_HISTORY_EXCHANGE_POINTS);
+                let local = post.time_raw_tail(64);
+                let publication = TimePublication {
+                    span: remote[0].wire.span,
+                    points: remote.iter().map(|p| p.wire).collect(),
+                };
+                state.ingest(Some(&publication), &local, &mut history);
+            }
+            if slots < 4 {
+                assert!(state.point.is_none());
+            } else {
+                let values = state.point.as_ref().expect("same-clock window").wire.values;
+                assert!((values[0].expect("M") - expected).abs() <= 0.1);
+                if slots >= 30 {
+                    assert!((values[1].expect("S") - expected).abs() <= 0.1);
+                } else {
+                    assert!(values[1].is_none());
+                }
+            }
+        }
+    }
 }

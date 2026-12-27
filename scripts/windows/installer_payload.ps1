@@ -116,6 +116,46 @@ function Find-HyphaUninstallEntries {
   return $entries
 }
 
+# Verification only. Enumerate owned PRE/POST directories; do not walk a
+# reparse point or treat a successful binary hash as the full shipping tree.
+function Get-HyphaOwnedBundleBytes([string]$Bundle, [string]$Label) {
+  $top = Get-Item -LiteralPath $Bundle -Force -ErrorAction Stop
+  if (!$top.PSIsContainer -or ($top.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+    throw "$Label is not a regular bundle root"
+  }
+  $root = $top.FullName
+  $files = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+  $dirs = [Collections.Generic.Queue[string]]::new()
+  $dirs.Enqueue($root)
+  while ($dirs.Count -gt 0) {
+    $dir = $dirs.Dequeue()
+    foreach ($entry in @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop)) {
+      if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "$Label contains a linked payload entry"
+      }
+      $relative = $entry.FullName.Substring($root.Length + 1)
+      if ($entry.PSIsContainer) {
+        $files.Add("D:$relative", "")
+        $dirs.Enqueue($entry.FullName)
+      } else {
+        $files.Add("F:$relative", (Get-Sha256 $entry.FullName))
+      }
+    }
+  }
+  return ,$files
+}
+
+function Assert-HyphaOwnedBundleBytes([string]$Installed, [string]$Source, [string]$Label) {
+  $expected = Get-HyphaOwnedBundleBytes $Source "source $Label"
+  $observed = Get-HyphaOwnedBundleBytes $Installed "installed $Label"
+  if ($expected.Count -ne $observed.Count) { throw "$Label installed tree count differs from source" }
+  foreach ($key in $expected.Keys) {
+    if (!$observed.ContainsKey($key) -or $observed[$key] -cne $expected[$key]) {
+      throw "$Label installed tree entry differs: $key"
+    }
+  }
+}
+
 function Assert-Payload([string]$InstalledRoot, [string]$SourceRoot, [string]$Signing) {
   $records = @()
   foreach ($role in @("PRE", "POST")) {
@@ -128,6 +168,7 @@ function Assert-Payload([string]$InstalledRoot, [string]$SourceRoot, [string]$Si
     if ($sourceHash -ne $installedHash) {
       throw "$role installed payload hash mismatch: $installedHash != $sourceHash"
     }
+    Assert-HyphaOwnedBundleBytes (Join-Path $InstalledRoot $bundleName) (Join-Path $SourceRoot $bundleName) "$role VST3"
     $records += Get-SignatureRecord "installed $role VST3 binary" $installedBinary $Signing
   }
   return $records
@@ -166,6 +207,7 @@ function Assert-AaxPayload([string]$InstalledRoot, [string]$SourceRoot, [string]
     if ($sourceHash -ne $installedHash) {
       throw "$role installed AAX hash mismatch: $installedHash != $sourceHash"
     }
+    Assert-HyphaOwnedBundleBytes (Join-Path $InstalledRoot $bundleName) (Join-Path $SourceRoot $bundleName) "$role AAX"
     $records += Get-SignatureRecord "installed $role AAX binary" $installedBinary "signed"
     if ($null -ne $PaceVerified) {
       if ($PaceVerified[$role] -cne $installedHash) {

@@ -42,7 +42,7 @@ pub(super) fn resolve_and_exit_stop(
             // Explicit user/broadcast Stop owns the currently addressed member, including the
             // Pending-before-ACK interval. Teardown without a Stop reason owns only the exact
             // session this engine entered or closed; a recreated engine may already have replaced
-            // the canonical path with its next Keep. An ownership mismatch must be a no-op, never
+            // the canonical path with its next Record. An ownership mismatch must be a no-op, never
             // an unconditional fallback release of the newer incarnation.
             let _ = match release_reason {
                 Some(reason) => mark_released_with_reason_if_current(

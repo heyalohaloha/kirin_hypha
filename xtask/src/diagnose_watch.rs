@@ -16,7 +16,6 @@ use model::{FindingRow, RecordRow, SignalRow, Snapshot, Summary, WatchRow};
 use render::{render_snapshot, render_snapshot_json};
 
 const RECORD_SIGNAL_DIR: &str = "record_signal";
-const ALL_KEEP_SIGNAL_DIR: &str = "all_keep_signal";
 const ALL_STOP_SIGNAL_DIR: &str = "all_stop_signal";
 const DEFAULT_HISTORY_AGE_SECS: u64 = 24 * 60 * 60;
 const DEFAULT_MAX_ROWS: usize = 40;
@@ -268,7 +267,6 @@ fn scan_plugin_data(snapshot: &mut Snapshot) {
         }
         let project = file_name(&project_dir);
         scan_signal_dir(snapshot, &project, &project_dir, RECORD_SIGNAL_DIR);
-        scan_signal_dir(snapshot, &project, &project_dir, ALL_KEEP_SIGNAL_DIR);
         scan_signal_dir(snapshot, &project, &project_dir, ALL_STOP_SIGNAL_DIR);
         scan_record_dirs(snapshot, &project, &project_dir);
     }
@@ -324,10 +322,7 @@ fn scan_record_dirs(snapshot: &mut Snapshot, project: &str, project_dir: &Path) 
             continue;
         }
         let name = file_name(&instance_dir);
-        if matches!(
-            name.as_str(),
-            RECORD_SIGNAL_DIR | ALL_KEEP_SIGNAL_DIR | ALL_STOP_SIGNAL_DIR
-        ) {
+        if matches!(name.as_str(), RECORD_SIGNAL_DIR | ALL_STOP_SIGNAL_DIR) {
             continue;
         }
         let pre = count_role_records(&instance_dir.join("pre"), &mut snapshot.warnings);

@@ -29,6 +29,8 @@ pub struct PluginDataFile {
     pub heartbeat: String,
     pub status: Status,
     pub frames: Vec<Frame>,
+    /// Omitted when absent: Kirin OS rejects the whole record for a `null` here (W2 H775).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub psb_snapshots: Option<Vec<PsbSnapshot>>,
     pub annotations: Vec<Annotation>,
     /// EBU R128 Integrated Loudness [LUFS] (/ セッション集計)。
@@ -42,7 +44,11 @@ pub struct PluginDataFile {
     /// `lufs_i` か `max_true_peak` のどちらかが欠ければ `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plr: Option<f64>,
-    /// POST 側でのみ書き込み: Keep タップ時に選定した PRE 候補の instance_id。
+    /// Definition of PSR in Record frames. Absent on legacy records: do not
+    /// reinterpret or combine with new 3000 ms True Peak PSR.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub psr_window_ms: Option<u32>,
+    /// POST 側でのみ書き込み: Record タップ時に選定した PRE 候補の instance_id。
     /// 不在時 None。Lens 側 cross-instance pair 復元の決定論的キー（v1.2）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paired_pre_instance_id: Option<String>,
@@ -59,19 +65,20 @@ pub struct PluginDataFile {
     /// 旧 JSON 互換のため optional。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pair_pre_name: Option<String>,
-    /// POST Keep 1 回ごとの Record session UUID。
+    /// POST Record 1 回ごとの Record session UUID。
     ///
     /// POST が `record_signal` に書いた session_id を PRE/POST の plugin_data に転記する。
     /// PRE/POST が同じ録音として閉じたかを後段で検証する pair-level key。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub record_session_id: Option<String>,
-    /// Keep/All Keep producer transaction. New captures always carry this on
+    /// Record producer transaction. New captures always carry this on
     /// both roles; empty is accepted only while reading legacy artifacts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capture_generation_id: Option<String>,
     #[serde(default)]
     pub generation_started_at_ms: i64,
-    /// Record 開始 wall-clock（epoch ms）。frame t_ms の原点。
+    /// Record 開始 wall-clock（epoch ms）。旧captureの原点・表示用。
+    /// 現在のTRACE配置は producer-native sample axis を使い、wall-clockで位置補正しない。
     /// PRE=相手 POST の started_at、POST=自身の started_at を epoch ms 化（同一原点）。
     /// signal 不在/壊れ時の fallback では PRE/POST で異なり得る。
     /// 旧 .kirin 互換のため `#[serde(default)]`（0 = 未記録/旧版センチネル）。
@@ -152,10 +159,10 @@ pub struct PluginDataFile {
     pub trace_raw_host_slot_positions: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_host_clock_range: Option<HostClockRange>,
-    /// Every pass of a Keep that went on past its first pass (a LOOP wrap, a seek, a restart), with
+    /// Every pass of a Record that went on past its first pass (a LOOP wrap, a seek, a restart), with
     /// host range, accepted frames and why it is not in the TRACE. A normal wrap degrades nothing.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keep_passes: Vec<crate::record_take::KeepPass>,
+    #[serde(rename = "keep_passes", default, skip_serializing_if = "Vec::is_empty")]
+    pub record_passes: Vec<crate::record_take::RecordPass>,
     /// Producer-canonical native-sample endpoint of every `frames[]` entry. Before pair
     /// finalization this is the host callback position; afterwards both roles carry the same
     /// absolute host-sample endpoint selected by the producer-owned WAV-start clock.
@@ -194,4 +201,14 @@ pub struct PluginDataFile {
     pub record_quality: Option<RecordQuality>,
     pub validity: bool,
     pub checksum: String,
+}
+
+impl PluginDataFile {
+    /// Two known definitions may be compared only within their own generation.
+    pub fn same_psr_definition(&self, other: &Self) -> bool {
+        matches!(
+            (self.psr_window_ms, other.psr_window_ms),
+            (None, None) | (Some(3000), Some(3000))
+        )
+    }
 }

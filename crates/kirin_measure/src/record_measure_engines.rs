@@ -55,6 +55,16 @@ impl RecordMeasureEngines {
         )
     }
 
+    pub(crate) fn cut_meter_gap(&mut self) {
+        if let Some(engine) = self.trace.as_mut() {
+            engine.cut_meter_gap();
+            engine.align_trace_after_nonfinite();
+        }
+        if let Some(engine) = self.summary.as_mut() {
+            engine.cut_meter_gap();
+        }
+    }
+
     pub(crate) fn reset(&mut self) {
         if let Some(engine) = self.trace.as_mut() {
             engine.reset();

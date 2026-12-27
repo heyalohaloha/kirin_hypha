@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HyphaDisplayNumber.h"
 #include <array>
 
 #include <juce_graphics/juce_graphics.h>
@@ -19,14 +20,14 @@ inline void paintAxis (juce::Graphics& g,
                        bool grid,
                        presentation::Context presentation, float range = 96.0f)
 {
-    const std::array<juce::String, 3> labels { "0", juce::String (-range / 2, 0), juce::String (-range, 0) };
+    const std::array<juce::String, 3> labels { "0", hypha::display_number::fixedAscii (-range / 2, 0), hypha::display_number::fixedAscii (-range, 0) };
     constexpr std::array<float, 3> positions { 0.0f, 0.5f, 1.0f };
     const auto scaled = [scale] (int value) {
         return juce::roundToInt ((float) value * scale);
     };
     g.setFont (monoFont (presentation, typography::TextRole::axis,
                          typography::Composition::visualization));
-    g.setColour (COL_MUTED.withAlpha (0.86f));
+    g.setColour (COL_TEXT_TERTIARY);
     for (size_t index = 0u; index < labels.size(); ++index)
     {
         const int x = left ? 0 : juce::roundToInt (plot.getRight()) + scaled (3);
@@ -42,9 +43,8 @@ inline void paintAxis (juce::Graphics& g,
     for (float proportion : { 0.25f, 0.5f, 0.75f })
     {
         g.setColour (COL_MUTED.withAlpha (0.18f));
-        g.drawHorizontalLine (
-            juce::roundToInt (plot.getY() + proportion * plot.getHeight()),
-            plot.getX(), plot.getRight());
+        const float y = plot.getY() + proportion * plot.getHeight();
+        g.drawLine (plot.getX(), y, plot.getX() + 4.0f * scale, y, 1.0f);
     }
 }
 }

@@ -8,6 +8,12 @@ namespace hypha::kirin_popup
 class LookAndFeel final : public TextLookAndFeel
 {
 public:
+    explicit LookAndFeel (bool opaqueBackground = false)
+    {
+        if (opaqueBackground)
+            setColour (juce::PopupMenu::backgroundColourId, select_menu::window.withAlpha (1.0f));
+    }
+
     juce::Font getPopupMenuFont() override
     {
         return nativeTextFont (presentation::forOutput (450, 300, presentation::OutputTarget::popup),
@@ -18,6 +24,13 @@ public:
 inline LookAndFeel& appearance()
 {
     static LookAndFeel lookAndFeel;
+    return lookAndFeel;
+}
+
+// Separate static object: never change the shared appearance of other open popups.
+inline LookAndFeel& opaqueAppearance()
+{
+    static LookAndFeel lookAndFeel (true);
     return lookAndFeel;
 }
 

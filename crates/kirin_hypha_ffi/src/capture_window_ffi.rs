@@ -211,7 +211,7 @@ pub unsafe extern "C" fn kirin_hypha_note_capture_window(
 }
 
 /// Stage whether the next capture window begins with the host's own LOOP wrap: the host's loop
-/// range named the return. A seek or a stop and restart never does. Keep passes name their
+/// range named the return. A seek or a stop and restart never does. Record passes name their
 /// reason from it (INV-R10). Atomics only.
 ///
 /// # Safety

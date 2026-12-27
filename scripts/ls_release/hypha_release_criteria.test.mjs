@@ -35,9 +35,9 @@ function fixture(t, { delivery = false } = {}) {
     { ...row, id: 'fixed-pair', promise: 'Pairs recover.' },
     ...REQUIRED_DAWS.filter(daw => daw !== 'Logic Pro').flatMap((daw, index) => [
       { ...row, id: `clock-${index}`, daw, os: daw === 'Cakewalk' ? 'windows' : 'macos',
-        hosts: [daw === 'Cakewalk' ? 'Windows/x64/VST3' : 'macOS/x86_64/AU'] },
+        hosts: [daw === 'Cakewalk' ? 'Windows/x64/VST3' : daw === 'Bitwig' ? 'macOS/x86_64/VST3' : 'macOS/x86_64/AU'] },
       { ...row, id: `pair-${index}`, daw, os: daw === 'Cakewalk' ? 'windows' : 'macos',
-        hosts: [daw === 'Cakewalk' ? 'Windows/x64/VST3' : 'macOS/x86_64/AU'], promise: 'Pairs recover.' }]), full] };
+        hosts: [daw === 'Cakewalk' ? 'Windows/x64/VST3' : daw === 'Bitwig' ? 'macOS/x86_64/VST3' : 'macOS/x86_64/AU'], promise: 'Pairs recover.' }]), full] };
   const fixes = write('fixes.json', spec);
   const statePath = path.join(root, 'release_state/profile.json');
   let state = makeState(root, { state: statePath, fixRows: fixes, notes,
@@ -106,7 +106,7 @@ test('every release-note promise needs a proving row, and promises without rows 
   f.write('fixes.json', f.spec);
   assert.throws(() => makeState(f.root, { state: f.statePath, fixRows: f.fixes }, () => SOURCE), /release notes/);
   // The Japanese section mirrors the English promises and is not matched twice.
-  assert.equal(makeState(f.root, { state: f.statePath, fixRows: f.fixes, notes: f.notes }, () => SOURCE).fixRows.rows.length, 16);
+  assert.equal(makeState(f.root, { state: f.statePath, fixRows: f.fixes, notes: f.notes }, () => SOURCE).fixRows.rows.length, REQUIRED_DAWS.length * 2 + 2);
   fs.appendFileSync(f.notes, '\n- A late promise.\n');
   assert.ok(makeState(f.root, { state: f.statePath, fixRows: f.fixes, notes: f.notes }, () => SOURCE));
   fs.writeFileSync(f.notes, fs.readFileSync(f.notes, 'utf8').replace('- Pairs recover.', '- Pairs recover.\n- Another promise.'));
@@ -118,7 +118,7 @@ test('host rows accept multiple distinct known promises and CI rows retain one p
   const { promise: _, ...single } = f.spec.rows[0];
   const host = { ...single, promises: ['The clock keeps every frame.', 'Pairs recover.'] };
   const hosts = REQUIRED_DAWS.map((daw, index) => ({ ...host, id: `host-${index}`, daw,
-    os: daw === 'Cakewalk' ? 'windows' : 'macos', hosts: [daw === 'Cakewalk' ? 'Windows/x64/VST3' : 'macOS/x86_64/AU'] }));
+    os: daw === 'Cakewalk' ? 'windows' : 'macos', hosts: [daw === 'Cakewalk' ? 'Windows/x64/VST3' : daw === 'Bitwig' ? 'macOS/x86_64/VST3' : 'macOS/x86_64/AU'] }));
   f.write('fixes.json', { ...f.spec, rows: [...hosts, f.spec.rows[1], f.full] });
   assertState(makeState(f.root, { state: f.statePath, fixRows: f.fixes, notes: f.notes }, () => SOURCE));
   for (const promises of [['The clock keeps every frame.', 'Unknown.'],
@@ -139,9 +139,9 @@ test('host rows accept multiple distinct known promises and CI rows retain one p
 test('each promise requires each DAW once, with aliases and whitespace normalized', t => {
   const f = fixture(t);
   const { promise: _, ...base } = f.spec.rows[0];
-  const aliases = [' sTuDiO  oNe ', 'lOgIc', 'Reaper', 'pRo  ToOlS', 'CUBASE', 'LiVe', 'Cakewalk'];
+  const aliases = [' sTuDiO  oNe ', 'lOgIc', 'Reaper', 'pRo  ToOlS', 'CUBASE', 'LiVe', 'Cakewalk', 'Bitwig'];
   const rows = aliases.map((daw, index) => ({ ...base, id: `daw-${index}`, daw, os: index === 6 ? 'windows' : 'macos',
-    hosts: [index === 6 ? 'Windows/x64/VST3' : 'macOS/x86_64/AU'],
+    hosts: [index === 6 ? 'Windows/x64/VST3' : index === 7 ? 'macOS/x86_64/VST3' : 'macOS/x86_64/AU'],
     promises: ['The clock keeps every frame.', 'Pairs recover.'] })).concat(f.full);
   const init = () => makeState(f.root, { state: f.statePath, fixRows: f.fixes, notes: f.notes }, () => SOURCE);
   f.write('fixes.json', { ...f.spec, rows });
@@ -150,6 +150,8 @@ test('each promise requires each DAW once, with aliases and whitespace normalize
   assert.throws(init, /Release-note promise is not verified in Ableton Live: The clock keeps every frame\./);
   f.write('fixes.json', { ...f.spec, rows: rows.filter((_, index) => index !== 6) });
   assert.throws(init, /Release-note promise is not verified in Cakewalk: The clock keeps every frame\./);
+  f.write('fixes.json', { ...f.spec, rows: rows.filter((_, index) => index !== 7) });
+  assert.throws(init, /Release-note promise is not verified in Bitwig/);
   for (const daw of ['Cakewalk', ' CAKEWALK by BANDLAB ', 'Cakewalk Sonar', ' s O n A r ']) {
     f.write('fixes.json', { ...f.spec, rows: rows.map((row, i) => i === 6 ? { ...row, daw } : row) });
     assertState(init());
@@ -484,4 +486,17 @@ test('artifact facts reject a file changed while its bytes are being hashed', t 
   };
   t.after(() => { fs.readSync = original; });
   assert.throws(() => fileFact(file), /changed/i);
+});
+
+test('Bitwig accepts Mac and Windows VST3 only', t => {
+  const f=fixture(t);
+  for(const os of ['macos','windows']){
+    const rows=f.spec.rows.map(r=>r.daw==='Bitwig'?{...r,os,hosts:[os==='macos'?'macOS/x86_64/VST3':'Windows/x64/VST3']}:r);
+    f.write('fixes.json',{...f.spec,rows});
+    assertState(makeState(f.root,{state:f.statePath,fixRows:f.fixes,notes:f.notes},()=>SOURCE));
+    for (const format of ['AU','AAX']){
+      f.write('fixes.json',{...f.spec,rows:rows.map(r=>r.daw==='Bitwig'?{...r,hosts:[(os==='macos'?'macOS/x86_64/':'Windows/x64/')+format]}:r)});
+      assert.throws(()=>makeState(f.root,{state:f.statePath,fixRows:f.fixes,notes:f.notes},()=>SOURCE),/Bitwig requires VST3/);
+    }
+  }
 });

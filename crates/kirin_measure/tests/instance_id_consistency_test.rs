@@ -3,7 +3,7 @@
 //!
 //! 旧コード (`pub instance_id: RwLock<String>` + String snapshot) では:
 //! - `editor()` が `WrapperInner::new()` 内で 1 度だけ呼ばれ Default UUID で
-//!   snapshot 凍結 → trigger_keep の `write_pending` は古い値を `requested_by`
+//!   snapshot 凍結 → ペア選択 の `write_pending` は古い値を `requested_by`
 //!   に書き込む
 //! - `Plugin::initialize()` (= `set_active(true)` 経由) で io_thread が起動し、
 //!   chunk-restored 値で snapshot → plugin_data writer は新値を `instance_id`
@@ -13,7 +13,7 @@
 //!
 //! 新コード (B-022 段階 1 / `Arc<RwLock<String>>` 共有 + lazy-read) では:
 //! - editor / io_thread は同じ `Arc<RwLock<String>>` を共有
-//! - 各 use site (trigger_keep / run_tick) で `arc.read()` を呼ぶ
+//! - 各 use site (ペア選択 / run_tick) で `arc.read()` を呼ぶ
 //! - `set_state_inner` の `deserialize_fields` で Arc 内容が書き換わると
 //!   次の lazy-read が新値を返す → 両者が常に同期
 //!
@@ -57,7 +57,7 @@ fn record_signal_and_plugin_data_share_instance_id_via_arc_rwlock() {
     // editor + io_thread 共有 Arc (= plugin params.instance_id 相当)
     let instance_id_arc = Arc::new(RwLock::new("uuid-A-default".to_string()));
 
-    // editor 側 lazy-read (trigger_keep 経路 simulating)
+    // editor 側 lazy-read (ペア選択 経路 simulating)
     let iid_for_signal = read_instance_id_arc(&instance_id_arc);
     let signal = record_signal::write_pending(
         base,
@@ -151,7 +151,7 @@ fn lazy_read_tracks_arc_mutations_across_simulated_chunk_restore() {
     //     呼ばれ、io_thread が起動して Arc を共有保持
     let io_thread_arc = Arc::clone(&arc);
 
-    // (5) ユーザが Keep ボタンを押す → editor の trigger_keep が lazy-read
+    // (5) ユーザが Record ボタンを押す → editor の ペア選択 が lazy-read
     let from_editor_use_site = read_instance_id_arc(&editor_arc);
     // (6) io_thread の run_record_tick が writer_start を呼ぶ前に lazy-read
     let from_io_use_site = read_instance_id_arc(&io_thread_arc);

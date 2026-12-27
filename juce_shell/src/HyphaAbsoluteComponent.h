@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "HyphaPresentationContext.h"
+#include "HyphaAbsoluteRun.h"
 #include "kirin_hypha_ffi.h"
 
 namespace hypha
@@ -21,14 +22,18 @@ public:
     }
 
     void setBatch (const KirinAbsoluteBatch& next);
-    void setBatchAt (const KirinAbsoluteBatch& next, double nowMs);
+    void setBatchAt (const KirinAbsoluteBatch& next, double nowMs, bool completedBeforeCut = false);
     void clearSnapshot();
+    void presentationTickAt (double nowMs);
+    uint32_t heldRun() const noexcept { return warming.held ? warming.run : 0; }
     void setSharpnessOnly (bool value)
     {
         if (sharpnessOnly != value) { sharpnessOnly = value; repaint(); }
     }
-    void setSignalActive (bool active) { if (signalActive != active) { signalActive = active; repaint(); } }
+    void setSignalActive (bool active);
     void setAnalysisOwnerNames (const juce::String& names);
+    const KirinAbsoluteView* displayedSharp() const noexcept;
+    uint32_t displayedRun() const noexcept { return displayedSharp() ? measuredRun : 0; }
     void paint (juce::Graphics&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
@@ -51,8 +56,13 @@ private:
     KirinAbsoluteBatch batch {};
     KirinAbsoluteBatch pendingBatch {};
     KirinAbsoluteView numericSnapshot {};
+    KirinAbsoluteView stopFence {};
+    absolute_run::Warming warming;
+    uint32_t measuredRun = 0;
+    int64_t measuredEnd = 0;
     bool haveBatch = false;
     bool signalActive = true;
+    bool waitingForFresh = false;
     bool sharpnessOnly = false;
     bool havePendingBatch = false;
     bool haveNumericSnapshot = false;

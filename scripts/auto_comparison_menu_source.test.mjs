@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {test} from 'node:test'
+const c = file => readFileSync(new URL('../juce_shell/src/' + file, import.meta.url), 'utf8')
+test('the AUTO comparison has an explicit read-only dispatch, not the manual Save arm', () => {
+  const operations = c('PluginEditorOperations.cpp')
+  assert.match(operations, /const auto abOffer = std::make_tuple \(observatoryView.measureAbMenuOffer\(\), autoComparisonIntent\(\), previousAutoCopyOffer\(\)\)/)
+  assert.match(operations, /if \(route == MenuRoute::compareAuto\)\s*\{\s*if \(result == compareAutoPrevious\) return safe->showPreviousAutoCopy \(std::get<2> \(abOffer\)\);\s*return safe->showAutoComparison \(result == compareAutoPin, std::get<1> \(abOffer\),/)
+  assert.match(operations, /if \(route == MenuRoute::save\)[\s\S]*?chooseMeasureResultFile \(saveResult\)/)
+  assert.match(operations, /selectMeasureAbFromMenu \(std::get<0> \(abOffer\), slot\)/)
+  const menu = c('measure/AutoComparisonEditor.h')
+  assert.match(menu, /compareAutoPrevious = 495, compareAutoPin = 496, compareAutoView = 497/)
+  assert.match(operations, /appendAutoComparisonMenu \(menu, compareAutoPin, compareAutoView\)/)
+  assert.doesNotMatch(menu, /chooseMeasureResultFile|writeLocal|readResult\(|requestProductStart|setMeasureMode|pinMeasureAbResponse|FileOutputStream/)
+})
+test('a reopened or resealed AUTO cannot use the old immutable presentation intent', () => {
+  const v = c('measure/MeasureAutoComparisonView.h')
+  assert.match(v, /SessionStage::complete && a\.fileToken\s*&& a\.run && a\.revision && a\.autoObservedRun == a\.run && a\.interruptedRun != a\.run/)
+  const e = c('measure/AutoComparisonEditor.h')
+  assert.match(e, /Intent \{ view->run, view->revision, view->fileToken \}/)
+  assert.match(e, /acceptReadOnlyIntent \(offered, autoComparisonIntent\(\),/)
+  assert.match(e, /measureFileModeGeneration\(\) == mode/)
+  assert.match(e, /processorRef.measureFilePresentation\(\)/)
+  assert.match(e, /autoComparisonA->origin.logicalRun == current.origin.logicalRun/)
+  assert.match(e, /captureObservedForComparison \(\*presented, pair\)/)
+  assert.match(e, /compareReadOnly \(\*autoComparisonA, current\)/)
+})
+test('the existing view shows six summary areas and displays only known native scalar units', () => {
+  const e = c('measure/AutoComparisonEditor.h')
+  assert.match(e, /for \(const auto& card : summary\.cards\)/)
+  assert.match(e, /largestByUnit \(summary, Unit::dB\)/)
+  assert.match(c('measure/AutoRunComparisonAdapter.h'), /recorded = p\.selectable\(\) && ! p\.varying && p\.trial/)
+  assert.match(c('HyphaJapaneseMeasureStops.cpp'), /Compare AUTO results", u8"AUTO結果を比較"/)
+})
+
+test('older copy remains a separately named route with its own receipt; manual Save and AUTO comparison are unaffected', () => {
+  const history = c('MeasureBackupEditorService.h')
+  assert.match(history, /sameHistoricalCopyOffer \(offered, previousAutoCopyOffer\(\)\)/)
+  assert.match(history, /measureBackupHistoricalNotice\.showForWrite/)
+  assert.match(history, /measureBackupHistoricalNotice\.complete/)
+  assert.doesNotMatch(history, /measureSavedNotice\.(showForWrite|clear)|setMeasureFilePresentation|showAutoComparison/)
+  const save = c('PluginEditorFeedback.cpp')
+  assert.match(save, /measureSavedNotice\.showForWrite \(done->code, intent\.automatic, intent\.destination, done->receipt\)/)
+  assert.doesNotMatch(c('measure/AutoComparisonEditor.h'), /measureBackupHistoricalReceipt|presentHistoricalCopy|launchSavedFile/)
+  assert.match(c('HyphaJapaneseMeasureStops.cpp'), /Show previous AUTO copy", u8"以前のAUTOの控えを表示"/)
+})

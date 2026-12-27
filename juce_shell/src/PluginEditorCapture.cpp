@@ -14,6 +14,7 @@ const char* captureDomainName (hypha::observatory::Domain domain)
         case hypha::observatory::Domain::time:      return "TIME";
         case hypha::observatory::Domain::frequency: return "FREQ";
         case hypha::observatory::Domain::space:     return "SPACE";
+        case hypha::observatory::Domain::measure:   return "MEASURE";
         case hypha::observatory::Domain::reference: return "REF";
     }
     return "LEVEL";
@@ -27,6 +28,7 @@ juce::String captureDomainId (hypha::observatory::Domain domain)
         case hypha::observatory::Domain::time:      return "time";
         case hypha::observatory::Domain::frequency: return "frequency";
         case hypha::observatory::Domain::space:     return "space";
+        case hypha::observatory::Domain::measure:   return "measure";
         case hypha::observatory::Domain::reference: return "reference";
     }
     return "level";
@@ -77,7 +79,10 @@ void KirinHyphaEditor::beginObservatoryCapture()
     else if (isPost && osOwned)
         menu.addItem (20, "Attach to Work - connect from Kirin OS", false, false);
     else if (isPost)
+    {
         menu.addItem (20, "Attach to Work - Kirin OS required", false, false);
+        addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::attach);
+    }
 #endif
     menu.addSeparator();
     menu.addSectionHeader ("Privacy - private by default");
@@ -85,6 +90,7 @@ void KirinHyphaEditor::beginObservatoryCapture()
     menu.addItem (10, ! osOwned ? "Include OS Guide: Kirin OS required"
                       : guideAvailable ? "Include OS Guide" : "Include OS Guide: no guide shown",
                   osOwned && guideAvailable, osOwned && guideAvailable && capturePrivacy.includeGuide);
+    addOsTrialMenuItem (menu, osOwned, OsTrialMenuPlace::guide);
     menu.addItem (11, metadata.preName.isNotEmpty() ? "Include PRE name" : "Include PRE name: no PRE name",
                   metadata.preName.isNotEmpty(), capturePrivacy.includePreName);
     menu.addItem (12, metadata.postName.isNotEmpty() ? "Include POST name" : "Include POST name: no POST name",
@@ -104,6 +110,7 @@ void KirinHyphaEditor::beginObservatoryCapture()
     {
         if (safeThis == nullptr || result == 0)
             return;
+        if (safeThis->handleOsTrialMenu (result)) return;
         if (result == 1) safeThis->chooseObservatoryCapture (1'200, 630);
         else if (result == 2) safeThis->chooseObservatoryCapture (1'080, 1'080);
         else if (result == 3) safeThis->chooseObservatoryCapture (1'080, 1'350);
@@ -155,6 +162,15 @@ hypha::capture::DisplayMetadata KirinHyphaEditor::availableCaptureMetadata() con
 
 hypha::capture::Snapshot KirinHyphaEditor::freezeObservatoryCapture (int width, int height)
 {
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    // Retained lines/labels remain local presentation; never label them as a new capture.
+    if (externalAnalysisBodyShowing() && (analysisOwnerReadBusy || analysisLineReadBusy
+        || (analysisLastPresentedSource.valid() && !analysisLastPresentedSource.same (processorRef.analysisPresentationSource()))))
+        return {};
+   #endif
+    if (observatoryView.measureLiveSelected() && (soundPresentationBusy
+        || (soundLastPresentedSource.valid() && !soundLastPresentedSource.same (processorRef.analysisPresentationSource())))) return {};
+    if (observatoryView.spacePresentationBusyForCapture() || observatoryView.sessionPresentationBusyForCapture()) return {};
     // This function is the single Capture read boundary. Every displayed shell fact and external
     // analysis surface is rendered synchronously on the message thread before the asynchronous
     // save panel opens. Later UI/timer updates cannot alter the owned image in this snapshot.
@@ -191,7 +207,7 @@ hypha::capture::Snapshot KirinHyphaEditor::freezeObservatoryCapture (int width, 
                                              : static_cast<juce::Component*> (&perceptualView);
         else if (analysisPage == AnalysisPage::absolute)
             external = &absoluteView;
-        else if (analysisPage == AnalysisPage::attack)
+        else if (hypha::analysis_navigation::drumEntryInRelease && analysisPage == AnalysisPage::attack)
         {
             external = &attackView;
             attackView.advanceCapturePresentationAt (juce::Time::getMillisecondCounterHiRes());
@@ -242,14 +258,21 @@ void KirinHyphaEditor::attachObservatoryCapture (
     const auto snapshot = freezeObservatoryCapture (width, height);
     if (! snapshot.complete())
     {
-        showToast ("Capture could not be prepared; try again");
+        showRefusal ("Image not ready. MENU: Save measurement image (PNG only).");
         return;
     }
     juce::MemoryBlock pngBytes;
     juce::MemoryOutputStream stream (pngBytes, false);
     if (! juce::PNGImageFormat().writeImageToStream (snapshot.image, stream))
     {
-        showToast ("Capture could not be prepared; try again");
+        showRefusal ("Image not ready. MENU: Save measurement image (PNG only).");
+        return;
+    }
+    stream.flush();
+    juce::MemoryBlock clean;
+    if (! hypha::capture::stripCaptureMetadata (pngBytes.getData(), pngBytes.getSize(), clean))
+    {
+        showRefusal ("Image not ready. MENU: Save measurement image (PNG only).");
         return;
     }
     hypha::capture::WorkAttachmentDescriptor descriptor;
@@ -261,22 +284,22 @@ void KirinHyphaEditor::attachObservatoryCapture (
     descriptor.capturedAtMs = snapshot.capturedAtMs;
     descriptor.v1MeaningPreserved = ! snapshot.stamp.requiresTypedMetadata;
     const auto submitted = processorRef.attachCaptureToWork (
-        expectedWork, std::move (pngBytes), std::move (descriptor));
+        expectedWork, std::move (clean), std::move (descriptor));
     if (submitted == hypha::capture::WorkAttachmentSubmit::accepted)
         showToast ("Sending Capture to Work");
     else if (submitted == hypha::capture::WorkAttachmentSubmit::busy)
-        showToast ("Another Work attachment is still in progress");
+        showRefusal ("Another Work attachment is still in progress");
     else if (submitted == hypha::capture::WorkAttachmentSubmit::invalidReference)
-        showToast (processorRef.licenseIsOs()
-            ? "Work connection changed; Capture was not attached"
+        showRefusal (processorRef.licenseIsOs()
+            ? "Work connection changed. Not attached; save from MENU."
             : "Kirin OS is required to attach Capture to Work");
     else if (submitted == hypha::capture::WorkAttachmentSubmit::unsupportedPresentation)
     {
-        showToast ("Work cannot preserve this observation; save the local PNG instead");
+        showRefusal ("Work cannot preserve this observation; save the local PNG instead");
         saveFrozenObservatoryCapture (snapshot);
     }
     else
-        showToast ("Capture could not be prepared; try again");
+        showRefusal ("Image not ready. MENU: Save measurement image (PNG only).");
 }
 #endif
 
@@ -289,7 +312,7 @@ void KirinHyphaEditor::saveFrozenObservatoryCapture (hypha::capture::Snapshot sn
 {
     if (! snapshot.complete())
     {
-        showToast ("Capture could not be prepared; try again");
+        showRefusal ("Image not ready. MENU: Save measurement image (PNG only).");
         return;
     }
 
@@ -320,11 +343,21 @@ void KirinHyphaEditor::saveFrozenObservatoryCapture (hypha::capture::Snapshot sn
             return;
         }
 
-        const auto saved = hypha::capture::saveFrozenPng (image, outputFile);
+        const auto saved = hypha::capture::writePng (image, outputFile);
         safeThis->captureChooser.reset();
-        if (! saved)
-            safeThis->showToast ("Capture could not be saved");
-        else
-            safeThis->showToast ("Capture saved");
+        using hypha::capture::PngSave;
+        switch (saved)
+        {
+            case PngSave::saved: safeThis->showToast ("Capture saved"); break;
+            case PngSave::notMade:
+                safeThis->showRefusal ("Image not ready. MENU: Save measurement image (PNG only)."); break;
+            case PngSave::folderLocked:
+                safeThis->showRefusal ("Folder unavailable. Save again to another folder."); break;
+            case PngSave::notReplaced:
+                safeThis->showRefusal ("File not replaced. Save again with another name."); break;
+            case PngSave::notWritten:
+            case PngSave::retired:
+                safeThis->showRefusal ("Image not saved. Save again to another folder."); break;
+        }
     });
 }

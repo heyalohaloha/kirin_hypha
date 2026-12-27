@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "CompactReviewShowcase.h"
 #include "FreqHistoryReview.h"
@@ -29,7 +30,8 @@ inline bool writeLightingReview()
         const auto width = preset.width, height = preset.height;
         const auto name = [&directory, width] (const char* page) {
             return directory.getChildFile (juce::String (width) + "_" + page + ".png"); };
-        observatory::View shell (observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize (width, height);
         shell.setObservatoryFrame (frame(), true);
         shell.setWatchDisplay (watch(), true);

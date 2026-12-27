@@ -2,23 +2,25 @@
 mod tests {
     use crate::rt_contract_surface::PROCESS_COMPARISON_CALL;
 
-    const PROCESSOR: &str = concat!(
+    const PROCESSOR: &str = source_fixture!(concat!(
         include_str!("../../juce_shell/src/ProcessorAudioCallback.h"),
         include_str!("../../juce_shell/src/PluginProcessor.cpp")
-    );
-    const GUIDE: &str = include_str!(concat!(
+    ));
+    const GUIDE: &str = source_fixture!(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../juce_shell/src/PluginProcessorGuideTransport.cpp"
+    )));
+    const REFERENCE: &str = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorReference.cpp"
     ));
-    const REFERENCE: &str = include_str!("../../juce_shell/src/PluginProcessorReference.cpp");
-    const EDITOR_OBSERVATORY: &str = include_str!(concat!(
+    const EDITOR_OBSERVATORY: &str = source_fixture!(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../juce_shell/src/PluginEditorObservatory.cpp"
-    ));
-    const EDITOR_CAPTURE: &str = include_str!(concat!(
+    )));
+    const EDITOR_CAPTURE: &str = source_fixture!(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../juce_shell/src/PluginEditorCapture.cpp"
-    ));
+    )));
 
     fn body<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
         let tail = source
@@ -38,7 +40,9 @@ mod tests {
             "bool KirinHyphaProcessorBase::acceptsMidi",
         );
         assert!(process.contains(PROCESS_COMPARISON_CALL));
-        let output = include_str!("../../juce_shell/src/PluginProcessorAudition.cpp");
+        let output = source_fixture!(include_str!(
+            "../../juce_shell/src/PluginProcessorAudition.cpp"
+        ));
         assert!(output.contains("! nonRealtimeMode && licenseIsOs()"));
         let snapshot = body(
             REFERENCE,
@@ -52,15 +56,11 @@ mod tests {
                 "void KirinHyphaProcessorBase::selectReferenceA",
             ),
             (
-                "bool KirinHyphaProcessorBase::startReferenceBlind",
-                "bool KirinHyphaProcessorBase::selectReferenceBlindStimulus",
+                "std::uint64_t KirinHyphaProcessorBase::requestReferenceBlind",
+                "KirinHyphaProcessorBase::referenceStartView",
             ),
             (
                 "bool KirinHyphaProcessorBase::selectReferenceBlindStimulus",
-                "bool KirinHyphaProcessorBase::approveReferenceBlindLowerA",
-            ),
-            (
-                "bool KirinHyphaProcessorBase::approveReferenceBlindLowerA",
                 "bool KirinHyphaProcessorBase::answerReferenceBlind",
             ),
             (
@@ -77,15 +77,32 @@ mod tests {
             assert!(action.contains("if (! licenseIsOs())"));
             assert!(action.contains("suspendAudition();"));
         }
+        let request = body(
+            REFERENCE,
+            "std::uint64_t KirinHyphaProcessorBase::requestReferenceBlind",
+            "KirinHyphaProcessorBase::referenceStartView",
+        );
+        let blind_rejection = body(request, "if (! licenseIsOs()) {", "}");
+        assert!(blind_rejection.contains("referenceAuditionController->suspendAudition();"));
+        assert!(blind_rejection.contains("return 0;"));
         assert!(EDITOR_OBSERVATORY.contains("observatoryView.setReferenceOwned (referenceOwned)"));
         assert!(!EDITOR_OBSERVATORY.contains("Domain::reference && ! processorRef.licenseIsOs()"));
-        let reference = include_str!("../../juce_shell/src/PluginEditorReference.cpp");
+        let reference = source_fixture!(include_str!(
+            "../../juce_shell/src/PluginEditorReference.cpp"
+        ));
         assert!(reference.contains("hypha::reference_ui::needsAccessPanel (referenceView.state())"));
         assert!(reference.contains("processorRef.refreshLicenseForUserAction();"));
-        assert!(reference.contains("safe->handleInformationMenu (selected)"));
+        // The REF information menu lives in its own header since B-12620.
+        assert!(source_fixture!(include_str!(
+            "../../juce_shell/src/PluginEditorReferenceInformationMenu.h"
+        ))
+        .contains("safe->handleInformationMenu (selected)"));
+        assert!(reference.contains("PluginEditorReferenceInformationMenu.h"));
         assert!(reference.contains("hypha::reference_ui::runtimeStatus (runtime, state)"));
         let status = body(
-            include_str!("../../juce_shell/src/HyphaReferenceRuntimeStatus.cpp"),
+            source_fixture!(include_str!(
+                "../../juce_shell/src/HyphaReferenceRuntimeStatus.cpp"
+            )),
             "using Runtime = hypha::reference_audition::RuntimeState;",
             "if (runtime.presetSelectionStatus == \"pending\")",
         );
@@ -129,6 +146,36 @@ mod tests {
         assert!(EDITOR_CAPTURE.contains("osOwned && guideAvailable"));
         assert!(EDITOR_CAPTURE.contains("chooseObservatoryCapture"));
     }
+    #[test]
+    fn trial_entry_is_only_a_user_action_at_each_unowned_menu_item() {
+        let operations = source_fixture!(include_str!(
+            "../../juce_shell/src/PluginEditorOperations.cpp"
+        ));
+        let information = source_fixture!(include_str!(
+            "../../juce_shell/src/PluginEditorInformation.cpp"
+        ));
+        let contract = source_fixture!(include_str!("../../juce_shell/src/HyphaUpdateContract.h"));
+        // The retired Keep/Record start affordances must not come back.
+        // Neither must the NOTE entry, which only wrote into a running Record (B-12814).
+        assert!(!operations.contains("addOsTrialMenuItem ("));
+        assert!(!operations.contains("OsTrialMenuPlace::note"));
+        assert!(!operations.contains("All Keep"));
+        assert!(!operations.contains("Start Record"));
+        assert_eq!(
+            EDITOR_CAPTURE
+                .matches("addOsTrialMenuItem (menu, osOwned,")
+                .count(),
+            2
+        );
+        assert!(operations.contains("if (handleOsTrialMenu (result)) return;"));
+        assert!(EDITOR_CAPTURE.contains("if (safeThis->handleOsTrialMenu (result)) return;"));
+        assert!(information.contains("osTrialMenuAvailable (osOwned, informationBlockedByBlind())"));
+        assert!(information.contains(
+            "osTrialMenuAvailable (processorRef.licenseIsOs(), informationBlockedByBlind())"
+        ));
+        assert!(contract.contains("https://kirinmastering.com/os?ref=hypha-plugin"));
+        assert!(contract.contains("https://kirinmastering.com/ja/os?ref=hypha-plugin"));
+    }
     // Cover the path-owning production modules, independent of how a test includes or loads
     // processors (headers and dynamic plug-in modules must be isolated too).
     #[test]
@@ -161,7 +208,9 @@ mod tests {
             }
         }
         assert!(checked >= 6, "all Kirin OS path owners are covered");
-        let sandbox = include_str!("../../juce_shell/tests/ValidationStorageSandbox.h");
+        let sandbox = source_fixture!(include_str!(
+            "../../juce_shell/tests/ValidationStorageSandbox.h"
+        ));
         assert!(sandbox.contains("redirect (\"KIRIN_HYPHA_TEST_STORAGE_ROOT\", root)"));
         assert!(!sandbox.contains("clear (\"KIRIN_HYPHA_TEST_STORAGE_ROOT\")"));
         for directory in ["home/AppData/Roaming", "home/AppData/Local", "tmp", "home"] {

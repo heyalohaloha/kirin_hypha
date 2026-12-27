@@ -1,4 +1,4 @@
-//! Process-wide ownership for at most two optional POST Analysis workers.
+//! Process-wide ownership for at most eight optional POST Analysis workers.
 //!
 //! Each slot has its own stable per-process file that is intentionally retained after release.
 //! Removing a lock file can race a new owner that already opened the old inode, allowing an extra
@@ -33,8 +33,12 @@ use crate::storage::PlatformPaths;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
-pub const ANALYSIS_SLOT_COUNT: usize = 2;
+pub const ANALYSIS_SLOT_COUNT: usize = 8;
 pub const ANALYSIS_OWNER_NAME_MAX_BYTES: usize = 64;
+
+pub(super) fn analysis_slot_paths(root: &Path, prefix: &str) -> [PathBuf; ANALYSIS_SLOT_COUNT] {
+    std::array::from_fn(|index| root.join(format!("{prefix}.{index}.lease")))
+}
 
 #[derive(Clone, Debug)]
 struct RegisteredOwner {
@@ -93,16 +97,14 @@ pub(super) struct AnalysisLease {
     paths: Vec<PathBuf>,
     held: Option<(usize, PathBuf, File, String)>,
     observed_owner_names: [String; ANALYSIS_SLOT_COUNT],
+    observed_occupied_slots: u8,
 }
 
 impl AnalysisLease {
     #[cfg(not(test))]
     pub(super) fn for_current_process() -> Self {
         let root = PlatformPaths::current_kirin_tmp_root().join("analysis");
-        Self::at_paths([
-            root.join(format!("{}.0.lease", std::process::id())),
-            root.join(format!("{}.1.lease", std::process::id())),
-        ])
+        Self::at_paths(analysis_slot_paths(&root, &std::process::id().to_string()))
     }
 
     #[cfg(test)]
@@ -116,6 +118,7 @@ impl AnalysisLease {
             paths: paths.into_iter().collect(),
             held: None,
             observed_owner_names: Default::default(),
+            observed_occupied_slots: 0,
         }
     }
 
@@ -126,6 +129,7 @@ impl AnalysisLease {
 
     pub(super) fn try_acquire_for(&mut self, owner_name: &str) -> io::Result<bool> {
         self.observed_owner_names = Default::default();
+        self.observed_occupied_slots = 0;
         if let Some((_, path, _, published_name)) = self.held.as_mut() {
             if published_name.as_str() != owner_name {
                 let sanitized = crate::sanitize_name(owner_name);
@@ -178,6 +182,7 @@ impl AnalysisLease {
                 }
                 Err(TryLockError::WouldBlock) => {
                     occupied = true;
+                    self.observed_occupied_slots = self.observed_occupied_slots.saturating_add(1);
                     if index < self.observed_owner_names.len() {
                         self.observed_owner_names[index] = registered_owner(path);
                     }
@@ -200,10 +205,15 @@ impl AnalysisLease {
             let _ = file.unlock();
         }
         self.observed_owner_names = Default::default();
+        self.observed_occupied_slots = 0;
     }
 
     pub(super) fn observed_owner_names(&self) -> [String; ANALYSIS_SLOT_COUNT] {
         self.observed_owner_names.clone()
+    }
+
+    pub(super) fn observed_occupied_slots(&self) -> u8 {
+        self.observed_occupied_slots
     }
 
     #[cfg(test)]
@@ -223,7 +233,7 @@ impl Drop for AnalysisLease {
     }
 }
 
-/// Non-RT admission for one comparison audition. It acquires one of the two optional Analysis
+/// Non-RT admission for one comparison audition. It acquires one of the eight optional Analysis
 /// slots first, then process- and project-wide audition slots. Partial acquisition is rolled back.
 /// Dropping the value releases every kernel lock after a host or plug-in crash as well.
 #[derive(Debug)]
@@ -240,12 +250,9 @@ impl AuditionAdmission {
     #[cfg(not(test))]
     pub fn for_current_project(plugin_data_dir: &Path, project_hash: &str) -> Self {
         let root = PlatformPaths::current_kirin_tmp_root().join("analysis");
-        let process = std::process::id();
+        let process = std::process::id().to_string();
         Self::at_paths(
-            [
-                root.join(format!("{process}.0.lease")),
-                root.join(format!("{process}.1.lease")),
-            ],
+            analysis_slot_paths(&root, &process),
             root.join(format!("{process}.audition.lease")),
             plugin_data_dir,
             project_hash,

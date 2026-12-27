@@ -97,7 +97,7 @@ void paintMetric (juce::Graphics& g, juce::Rectangle<float> area,
     paintValue (g, area.removeFromLeft (columnWidth), side, pair.other, unit,
                 COL_OBSERVATORY_VALUE, scale, presentation);
     const auto difference = differenceOf (pair, unit == "LUFS" ? "LU" : "dB", words, side);
-    paintValue (g, area, "A VS " + side, difference.value, difference.bottom,
+    paintValue (g, area, "A - " + side, difference.value, difference.bottom,
                 COL_SPECTRUM_DELTA_BR, scale * 1.12f, presentation);
 }
 
@@ -144,7 +144,7 @@ void paintCompactDelta (juce::Graphics& g, juce::Rectangle<float> area,
         return;
     }
     area.reduce (4.0f, 3.0f);
-    paintValue (g, area, "A VS " + side + "  " + name, difference.value, difference.bottom,
+    paintValue (g, area, "A - " + side + "  " + name, difference.value, difference.bottom,
                 COL_SPECTRUM_DELTA_BR, 1.0f, presentation);
 }
 }

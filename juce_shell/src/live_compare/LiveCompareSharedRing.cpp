@@ -49,6 +49,26 @@ std::uint64_t pairKeyForPreInstance (const std::string& preInstanceId) noexcept
     return hash == 0 ? 1 : hash;
 }
 
+std::uint64_t runtimePairKey (const std::string& preInstanceId, std::uint32_t processId) noexcept
+{
+    // Host runtime scoping is additional to exact PRE selection; the saved
+    // project/tool exchange keeps its unmodified stable PRE instance ID.
+    if (preInstanceId.empty() || processId == 0) return 0;
+    auto key = pairKeyForPreInstance (preInstanceId);
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        key = (key ^ ((processId >> shift) & 0xffu)) * 1099511628211ull;
+    return key == 0 ? 1 : key;
+}
+
+std::uint32_t w5ProcessId() noexcept
+{
+#if defined (_WIN32)
+    return GetCurrentProcessId();
+#else
+    return static_cast<std::uint32_t> (getpid());
+#endif
+}
+
 std::string sharedRingName (std::uint64_t pairKey)
 {
     char text[32] {};
@@ -150,9 +170,10 @@ bool SharedRingMapping::create (std::uint64_t pairKey, std::uint32_t sampleRate,
     return false;
 }
 
-bool SharedRingMapping::open (std::uint64_t pairKey, std::uint32_t sampleRate, bool ownsDemandIn)
+SharedRingMapping::OpenResult SharedRingMapping::openForListen (std::uint64_t pairKey, std::uint32_t sampleRate, bool ownsDemandIn)
 {
     close();
+    bool rateMismatch = false;
     for (int slot = 0; slot < ringSlots; ++slot)
     {
         const auto name = slotName (pairKey, slot);
@@ -164,6 +185,11 @@ bool SharedRingMapping::open (std::uint64_t pairKey, std::uint32_t sampleRate, b
         if (candidate == nullptr || ! candidate->matches (pairKey, sampleRate)
             || candidate->header.ownerClosed.load (std::memory_order_acquire) != 0)
         {
+            if (candidate != nullptr)
+            {
+                const auto actual = candidate->header.sampleRate.load (std::memory_order_relaxed);
+                rateMismatch |= actual != sampleRate && candidate->matches (pairKey, actual);
+            }
             if (memory != nullptr)
                 UnmapViewOfFile (memory);
             CloseHandle (handle);
@@ -176,9 +202,9 @@ bool SharedRingMapping::open (std::uint64_t pairKey, std::uint32_t sampleRate, b
         if (ownsDemand) mapped->header.demand.fetch_add (1, std::memory_order_acq_rel);
         pairKeyValue = pairKey;
         sampleRateValue = sampleRate;
-        return true;
+        return OpenResult::opened;
     }
-    return false;
+    return rateMismatch ? OpenResult::rateMismatch : OpenResult::unavailable;
 }
 
 void SharedRingMapping::close() noexcept
@@ -273,19 +299,21 @@ bool SharedRingMapping::create (std::uint64_t pairKey, std::uint32_t sampleRate,
     return true;
 }
 
-bool SharedRingMapping::open (std::uint64_t pairKey, std::uint32_t sampleRate, bool ownsDemandIn)
+SharedRingMapping::OpenResult SharedRingMapping::openForListen (std::uint64_t pairKey, std::uint32_t sampleRate, bool ownsDemandIn)
 {
     close();
     name = sharedRingName (pairKey);
     bool fresh = false;
     void* memory = mapNamed (name, false, fresh);
     if (memory == nullptr)
-        return false;
+        return OpenResult::unavailable;
     auto* candidate = std::launder (reinterpret_cast<Ring*> (memory));
     if (! candidate->matches (pairKey, sampleRate))
     {
+        const auto actual = candidate->header.sampleRate.load (std::memory_order_relaxed);
+        const auto mismatch = actual != sampleRate && candidate->matches (pairKey, actual);
         munmap (memory, mappingBytes());
-        return false;
+        return mismatch ? OpenResult::rateMismatch : OpenResult::unavailable;
     }
     mapped = candidate;
     owner = false;
@@ -293,7 +321,7 @@ bool SharedRingMapping::open (std::uint64_t pairKey, std::uint32_t sampleRate, b
     if (ownsDemand) mapped->header.demand.fetch_add (1, std::memory_order_acq_rel);
     pairKeyValue = pairKey;
     sampleRateValue = sampleRate;
-    return true;
+    return OpenResult::opened;
 }
 
 void SharedRingMapping::close() noexcept
