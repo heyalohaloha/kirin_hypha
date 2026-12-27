@@ -29,6 +29,10 @@ try {
     $bundles[$name] = Join-Path $root "payload\$name"
     New-Item -ItemType Directory -Force -Path (Join-Path $bundles[$name] "Contents") | Out-Null
     Set-Content -LiteralPath (Join-Path $bundles[$name] "Contents\inert.txt") -Value "inert" -Encoding ascii
+    # The recipe records the SHA-256 of each binary while it compiles.
+    $binary = Join-Path $bundles[$name] $(if ($name -like "*.aaxplugin") { "Contents\x64\$name" } else { "Contents\x86_64-win\$name" })
+    New-Item -ItemType Directory -Force -Path (Split-Path $binary) | Out-Null
+    Set-Content -LiteralPath $binary -Value "inert $name" -Encoding ascii
   }
   $recipe = Join-Path $PSScriptRoot "kirin-hypha-installer.iss"
   foreach ($variant in @("vst3", "aax")) {

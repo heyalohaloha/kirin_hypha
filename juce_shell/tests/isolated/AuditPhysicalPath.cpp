@@ -28,4 +28,7 @@ int main (int argc, char** argv)
     try { (void) hypha::tests::auditEntryWithPhysicalParent(base/"absent"/"saved"); }
     catch (const fs::filesystem_error&) { missing = true; }
     assert (missing);
+    // The storage guard reads every folder of a checkout and refuses directory links in it.
+    fs::remove (alias, ec);
+    assert (! fs::exists (fs::symlink_status (alias)));
 }
