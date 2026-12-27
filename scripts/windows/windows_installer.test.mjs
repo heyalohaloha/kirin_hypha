@@ -405,9 +405,15 @@ test('Inno stages the starting user\'s exact older copy, restores failed Setup, 
   assert.match(cleanup, /Kirin Hypha Setup Recovery/);
   assert.doesNotMatch(cleanup.slice(cleanup.indexOf("if ($Mode -ne 'stage')")), /Remove-HyphaUserTree|Remove-Item -LiteralPath \$key/);
   assert.match(cleanup, /Restore-Old[\s\S]*Test-Path -LiteralPath \$old[\s\S]*Move-Whole/);
+  // Only a copy whose replacement was already installed may be deleted before the next install.
+  const staged = cleanup.slice(cleanup.indexOf("if ($Mode -ne 'stage')"));
+  assert.equal(staged.split('Remove-Finished').length, 2);
+  assert.match(staged, /if \(\$finished -and \(Hold-IsKnown\)\) \{\s+try \{ if \(Remove-Finished\)/);
+  assert.match(cleanup, /if \(\$Mode -eq 'finalize'\)[\s\S]*Set-Content -LiteralPath \$done[\s\S]*Remove-Finished/);
+  assert.match(code, /if Code = HyphaUserCopyFinishedLeft then[\s\S]{0,240}HyphaCleanupLeft/);
   const cleanupCodes = [...fs.readFileSync(cleanupScriptPath, 'utf8').matchAll(/\bexit (\d+)/g)].map((m) => Number(m[1]));
-  assert.deepEqual([...new Set(cleanupCodes)].sort((a, b) => a - b), [0, 10, 11, 20, 21, 22, 23, 30, 31]);
-  for (const name of ['HyphaMigrationReadyMemo', 'HyphaMigrationInUse', 'HyphaMigrationFailed', 'HyphaMigrationUnchecked', 'HyphaKeepRecovery', 'HyphaAllUsersPresent']) {
+  assert.deepEqual([...new Set(cleanupCodes)].sort((a, b) => a - b), [0, 10, 11, 20, 21, 22, 23, 24, 30, 31]);
+  for (const name of ['HyphaMigrationReadyMemo', 'HyphaMigrationInUse', 'HyphaMigrationFailed', 'HyphaMigrationUnchecked', 'HyphaKeepRecovery', 'HyphaCleanupLeft', 'HyphaAllUsersPresent']) {
     for (const language of ['english', 'japanese']) assert.match(source, new RegExp(`^${language}\\.${name}=\\S`, 'm'));
   }
 });
@@ -482,9 +488,10 @@ test('per-user migration only stages exact bundles outside the scan root, then r
   // Move-Item copies file by file when a DAW holds one of them and splits the older copy.
   assert.doesNotMatch(script, /^[^#\n]*Move-Item/m);
   assert.match(script, /\[System\.IO\.Directory\]::Move\(\$From, \$To\)/);
-  assert.doesNotMatch(stage, /Remove-Item|Remove-HyphaUserTree/);
+  // The mark of an earlier finished migration is Setup's own empty note, never a plug-in.
+  assert.doesNotMatch(stage.replace('Remove-Item -LiteralPath $done -Force', ''), /Remove-Item|Remove-HyphaUserTree/);
   assert.match(stage, /catch \{\s*try \{ if \(Restore-Old\) \{ exit 20 \}/);
-  assert.match(script, /if \(\$Mode -eq 'finalize'\)[\s\S]*Remove-Item -LiteralPath \$key/);
+  assert.match(script, /function Remove-Finished[\s\S]*Remove-Item -LiteralPath \$key[\s\S]*if \(\$Mode -eq 'finalize'\)[\s\S]*if \(Remove-Finished\)/);
   assert.match(script, /& \$cmd \/d \/c rd \/s \/q \$Path/);
   assert.match(script, /Join-Path \$env:SystemRoot 'System32\\cmd\.exe'/);
 });

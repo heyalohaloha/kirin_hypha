@@ -1,12 +1,14 @@
 # Runs only as the Windows user who started Setup (Inno ExecAsOriginalUser).
 # Check: 0 none, 10 found. Stage: 0 none, 11 staged, 20 old copy in use and unchanged.
 # Recover: 0 restored, 21 cannot restore without overwriting. Finalize: 0 done,
-# 22 cleanup incomplete. 23 interrupted state needs review; 30 cannot check; 31 invalid mode.
+# 22 cleanup needs review, 24 only the finished older copy is left. 23 interrupted state needs review; 30 cannot check; 31 invalid mode.
 $ErrorActionPreference = 'Stop'
 try {
   $common = Join-Path $env:LOCALAPPDATA 'Programs\Common'
   $root = Join-Path $common 'VST3'
   $hold = Join-Path $common 'Kirin Hypha Setup Recovery'
+  # Written once Setup has succeeded: from then on the held copy only waits to be deleted.
+  $done = $hold + '.finished'
   $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{B3301A1C-4782-4E36-9B4D-89CC6C5B701E}_is1'
   $roles = @('Kirin Hypha PRE.vst3', 'Kirin Hypha POST.vst3')
   $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
@@ -57,17 +59,29 @@ try {
     }
     return (-not (Test-Path -LiteralPath $Path))
   }
+  function Remove-Finished {
+    foreach ($name in $roles) {
+      if (-not (Remove-HyphaUserTree (Join-Path $hold $name))) { return $false }
+    }
+    # A per-user copy that exists again keeps its own registration.
+    if ($found.Count -eq 0 -and (Test-Path -LiteralPath $key)) { Remove-Item -LiteralPath $key -Recurse -Force }
+    if ($found.Count -eq 0 -and (Test-Path -LiteralPath $key)) { return $false }
+    Remove-Item -LiteralPath $hold
+    if (Test-Path -LiteralPath $done) { Remove-Item -LiteralPath $done -Force }
+    return $true
+  }
   if (-not (Safe-Directory $common) -or -not (Safe-Directory $root)) { exit 30 }
   $registered = Test-Path -LiteralPath $key
   $legacyHold = @($roles | Where-Object { Test-Path -LiteralPath (Join-Path $root ($_ + '.kirin-hypha-removing')) })
   $found = @($roles | Where-Object { Test-Path -LiteralPath (Join-Path $root $_) })
   $held = Test-Path -LiteralPath $hold
+  $finished = $held -and (Test-Path -LiteralPath $done -PathType Leaf)
   if ($Mode -eq 'check') {
     if ($held -or $legacyHold.Count -gt 0 -or $registered -or $found.Count -gt 0) { exit 10 }
     exit 0
   }
   if ($Mode -eq 'recover') {
-    if (-not $held) { exit 0 }
+    if (-not $held -or $finished) { exit 0 } # a finished copy is never brought back
     try { if (Restore-Old) { exit 0 } } catch {}
     exit 21
   }
@@ -75,18 +89,20 @@ try {
     if (-not $held -or -not (Hold-IsKnown)) { exit 22 }
     # An unrelated new per-user copy must never lose its registration.
     if ($found.Count -gt 0) { exit 22 }
-    try {
-      foreach ($name in $roles) {
-        if (-not (Remove-HyphaUserTree (Join-Path $hold $name))) { exit 22 }
-      }
-      if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force }
-      if (Test-Path -LiteralPath $key) { exit 22 }
-      Remove-Item -LiteralPath $hold
-      exit 0
-    } catch { exit 22 }
+    try { Set-Content -LiteralPath $done -Value 'installed' -Encoding ascii } catch {}
+    try { if (Remove-Finished) { exit 0 } } catch {}
+    if (Test-Path -LiteralPath $done -PathType Leaf) { exit 24 }
+    exit 22
   }
   if ($Mode -ne 'stage') { exit 31 }
+  if ($finished -and (Hold-IsKnown)) {
+    try { if (Remove-Finished) { $held = $false; $registered = Test-Path -LiteralPath $key } } catch {}
+    # Still locked: it is outside the plug-in folders, so it never blocks an update.
+    if ($held -and $found.Count -eq 0 -and $legacyHold.Count -eq 0) { exit 0 }
+  }
   if ($held -or $legacyHold.Count -gt 0) { exit 23 }
+  # A stale mark must not cover the copy that is set aside next.
+  if (Test-Path -LiteralPath $done) { Remove-Item -LiteralPath $done -Force }
   if ($found.Count -eq 0 -and -not $registered) { exit 0 }
   foreach ($name in $found) {
     if (-not (Exact-Bundle (Join-Path $root $name))) { exit 30 }

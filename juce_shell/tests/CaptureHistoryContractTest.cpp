@@ -256,8 +256,8 @@ void verifyCaptureHistoryContract()
             juce::Graphics graphics (seat);
             play_first::level (graphics, seat.getBounds(), presentation::forEditor (600, 400));
             const auto texts = shown.texts().joinIntoString ("").removeCharacters (" \n");
-            const bool full = texts.contains (whole);
-            KIRIN_CAPTURE_HISTORY_REQUIRE (full || texts.contains (brief));
+            const bool full = texts == whole;
+            KIRIN_CAPTURE_HISTORY_REQUIRE (full || texts == brief);
             usedWhole = usedWhole || full; usedBrief = usedBrief || ! full;
             for (const auto& row : shown.nativeMetrics())
                 if (whole.contains (row.sentToPaint.removeCharacters (" \n")) && row.sentToPaint.length() > 4)

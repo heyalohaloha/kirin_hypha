@@ -41,9 +41,12 @@ fn watchdog_replaces_panicking_initial_worker_without_stalling_callback_heartbea
     )));
     let state = unsafe { &*engine };
     let original_generation = state.measure_worker_generation.load(Ordering::Acquire);
+    let slowest = std::cell::Cell::new(Duration::ZERO);
     let beat = || {
+        let begun = Instant::now();
         let before = state.heartbeat.load(Ordering::Relaxed);
         let _ = unsafe { kirin_hypha_push_samples(engine, std::ptr::null(), 0, 2) };
+        slowest.set(slowest.get().max(begun.elapsed()));
         state.heartbeat.load(Ordering::Relaxed) == before.wrapping_add(1)
     };
     let prior_beat = beat();
@@ -67,6 +70,12 @@ fn watchdog_replaces_panicking_initial_worker_without_stalling_callback_heartbea
         released && fault_seen.load(Ordering::Acquire) && prior_beat && beats_ok && counts[1] >= 4
     );
     assert_eq!(generation, original_generation + 1);
+    // The callback itself never waits for the replacement, however long that takes.
+    let slowest = slowest.get();
+    assert!(
+        slowest < Duration::from_secs(1),
+        "a callback took {slowest:?}"
+    );
     // Initial worker fixture really unwinds and the real Watchdog replaces it;
     // this observes callback heartbeat, not host output PCM nor an IO worker fault.
 }

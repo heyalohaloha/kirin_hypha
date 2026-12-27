@@ -1,13 +1,24 @@
 //! Bounded synchronous scans for the automatic commit only. Manual paths are unchanged.
 //! A blocked filesystem call cannot be interrupted; we refuse its result on return.
 use crate::pre_candidates::pair_preview::budget::{MAX_ENTRIES, MAX_JSON_FILES, MAX_TOTAL_BYTES};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 const LIMIT: Duration = Duration::from_millis(100);
+/// On a slow disk with a long history the same reads take longer every time, so one fixed limit
+/// would refuse the only PRE for ever. Two attempts right after a late one may take this long;
+/// if they are late as well, six ordinary ones follow, so the editor never keeps waiting.
+const AFTER_LATE: Duration = Duration::from_millis(300);
+fn limit(late_in_a_row: u32) -> Duration {
+    if matches!(late_in_a_row % 8, 1 | 2) {
+        AFTER_LATE
+    } else {
+        LIMIT
+    }
+}
 #[derive(Default)]
 struct Counters {
     entries: usize,
@@ -18,8 +29,10 @@ struct Attempt {
     until: Instant,
     counters: Counters,
     exhausted: bool,
+    late: bool,
 }
 thread_local! {
+    static LATE_IN_A_ROW: Cell<u32> = const { Cell::new(0) };
     static ACTIVE: RefCell<Option<Attempt>> = const { RefCell::new(None) };
 }
 pub fn begin() -> bool {
@@ -28,22 +41,30 @@ pub fn begin() -> bool {
             return false;
         }
         *active = Some(Attempt {
-            until: Instant::now() + LIMIT,
+            until: Instant::now() + limit(LATE_IN_A_ROW.get()),
             counters: Counters::default(),
             exhausted: false,
+            late: false,
         });
         true
     })
 }
 pub fn end() {
-    ACTIVE.with_borrow_mut(|active| *active = None);
+    if let Some(attempt) = ACTIVE.with_borrow_mut(Option::take) {
+        LATE_IN_A_ROW.set(if attempt.late {
+            LATE_IN_A_ROW.get().wrapping_add(1)
+        } else {
+            0
+        });
+    }
 }
 fn consume(f: impl FnOnce(&mut Counters) -> bool) -> bool {
     ACTIVE.with_borrow_mut(|active| {
         let Some(scope) = active else {
             return true;
         };
-        scope.exhausted |= Instant::now() >= scope.until || !f(&mut scope.counters);
+        scope.late |= Instant::now() >= scope.until;
+        scope.exhausted |= scope.late || !f(&mut scope.counters);
         !scope.exhausted
     })
 }
@@ -255,6 +276,35 @@ mod tests {
         assert!(!consume(|_| true));
         end();
         assert!(allowed());
+    }
+
+    #[test]
+    fn only_the_two_attempts_after_a_late_one_may_take_longer() {
+        let attempt = |late: bool| {
+            let begun = Instant::now();
+            assert!(begin());
+            let long = ACTIVE.with_borrow_mut(|active| {
+                let attempt = active.as_mut().unwrap();
+                let long = attempt.until > begun + Duration::from_millis(250);
+                attempt.until = begun + Duration::from_secs(if late { 0 } else { 60 });
+                long
+            });
+            assert_eq!(allowed(), !late);
+            end();
+            long
+        };
+        let run: Vec<bool> = (0..11).map(|_| attempt(true)).collect();
+        let long: Vec<usize> = (0..11).filter(|i| run[*i]).collect();
+        assert_eq!(long, [1, 2, 9, 10]);
+        // An attempt inside its time, or one refused for its size, starts the count again.
+        attempt(false);
+        assert!(!attempt(true));
+        assert!(attempt(false));
+        assert!(!attempt(false));
+        assert!(begin());
+        assert!(!consume(|_| false));
+        end();
+        assert!(!attempt(false));
     }
 
     #[test]

@@ -42,7 +42,7 @@ fn the_open_spectrum_reaches_its_own_file_and_leaves_with_the_sound() {
         let played = scope.spawn(move || {
             let (mut fast, mut slow) = (BTreeSet::new(), BTreeSet::new());
             let start = Instant::now();
-            for k in 0..blocks {
+            for k in 0u32.. {
                 let block: Vec<f32> = (0..frames)
                     .flat_map(|i| {
                         let n = (k as usize * frames + i) as f32;
@@ -54,6 +54,8 @@ fn the_open_spectrum_reaches_its_own_file_and_leaves_with_the_sound() {
                 assert!(meter.push_active(&wide));
                 source.publish_meter_feed(meter.snapshot(), true);
                 spectrum.push_block_from_audio(&block, 2, Some(i64::from(k) * 512));
+                // A starved reader would lose the block and restart its curve; this is not under test.
+                assert!(spectrum.wait_for_input_for_test(Duration::from_secs(10)));
                 let stamp = live_clock();
                 metadata.publish_live_vu(stamp, 2, [0.1, 0.2, 0., 0., span.as_secs_f64()]);
                 if let Some(wire) = json(&own_file) {
@@ -68,6 +70,12 @@ fn the_open_spectrum_reaches_its_own_file_and_leaves_with_the_sound() {
                 if let Some(rest) = (start + span * (k + 1)).checked_duration_since(Instant::now())
                 {
                     std::thread::sleep(rest);
+                }
+                // 1.6 s is enough on a free machine. A busy one plays on until it has drawn a few
+                // curves; the 30 s are only a guard against hanging.
+                let drawn = fast.len() >= 3 && fast.len() > slow.len();
+                if k + 1 >= blocks && (drawn || start.elapsed() > Duration::from_secs(30)) {
+                    break;
                 }
             }
             crate::store_signal_state(&signal, SignalState::Inactive);
@@ -91,7 +99,7 @@ fn the_open_spectrum_reaches_its_own_file_and_leaves_with_the_sound() {
         assert!(!file.exists(), "a stopped curve is not a live one");
         counted
     });
-    println!("FREQ frames seen in 1.6 s: own file {fast}, post.json {slow}");
+    println!("FREQ frames seen: own file {fast}, post.json {slow}");
     // Counted, not timed: a slow machine draws fewer of both, never more of the slow one.
     assert!(fast > slow, "own file {fast}, post.json {slow}");
     drop(io);

@@ -178,10 +178,6 @@ fn stop_reaches_the_file_by_notification(last: bool) -> bool {
         let served = Instant::now();
         io.service();
         let active = read();
-        // The state, the first needle and the stop, never one write per sample.
-        if last || late < HOST_LATE {
-            assert!(edges <= 5, "{edges} edges for {blocks} samples");
-        }
         assert_eq!(active["watch_owner_id"], owner);
         let legacy = &active["meter_display"];
         assert_eq!(legacy["version"], 1);
@@ -202,9 +198,15 @@ fn stop_reaches_the_file_by_notification(last: bool) -> bool {
                 break;
             }
             let begun = Instant::now();
-            io.wait_with_watch(Duration::from_millis(100), &shutdown);
+            edges += io.wait_with_watch(Duration::from_millis(100), &shutdown);
             late = late.max(begun.elapsed().saturating_sub(Duration::from_millis(100)));
         }
+        // The state, the first needle and the stop, never one write per sample.
+        if !last && late >= HOST_LATE && edges > 5 {
+            eprintln!("host {late:?} late, {edges} edges: this run does not count");
+            return false;
+        }
+        assert!(edges <= 5, "{edges} edges for {blocks} samples");
         let stopped = read();
         if !last && late >= HOST_LATE && stopped["vu_observation"]["state"] != "inactive" {
             eprintln!("host {late:?} late: this run does not count");

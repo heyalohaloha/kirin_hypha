@@ -156,6 +156,37 @@ try {
   Assert-NoHold "unfamiliar content removed"
   Assert-Tree "unfamiliar content removed" $unrelated
 
+  # Setup succeeded but one file of the older copy was locked: the next Setup is never blocked, a
+  # half-deleted copy is never brought back, and the leftover goes once the lock is gone.
+  foreach ($held in @("PRE", "POST")) {
+    New-Bundle "Kirin Hypha PRE" | Out-Null; New-Bundle "Kirin Hypha POST" | Out-Null
+    Expect "leftover $held" "stage" 11
+    $lock = [System.IO.File]::Open((Join-Path $hold "Kirin Hypha $held.vst3\Contents\x86_64-win\Kirin Hypha $held.vst3"),
+      [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+    try {
+      Expect "leftover $held" "finalize" 24
+      Expect "leftover $held still locked" "stage" 0
+      Expect "leftover $held still locked" "recover" 0
+      Assert-NoRole "leftover $held"
+      if (!(Test-Path -LiteralPath $hold)) { throw "leftover ${held}: the locked copy vanished" }
+    }
+    finally { $lock.Dispose() }
+    if ($held -eq "PRE") { Expect "leftover $held released" "stage" 0 }
+    else {
+      # A per-user copy that exists again is set aside as usual, under a fresh recovery folder.
+      New-Bundle "Kirin Hypha PRE" | Out-Null
+      $again = Get-TreeState
+      Expect "leftover $held, new copy" "stage" 11
+      if (Test-Path -LiteralPath "$hold.finished") { throw "leftover ${held}: a stale mark covers the new recovery folder" }
+      Expect "leftover $held, new copy" "recover" 0
+      Assert-Tree "leftover $held, new copy" $again
+      Expect-Migrated "leftover $held, new copy" $unrelated
+    }
+    Assert-NoHold "leftover $held released"
+    if (Test-Path -LiteralPath "$hold.finished") { throw "leftover ${held}: the mark was left behind" }
+    Assert-Tree "leftover $held released" $unrelated
+  }
+
   # A single-file module carrying a bundle name is migrated too.
   Set-Content -LiteralPath (Join-Path $vst3 "Kirin Hypha PRE.vst3") -Value "single-file module" -Encoding ascii
   Expect-Migrated "single-file module" $unrelated
