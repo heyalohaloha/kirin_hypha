@@ -105,7 +105,7 @@ inline bool verifyMeasureButtonStates()
                 plan.plans.push_back (plan.selection);
                 view->setSignalSnapshot (plan);
             }
-            for (int i = 0; i < 13 && size[0] >= 600; ++i) { juce::Thread::sleep (100); view->setSignalControls (71, true); }
+            if (size[0] >= 600) lookUntilOffered (*view, 71);
             const char* name = page == Page::autoFace ? "auto" : page == Page::sound ? "sound"
                              : page == Page::signalNoPlan ? "signal-noplan" : page == Page::signalAsks ? "signal-press1"
                              : page == Page::signalSecond ? "signal-press2"

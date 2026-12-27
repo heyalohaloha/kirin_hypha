@@ -5,6 +5,11 @@ use crate::watch_link::Measurement;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
+/// Two files written at one rate differ by a curve now and then, never by a growing number.
+fn ahead(fast: usize, slow: usize) -> bool {
+    fast >= 6 && fast >= slow + 3
+}
+
 #[test]
 fn the_open_spectrum_reaches_its_own_file_and_leaves_with_the_sound() {
     let metadata = Arc::new(WatchMetadata::default());
@@ -73,8 +78,8 @@ fn the_open_spectrum_reaches_its_own_file_and_leaves_with_the_sound() {
                 }
                 // 1.6 s is enough on a free machine. A busy one plays on until it has drawn a few
                 // curves; the 30 s are only a guard against hanging.
-                let drawn = fast.len() >= 3 && fast.len() > slow.len();
-                if k + 1 >= blocks && (drawn || start.elapsed() > Duration::from_secs(30)) {
+                let drawn = k + 1 >= blocks && ahead(fast.len(), slow.len());
+                if drawn || start.elapsed() > Duration::from_secs(30) {
                     break;
                 }
             }
@@ -101,7 +106,7 @@ fn the_open_spectrum_reaches_its_own_file_and_leaves_with_the_sound() {
     });
     println!("FREQ frames seen: own file {fast}, post.json {slow}");
     // Counted, not timed: a slow machine draws fewer of both, never more of the slow one.
-    assert!(fast > slow, "own file {fast}, post.json {slow}");
+    assert!(ahead(fast, slow), "own file {fast}, post.json {slow}");
     drop(io);
     assert!(!folder.exists(), "the closed runtime left its folders");
 }

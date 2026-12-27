@@ -90,9 +90,10 @@ try {
     # An unrelated new per-user copy must never lose its registration.
     if ($found.Count -gt 0) { exit 22 }
     try { Set-Content -LiteralPath $done -Value 'installed' -Encoding ascii } catch {}
+    # Without the mark a half-deleted copy could be brought back later, so nothing is deleted.
+    if (-not (Test-Path -LiteralPath $done -PathType Leaf)) { exit 22 }
     try { if (Remove-Finished) { exit 0 } } catch {}
-    if (Test-Path -LiteralPath $done -PathType Leaf) { exit 24 }
-    exit 22
+    exit 24
   }
   if ($Mode -ne 'stage') { exit 31 }
   if ($finished -and (Hold-IsKnown)) {
@@ -101,9 +102,9 @@ try {
     if ($held -and $found.Count -eq 0 -and $legacyHold.Count -eq 0) { exit 0 }
   }
   if ($held -or $legacyHold.Count -gt 0) { exit 23 }
-  # A stale mark must not cover the copy that is set aside next.
-  if (Test-Path -LiteralPath $done) { Remove-Item -LiteralPath $done -Force }
   if ($found.Count -eq 0 -and -not $registered) { exit 0 }
+  # A stale mark must not cover the copy that is set aside next; alone, it never stops Setup.
+  if (Test-Path -LiteralPath $done) { Remove-Item -LiteralPath $done -Force }
   foreach ($name in $found) {
     if (-not (Exact-Bundle (Join-Path $root $name))) { exit 30 }
   }

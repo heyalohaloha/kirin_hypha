@@ -78,19 +78,7 @@ inline bool verifyConfirmNames()
                     view->setAutoSnapshot (shot);
                     view->setMeasureFilePresentation (shot.fileToken);
                 }
-                // The start is offered after one second of looks less than 250 ms apart (observeOffer). A look this machine
-                // took later than that starts the second again, so only looks in time are counted.
-                const auto clock = [] { return juce::Time::getMillisecondCounterHiRes(); };
-                auto lastLook = clock();
-                int inTime = 0;
-                for (int look = 0; inTime < 13 && look < 200; ++look)
-                {
-                    juce::Thread::sleep (100);
-                    const auto before = clock();
-                    view->setSignalControls (71, true);
-                    inTime = clock() - lastLook < 250.0 ? inTime + 1 : 0;
-                    lastLook = before;
-                }
+                const bool offered = lookUntilOffered (*view, 71);
                 auto* button = dynamic_cast<observatory::Button*> (view->findChildWithID (state.signal ? "measure-repeat"
                                                                                                         : "measure-auto-run"));
                 const auto fail = [&] (const juce::String& what) {
@@ -99,7 +87,7 @@ inline bool verifyConfirmNames()
                               << " | " << (button != nullptr ? button->getTooltip() : juce::String()) << '\n';
                     ok = false;
                 };
-                if (inTime < 13) { fail ("this machine never looked for one second in time (nothing about the button is known)"); continue; }
+                if (! offered) { fail ("this machine never looked for one second in time (nothing about the button is known)"); continue; }
                 if (button == nullptr || ! button->isVisible() || ! button->isEnabled()) { fail ("button not offered"); continue; }
                 // Only the first offer names the starting level.
                 text_style::ShownTextLog log;

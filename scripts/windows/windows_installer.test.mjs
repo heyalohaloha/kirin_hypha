@@ -285,6 +285,8 @@ test('Inno recipe owns only Kirin bundle paths and signs generated uninstall sur
   assert.match(source, /SignTool=kirin_esigner/);
   assert.match(source, /CloseApplications=yes/);
   assert.match(source, /RestartApplications=no/);
+  // Seven messages ask the user to keep or check the Setup log; Inno writes none unless told to.
+  assert.match(source, /^SetupLogging=yes\r?$/m);
   assert.match(source, /^ArchitecturesAllowed=x64os$/m);
   assert.match(source, /^ArchitecturesInstallIn64BitMode=x64os$/m);
   assert.doesNotMatch(source, /^Architectures(?:Allowed|InstallIn64BitMode)=x64$/m);

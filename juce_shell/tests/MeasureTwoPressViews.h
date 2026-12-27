@@ -62,7 +62,7 @@ inline std::unique_ptr<observatory::View> show (const Screen& screen, int width,
     }
     view->setSignalControls (71, true);
     if (status.startsWith ("PRESS "))
-        for (int i = 0; i < 13; ++i) { juce::Thread::sleep (100); view->setSignalControls (71, true); }
+        lookUntilOffered (*view, 71);
     return view;
 }
 inline void picture (observatory::View& view, const juce::String& folder, const juce::String& name)

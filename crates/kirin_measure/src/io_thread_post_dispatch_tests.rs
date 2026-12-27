@@ -202,24 +202,26 @@ fn stop_reaches_the_file_by_notification(last: bool) -> bool {
             late = late.max(begun.elapsed().saturating_sub(Duration::from_millis(100)));
         }
         // The state, the first needle and the stop, never one write per sample.
-        if !last && late >= HOST_LATE && edges > 5 {
-            eprintln!("host {late:?} late, {edges} edges: this run does not count");
-            return false;
-        }
-        assert!(edges <= 5, "{edges} edges for {blocks} samples");
+        // Lateness excuses only what depends on time. The contents are checked in every run.
+        let excused = !last && late >= HOST_LATE;
         let stopped = read();
-        if !last && late >= HOST_LATE && stopped["vu_observation"]["state"] != "inactive" {
+        assert_eq!(stopped["watch_owner_id"], owner);
+        assert!(active["vu_observation"]["seq"].as_u64().unwrap() <= u64::from(blocks));
+        if excused && stopped["vu_observation"]["state"] != "inactive" {
             eprintln!("host {late:?} late: this run does not count");
             return false;
         }
         assert_eq!(stopped["vu_observation"]["state"], "inactive");
         assert_eq!(stopped["vu_observation"]["seq"], blocks + 1);
-        assert!(active["vu_observation"]["seq"].as_u64().unwrap() <= u64::from(blocks));
-        assert_eq!(stopped["watch_owner_id"], owner);
         assert_eq!(stopped["signal_state"], "inactive");
         assert!(stopped["vu_observation"]["callback_at_ms"].is_number());
         assert!(stopped["meter_display"]["sampled_at_ms"].is_null());
         assert!(stopped["vu_observation"]["measured_at_ms"].is_number());
+        if excused && edges > 5 {
+            eprintln!("host {late:?} late, {edges} edges: this run does not count");
+            return false;
+        }
+        assert!(edges <= 5, "{edges} edges for {blocks} samples");
         true
     });
     drop(io);

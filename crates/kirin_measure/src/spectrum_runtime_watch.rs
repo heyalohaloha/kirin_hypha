@@ -236,12 +236,14 @@ mod tests {
         assert!(runtime.set_enabled(true));
         let samples = [0.25; 512];
         let mut position = 0;
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(30);
         let mut found = None;
         while Instant::now() < deadline {
             if runtime.push_block_from_audio(&samples, 2, Some(position)) {
                 position += 256;
             }
+            // The next block never overtakes the worker: a current frame is one for the sound now.
+            assert!(runtime.wait_for_input_for_test(Duration::from_secs(10)));
             if let Some((_, _, frames)) = runtime.try_watch_spectrum(Instant::now(), true) {
                 found = frames;
                 break;

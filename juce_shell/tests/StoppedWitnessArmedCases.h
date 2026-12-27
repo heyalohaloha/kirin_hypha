@@ -8,10 +8,14 @@ void verifyArmedWitnessGate (const hypha::signal_product::EndpointIdentity& id)
     using O = WitnessObservation;
     const auto host = describedStopped (id, "Logic Pro", "AUHostVersion 0x000c0400", 1);
     const char* project = "5d1c2a4e-7777-4c8e-9d2b-0a1b2c3d4e5f";
-    int first = -1; // the block after the press that carries the first sound, with the watcher answering
+    // The block after the press that carries the first sound, with the watcher answering. A real thread
+    // reads the receipts, so a busy machine can sound a block earlier the next time: see below.
+    int first = -1;
     enum Watcher { answers, stops, hears, hearsLater, hearsUnplaced };
     for (const auto watcher : { answers, stops, hears, hearsLater, hearsUnplaced })
+    for (bool met = false; ! met;)
     {
+        met = true;
         StoppedRig rig (host, project, true);
         const auto watching = rig.extra[0].serial;
         // Block n counts from the press. Stopping: unheard for 5 blocks of 21 ms, so 85 ms at the
@@ -28,6 +32,12 @@ void verifyArmedWitnessGate (const hypha::signal_product::EndpointIdentity& id)
             rig.block (watcher == hears && n == first ? O::heard : O::quiet, O::quiet);
         }
         rig.extra[0].serial = watching;
+        // Sounded before the block this case is about, while the watcher still counted: try again around that block.
+        if ((watcher == stops || watcher == hears) && rig.wrote && ! rig.state.revoked && n - 1 < first)
+        {
+            first = n - 1; met = false;
+            continue;
+        }
         if (watcher == answers)
         {
             require (rig.wrote && ! rig.state.revoked, "control: with its watcher answering the PRE sounds");

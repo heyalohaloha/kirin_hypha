@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CompactReviewShowcase.h"
+#include "MeasureOfferLooks.h"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -244,7 +245,7 @@ inline bool writeTimefigPictures (const juce::File& directory)
                 shell.setSignalControls (71, true);
                 shell.setAutoSnapshot (prepared);
                 shell.setSignalSnapshot (ready);
-                for (int i = 0; i < 13; ++i) { juce::Thread::sleep (100); shell.setSignalControls (71, true); }
+                lookUntilOffered (shell, 71);
                 write (name, renderShell (shell));
                 timed (name, [&] { renderShell (shell); });
             }

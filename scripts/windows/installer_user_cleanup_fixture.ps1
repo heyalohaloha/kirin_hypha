@@ -187,6 +187,24 @@ try {
     Assert-Tree "leftover $held released" $unrelated
   }
 
+  # The mark cannot be written: nothing is deleted, and the older copy stays whole for review.
+  New-Bundle "Kirin Hypha PRE" | Out-Null; New-Bundle "Kirin Hypha POST" | Out-Null
+  $whole = Get-TreeState
+  Expect "mark not writable" "stage" 11
+  New-Item -ItemType Directory -Path "$hold.finished" | Out-Null
+  Expect "mark not writable" "finalize" 22
+  Remove-Item -LiteralPath "$hold.finished" -Force
+  Expect "mark not writable" "recover" 0
+  Assert-Tree "mark not writable" $whole
+  Expect-Migrated "mark writable again" $unrelated
+  # A mark that is left alone and locked never stops a Setup that has nothing to set aside.
+  Set-Content -LiteralPath "$hold.finished" -Value "installed" -Encoding ascii
+  $lock = [System.IO.File]::Open("$hold.finished", [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::None)
+  try { Expect "mark left alone" "stage" 0 } finally { $lock.Dispose() }
+  New-Bundle "Kirin Hypha PRE" | Out-Null
+  Expect-Migrated "mark left alone, new copy" $unrelated
+  if (Test-Path -LiteralPath "$hold.finished") { throw "mark left alone: the mark was left behind" }
+
   # A single-file module carrying a bundle name is migrated too.
   Set-Content -LiteralPath (Join-Path $vst3 "Kirin Hypha PRE.vst3") -Value "single-file module" -Encoding ascii
   Expect-Migrated "single-file module" $unrelated

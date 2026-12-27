@@ -3,6 +3,7 @@
 #include "../src/HyphaObservatoryButton.h"
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaTextStyle.h"
+#include "MeasureOfferLooks.h"
 #include <cstdlib>
 #include <iostream>
 #include <memory>
@@ -220,7 +221,7 @@ inline bool verifyAutoFaceSizes()
                 view->setMeasureFilePresentation (state.shot.fileToken);
                 view->setSavedAutoFilePresentation (state.saved);
                 // Start lights only after it has been offered for a second: pictures wait as a person would.
-                for (int i = 0; pictures.isNotEmpty() && i < 13; ++i) { juce::Thread::sleep (100); view->setSignalControls (71, true); }
+                if (pictures.isNotEmpty()) lookUntilOffered (*view, 71);
 
                 const juce::Image image (juce::Image::ARGB, size[0], size[1], true, juce::SoftwareImageType());
                 auto_face_sizes::Probe probe (image);

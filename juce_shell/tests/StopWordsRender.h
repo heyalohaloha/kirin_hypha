@@ -6,6 +6,7 @@
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaTextStyle.h"
 #include "../src/signal/ProductWaitCause.h"
+#include "MeasureOfferLooks.h"
 
 namespace hypha::tests::stop_words
 {
@@ -39,11 +40,7 @@ inline std::vector<Screen> render()
             view.setAutoSnapshot (automatic);
             view.setSignalSnapshot (signal);
             if (automatic.fileToken != 0) view.setMeasureFilePresentation (automatic.fileToken);
-            for (int i = 0; i < 13; ++i) // an offer has to have stood for a second before it can be pressed
-            {
-                juce::Thread::sleep (100);
-                view.setSignalControls (71, ready, blocker);
-            }
+            lookUntilOffered (view, 71, ready, blocker); // an offer has to have stood for a second before it can be pressed
             view.resized();
             view.createComponentSnapshot (view.getLocalBounds());
             text_style::ShownTextLog log;

@@ -472,7 +472,9 @@ void testReferenceLowerA (const juce::File& sandbox)
              "a smaller difference at play time plays at the approved amount, never shallower");
     // Approved deeper while A is already lowered, and macOS refuses the song before it sounds: back to where A was.
     controller.selectA(); host(); host();
-    require (controller.requestAudition (3, -10.0, -12.0), "B plays short of a louder A");
+    // A press before B is ready again only waits, and names no new offer.
+    until ([&] { return controller.snapshot().referenceReady && controller.requestAudition (3, -10.0, -12.0)
+                     && controller.snapshot().audibleComparisonSlot == 3; }, "B plays short of a louder A");
     controller.selectA(); host(); host();
     const auto deeper = controller.snapshot().referenceSelection->neededAttenuationDb;
     require (deeper < -5.0 && controller.approveLowerAAndPlay (offerFor (3, deeper)) == Approval::lowered

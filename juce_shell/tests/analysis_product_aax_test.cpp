@@ -129,10 +129,11 @@ void short_loops (Fixture& fixture)
     fixture.until ([&] { return fixture.sharpActive(); }, "a known K is corroborated by the first wrap of a loop no longer than the bound");
     fixture.throughout (200, [&] { return fixture.sharpActive(); },
                         "a known K carries exactly through a loop no longer than the bound");
+    const auto lost = std::chrono::steady_clock::now();
     fixture.postClock.available = false;
     fixture.block(); fixture.preparing (true);
     fixture.postClock.available = true;
-    fixture.throughout (200, [&] { return ! fixture.sharpActive() && fixture.analysisPreparing (true); },
+    fixture.throughout (200, [&] { return ! fixture.sharpActive() && fixture.waitingOnUnprovableLoop (lost); },
                         "a loop no longer than the compensation bound proves no new K: no difference, no wrong lap");
     fixture.loopPlayback (false);
     fixture.until ([&] { return fixture.sharpActive(); }, "linear playback after a short loop proves SHARP again");
