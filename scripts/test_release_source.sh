@@ -117,8 +117,8 @@ run "${CXX:-c++}" -std=c++17 -Wall -Wextra -Wpedantic -Werror \
 run "$OBSERVATORY_CONTRACT_BIN"
 
 # Release-owned Rust code must remain warning-free. Upstream vendor crates are outside this gate.
-run cargo clippy -p kirin_measure -p kirin_hypha_ffi -p xtask --all-targets --locked -- -D warnings
-run cargo clippy -p hypha_pre -p hypha_post -p hypha_gui --all-targets --locked -- -D warnings
+run cargo clippy -p kirin_measure -p kirin_hypha_ffi -p xtask --all-targets --locked --keep-going -- -D warnings
+run cargo clippy -p hypha_pre -p hypha_post -p hypha_gui --all-targets --locked --keep-going -- -D warnings
 }
 
 phase_native1() { phase_native 1; }

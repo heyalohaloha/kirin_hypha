@@ -104,6 +104,11 @@ fn guard_formal_mode_before_filesystem_access(cli: &Cli) -> Result<(), String> {
     )
 }
 
+fn fail(code: i32, message: String) -> ! {
+    eprintln!("ATTACK Evaluator v2 error: {message}");
+    process::exit(code);
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -140,9 +145,4 @@ mod tests {
         assert!(!cli.manifest.exists());
         assert!(!cli.candidate_config.exists());
     }
-}
-
-fn fail(code: i32, message: String) -> ! {
-    eprintln!("ATTACK Evaluator v2 error: {message}");
-    process::exit(code);
 }

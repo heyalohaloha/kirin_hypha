@@ -12,56 +12,6 @@ pub(super) struct MidSidePresentation {
     advanced_at: Option<Instant>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{SpectrumAnalyzer, SpectrumChannelMode, SpectrumRuntime, SPECTRUM_WINDOW_SIZE};
-    use std::sync::Arc;
-
-    fn frame(endpoint: i64) -> MidSideSpectrumFrame {
-        let left = vec![0.25; SPECTRUM_WINDOW_SIZE];
-        let right = vec![-0.125; SPECTRUM_WINDOW_SIZE];
-        let mut analyzer = SpectrumAnalyzer::new(48_000).unwrap();
-        let mid = analyzer
-            .analyze_mode(&left, Some(&right), SpectrumChannelMode::Mid, endpoint, 1)
-            .unwrap();
-        let side = analyzer
-            .analyze_mode(&left, Some(&right), SpectrumChannelMode::Side, endpoint, 1)
-            .unwrap();
-        MidSideSpectrumFrame::from_frames(mid, side).unwrap()
-    }
-
-    #[test]
-    fn repeated_endpoint_expires_until_a_new_frame_arrives() {
-        let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
-        let coordinator = SpectrumCoordinator::new(48_000, Arc::clone(&runtime));
-        let now = Instant::now();
-        let first = frame(4_800);
-        coordinator.store_mid_side_runtime_frame(Some(first.clone()), now);
-        assert_eq!(
-            coordinator.try_mid_side_view().unwrap().status,
-            SpectrumViewStatus::Active
-        );
-        coordinator.store_mid_side_runtime_frame(
-            Some(first),
-            now + PRESENTATION_HOLD + Duration::from_millis(1),
-        );
-        let stale = coordinator.try_mid_side_view().unwrap();
-        assert_eq!(stale.status, SpectrumViewStatus::WarmingUp);
-        assert!(stale.frame.is_none());
-        coordinator.store_mid_side_runtime_frame(
-            Some(frame(6_400)),
-            now + PRESENTATION_HOLD + Duration::from_millis(2),
-        );
-        assert_eq!(
-            coordinator.try_mid_side_view().unwrap().status,
-            SpectrumViewStatus::Active
-        );
-        coordinator.shutdown();
-        runtime.shutdown_and_join();
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MidSideSpectrumViewSnapshot {
     pub status: SpectrumViewStatus,
@@ -208,5 +158,55 @@ impl SpectrumCoordinator {
             true
         })
         .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{SpectrumAnalyzer, SpectrumChannelMode, SpectrumRuntime, SPECTRUM_WINDOW_SIZE};
+    use std::sync::Arc;
+
+    fn frame(endpoint: i64) -> MidSideSpectrumFrame {
+        let left = vec![0.25; SPECTRUM_WINDOW_SIZE];
+        let right = vec![-0.125; SPECTRUM_WINDOW_SIZE];
+        let mut analyzer = SpectrumAnalyzer::new(48_000).unwrap();
+        let mid = analyzer
+            .analyze_mode(&left, Some(&right), SpectrumChannelMode::Mid, endpoint, 1)
+            .unwrap();
+        let side = analyzer
+            .analyze_mode(&left, Some(&right), SpectrumChannelMode::Side, endpoint, 1)
+            .unwrap();
+        MidSideSpectrumFrame::from_frames(mid, side).unwrap()
+    }
+
+    #[test]
+    fn repeated_endpoint_expires_until_a_new_frame_arrives() {
+        let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
+        let coordinator = SpectrumCoordinator::new(48_000, Arc::clone(&runtime));
+        let now = Instant::now();
+        let first = frame(4_800);
+        coordinator.store_mid_side_runtime_frame(Some(first.clone()), now);
+        assert_eq!(
+            coordinator.try_mid_side_view().unwrap().status,
+            SpectrumViewStatus::Active
+        );
+        coordinator.store_mid_side_runtime_frame(
+            Some(first),
+            now + PRESENTATION_HOLD + Duration::from_millis(1),
+        );
+        let stale = coordinator.try_mid_side_view().unwrap();
+        assert_eq!(stale.status, SpectrumViewStatus::WarmingUp);
+        assert!(stale.frame.is_none());
+        coordinator.store_mid_side_runtime_frame(
+            Some(frame(6_400)),
+            now + PRESENTATION_HOLD + Duration::from_millis(2),
+        );
+        assert_eq!(
+            coordinator.try_mid_side_view().unwrap().status,
+            SpectrumViewStatus::Active
+        );
+        coordinator.shutdown();
+        runtime.shutdown_and_join();
     }
 }

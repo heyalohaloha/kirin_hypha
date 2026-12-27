@@ -56,6 +56,29 @@ pub(super) fn wait_for_measurement(
     }
 }
 
+#[test]
+fn busy_reads_record_the_last_valid_endpoint_without_progress() {
+    let mut progress = MeterProgress::default();
+    assert!(progress.observe(Some(48_000), Some(48_000)));
+    for _ in 0..200 {
+        assert!(!progress.observe(None, None));
+        assert_eq!(progress.endpoint, Some(48_000));
+        assert!(!progress.observe(Some(48_000), Some(48_000)));
+    }
+}
+
+#[test]
+fn only_completed_frames_advance_even_when_the_timeline_wraps() {
+    let mut progress = MeterProgress::default();
+    assert!(progress.observe(Some(96_000), Some(96_000)));
+    assert!(!progress.observe(Some(0), Some(96_000)));
+    assert!(progress.observe(Some(4_800), Some(100_800)));
+    assert!(!progress.observe(Some(4_800), Some(96_000)));
+    assert!(!progress.observe(Some(4_800), Some(100_800)));
+    assert!(progress.observe(None, Some(105_600)));
+    assert_eq!(progress.endpoint, Some(4_800));
+}
+
 #[cfg(test)]
 mod wait_tests {
     use super::*;
@@ -163,27 +186,4 @@ mod wait_tests {
         assert!(result.is_ok());
         assert_eq!(now.get(), WATCHDOG * 2);
     }
-}
-
-#[test]
-fn busy_reads_record_the_last_valid_endpoint_without_progress() {
-    let mut progress = MeterProgress::default();
-    assert!(progress.observe(Some(48_000), Some(48_000)));
-    for _ in 0..200 {
-        assert!(!progress.observe(None, None));
-        assert_eq!(progress.endpoint, Some(48_000));
-        assert!(!progress.observe(Some(48_000), Some(48_000)));
-    }
-}
-
-#[test]
-fn only_completed_frames_advance_even_when_the_timeline_wraps() {
-    let mut progress = MeterProgress::default();
-    assert!(progress.observe(Some(96_000), Some(96_000)));
-    assert!(!progress.observe(Some(0), Some(96_000)));
-    assert!(progress.observe(Some(4_800), Some(100_800)));
-    assert!(!progress.observe(Some(4_800), Some(96_000)));
-    assert!(!progress.observe(Some(4_800), Some(100_800)));
-    assert!(progress.observe(None, Some(105_600)));
-    assert_eq!(progress.endpoint, Some(4_800));
 }

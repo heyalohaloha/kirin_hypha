@@ -90,7 +90,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 use std::time::SystemTime;
 
 use crate::channel_layout::MAX_ABI_CHANNELS;

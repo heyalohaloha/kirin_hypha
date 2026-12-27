@@ -340,10 +340,9 @@ fn post_block<Sample: ProbeOutputSample>(
             let lag = estimate
                 .checked_sub(1)
                 .filter(|lag| *lag <= old * 2)
-                .map_or_else(
-                    || u64::from(rate) * 2,
-                    |lag| (lag * u64::from(rate)).div_ceil(old),
-                );
+                .map_or(u64::from(rate) * 2, |lag| {
+                    (lag * u64::from(rate)).div_ceil(old)
+                });
             let settled = confirmed.is_some_and(|(_, _, start, end)| {
                 end.saturating_sub(start) >= i64::from(rate) + lag as i64
             });

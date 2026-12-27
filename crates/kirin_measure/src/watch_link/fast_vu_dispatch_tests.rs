@@ -313,7 +313,7 @@ fn failed_rename_cannot_emit_a_success_receipt() {
     let (_dir, _lease, route) = fixture();
     let mut times = FileTimes::default();
     assert_eq!(
-        times.commit(&route.path, b"{}", || false, || now()),
+        times.commit(&route.path, b"{}", || false, || 1),
         Err("commit_eligibility_changed")
     );
     assert!(!route.path.exists());
