@@ -204,7 +204,7 @@ public:
         }
         closeButton.setBounds (row.removeFromRight (72));
         row.removeFromRight (8);
-        openButton.setBounds (row.removeFromRight (juce::jmin (172, row.getWidth())));
+        openButton.setBounds (row.removeFromRight (juce::jmin (208, row.getWidth())));
         openButton.setTitle (openButton.displayedText());
         const bool mayOpen = state == State::saved || state == State::opening;
         const auto guidance = mayOpen ? text_style::shownText (previousCopy ? previousOpenBasis : openBasis) : juce::String {};

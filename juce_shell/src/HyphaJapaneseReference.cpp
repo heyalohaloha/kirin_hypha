@@ -298,7 +298,6 @@ const Entry entries[] = {
     { "NO REFERENCE SET FOR HYPHA", u8"Reference のセットがありません" },
     { "RANK A REFERENCE SET FOR HYPHA IN KIRIN OS", u8"Kirin OS で Reference のセットを Hypha に出す" },
     { "CHECK THE SOURCE IN KIRIN OS", u8"Kirin OSで音源を確認" },
-    { "SOURCE NOT READY", u8"音源が未準備" },
     #include "HyphaJapaneseReferenceLengthEntries.h"
     { "PRE DELTA PAUSED", u8"PRE差分は停止中" },
     { u8"PRE Δ PAUSED", u8"PREのΔは停止中" },

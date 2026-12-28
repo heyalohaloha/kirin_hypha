@@ -63,7 +63,7 @@ public:
     {
         // No detached callback or DAW pointer can outlive the plug-in image.
         // Like CaptureWorkAttachment, final owner destruction joins only here.
-        retire();
+        // A confirmed save that is still waiting is written before the join.
         signalThreadShouldExit();
         notify();
         stopThread (-1);
@@ -106,12 +106,15 @@ private:
 
     void run() override
     { ::hypha::nameThisThread ("hypha-meas-file");
-        while (! threadShouldExit())
+        for (;;)
         {
             std::optional<Job> job;
             {
                 const std::lock_guard<std::mutex> lock (mutex);
                 job.swap (pending);
+                // Decided with the look at `pending`: a save confirmed just before the window closes is
+                // either taken here or still seen on the next round, never left behind.
+                if (! job && threadShouldExit()) return;
             }
             if (! job)
             {
@@ -128,7 +131,7 @@ private:
             done.intent = std::move (job->intent);
             done.epoch = job->epoch;
             const auto current = [this, &done] {
-                return ! threadShouldExit() && done.epoch == epoch.load (std::memory_order_acquire);
+                return done.epoch == epoch.load (std::memory_order_acquire);
             };
             const auto& path = done.intent.destination;
             try

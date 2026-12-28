@@ -216,10 +216,10 @@ void Component::paint (juce::Graphics& g)
     else if (presentationContext.referenceCheck && presentationContext.density == observatory::Density::observatory
              && ! current.viewBindings.empty() && ! comparisonView.isVisible())
     {
-        if (! current.viewBindings.empty() && current.viewBindings.front() == "spectrum_low"
+        if (current.viewBindings[referencePrimaryViewIndex (current, presentationContext)] == "spectrum_low"
             && area.getHeight() >= 18 + 96 + 2 * main_frame::insetFor (presentationContext))
             paintBandSummary (g, area.removeFromBottom (18), current, presentationContext);
-        if (observationArea.getHeight() < 96 || ! paintConfiguredReferenceViews (g, observationArea.toFloat(), current, presentationContext))
+        if (! paintConfiguredReferenceViews (g, observationArea.toFloat(), current, presentationContext))
         {
             g.setColour (COL_NORMAL);
             text_style::draw (g, i18n::tr ("Graph is unavailable."), area, presentationContext, typography::TextRole::readout,

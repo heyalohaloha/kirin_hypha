@@ -19,7 +19,7 @@
         held = {};
         if (action != 0 && onSignalRequest) onSignalRequest (false, action, measureFileModeRevision);
         else if (onActionNotice && ! measureDisclosureBlocked)
-            onActionNotice (i18n::tr ("That measurement has already ended."));
+            refuseAction (i18n::tr ("That measurement has already ended."));
     }
     void settleStopPresses()
     {
@@ -475,5 +475,5 @@ private:
         if (action && onStopPreTestSignal && onStopPreTestSignal (action)) return;
         // Ended, or between two takes: this side cannot tell, so it does not say which.
         if (! measureDisclosureBlocked && onActionNotice)
-            onActionNotice (i18n::tr ("Nothing to stop here now. If it continues, stop it on POST."));
+            refuseAction (i18n::tr ("Nothing to stop here now. If it continues, stop it on POST."));
     }

@@ -69,7 +69,9 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     else if (finishing)
     {
         instruction = playing ? "Returning to normal level" : "Return waiting for audio";
-        explanation = returnDb > 0.05 ? "END returns +" + hypha::display_number::fixedAscii (returnDb, 1) + " dB" : normalLevel;
+        // END is already pressed (and unlit): say what is happening, not what pressing it would do.
+        explanation = returnDb > 0.05 ? "Output returns +" + hypha::display_number::fixedAscii (returnDb, 1) + " dB"
+                                      : juce::String ("Output returns to normal level");
     }
     else if (current.stage == Stage::approval)
     {
@@ -97,7 +99,9 @@ blind_ui::Screen screenFor (const live_compare::LiveBlindStatus& current, bool p
     screen.instruction = screen.guidanceShown ? juce::String() : instruction;
     if (live) screen.unguidedInstruction = instruction;
     // One sentence: END says once what it gives back, the level and then the A to B chain.
-    if (current.candidate)
+    if (current.candidate && finishing)
+        explanation += " and restores the A to B chain";
+    else if (current.candidate)
         explanation += explanation == normalLevel || explanation == loweredLevel
             ? " and the A to B chain" : " and restores the A to B chain";
     screen.detail = screen.endExplanation = explanation;

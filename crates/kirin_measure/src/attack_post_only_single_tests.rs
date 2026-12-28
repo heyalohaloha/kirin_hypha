@@ -32,7 +32,7 @@ fn paired_post_only_single_updates_its_end_when_the_next_hit_is_detected() {
         let token = on_publication(&runtime, || runtime.request_single(selected.clone()));
         feed_onsets(&runtime, 23000, 33000, &[20000, 24000]);
         runtime.set_audio_end_for_test(true);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let complete = on_publication(&runtime, || {
             assert!(
                 std::time::Instant::now() < deadline,

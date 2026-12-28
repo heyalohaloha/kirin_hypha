@@ -9,7 +9,8 @@ test('manual and draft distinguish signal check, proper result and spreadsheet',
   assert.match(read('manual/measure_stopped.ja.md'), /カンマ区切り・小数点はピリオド/);
   assert.match(read('release/1.1.60-notes-draft.md'), /カンマ区切り、小数点はピリオド/);
   assert.match(read('release/1.1.60-notes-draft.md'), /comma-separated columns and a decimal point/);
-  assert.match(read('release/1.1.60-notes-draft.md'), /Stopped runs can start in these setups\. On Mac: Logic Pro \(AU, macOS 14\.2 or later\).*On Windows: Cubase, Studio Pro, REAPER and Sonar \(VST3\) and Pro Tools \(AAX\)\. Pro Tools \(AAX\) on Mac is still being checked/);
+  assert.match(read('release/1.1.60-notes-draft.md'), /Stopped runs can start in these setups\. On Mac: Logic Pro \(AU, macOS 14\.2 or later\).*Pro Tools \(AAX, macOS 14\.2 or later\)\. On Windows: Cubase, Studio Pro, REAPER and Sonar \(VST3\) and Pro Tools \(AAX\)\./);
+  assert.doesNotMatch(read('release/1.1.60-notes-draft.md'), /is still being checked|は確認中です/);
 });
 test('the optional Windows AAX sentence remains conditional, not a release or load claim', () => {
   const installation = read('manual/installation.md');

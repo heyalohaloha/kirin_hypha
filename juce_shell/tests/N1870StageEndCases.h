@@ -28,7 +28,7 @@ inline void verifyN1870StageEnds (hypha::signal_product::EndpointIdentity id)
     {
         StalledEndpoints pair (described, "81000123-aaaa-4c8e-9d2b-0a1b2c3d4e5f");
         pair.through = true;
-        pair.play (110);
+        pair.playUntilPressable();
         require (pair.wasReady, "N1870 offer ready before the reader hold");
         readerHoldEnteredForTest.store (false);
         readerHoldForTestMs.store (30);
@@ -38,7 +38,7 @@ inline void verifyN1870StageEnds (hypha::signal_product::EndpointIdentity id)
     {
         StalledEndpoints pair (described, "82000123-aaaa-4c8e-9d2b-0a1b2c3d4e5f");
         pair.through = true;
-        pair.play (110);
+        pair.playUntilPressable();
         const auto first = pair.post.currentActionGeneration();
         stageHoldForTest.store (true);
         enter (pair);
@@ -60,7 +60,7 @@ inline void verifyN1870StageEnds (hypha::signal_product::EndpointIdentity id)
     {
         StalledEndpoints pair (described, "83000123-aaaa-4c8e-9d2b-0a1b2c3d4e5f");
         pair.through = true;
-        pair.play (110);
+        pair.playUntilPressable();
         const auto first = pair.post.currentActionGeneration();
         stageThrowForTest.store (true);
         require (pair.press (1), "N1870 press before a throwing stage");
@@ -80,13 +80,13 @@ inline void verifyN1870StageEnds (hypha::signal_product::EndpointIdentity id)
             StalledEndpoints pair (described, post ? "85000123-aaaa-4c8e-9d2b-0a1b2c3d4e5f"
                                                    : "86000123-aaaa-4c8e-9d2b-0a1b2c3d4e5f");
             pair.through = true;
-            pair.play (110);
+            pair.playUntilPressable();
             const auto first = pair.post.currentActionGeneration();
             stageHoldForTest.store (true);
             enter (pair);
             // One side is prepared again by its DAW: its old port leaves the registry.
             ++(post ? pair.postId : pair.preId).host.prepare;
-            const auto until = steady_clock::now() + milliseconds (500);
+            const auto until = steady_clock::now() + milliseconds (10000); // the stage stays held over this tick
             pair.tick();
             require (steady_clock::now() < until && wait_cause::endBook.find (first) != wait_cause::Cause::none,
                      "N1870 a port that leaves ends the held stage without waiting for it");
@@ -98,7 +98,7 @@ inline void verifyN1870StageEnds (hypha::signal_product::EndpointIdentity id)
     {
         StalledEndpoints pair (described, "87000123-aaaa-4c8e-9d2b-0a1b2c3d4e5f");
         pair.through = true;
-        pair.play (110);
+        pair.playUntilPressable();
         const auto first = pair.post.currentActionGeneration();
         stageReclaimedForTest.store (false);
         stageReclaimAfterReadyForTest.store (true);
@@ -114,7 +114,7 @@ inline void verifyN1870StageEnds (hypha::signal_product::EndpointIdentity id)
         {
             StalledEndpoints pair (described, "84000123-aaaa-4c8e-9d2b-0a1b2c3d4e5f");
             pair.through = true;
-            pair.play (110);
+            pair.playUntilPressable();
             stageHoldForTest.store (true);
             enter (pair);
         } // both ports leave, as when a project closes

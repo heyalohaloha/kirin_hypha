@@ -57,7 +57,8 @@ inline constexpr int numbersHeight (int position, int areaHeight, bool inspectio
     return value < stripMinimum / 2 ? 0 : std::min (stripMinimum, heights[0]);
 }
 
-inline constexpr int tiersMinimum (bool inspection) noexcept { return inspection ? 140 : 100; }
+// 段と帯の切り替わりは 200% と 300% で同じ保存位置（145 と 100 はどちらも位置 417 で越える）。
+inline constexpr int tiersMinimum (bool inspection) noexcept { return inspection ? 145 : 100; }
 inline Form formFor (int numbers, bool inspection) noexcept
 {
     return numbers <= 0 ? Form::line : numbers < tiersMinimum (inspection) ? Form::strip : Form::tiers;

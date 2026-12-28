@@ -158,6 +158,34 @@ void KirinHyphaEditor::showRefusal (const juce::String& english, hypha::live_com
     holdRefusal();
 }
 
+bool KirinHyphaEditor::showFollowupNotice (const juce::String& english)
+{
+    if (refusalOnStatus()) { noticeAfterRefusal = english; return false; }
+    showToast (english);
+    return true;
+}
+
+void KirinHyphaEditor::sayNoticeAfterRefusal (double now)
+{
+    if (noticeAfterRefusal.isEmpty() || refusalHeld()) return;
+    if (now < toastUntil && toastText != refusalShown) return; // after a newer notice has had its time
+    namedMatchToastScope = {}; toastText = noticeAfterRefusal; noticeAfterRefusal.clear();
+    feedbackStrip.faults.report (hypha::fault::trigger (toastText), now);
+    toastUntil = now + 3.0;
+    automaticPairNotice = false;
+    comparisonNoticeReason = KIRIN_COMPARISON_REASON_NONE;
+}
+
+// 保存できた：同じ結果なら、別のタブを見ている間に終わっても「保存済み」にし、前の保存の失敗を終わらせる。
+void KirinHyphaEditor::noteMeasureFileSaved (const hypha::measure_file::MeasureFileWorker::Intent& intent)
+{
+    feedbackStrip.faults.resolvedSave();
+    if (intent.sound) observatoryView.markFinishedSoundSaved (intent.presentation);
+    if (! intent.automatic) return;
+    processorRef.noteCurrentAutoFileWritten (intent.presentation, intent.authority);
+    observatoryView.setSavedAutoFilePresentation (processorRef.savedAutoFileFor (intent.presentation));
+}
+
 // 別の役を押した：前の断りを下げ、新しい結果に替える。
 void KirinHyphaEditor::endRefusal()
 {

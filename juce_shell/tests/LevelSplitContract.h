@@ -63,6 +63,11 @@ void verifyLevelSplitModel (Require require)
                        "a drag to a preset height lands on that preset");
             }
         }
+    // 同じ保存位置なら 200% と 300% で段・帯の形が同じ（窓の領域が足りる大きさ）。
+    for (int position = 0; position <= graphLargePosition; ++position)
+        check ((formFor (numbersHeight (position, 270, false), false) == Form::tiers)
+                   == (formFor (numbersHeight (position, 480, true), true) == Form::tiers),
+               "a saved position keeps its form from 200% to 300%");
     check (defaultPosition == presets[2], "the first layout is Larger graph");
     check (presetHeights (600, false)[0] == presetHeights (600, false)[1], "200% has no larger-numbers layout");
     check (stepped (defaultPosition, 1) == presets[3] && stepped (presets[3], 1) == presets[3]

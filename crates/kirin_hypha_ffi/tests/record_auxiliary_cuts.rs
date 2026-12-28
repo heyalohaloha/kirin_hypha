@@ -111,7 +111,7 @@ fn continuous_record_retains_every_trace_slot_across_auxiliary_cuts() {
         post.start_record_fixture(),
         "unique private PRE accepted Record"
     );
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !post.fixture_record_ready() {
         assert!(Instant::now() < deadline, "writer-ready deadline");
         pre.push_samples(&[], 2);

@@ -38,7 +38,7 @@ test('specific support wording points to existing settings and does not imply qu
     assert.match(pair,/A setup guide does not guarantee that a stopped measurement can start/);
     assert.match(pair,/Logic Pro \/ macOS AU[^\n]*Start offered[^\n]*In the support table/);
     assert.match(pair,/Cubase \/ macOS VST3[^\n]*Start unavailable[^\n]*cannot start/);
-    assert.match(en,/allows a stopped start in Logic Pro \(AU, macOS 14\.2 or later\), Studio Pro \(AU and VST3\), REAPER \(VST3\), Live \(VST3\) and Bitwig Studio \(VST3\) on Mac, and Cubase, Studio Pro, REAPER and Sonar \(VST3\) and Pro Tools \(AAX\) on Windows\. Pro Tools \(AAX, macOS 14\.2 or later\) on Mac is still being checked\./);
+    assert.match(en,/allows a stopped start in Logic Pro \(AU, macOS 14\.2 or later\), Studio Pro \(AU and VST3\), REAPER \(VST3\), Live \(VST3\), Bitwig Studio \(VST3\) and Pro Tools \(AAX, macOS 14\.2 or later\) on Mac, and Cubase, Studio Pro, REAPER and Sonar \(VST3\) and Pro Tools \(AAX\) on Windows\./);
     assert.doesNotMatch(en+ja,/all DAWs (?:can|are supported)|SOUND cannot start|SOUNDでは.{0,30}(?:AUTO|SIGNAL)/i);
 });
 test('both existing manual entries link to the new guide',()=>{
@@ -57,14 +57,22 @@ test('both guides distinguish stopped setup from the per-feature candidate resul
 test('Windows Cubase and Sonar notes do not promote playback or diagnostics to a stopped run', () => {
     const notes = r('docs/release/1.1.60-notes-draft.md').split('Internal review only')[0];
     const [jp, english] = notes.split('## English');
-    assert.match(jp, /WindowsはCubase・Studio Pro・REAPER・Sonar（VST3）とPro Tools（AAX）です。.*MacのPro Tools（AAX）は確認中です/);
-    assert.match(english, /On Windows: Cubase, Studio Pro, REAPER and Sonar \(VST3\) and Pro Tools \(AAX\)\. Pro Tools \(AAX\) on Mac is still being checked/);
+    assert.match(jp, /WindowsはCubase・Studio Pro・REAPER・Sonar（VST3）とPro Tools（AAX）です。/);
+    assert.match(jp, /MacはLogic Pro[^\n]*・Pro Tools（AAX、macOS 14\.2以降）です。Windows/);
+    assert.doesNotMatch(jp, /は確認中です/);
+    assert.match(english, /On Windows: Cubase, Studio Pro, REAPER and Sonar \(VST3\) and Pro Tools \(AAX\)\./);
+    assert.match(english, /Live \(VST3\), Bitwig Studio \(VST3\) and Pro Tools \(AAX, macOS 14\.2 or later\)\. On Windows/);
+    assert.doesNotMatch(english, /is still being checked/);
     const current = r('docs/release/1.1.60-daw-feature-evidence.md');
     for (const host of ['Cubase','Sonar']) {
         const row = current.split('\n').find(line => line.startsWith('| '+(host==='Sonar'?'Cakewalk Sonar':host)+' | Windows, VST3 |'));
         assert.match(row, /Yes \/ 始められる/);
         assert.doesNotMatch(row, /\bAvailable\b/);
     }
-    assert.match(en, /allows a stopped start in Logic Pro \(AU.*Sonar \(VST3\) and Pro Tools \(AAX\) on Windows\..*still being checked/);
-    assert.match(ja, /WindowsはCubase・Studio Pro・REAPER・Sonar（VST3）とPro Tools（AAX）です。.*確認中です/);
+    assert.match(en, /allows a stopped start in Logic Pro \(AU.*Sonar \(VST3\) and Pro Tools \(AAX\) on Windows\./);
+    assert.match(en, /Live \(VST3\), Bitwig Studio \(VST3\) and Pro Tools \(AAX, macOS 14\.2 or later\) on Mac/);
+    assert.doesNotMatch(en, /is still being checked/);
+    assert.match(ja, /WindowsはCubase・Studio Pro・REAPER・Sonar（VST3）とPro Tools（AAX）です。/);
+    assert.match(ja, /MacはLogic Pro[^\n]*・Pro Tools（AAX、macOS 14\.2以降）です。Windows/);
+    assert.doesNotMatch(ja, /MacのPro Tools（AAX[^）]*）は確認中/);
 });

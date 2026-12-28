@@ -36,7 +36,7 @@ void verifyMaximumPeakLabel (const observatory::View& view, juce::Rectangle<int>
     }
     else
     {
-        require (compact && ! plain.isEmpty() && ! sign.intersects (label) && ! sign.intersects (plain),
+        require ((compact || view.getWidth() < 900) && ! plain.isEmpty() && ! sign.intersects (label) && ! sign.intersects (plain),
                  u8"only a narrow MAX TP cell moves ≥ to the number and keeps the dBTP unit");
         const auto glyphFont = symbolFontLike (numberFont, peak::boundCodepoint);
         require (glyphFont.getHeight() == numberFont.getHeight()

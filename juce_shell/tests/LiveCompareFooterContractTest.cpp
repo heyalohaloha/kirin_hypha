@@ -348,7 +348,7 @@ void verifyLiveCompareFooterContract()
         for (const char* notice : { "Closing returns to POST", "LISTEN not started. Press LISTEN again",
                                     "Choose the PRE first", "Mono / stereo only", "Use mono or stereo. Retry when ready.", "Check POST setup and retry", "PRE not running; choose again",
                                     "PRE is multi-mono: insert it as stereo",
-                                    "Select PRE again", "LISTEN ended; POST plays", "MATCH: PRE -12.50 dB",
+                                    "LISTEN ended; POST plays", "MATCH: PRE -12.50 dB",
                                     "MATCH waits for PRE", "MATCH needs 3 s of play", "MATCH failed; try again",
                                     "MATCH needs more signal", "MATCH over 24 dB. Check levels", "MATCH: POST -24.00 dB",
                                     "POST back to normal", "Press RETURN first", "PRE over TP ceiling",

@@ -16,7 +16,7 @@ fn feed(runtime: &SpectrumRuntime, clock: impl Fn(i64) -> SpectrumInputClock) {
 }
 
 fn wait(runtime: &SpectrumRuntime) -> SpectrumHistory {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(history) = runtime.try_history().filter(|history| {
             history

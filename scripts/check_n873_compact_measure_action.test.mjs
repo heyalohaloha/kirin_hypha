@@ -40,7 +40,7 @@ test('N1059 catalog assigns separate keys for compact PRE action and LISTEN noti
     const notices = source('HyphaJapaneseNotices.cpp');
     assert.match(cabinet, /\{ "Choose PRE again", u8"PREを再選択" \}/);
     assert.doesNotMatch(cabinet, /\{ "Select PRE again",/);
-    assert.match(notices, /\{ "Select PRE again", u8"PREを再選択します" \}/);
+    assert.doesNotMatch(notices, /\{ "Select PRE again",/);
     assert.doesNotMatch(notices, /\{ "Choose PRE again",/);
 });
 

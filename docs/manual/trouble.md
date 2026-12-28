@@ -41,8 +41,6 @@ These messages report a state. Follow the guidance shown on screen.
 | Screen | What happened | View |
 |---|---|---|
 | **No measured history yet** | No measured history is available. | LEVEL |
-| **No measured time history** | No measured time history exists yet. | TIME |
-| **No verified difference history** | No verified difference history is available. | TIME |
 | **No stereo field measured** | No stereo field has been measured. | SPACE |
 | **No values in the displayed range** | No value falls in the displayed range. | MEASURE |
 | **No song in this set** | The selected set contains no songs. | REFERENCE |
@@ -51,7 +49,7 @@ These messages report a state. Follow the guidance shown on screen.
 | **Reading unavailable** | The reading is unavailable. | TIME |
 | **LUFS-S shows after 3 s of play** | LUFS-S covers the last 3 seconds. It shows after 3 seconds of continuous play from the start, a jump or the loop point. | TIME |
 | **Waiting for corresponding PRE observation** | The corresponding PRE observation is not yet available. | TIME |
-| **Rate unsupported. Try a 48 kHz project** | Try measuring in a separate 48 kHz project. | LEVEL |
+| **Rate unsupported. Try a 48 kHz project** / **Try 48 kHz** | Try measuring in a separate 48 kHz project. | LEVEL |
 | **No meter frame is available.** | The meter frame is unavailable. | LEVEL |
 | **No history yet** | No history is available. | LEVEL |
 | **No Guide received from Kirin OS. Check Guide in Kirin OS.** | Guide has not been received. | Guide |

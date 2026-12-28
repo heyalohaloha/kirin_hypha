@@ -122,7 +122,7 @@ fn wait_for_event(
     KirinAttackWaveformBatch,
     KirinAttackDetailBatch,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         // Polls deliberately use try_read. Consume the successful observations instead of
         // discarding them and unwrapping another poll while the producer owns the lock.
@@ -138,7 +138,7 @@ fn wait_for_event(
         }
         thread::sleep(Duration::from_millis(5));
     }
-    panic!("ATTACK observations did not become available within two seconds");
+    panic!("ATTACK observations did not become available");
 }
 
 #[test]

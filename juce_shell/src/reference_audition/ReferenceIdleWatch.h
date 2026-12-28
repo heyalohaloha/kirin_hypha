@@ -45,6 +45,10 @@ inline std::uint64_t idleLibraryStamp (const juce::File& root, double nowMs)
         const auto file = root.getChildFile (name);
         mix (file.getLastModificationTime().toMilliseconds());
         mix (file.getSize());
+       #if ! JUCE_WINDOWS
+        // 更新時刻は 1 秒刻みでしか読めない。同じ秒に同じ大きさで置き換わった時も、file の番号で分かる。
+        mix (static_cast<juce::int64> (file.getFileIdentifier()));
+       #endif
     }
     mix (preparationMark (root.getChildFile ("library/preparation.json")));
     for (const auto* name : { "a_bindings", "library/open", "library/presets", "sources", "measurements",

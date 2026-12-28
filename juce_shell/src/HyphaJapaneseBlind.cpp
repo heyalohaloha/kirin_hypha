@@ -150,6 +150,10 @@ const Entry entries[] = {
     { "Lowered %1 dB to avoid clipping; END restores it", u8"クリッピングを避けて%1 dB下げました。ENDで戻ります" },
     // VERSION BLIND（REF）を同じ画面で出す文（HyphaVersionBlindScreen.cpp）。A は Kirin OS と同じ役の名前。
     { "END returns to A", u8"ENDを押すとAに戻ります" },
+    { "Output returns +%1 dB", u8"出力の音量が%1 dB上がって戻ります" },
+    { "Output returns to normal level", u8"出力は通常の音量に戻ります" },
+    { "Output returns +%1 dB and restores the A to B chain", u8"音量が%1 dB上がり、A→Bの接続に戻ります" },
+    { "Output returns to normal level and restores the A to B chain", u8"通常の音量とA→Bの接続に戻ります" },
     { "Blind stopped; A plays", u8"Blindを中止しました。Aが鳴っています" },
     { "Preparing the sources; A plays", u8"準備しています。Aが鳴っています" },
     { "Play the DAW to continue", u8"DAWを再生すると続けられます" },

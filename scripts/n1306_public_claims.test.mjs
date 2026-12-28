@@ -46,7 +46,8 @@ test('actual bilingual host rows match the current Rust approval families, not c
     agree(source, docs);
     assert.match(docs, /does not establish a result for this version/);
     assert.deepEqual(docs.split('\n').filter(l => l.includes('| Checking / 確認中 |')).map(l => l.match(/stopped-u07:(\S+)/)[1]).sort(),
-        ['ProTools:Aax:mac']);
+        []);
+    assert.match(docs, /Pro Tools \/ macOS AAX[^\n]*Start offered[^\n]*In the support table[^\n]*stopped-u07:ProTools:Aax:mac recorded/);
 });
 test('inventing a documented admission, duplicate, or misleading label is rejected', () => {
     const id = 'Cubase:Vst3:mac';

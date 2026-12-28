@@ -171,7 +171,7 @@ inline void verifyN1735EndingNativeMatrix(hypha::signal_product::EndpointIdentit
         std::cout << "N1735 case " << current << " ending " << int(ending) << " next format " << wrapper << "/" << precision << "/" << frames << std::endl;
         StalledEndpoints pair(host,"2f1c2a4e-bbbb-4c8e-9d2b-0a1b2c3d4e6a",ending==N1735Ending::complete);
         pair.through=true;
-        pair.play(110);require(pair.wasReady,"N1735 actual ready offer");
+        pair.playUntilPressable();require(pair.wasReady,"N1735 actual ready offer");
         require(pair.pressOnceReady (1),"N1735 actual start accepted");
         for(int i=0;i<600 && pair.preOut==0.0f && !pair.wasRevoked;++i){stoppedRealTime();pair.play(1);}
         require(pair.preOut>0.0f && pair.post.ownsPostOutput(),"N1735 requires audible test signal and owning POST");

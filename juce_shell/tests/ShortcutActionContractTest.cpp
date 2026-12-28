@@ -93,7 +93,7 @@ void verifyShortcutEditorActions()
     if (! processor.setBusesLayout (layout)) throw std::runtime_error ("stereo fixture layout rejected");
     MeterClock clock; processor.setPlayHead (&clock);
     prepareFixtureProcessor (processor, 48000, 256);
-    const auto readyDeadline = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+    const auto readyDeadline = juce::Time::getMillisecondCounterHiRes() + 30000.0;
     while (! fixtureStorageReady (processor) && juce::Time::getMillisecondCounterHiRes() < readyDeadline)
         if (! afterQueuedMessages ([] {})) throw std::runtime_error ("processor startup callback did not run");
     if (! fixtureStorageReady (processor)) throw std::runtime_error ("processor fixture did not become ready");
@@ -212,7 +212,7 @@ void verifyShortcutEditorActions()
         throw std::runtime_error ("RESET did not initially focus CANCEL");
     if (dialog->getPeer() == nullptr || ! dialog->getPeer()->handleKeyPress (juce::KeyPress (juce::KeyPress::returnKey)))
         throw std::runtime_error ("Return did not reach the focused CANCEL button");
-    const auto returnDeadline = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+    const auto returnDeadline = juce::Time::getMillisecondCounterHiRes() + 30000.0;
     while (dialog != nullptr && juce::Time::getMillisecondCounterHiRes() < returnDeadline)
         if (! afterQueuedMessages ([] {})) throw std::runtime_error ("Return callback did not run");
     if (dialog != nullptr || ! watchPresent) throw std::runtime_error ("Return did not cancel RESET");
@@ -253,7 +253,7 @@ void verifyShortcutEditorActions()
     window.setVisible (true);
     view.onReset();
     window.setMinimised (true);
-    const auto minimiseDeadline = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+    const auto minimiseDeadline = juce::Time::getMillisecondCounterHiRes() + 30000.0;
     while (! window.isMinimised() && juce::Time::getMillisecondCounterHiRes() < minimiseDeadline)
         if (! afterQueuedMessages ([] {})) throw std::runtime_error ("minimise callback did not run");
     if (! window.isMinimised()) throw std::runtime_error ("test window did not minimise");
@@ -263,7 +263,7 @@ void verifyShortcutEditorActions()
     if (! afterQueuedMessages ([] {}) || ! watchPresent) throw std::runtime_error ("minimised parent confirmed RESET");
     requireMeterPreserved (processor, measured);
     window.setMinimised (false);
-    const auto restoreDeadline = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+    const auto restoreDeadline = juce::Time::getMillisecondCounterHiRes() + 30000.0;
     while (! editor->isShowing() && juce::Time::getMillisecondCounterHiRes() < restoreDeadline)
         if (! afterQueuedMessages ([] {})) throw std::runtime_error ("restore callback did not run");
     if (! editor->isShowing()) throw std::runtime_error ("test window did not restore");

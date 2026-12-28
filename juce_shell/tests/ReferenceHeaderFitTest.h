@@ -277,6 +277,38 @@ inline void verifyRegularHeaderSizes()
                 panel.onResetFollow = {};
                 panel.setState (state);
             }
+            if (size.width == 600)
+            {
+                using reference_guide_contract::require;
+                auto* entry = dynamic_cast<juce::Button*> (panel.findChildWithID ("reference-check-details"));
+                require (entry != nullptr && entry->isVisible() && ! entry->getBounds().isEmpty()
+                             && ! panel.observationWindowBounds().intersects (entry->getBounds()),
+                         "200% C offers the other charts from the same entry as 150%");
+                std::function<void(int)> reply;
+                int items = 0;
+                panel.presentCompactChartMenu = [&] (juce::PopupMenu menu, const juce::PopupMenu::Options&, std::function<void(int)> choice)
+                { items = menu.getNumItems(); reply = std::move (choice); };
+                entry->onClick();
+                require (reply && items == 2, "200% Chart lists both charts and has no Details to close");
+                std::exchange (reply, {}) (2);
+                require (panel.state().checkChartIndex == 1, "200% Chart shows the chosen second chart");
+                const auto directory = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_REFERENCE_REVIEW_DIR", {});
+                if (directory.isNotEmpty())
+                {
+                    const auto file = juce::File (directory).getChildFile (
+                        juce::String (language == i18n::Language::japanese ? "ja_" : "en_") + "c-200-chart.png");
+                    file.deleteFile();
+                    juce::FileOutputStream output (file);
+                    const auto image = shell.createComponentSnapshot (shell.getLocalBounds(), true, 2.0f);
+                    require (juce::PNGImageFormat().writeImageToStream (image, output), "200% C preview");
+                }
+                auto following = state; following.followA = true;
+                panel.setState (following);
+                entry->onClick();
+                require (reply && items >= 3, "200% Chart also carries the FOLLOW A offset");
+                std::exchange (reply, {}) (0);
+                panel.setState (state);
+            }
             if (size.width == 600 || size.width == 900)
             {
                 // The wide C contract is the outer frame, in logical pixels, with the regular header.

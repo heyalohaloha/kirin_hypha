@@ -21,7 +21,7 @@ void verifyArmedWitnessGate (const hypha::signal_product::EndpointIdentity& id)
         // Block n counts from the press. Stopping: unheard for 5 blocks of 21 ms, so 85 ms at the
         // poll before the first sound (accepted) and over 100 ms at the block that would carry it.
         const auto watch = [&] (int n) { rig.extra[0].serial = watcher == stops && n >= first - 4 ? 0 : watching; };
-        for (int n = -110; n < 0; ++n) { watch (n); rig.quiet (1); }
+        for (int n = -110; n < 0; ++n) { if (n == -12) rig.untilReady(); watch (n); rig.quiet (1); }
         require (rig.state.ready && ! rig.wrote, "ready, and the PRE is silent before the press");
         require (rig.api->control (&rig.ports[1], press, rig.state.generation, 1, &rig.state), "press");
         int n = 0;

@@ -1,4 +1,5 @@
 #pragma once
+#include "../src/HyphaSpectrumCornerKey.h"
 #include "../src/HyphaSpectrumFrameCadence.h"
 #include "../src/HyphaSpectrumGlowLayers.h"
 #include "../src/HyphaSpectrumPainter.h"
@@ -115,6 +116,27 @@ inline void verifySpectrumImmediateInteraction()
            "plot click locks focus and requests immediate repaint");
     check (view.curveUpdateTimeForTest() == lastCurve, "interaction does not force a model tick");
     const auto readout = spectrum_geometry::readoutBoundsFor (outer, scale, scale > 1.1f, true);
+    // 固定した値の帯は、POST だけの図では一番上の行（単位・線の名・0 dBFS）の下に、差の図では中央の 0 dB の線より上に出る。
+    for (const auto box : { juce::Rectangle<float> { 584.0f, 270.0f }, juce::Rectangle<float> { 884.0f, 460.0f } })
+    {
+        const auto boxScale = spectrum_geometry::visualScaleFor (box);
+        const auto boxPlot = spectrum_geometry::plotBoundsFor (box);
+        check (spectrum_geometry::readoutBoundsFor (boxPlot, boxScale, true, true, true).getY()
+                   >= spectrum_geometry::dataPlotBoundsFor (box, true, 96.0f, true).getY() + spectrum_geometry::plotLegendRow,
+               "the POST reading band leaves the legend and 0 dBFS row readable");
+        check (spectrum_geometry::readoutBoundsFor (boxPlot, boxScale, true, true, false).getBottom() + 6.0f
+                   <= spectrum_geometry::dataPlotBoundsFor (box, true, 96.0f, false).getCentreY(),
+               "the difference band stays clear of the 0 dB line");
+    }
+    // 凡例の下地：明るい線の上に描いても、字の周りは暗くなる。
+    juce::Image key (juce::Image::ARGB, 320, 40, true);
+    {
+        juce::Graphics g (key);
+        g.fillAll (juce::Colours::white);
+        spectrum_corner_key::paint (g, key.getBounds().toFloat(), false, true, {});
+    }
+    for (const int x : { 4, 8, 40, 60 })
+        check (key.getPixelAt (x, 4).getBrightness() < 0.3f, "legend backing keeps curves off the words");
     before = view.interactionRepaintsForTest();
     view.mouseDown (event (spectrum_geometry::focusClearBoundsFor (readout, scale).getCentre()));
     check (view.focusLockFrequencyHz() <= 0 && view.interactionRepaintsForTest() > before,

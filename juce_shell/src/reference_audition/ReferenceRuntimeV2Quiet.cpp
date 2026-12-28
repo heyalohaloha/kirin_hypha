@@ -53,7 +53,8 @@ int RuntimeV2Controller::quietTick (const Configuration& configuration, int& unt
     {
         quietNow = quiet;
         pages.setQuiet (quiet); preparedPages.setQuiet (quiet);
-        if (quiet) { quietStamp = idleLibraryStamp (root, now); quietRefreshedMs = now; }
+        // quietStamp は最後に読む直前の印のまま使う。ここで取り直すと、読んだ後・静かになる前の書き替えを見逃す。
+        if (quiet) quietRefreshedMs = now;
         else untilPoll = 0;
     }
     if (! quiet) return 0;

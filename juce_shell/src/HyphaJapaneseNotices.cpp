@@ -9,6 +9,7 @@ namespace
 {
 const Entry entries[] = {
 #include "HyphaJapaneseFaultEntries.h"
+    { "Try 48 kHz", u8"48 kHzへ" },
     { "Rate unsupported. Try a 48 kHz project", u8"レート未対応。48 kHzのプロジェクトで再試行" },
     { "Stop recording to set up SIGNAL", u8"録音を停止してからSIGNALを設定" },
     { "AUTO results", u8"AUTOの測定結果" },
@@ -104,8 +105,6 @@ const Entry entries[] = {
     { "Could not confirm whether this PRE is in use. Select it again.", u8"このPREが使用中か確認できませんでした。もう一度選択できます。" },
     { "Maximum 12 pairs reached", u8"ペアは最大12組です" },
     { "12 Record slots full. End one or wait.", u8"録音枠上限12組。停止か解放を待ちます。" },
-    { "A/B tail pending", u8"A/Bの余韻が消えるのを待っています" },
-    { "Blind Compare active", u8"Blind Compareの最中です" },
     { "Mark unavailable", u8"Markを付けられません" },
     { "Note is empty or too long", u8"メモが空か長すぎます" },
     { "Mark requires Record", u8"MarkにはRecordが必要です" },
@@ -156,7 +155,6 @@ const Entry entries[] = {
     { "PRE not running; choose again", u8"PREが停止中／再選択" },
     { "Audio format changed. Press LISTEN again.", u8"形式が変わりました。LISTENを押し直します" },
     { "PRE is multi-mono: insert it as stereo", u8"PREはマルチモノです。ステレオで挿します" },
-    { "Select PRE again", u8"PREを再選択します" },
     { "MATCH: PRE %1", u8"MATCH：PRE %1" },
     { "TP limit: PRE %1, need %2", u8"TP上限：PRE %1（揃えるには%2）" },
     { "MATCH waits for PRE", u8"MATCHはPRE待ちです" },

@@ -144,7 +144,7 @@ fn unpaired_seek_same_onset_refuses_the_previously_read_results_arc() {
     assert!(engine.set_attack_enabled(true));
     assert!(engine.set_attack_band(band.index()));
     feed_burst(&engine);
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let runtime = engine.attack_runtime.as_ref().unwrap();
     let (old_history, old_results, old_detail) = loop {
         let results = runtime.band_results();

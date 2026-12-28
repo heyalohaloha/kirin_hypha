@@ -2,6 +2,8 @@
 // Included inside the entries of HyphaJapaneseMeasureStops.cpp.
     { "Result saved", u8"結果を保存済み" },
     { "Awaiting update", u8"更新待ち" },
+    { "Saving the result. Wait until it finishes.", u8"結果を保存しています。終わるまで待ちます。" },
+    { "The figure does not fit here. Enlarge the window.", u8"このサイズではグラフが入りません。サイズを上げます。" },
     { "samples, by band", u8"samples・帯域別" },
     { "Same at all levels", u8"音量で変わらない" },
     { "THD, measurement limit", u8"THD・測定限界" },

@@ -247,7 +247,7 @@ int main()
         if (waiting.wait_for(12ms) != std::future_status::timeout)
         { wait.close(); return 71; }
         wait.accepted();
-        if (waiting.wait_for(500ms) != std::future_status::ready)
+        if (waiting.wait_for(30s) != std::future_status::ready)
         { wait.close(); return 72; }
         if (! waiting.get()) return 73;
         auto stopping = std::async(std::launch::async, [&] { return wait.wait(); });

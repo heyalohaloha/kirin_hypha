@@ -5,7 +5,9 @@ const read=p=>readFileSync(new URL('../juce_shell/src/'+p,import.meta.url),'utf8
 test('file cancellation boundary and the destruction order preserve active save and close ownership',()=>{
  const ui=read('PluginEditorLifecycle.cpp'), work=read('HyphaMeasureFileWorker.h');
  assert.match(ui,/stopTimer\(\);\s+cancelMeasureResultFile\(\)/);
- assert.match(work,/retire\(\);\s+signalThreadShouldExit\(\);\s+notify\(\);\s+stopThread \(-1\)/);
+ // A save the user confirmed is written before the join; the thread leaves only when nothing waits.
+ assert.match(work,/~MeasureFileWorker\(\) override\s+\{[^}]*signalThreadShouldExit\(\);\s+notify\(\);\s+stopThread \(-1\)/);
+ assert.match(work,/lock_guard<std::mutex> lock \(mutex\);\s+job\.swap \(pending\);(?:\s+\/\/[^\n]*)*\s+if \(! job && threadShouldExit\(\)\) return;\s+\}/);
  assert.match(work,/if \(current\(\) && ! done.destinationIssue\)/);
  assert.match(work,/if \(result.epoch != epoch.load/);
  const processor=read('PluginProcessorLifecycle.cpp');

@@ -22,11 +22,11 @@ void KirinHyphaEditor::performShortcut (Command command)
         case Command::showReference:  requestObservatoryDomain (Domain::reference); return;
         case Command::showAbsolute:
         case Command::showDelta:
-            if (! observatoryView.capabilities().targetSelectable) showActionNotice (observatoryView.capabilities().help);
+            if (! observatoryView.capabilities().targetSelectable) showActionRefusal (observatoryView.capabilities().help);
             else requestObservationTarget (command == Command::showDelta ? ObservationTarget::delta : ObservationTarget::absolute);
             return;
         case Command::toggleHybridVu:
-            if (processorRef.surroundMeasurementOnly()) showActionNotice ("This view uses mono or stereo. In the DAW, insert Hypha on a track with the same mono or stereo input and output.");
+            if (processorRef.surroundMeasurementOnly()) showActionRefusal ("This view uses mono or stereo. In the DAW, insert Hypha on a track with the same mono or stereo input and output.");
             else observatoryView.requestHybridVuToggle();
             return;
         case Command::clearPeakClip:      requestPeakClipClear(); return;
@@ -46,7 +46,7 @@ void KirinHyphaEditor::performComparisonShortcut (Command command)
         case Command::startListen:
             if (shortcutContext().listen) showActionNotice ("LISTEN is on");
             else if (const auto* reason = liveCompareEntryRefusal (false); *reason != 0)
-                showActionNotice (reason);
+                showActionRefusal (reason);
             else requestListenStart();
             break;
         case Command::listenPre:     requestListenSelect (true); break;
@@ -59,7 +59,7 @@ void KirinHyphaEditor::performComparisonShortcut (Command command)
             if (observatoryDomain == Domain::reference && ! referenceView.referenceInputPresented())
             {
                 const auto reason = hypha::unavailable::reasonAt (&referenceView.footerStatusStrip());
-                showActionNotice (reason.isNotEmpty() ? reason : juce::String ("Choose a Version in V"));
+                showActionRefusal (reason.isNotEmpty() ? reason : juce::String ("Choose a Version in V"));
             }
             else requestBlindStart();
             break;
@@ -67,22 +67,22 @@ void KirinHyphaEditor::performComparisonShortcut (Command command)
         case Command::blindSourceTwo: requestBlindSource (2); break;
         case Command::revealBlind:    requestBlindReveal(); break;
         case Command::endBlind:       requestBlindEnd(); break;
-        case Command::referenceA:     showActionNotice (referenceView.requestRole (0)); break;
-        case Command::referenceB:     showActionNotice (referenceView.requestRole (3)); break;
-        case Command::referenceC:     showActionNotice (referenceView.requestRole (2)); break;
-        case Command::referenceV:     showActionNotice (referenceView.requestRole (1)); break;
-        case Command::endReference:   showActionNotice (referenceView.requestRole (0)); break;
-        case Command::matchReference: showActionNotice (referenceView.requestCheckMatch()); break;
-        case Command::previousSong:    showActionNotice (referenceView.stepSong (-1)); break;
-        case Command::nextSong:        showActionNotice (referenceView.stepSong (1)); break;
-        case Command::previousVersion: showActionNotice (referenceView.stepVersion (-1)); break;
-        case Command::nextVersion:     showActionNotice (referenceView.stepVersion (1)); break;
-        case Command::previousTab:     showActionNotice (referenceView.stepTab (-1)); break;
-        case Command::nextTab:         showActionNotice (referenceView.stepTab (1)); break;
-        case Command::previousCue:     showActionNotice (referenceView.stepCue (-1)); break;
-        case Command::nextCue:         showActionNotice (referenceView.stepCue (1)); break;
-        case Command::previousSet:     showActionNotice (referenceView.stepSet (-1)); break;
-        case Command::nextSet:         showActionNotice (referenceView.stepSet (1)); break;
+        case Command::referenceA:     showActionRefusal (referenceView.requestRole (0)); break;
+        case Command::referenceB:     showActionRefusal (referenceView.requestRole (3)); break;
+        case Command::referenceC:     showActionRefusal (referenceView.requestRole (2)); break;
+        case Command::referenceV:     showActionRefusal (referenceView.requestRole (1)); break;
+        case Command::endReference:   showActionRefusal (referenceView.requestRole (0)); break;
+        case Command::matchReference: showActionRefusal (referenceView.requestCheckMatch()); break;
+        case Command::previousSong:    showActionRefusal (referenceView.stepSong (-1)); break;
+        case Command::nextSong:        showActionRefusal (referenceView.stepSong (1)); break;
+        case Command::previousVersion: showActionRefusal (referenceView.stepVersion (-1)); break;
+        case Command::nextVersion:     showActionRefusal (referenceView.stepVersion (1)); break;
+        case Command::previousTab:     showActionRefusal (referenceView.stepTab (-1)); break;
+        case Command::nextTab:         showActionRefusal (referenceView.stepTab (1)); break;
+        case Command::previousCue:     showActionRefusal (referenceView.stepCue (-1)); break;
+        case Command::nextCue:         showActionRefusal (referenceView.stepCue (1)); break;
+        case Command::previousSet:     showActionRefusal (referenceView.stepSet (-1)); break;
+        case Command::nextSet:         showActionRefusal (referenceView.stepSet (1)); break;
         case Command::previousTimePage: stepTimePage (-1); break;
         case Command::nextTimePage:     stepTimePage (1); break;
         case Command::returnNormalLevel:
@@ -91,7 +91,7 @@ void KirinHyphaEditor::performComparisonShortcut (Command command)
             const auto& footer = observatoryView.liveCompareFooter();
             if (footer.postHeldTenthsDb >= 0) showActionNotice ("POST is at its normal level");
             else if (footer.finishing) showActionNotice ("Ended; POST back to normal within 0.5 s");
-            else if (footer.active) showActionNotice (hypha::comparison_ui::endThenRetry);
+            else if (footer.active) showActionRefusal (hypha::comparison_ui::endThenRetry);
             else requestNormalLevelReturn();
             break;
         }
@@ -100,9 +100,9 @@ void KirinHyphaEditor::performComparisonShortcut (Command command)
             // The same two menus as the A/B button: PRE2, then the placement. The key never starts A/B.
             const auto context = shortcutContext();
             if (context.candidateCompareActive) showActionNotice ("A/B is on");
-            else if (context.listen) showActionNotice (hypha::comparison_ui::endThenRetry);
+            else if (context.listen) showActionRefusal (hypha::comparison_ui::endThenRetry);
             else if (const auto* reason = liveCompareEntryRefusal (false); *reason != 0)
-                showActionNotice (reason);
+                showActionRefusal (reason);
             else showCandidateCompareMenu();
             break;
         }

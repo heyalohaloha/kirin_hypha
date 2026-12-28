@@ -180,9 +180,14 @@ inline bool muteNoticeClearOfFigure()
     if (! notice.isVisible()) return fail ("never shown");
     const auto place = notice.getBounds().transformedBy (notice.getTransform());
     const auto figure = MeasureLayout::content (view->bodyBounds());
-    const bool clear = ! place.intersects (figure);
+    juce::String over;
+    if (place.intersects (figure)) over = "on the figure " + figure.toString();
+    // Its words are one whole line, and no footer button is half under it.
+    if (notice.getHeight() < 24) over = "too low for its words";
+    for (auto* child : view->getChildren())
+        if (child != &full && child->isVisible() && child->getBounds().intersects (place)) over = "on a button " + child->getBounds().toString();
     editor.removeChildComponent (view.get());
     editor.removeChildComponent (&notice);
     editor.setLookAndFeel (nullptr);
-    return clear || fail ("on the figure: " + place.toString() + " figure " + figure.toString());
+    return over.isEmpty() || fail (over + ", notice " + place.toString() + " footer " + view->footerBounds().toString());
 }

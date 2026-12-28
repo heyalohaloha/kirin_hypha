@@ -19,6 +19,11 @@ KIRIN_REFUSAL_ACCESS (RefuseAction, showActionRefusal, void (KirinHyphaEditor::*
 KIRIN_REFUSAL_ACCESS (RefusalUntil, refusalUntil, double KirinHyphaEditor::*);
 KIRIN_REFUSAL_ACCESS (ToastUntil, toastUntil, double KirinHyphaEditor::*);
 KIRIN_REFUSAL_ACCESS (FollowAudition, followAuditionRefusal, void (KirinHyphaEditor::*) (std::uint64_t));
+KIRIN_REFUSAL_ACCESS (Followup, showFollowupNotice, bool (KirinHyphaEditor::*) (const juce::String&));
+KIRIN_REFUSAL_ACCESS (SayWaiting, sayNoticeAfterRefusal, void (KirinHyphaEditor::*) (double));
+KIRIN_REFUSAL_ACCESS (ToastText, toastText, juce::String KirinHyphaEditor::*);
+KIRIN_REFUSAL_ACCESS (ComparisonKey, performComparisonShortcut,
+                      void (KirinHyphaEditor::*) (hypha::shortcuts::Command));
 #undef KIRIN_REFUSAL_ACCESS
 
 inline void verifyReferenceRefusal();
@@ -67,8 +72,30 @@ inline void verifyActionRefusal (const juce::File& previews)
                          "nor does the help of a button");
         const auto left = editor->*refusalMember (ToastUntil {}) - now();
         require (left > 5.0 && left <= 6.0, "the reason stays for six seconds");
+        require (! (editor->*refusalMember (Followup {})) ("AUTO off") && view->feedback() == reason,
+                 "a notice Hypha makes by itself does not replace the reason");
         editor->*refusalMember (RefusalUntil {}) = now() - 0.01;
         require (editor->helpLineAt (body).text == help, "after six seconds the help comes back");
+        (editor->*refusalMember (SayWaiting {})) (now());
+        require (editor->*refusalMember (ToastText {}) == juce::String ("AUTO off"), "the waiting notice is said afterwards");
+        if (role == Processor::Role::Post)
+        {
+            // A key that cannot do its job is held like a button's refusal.
+            (editor->*refusalMember (ComparisonKey {})) (hypha::shortcuts::Command::previousCue);
+            require (editor->*refusalMember (RefusalUntil {}) > now() + 5.0, "a refused key keeps its reason");
+            editor->*refusalMember (RefusalUntil {}) = now() - 0.01;
+        }
+        if (role == Processor::Role::Post)
+        {
+            // A/B pressed with nothing to compare: the pointer is still on the button that was pressed.
+            auto& button = view->candidateAnchor();
+            const auto at = editor->getLocalPoint (&button, button.getLocalBounds().getCentre());
+            view->onCandidateCompare();
+            require (view->feedback().isNotEmpty() && editor->helpLineAt (at).text.isEmpty(),
+                     "A/B that cannot start says why over its own help");
+            juce::PopupMenu::dismissAllActiveMenus();
+            editor->*refusalMember (RefusalUntil {}) = now() - 0.01;
+        }
         for (const auto size : { std::array<int, 2> { 900, 600 }, std::array<int, 2> { 300, 200 } })
         {
             if (role != Processor::Role::Post) break;

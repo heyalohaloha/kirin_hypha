@@ -120,6 +120,7 @@ struct StoppedRig
     hypha::signal_product::Status state {};
     std::array<float, 1024> left {}, right {};
     bool wrote {}; // the PRE's latest block carried the test signal
+    int readyBlocks {}; // in a row, up to the latest block
     bool unplaced {}; // the DAW gives the watchers no position in this block
     bool through {}; // POST receives what PRE put out, as an empty chain does
     float preInput {}, postPeak {}; // what the DAW feeds PRE; what the last POST block let out
@@ -197,15 +198,23 @@ struct StoppedRig
         // A take whose POST came back is handed to its successor and no longer answers.
         returned = ! api->control (&ports[1], inspect, 0, 0, &state);
         require (! returned || mayReturn, "inspect the offer");
+        readyBlocks = ! returned && state.ready ? readyBlocks + 1 : 0;
         clock.advanceBlock (1024, 48000); f.render += 1024;
     }
     void quiet (int blocks)
     { for (int i = 0; i < blocks; ++i) block (hypha::signal_product::WitnessObservation::quiet,
                                                hypha::signal_product::WitnessObservation::quiet); }
+    // The pair's reader thread makes the offer ready: on a loaded machine the blocks go on, with real
+    // time, until it has stood ready for the second a press needs.
+    void untilReady()
+    {
+        for (int i = 0; i < 4000 && readyBlocks * 1024 * 4 <= 48000 * 5; ++i) realBlock();
+        require (readyBlocks * 1024 * 4 > 48000 * 5, "the offer stands ready for the second a press needs");
+    }
     void pressAndSound()
     {
         using namespace hypha::signal_product;
-        quiet (110);
+        quiet (110); untilReady();
         require (state.ready, "offer ready");
         require (api->control (&ports[1], press, state.generation, 1, &state), "press");
         awaitSignal();
@@ -257,7 +266,7 @@ inline void verifyStoppedLatePost (hypha::signal_product::EndpointIdentity id)
     using O = WitnessObservation;
     StoppedRig rig (describedStopped (id, "Logic Pro", "AUHostVersion 0x000c0400", 1),
                     "6f1c2a4e-5555-4c8e-9d2b-0a1b2c3d4e5f");
-    rig.quiet (110);
+    rig.quiet (110); rig.untilReady();
     require (rig.state.ready, "offer ready");
     require (rig.api->control (&rig.ports[1], press, rig.state.generation, 1, &rig.state), "press");
     const char* others[] { "9a8b7c6d-6666-4e5f-8a9b-1c2d3e4f5a6b", "af1c2a4e-7777-4c8e-9d2b-0a1b2c3d4e5f" };

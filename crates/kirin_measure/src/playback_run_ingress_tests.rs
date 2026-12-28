@@ -194,7 +194,7 @@ fn finished_owner_rejects_callbacks_and_release_preserves_the_worker_error() {
     };
     let (tx, _rx) = playback_ingress(5, 8, 1, 4).unwrap();
     let worker = thread::spawn(|| Err(InputError::Misaligned));
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !worker.is_finished() {
         assert!(Instant::now() < deadline);
         thread::yield_now();

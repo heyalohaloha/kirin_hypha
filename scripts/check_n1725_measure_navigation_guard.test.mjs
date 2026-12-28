@@ -4,7 +4,7 @@ import {readSplitSource as readFileSync} from './h830/read_split_source.mjs';
 const p = name => readFileSync(new URL('../juce_shell/src/'+name, import.meta.url),'utf8');
 const view=p('HyphaObservatoryMeasure.h'), actions=p('measure/MeasureActions.h'),
       surface=p('measure/ResultInventorySurface.h'), ops=p('PluginEditorOperations.cpp');
-const guard = /bool refuseBusyMeasureSwitch\(\)[\s\S]*?if \(! measureBusy\(\)\) return false;[\s\S]*?onActionNotice \(i18n::tr \("Measuring\. Press Stop first to switch\."\)\);[\s\S]*?return true;/;
+const guard = /bool refuseBusyMeasureSwitch\(\)[\s\S]*?if \(! measureBusy\(\)\) return false;[\s\S]*?refuseAction \(i18n::tr \("Measuring\. Press Stop first to switch\."\)\);[\s\S]*?return true;/;
 test('AUTO / SOUND / SIGNAL changes guarded before mutation, selected toggle restored',()=>{
  assert.match(view,guard);
  assert.match(view,/for \(auto\* button : \{ &measureAuto, &measureSound, &measureSignal \}\)[\s\S]*?if \(displayedMeasureMode == mode\) return;\s*if \(refuseBusyMeasureSwitch\(\)\)[\s\S]*?displayedMeasureMode == 1u \? measureSound : displayedMeasureMode == 2u \? measureSignal : measureAuto;\s*selected.setToggleState \(true, juce::dontSendNotification\);\s*return;[\s\S]*?adoptMeasureMode \(mode\);\s*if \(onMeasureModeChanged\) onMeasureModeChanged \(mode\);/);

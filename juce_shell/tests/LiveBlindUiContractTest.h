@@ -184,6 +184,9 @@ inline void verifyLiveBlindUiContract()
                              "unprovable loop does not request LOOP off or promise automatic recovery");
                 require (! button ("live-blind-end")->isEnabled() == (phase == 8), "END receipt controls availability");
                 require (view.findChildWithID ("live-blind-answer") == nullptr, "no unused preference collection");
+                if (phase == 8)
+                    require (! view.screen().endExplanation.startsWith ("END"),
+                             "while ending, the unlit END is not told as a thing still to press");
                 if (phase == 2)
                 {
                     require (!button ("live-blind-reveal")->isEnabled(), "one source cannot reveal");

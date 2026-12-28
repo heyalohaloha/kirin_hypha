@@ -1,6 +1,8 @@
 #pragma once
 #include <algorithm>
+#include <chrono>
 #include <iostream>
+#include <thread>
 #include <vector>
 // Included after StoppedStallCases.h, in its namespace. What a listener gets: the
 // PCM that really leaves a POST after its mute, through the registry, the command,
@@ -34,7 +36,7 @@ struct ReturningPost
     {
         require (id.host.precision == sizeof (Sample) * 8, "the take runs in the precision of its return");
         pair.through = true;
-        pair.play (110);
+        pair.playUntilPressable();
         require (pair.wasReady && pair.press (1), "a real take starts");
         for (int i = 0; i < 600 && pair.preOut == 0.0f && ! pair.wasRevoked; ++i) { stoppedRealTime(); pair.play (1); }
         require (pair.preOut > 0.0f && pair.post.ownsPostOutput(), "the test signal plays and POST is muted");
@@ -151,9 +153,16 @@ void verifyPostReturnPcm (hypha::signal_product::EndpointIdentity id, int channe
         while (Post::silent (heard = at.block (at.pair.post, true)) && muted * at.frames < 6 * 48000)
         {
             ++muted; at.next();
-            if (muted * at.frames % 5120 < at.frames) { stoppedRealTime(); at.pair.tick(); }
+            if (muted * at.frames % 5120 < at.frames)
+            {
+                // The news of PRE's stop comes through a real thread. 5120 frames are 107 ms for
+                // a user; with 2 ms a loaded machine heard it several ticks late, and the 4 s with it.
+                std::this_thread::sleep_for (std::chrono::milliseconds (muted * at.frames < 4 * 5120 ? 40 : 2));
+                at.pair.tick();
+            }
         }
         // PRE's answer and the block that brings the news are not counted.
+        std::cout << "  returned after " << muted * at.frames << " of 192000 frames, " << sizeof (Sample) * 8 << " bit\n" << std::flush;
         require (muted * at.frames >= 4 * 48000 && muted * at.frames < 4 * 48000 + 48000 / 4, "playing 4 s returns the output");
         require (at.rises (at.pair.post, heard), "from zero");
     }

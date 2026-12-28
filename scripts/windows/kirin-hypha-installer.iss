@@ -92,29 +92,29 @@ Source: "{#PostAaxBundle}\*"; DestDir: "{commoncf}\Avid\Audio\Plug-Ins\Kirin Hyp
 
 [CustomMessages]
 english.HyphaMigrationReadyMemo=Setup sets aside the older plug-ins installed for this Windows user. It removes them only after the all-users install succeeds. If Setup stops, it tries to restore them. Keep the recovery folder if Setup asks you to. Settings and DAW projects are kept.
-japanese.HyphaMigrationReadyMemo=このWindowsユーザー用の旧プラグインを一時退避します。すべてのユーザー用のインストール成功後にだけ、退避した分を削除します。中止や失敗時には元へ戻す処理を試みます。退避フォルダを残すよう案内された場合は、そのまま残してください。設定とDAWのプロジェクトは保持されます。
+japanese.HyphaMigrationReadyMemo=このWindowsユーザー用の旧プラグインを一時退避します。すべてのユーザー用のインストール成功後にだけ、退避した分を削除します。中止や失敗時には元へ戻す処理を試みます。退避フォルダを残す案内が出た場合は、そのまま残します。設定とDAWのプロジェクトは保持されます。
 english.HyphaMigrationInUse=The older plug-in could not be set aside, possibly because it is still in use. Setup changed nothing. Save your work, close the DAW and any plug-in scanner, then run Setup again. If this message returns, restart Windows first.
-japanese.HyphaMigrationInUse=旧プラグインを退避できませんでした。使用中の可能性があります。セットアップでは何も変更していません。作業を保存し、DAWとプラグインのスキャンを終了してから、セットアップを開き直してください。同じ表示が続く時は、先にWindowsを再起動してください。
+japanese.HyphaMigrationInUse=旧プラグインを退避できませんでした。使用中の可能性があります。セットアップでは何も変更していません。作業を保存し、DAWとプラグインのスキャンを終了してから、セットアップを開き直します。同じ表示が続く時は、先にWindowsの再起動が必要です。
 english.HyphaMigrationFailed=Setup could not finish installing the new plug-ins. Keep the Setup log and any Kirin Hypha Setup Recovery folder before trying again. Do not delete the older plug-ins in that folder.
-japanese.HyphaMigrationFailed=新しいプラグインのインストールが完了しませんでした。再試行する前に、セットアップのログと「Kirin Hypha Setup Recovery」フォルダを残してください。その中の旧プラグインは削除しないでください。
+japanese.HyphaMigrationFailed=新しいプラグインのインストールが完了しませんでした。再試行する前に、セットアップのログと「Kirin Hypha Setup Recovery」フォルダを残します。その中の旧プラグインは削除しません。
 english.HyphaKeepRecovery=Setup could not complete restoration or cleanup of the older current-user copy. Check the Setup log and keep the recovery folder.
-japanese.HyphaKeepRecovery=旧プラグインの復旧または片付けが完了しませんでした。ログを確認し、退避フォルダは削除しないでください。
+japanese.HyphaKeepRecovery=旧プラグインの復旧または片付けが完了しませんでした。ログを確認します。退避フォルダは削除しません。
 english.HyphaCleanupLeft=The new version is installed and ready to use. Part of the older copy could not be deleted yet. It is outside the plug-in folders and does not affect your DAW. The next Setup tries to delete it again.
 japanese.HyphaCleanupLeft=新しい版のインストールは完了し、そのまま使用できます。旧プラグインの一部だけ、まだ削除できていません。プラグインのフォルダの外にあり、DAWの動作には影響しません。残りは次回のセットアップで削除を再試行します。
 english.HyphaMigrationUnchecked=Setup could not check whether an older copy is installed for this Windows user, so it did not install anything. Keep the Setup log and ask this computer’s administrator to review it. Settings and DAW projects were not changed.
-japanese.HyphaMigrationUnchecked=このWindowsユーザー用の旧版を確認できなかったため、インストールを行いませんでした。セットアップのログを残し、このパソコンの管理者に確認してください。設定とDAWのプロジェクトは変更していません。
+japanese.HyphaMigrationUnchecked=このWindowsユーザー用の旧版を確認できなかったため、インストールを行いませんでした。セットアップのログを残し、このパソコンの管理者に確認します。設定とDAWのプロジェクトは変更していません。
 english.HyphaAllUsersPresent=Kirin Hypha is already installed for all users. Run Setup for all users (as administrator) so that only one copy exists.
-japanese.HyphaAllUsersPresent=Kirin Hyphaはすでにすべてのユーザー用に入っています。コピーが1つだけになるよう、すべてのユーザー用（管理者）でインストーラーを実行してください。
+japanese.HyphaAllUsersPresent=Kirin Hyphaはすでにすべてのユーザー用に入っています。コピーが1つだけになるよう、すべてのユーザー用（管理者）でインストーラーを実行します。
 
 english.HyphaAaxNotUpdated=This Setup updates VST3 only. Existing Kirin Hypha AAX plug-ins stay as they are. To update Pro Tools, use the VST3 + AAX installer for this version.
-japanese.HyphaAaxNotUpdated=このセットアップが更新するのは VST3 だけです。既存の Kirin Hypha AAX はそのまま残ります。Pro Tools 用を更新するには、同じ版の VST3 + AAX インストーラーを使用してください。
+japanese.HyphaAaxNotUpdated=このセットアップが更新するのは VST3 だけです。既存の Kirin Hypha AAX はそのまま残ります。Pro Tools 用を更新するには、同じ版の VST3 + AAX インストーラーを使います。
 
 english.HyphaScopeInUse=The previous Kirin Hypha plug-in could not be set aside. Save your work, close the DAW and plug-in scanner listed by Setup, then try again. Keep any recovery folder and Setup log.
-japanese.HyphaScopeInUse=旧Kirin Hyphaを退避できませんでした。作業を保存し、セットアップに表示されるDAWとプラグインスキャンを終了して再試行してください。退避フォルダとログは残してください。
+japanese.HyphaScopeInUse=旧Kirin Hyphaを退避できませんでした。作業を保存し、セットアップに表示されるDAWとプラグインスキャンを終了して再試行します。退避フォルダとログは残します。
 english.HyphaScopeRecovery=An earlier installation needs recovery. The previous plug-in remains in the recovery folder. Keep both the recovery folder and Setup log; contact support before replacing either copy.
-japanese.HyphaScopeRecovery=前回の導入に復旧が必要です。旧プラグインは退避フォルダに残っています。退避フォルダとログを残し、どちらかを置き換える前にサポートへご相談ください。
+japanese.HyphaScopeRecovery=前回の導入に復旧が必要です。旧プラグインは退避フォルダに残っています。退避フォルダとログを残し、どちらかを置き換える前にサポートへの相談が必要です。
 english.HyphaScopeVerify=The installed plug-in bytes could not be verified. Setup will try to restore the previous version. Keep the recovery folder and Setup log.
-japanese.HyphaScopeVerify=導入したプラグインの照合が完了しませんでした。旧版へ戻す処理を試みます。退避フォルダとログは残してください。
+japanese.HyphaScopeVerify=導入したプラグインの照合が完了しませんでした。旧版へ戻す処理を試みます。退避フォルダとログは残します。
 
 [Code]
 // One installation scope at a time. VST3 hosts search the per-user folder as well as the

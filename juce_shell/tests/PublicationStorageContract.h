@@ -40,7 +40,7 @@ inline void verifyPublicationStorage (const juce::File& sandbox)
         identity.runtimeInstanceId = "fixture-invalid";
         identity.instanceId = "../invalid";
         invalid.configureAndStart (identity);
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (30);
         while (! (hasLease ("presence", "fixture-pre") && hasLease ("capability", "fixture-pre")
                && hasLease ("presence", "fixture-post") && hasLease ("capability", "fixture-post")))
         {

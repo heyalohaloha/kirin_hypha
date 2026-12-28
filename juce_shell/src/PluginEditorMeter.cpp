@@ -76,7 +76,7 @@ void KirinHyphaEditor::updatePre()
                                   ? juce::String ("Reopen DAW: PRE/POST version mismatch")
                                   : juce::String();
     observeFaults (status);
-    updateFeedback (now, now < bannerUntil, status);
+    updateFeedback (now, recording && recordPhase != KIRIN_RECORD_DISPLAY_FINALIZING && now < bannerUntil, status);
     led.setState (hypha::deriveLedState (
         alive, signal, recording, acknowledged, preset));
 }
@@ -120,9 +120,11 @@ void KirinHyphaEditor::updatePost()
     }
     const bool anomalyActive = now < pathAnomalyUntil && pathAnomalyText.isNotEmpty();
 
-    const auto pairNotice = processorRef.drainPairActionNotice();
+    // Kept by the processor until a refusal on the status line has been read.
+    const auto pairNotice = refusalOnStatus() ? juce::String() : processorRef.drainPairActionNotice();
     if (pairNotice.isNotEmpty())
     {
+        automaticPairNotice = false;
         comparisonNoticeReason = KIRIN_COMPARISON_REASON_NONE;
         namedMatchToastScope = {};
         toastText = pairNotice;
@@ -154,7 +156,7 @@ void KirinHyphaEditor::updatePost()
                               : recordWavBindingWaiting ? juce::String (hypha::record_ui::wavWaiting)
                               : juce::String();
     observeFaults (status);
-    updateFeedback (now, now < bannerUntil, status);
+    updateFeedback (now, recording && recordPhase != KIRIN_RECORD_DISPLAY_FINALIZING && now < bannerUntil, status);
 
     refreshWatchSnapshot();
    #if ! KIRIN_HYPHA_PRE_DISPLAY

@@ -71,7 +71,7 @@ public:
     std::function<void()> onTimeRangeMenu;
     std::function<void()> onGuideDetails;
     std::function<void()> onFeedbackDetails;
-    std::function<void (const juce::String&)> onActionNotice; // a short result or reason for the notice line
+    std::function<void (const juce::String&)> onActionNotice, onActionRefusal; void refuseAction (const juce::String& why) { if (auto& say = onActionRefusal ? onActionRefusal : onActionNotice) say (why); }
     std::function<void (const juce::String&, bool)> onAutomaticNotice; // why the view changed by itself; false withdraws it
     std::function<void (bool)> onHybridVuChange;
     std::function<void()> onVuCalibrationMenu; std::function<hybrid_vu::LiveReading()> onVuLiveReading; // physical needle state; independent of published meter values

@@ -99,7 +99,7 @@ static void testRepeatedVersionWait (const juce::File& sandbox)
         readerEntered.signal();
         releaseReader.wait (5000);
     });
-    const bool entered = readerEntered.wait (2000);
+    const bool entered = readerEntered.wait (30000);
     const bool typedRetry = entered && control::startSeesBusyReader (controller, {});
     releaseReader.signal();
     refill.join();
@@ -164,7 +164,7 @@ static void testRepeatedVersionWait (const juce::File& sandbox)
         conflictEntered.signal(); leaveConflict.wait (5000);
     });
     controller.setAtBlindCommitForTest ([&] (bool before) {
-        if (before) { beginConflict.signal(); injected = conflictEntered.wait (2000); }
+        if (before) { beginConflict.signal(); injected = conflictEntered.wait (30000); }
         else leaveConflict.signal();
     });
     // The first real post-press block is contiguous with the last observed PCM

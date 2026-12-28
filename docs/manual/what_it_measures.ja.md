@@ -1,7 +1,7 @@
 # Hyphaで読める測定値と単位
 
 LUFS-Mは400 ms、LUFS-Sは3秒のラウドネスを示します。ラウドネスとTrue Peakの基準はITU-R BS.1770です。
-True Peak（dBTP）は、サンプルの間も含むピークです。LEVELの **TP** は直近400 msの最大です。**MAX TP** は集計をリセットしてからの最大で、別の値です。TIMEの True Peak の線と数は直近3秒の最大です。
+True Peak（dBTP）は、サンプルの間も含むピークです。LEVELの **TP** は直近400 msの最大です。**MAX TP** は集計をリセットしてからの最大で、別の値です。TIMEの HISTORY の True Peak の線と数は直近3秒の最大です。LIVE の True Peak は直近400 msの最大です。
 Crest Factor（dB）は、400 msのピークとRMSの差です。
 PREとPOSTの差を読むときは、同じ区間を比較できたことを確認します。
 無い値とゼロ、LUとLUFS、現在値と履歴を区別します。

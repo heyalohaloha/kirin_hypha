@@ -138,6 +138,19 @@ private:
             }
             // The footer's status line says the same; the button stands there, above its buttons.
             const auto footer = view->footerBounds().reduced (8, 0);
+            if (footer.getHeight() < 2 * rowHeight) // one row: beside its buttons, on the status words
+            {
+                auto free = footer.withSizeKeepingCentre (footer.getWidth(), juce::jmin (rowHeight, footer.getHeight()));
+                for (auto* child : view->getChildren())
+                    if (child->isVisible() && footer.contains (child->getBounds().getCentre()))
+                        free.setRight (juce::jmin (free.getRight(), child->getX() - 6));
+                for (const auto& words : { text, brief })
+                    if (widthFor (words) <= free.getWidth())
+                    {
+                        placedText = words;
+                        return setBounds (free.withWidth (widthFor (words)));
+                    }
+            }
             const auto room = footer.withTrimmedTop (2).withHeight (juce::jmin (rowHeight, footer.getHeight() / 2));
             placedText = widthFor (text) <= room.getWidth() ? text : brief;
             return setBounds (room);

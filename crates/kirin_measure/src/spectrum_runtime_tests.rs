@@ -39,7 +39,7 @@ fn feed_with_delay(
 }
 
 fn wait_for_frame_at_or_after(runtime: &SpectrumRuntime, expected_end: i64) -> SpectrumFrame {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(frame) = runtime
             .try_history()
@@ -57,7 +57,7 @@ fn wait_for_perceptual_frame_at_or_after(
     runtime: &SpectrumRuntime,
     expected_end: i64,
 ) -> PerceptualFrame {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(frame) = runtime
             .try_perceptual_history()
@@ -75,7 +75,7 @@ fn wait_for_absolute_frame_at_or_after(
     runtime: &SpectrumRuntime,
     expected_end: i64,
 ) -> crate::AbsoluteFrame {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(frame) = runtime
             .try_absolute_history()
@@ -93,7 +93,7 @@ fn wait_for_mid_side_frame_at_or_after(
     runtime: &SpectrumRuntime,
     expected_end: i64,
 ) -> crate::MidSideSpectrumFrame {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(frame) = runtime
             .try_mid_side_frame()

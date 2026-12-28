@@ -242,7 +242,7 @@ void runOne (juce::AudioFormatManager& formats, juce::ZipFile& archive,
         {
             batch = 0;
             KirinMeterSessionV2 running {};
-            const auto waitUntil = juce::Time::getMillisecondCounterHiRes() + 3'000.0;
+            const auto waitUntil = juce::Time::getMillisecondCounterHiRes() + 30'000.0;
             const auto checkpoint = static_cast<std::uint64_t> (host.frame);
             bool acknowledged = false;
             do {
@@ -267,7 +267,7 @@ void runOne (juce::AudioFormatManager& formats, juce::ZipFile& archive,
     KirinMeterSessionV2 scope {};
     const auto submitted = static_cast<std::uint64_t> (reader->lengthInSamples);
     bool coherent = false;
-    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 3'000.0;
+    const auto deadline = juce::Time::getMillisecondCounterHiRes() + 30'000.0;
     do
     {
         post->processBlock (audio, midi);

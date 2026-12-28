@@ -8,10 +8,10 @@
                 const auto offered = stamp.value_or (RequestStamp { signalGeneration, measureFileModeRevision });
                 stamp.reset();
                 const auto showUnaccepted = [this, automatic] {
-                    if (! onActionNotice) return;
+                    if (! onActionNotice && ! onActionRefusal) return;
                     const auto code = measureBlockCode();
                     const auto observed = code.startsWith ("BLOCKED ") && code != "BLOCKED ADMISSION";
-                    onActionNotice (observed ? i18n::tr (measure_face::MeasureLayout::blockText (code)) : refusalText (automatic));
+                    refuseAction (observed ? i18n::tr (measure_face::MeasureLayout::blockText (code)) : refusalText (automatic));
                 };
                 if (measureDisclosureBlocked) return;
                 if (! b.isVisible() || ! b.isEnabled() || ! measurePanelVisible())

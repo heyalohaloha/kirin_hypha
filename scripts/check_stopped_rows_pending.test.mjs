@@ -24,9 +24,11 @@ test('a public table may not promise a pending row, or leave it out', () => {
 
 test('this version publishes every pending row as Checking, and no other row', () => {
   const left = pendingRows(read('docs/release/1.1.60-stopped-rows-pending.tsv'));
+  assert.deepEqual(left, []);
   for (const name of ['README.md', 'docs/release/1.1.60-daw-feature-evidence.md']) {
     assert.deepEqual(promisedRows(left, read(name)), []);
     assert.equal(read(name).split('\n').filter((line) => line.endsWith('| Checking / 確認中 |')).length, left.length);
+    assert.match(read(name), /^\| Pro Tools \| Mac \(macOS 14\.2\+\), AAX \|(?:.*\|)? Yes \/ 始められる \|$/m);
   }
 });
 

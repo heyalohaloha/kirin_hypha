@@ -53,10 +53,14 @@ test('README DAW table follows the stopped-start rows and separates test builds 
   assert.equal(rows.length, 12);
   const pick = word => rows.filter(r => r[3].startsWith(word)).map(r => r[0] + ' / ' + r[1]).sort();
   assert.deepEqual(pick('Yes'), ['Ableton Live / Mac, VST3', 'Bitwig Studio / Mac, VST3', 'Cakewalk Sonar / Windows, VST3', 'Cubase / Windows, VST3',
-    'Logic Pro / Mac (macOS 14.2+), AU', 'Pro Tools / Windows, AAX', 'REAPER / Mac, VST3', 'REAPER / Windows, VST3', 'Studio Pro / Mac, AU', 'Studio Pro / Mac, VST3', 'Studio Pro / Windows, VST3']);
-  assert.deepEqual(pick('Checking'), ['Pro Tools / Mac (macOS 14.2+), AAX']);
+    'Logic Pro / Mac (macOS 14.2+), AU', 'Pro Tools / Mac (macOS 14.2+), AAX', 'Pro Tools / Windows, AAX', 'REAPER / Mac, VST3', 'REAPER / Windows, VST3', 'Studio Pro / Mac, AU', 'Studio Pro / Mac, VST3', 'Studio Pro / Windows, VST3']);
+  assert.deepEqual(pick('Checking'), []);
   // Setups without a row are named with the alternative.
   assert.match(root, /Cubase on Mac, the REAPER AU build, and Live and Bitwig Studio on Windows cannot start a stopped measurement/);
-  assert.match(root, /Rows marked Checking are not yet counted as supported/);
-  assert.match(root, /「確認中」の行は、対応表に含めていません/);
+  // No row is left as Checking, so the legend for it is gone; what was not checked is said instead.
+  for (const text of [root, f('docs/release/1.1.60-daw-feature-evidence.md')]) {
+    assert.doesNotMatch(text, /Rows marked Checking|「確認中」の行|Checking \/ 確認中/);
+    assert.match(text, /^Not checked on Mac: saving an Ableton Live set or a Bitwig Studio project with Hypha in it, then opening it again\.$/m);
+    assert.match(text, /^Macで確かめていない事：Hyphaを挿したAbleton LiveとBitwig Studioのプロジェクトを、保存して開き直す動作です。$/m);
+  }
 });

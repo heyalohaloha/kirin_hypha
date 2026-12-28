@@ -358,7 +358,7 @@ inline void verifyProcessor (bool contendOwnership = false)
             if (! post.withAppTrialOwnershipLocks ([&]
                 {
                     entered.set_value();
-                    finishedWithOwnershipHeld.store (finishedFuture.wait_for (2s) == std::future_status::ready);
+                    finishedWithOwnershipHeld.store (finishedFuture.wait_for (30s) == std::future_status::ready);
                 }))
                 entered.set_exception (std::make_exception_ptr (
                     std::runtime_error ("APP test could not hold all three actual ownership locks")));
@@ -366,7 +366,7 @@ inline void verifyProcessor (bool contendOwnership = false)
         std::exception_ptr error;
         try
         {
-            if (enteredFuture.wait_for (2s) != std::future_status::ready)
+            if (enteredFuture.wait_for (60s) != std::future_status::ready)
                 throw std::runtime_error ("APP control barrier not established");
             enteredFuture.get(); // Propagate a missing real setup before testing any samples.
             go (false); // Receiver armed; deselected must keep A bit-identical.

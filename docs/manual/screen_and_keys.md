@@ -130,12 +130,12 @@ Hypha offers a stopped start for AUTO and SIGNAL in these setups:
 - REAPER / VST3 on macOS and Windows
 - Studio Pro / AU and VST3 on macOS, VST3 on Windows
 - Cubase and Sonar / VST3 on Windows
-- Pro Tools / AAX on Windows
+- Pro Tools / AAX on macOS (14.2 or later) and Windows
 - Live and Bitwig Studio / VST3 on macOS
 
-Pro Tools (AAX) on macOS is still being checked. An offered start does not establish a result for this version in your project. See the [support table by DAW](../release/1.1.60-daw-feature-evidence.md).
+An offered start does not establish a result for this version in your project. See the [support table by DAW](../release/1.1.60-daw-feature-evidence.md).
 
-上の組で、停止中のAUTO・SIGNALを始められます。MacのPro Tools（AAX）は確認中です。[DAWごとの対応表](../release/1.1.60-daw-feature-evidence.md)も同じ内容です。
+上の組で、停止中のAUTO・SIGNALを始められます。[DAWごとの対応表](../release/1.1.60-daw-feature-evidence.md)も同じ内容です。
 This is the record of host / format pairs checked so far, not the list of hosts that can load Hypha. An updated entry requires a check with that host and format; detection alone does not start either mode.
 
 <a id="stopped-measurement-by-host"></a>
@@ -157,7 +157,7 @@ A setup guide does not guarantee that a stopped measurement can start. If Start 
 | Studio Pro / Windows VST3 | Start offered / 開始できます | In the support table / 対応表の組 | <!-- stopped-u07:StudioPro:Vst3:win recorded -->
 | Studio Pro / macOS AU | Start offered / 開始できます | In the support table / 対応表の組 | <!-- stopped-u07:StudioPro:Au:mac recorded -->
 | Sonar / Windows VST3 | Start offered / 開始できます | In the support table / 対応表の組。AUTO・SIGNALとも対象。 | <!-- stopped-u07:Cakewalk:Vst3:win recorded -->
-| Pro Tools / macOS AAX (14.2 or later / 14.2以降) | Start offered / 開始できます | Checking / 確認中 | <!-- stopped-u07:ProTools:Aax:mac recorded -->
+| Pro Tools / macOS AAX (14.2 or later / 14.2以降) | Start offered / 開始できます | In the support table / 対応表の組 | <!-- stopped-u07:ProTools:Aax:mac recorded -->
 | Pro Tools / Windows AAX | Start offered / 開始できます | In the support table / 対応表の組 | <!-- stopped-u07:ProTools:Aax:win recorded -->
 | Ableton Live / macOS VST3 | Start offered / 開始できます | In the support table / 対応表の組 | <!-- stopped-u07:AbletonLive:Vst3:mac recorded -->
 | Ableton Live / Windows VST3 | Start unavailable / 開始できません | Stopped measurement cannot start with this DAW and format. For playback measurements, choose SOUND. / このDAWと形式では停止測定を開始できません。再生中に測る場合はSOUNDを選択します。 | <!-- stopped-u07:AbletonLive:Vst3:win unqualified -->

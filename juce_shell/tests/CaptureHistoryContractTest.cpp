@@ -166,7 +166,7 @@ void verifyLiveReadoutIsolation (const std::vector<KirinMeterHistoryEntry>& hist
     KIRIN_CAPTURE_HISTORY_REQUIRE (seen (history, now.mask (false), false).contains (text (newest.lufs_m.mean)));
     now.setIsolation (true);
     KIRIN_CAPTURE_HISTORY_REQUIRE (seen (history, now.mask (false), false).contains ("NOW  ---"));
-    KIRIN_CAPTURE_HISTORY_REQUIRE (seen (history, now.mask (false), true).contains ("HOLD  " + juce::String (newest.lufs_m.mean, 1)));
+    KIRIN_CAPTURE_HISTORY_REQUIRE (seen (history, now.mask (false), true).contains ("LAST  " + juce::String (newest.lufs_m.mean, 1)));
     KIRIN_CAPTURE_HISTORY_REQUIRE (! seen (std::vector<KirinMeterHistoryEntry>{}, now.mask (false), false).contains ("NOW  ---"));
     now.setIsolation (false);
     now.accept (false, 17, 1, newest.last_observed_frames); // Retained packet after END.

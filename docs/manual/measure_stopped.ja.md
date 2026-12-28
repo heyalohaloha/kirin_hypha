@@ -118,7 +118,7 @@ LRA は 60 秒以上の測定で出ます。True Peak は推定値で、条件�
 
 ここから下は、困った時と、DAW ごとの設定の確認です。
 
-1.1.60で停止中のAUTO・SIGNALを始められる組は次のとおりです。MacはLogic Pro（AU、macOS 14.2以降）・Studio Pro（AUとVST3）・REAPER（VST3）・Live（VST3）・Bitwig Studio（VST3）です。WindowsはCubase・Studio Pro・REAPER・Sonar（VST3）とPro Tools（AAX）です。MacのPro Tools（AAX、macOS 14.2以降）は確認中です。MacのCubase、REAPERのAU版、WindowsのLiveとBitwig Studioは、始められません。再生しながらSOUNDで測ります（REAPERはVST3版で始められます）。再生と録音を止め、現在のPRE・POSTの経路で開始の案内が表示されたときに進みます。設定の確認、測定の完了、結果の保存は別です。再生中に保存済みのSIGNALを見ても、新規測定は始まりません。
+1.1.60で停止中のAUTO・SIGNALを始められる組は次のとおりです。MacはLogic Pro（AU、macOS 14.2以降）・Studio Pro（AUとVST3）・REAPER（VST3）・Live（VST3）・Bitwig Studio（VST3）・Pro Tools（AAX、macOS 14.2以降）です。WindowsはCubase・Studio Pro・REAPER・Sonar（VST3）とPro Tools（AAX）です。MacのCubase、REAPERのAU版、WindowsのLiveとBitwig Studioは、始められません。再生しながらSOUNDで測ります（REAPERはVST3版で始められます）。再生と録音を止め、現在のPRE・POSTの経路で開始の案内が表示されたときに進みます。設定の確認、測定の完了、結果の保存は別です。再生中に保存済みのSIGNALを見ても、新規測定は始まりません。
 
 ### 小さな試験信号が通らない場合
 
@@ -181,7 +181,7 @@ THDは測定区間の値です。ゆっくり変わる処理では、安定し�
 | Studio Pro | Mac／AU | AUTOとSIGNAL。開始の前に「オーディオのバッファを選択」で、Studio Proの設定と同じ値を選びます。 |
 | Studio Pro | Mac／VST3 | 同上。 |
 | Studio Pro | Windows／VST3 | 同上。 |
-| Pro Tools | Mac／AAX | AUTOとSIGNAL。macOS 14.2以降。確認中。 |
+| Pro Tools | Mac／AAX | AUTOとSIGNAL。macOS 14.2以降。 |
 | Pro Tools | Windows／AAX | AUTOとSIGNAL。Playback EngineのH/Wバッファサイズと同じ値を選びます。 |
 | Live | Mac／VST3 | AUTOとSIGNAL。LiveのAudio設定と同じバッファの値を選びます。 |
 | Bitwig Studio | Mac／VST3 | AUTOとSIGNAL。Bitwig StudioのBlock sizeと同じ値を選びます。 |

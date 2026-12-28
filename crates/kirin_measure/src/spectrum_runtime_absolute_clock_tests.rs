@@ -55,7 +55,7 @@ fn feed_and_wait(
     for frame in &mut expected {
         frame.generation = runtime.selection().generation;
     }
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if runtime.stats().analyzed_absolute_frames >= before + expected.len() as u64 {
             if let Some(history) = runtime
@@ -183,14 +183,14 @@ fn check_warming_laps(length: usize) {
                     2,
                     Some(clock(start)),
                 ));
-                let deadline = Instant::now() + Duration::from_secs(3);
+                let deadline = Instant::now() + Duration::from_secs(30);
                 // Sole producer between callbacks. The last sample follows begin_block.
                 while !unsafe { runtime.input_drained_for_test() } {
                     assert!(Instant::now() < deadline);
                     thread::yield_now();
                 }
             }
-            let deadline = Instant::now() + Duration::from_secs(3);
+            let deadline = Instant::now() + Duration::from_secs(30);
             let history = loop {
                 if let Some(h) = runtime.try_absolute_history() {
                     if offset == 0

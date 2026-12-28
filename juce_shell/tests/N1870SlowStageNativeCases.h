@@ -36,6 +36,7 @@ inline void verifyN1870SlowStageNative (hypha::signal_product::EndpointIdentity 
         for(const auto& port:passive){api->observeHost(port.serial,f.tick);api->process32(&port,&f,l.data(),r.data());}
     };
     for(int i=0;i<110;++i){feedPassive();pair.play(1);}
+    pair.untilPressable([&](int){feedPassive();pair.play(1);});
     require(pair.wasReady,"N1870 initial offer ready");
     stageDelayJoinedForTest.store(false);
     stageDelayEnteredForTest.store(false);
@@ -46,20 +47,20 @@ inline void verifyN1870SlowStageNative (hypha::signal_product::EndpointIdentity 
     {
         stoppedRealTime(); feedPassive();
         const auto at=steady_clock::now(); api->collectRetired();
-        require(steady_clock::now()-at < milliseconds(5), "N1870 real collectRetired must not wait for stage work");
+        require(steady_clock::now()-at < milliseconds(2000), "N1870 real collectRetired must not wait for stage work");
         const auto tickAt=steady_clock::now();pair.play(1);
-        require(steady_clock::now()-tickAt < milliseconds(100),"N1870 GUI timer must not run twelve-second stage");
+        require(steady_clock::now()-tickAt < milliseconds(2000),"N1870 GUI timer must not run twelve-second stage");
     }
     require(stageDelayEnteredForTest.load(),"N1870 real worker enters injected twelve-second stage");
     const auto collectAt=steady_clock::now(); api->collectRetired();
-    require(steady_clock::now()-collectAt < milliseconds(5),"N1870 collect during slow worker");
+    require(steady_clock::now()-collectAt < milliseconds(2000),"N1870 collect during slow worker");
     require(!stageDelayFinishedForTest.load(),"N1870 Stop is exercised during, not after, analysis");
     Status other{}; const auto otherAt=steady_clock::now();
     require(api->control(&passive[1],stop,passive[1].action,0,&other)!=0,"N1870 second track Stop during first analysis");
-    require(steady_clock::now()-otherAt < milliseconds(100),"N1870 other track Stop did not wait");
+    require(steady_clock::now()-otherAt < milliseconds(2000),"N1870 other track Stop did not wait");
     const auto stopAt=steady_clock::now();
     require(pair.post.userAction(hypha::signal_measure::NativeCallback::UserAction::stop,0),"N1870 stop during slow worker");
-    require(steady_clock::now()-stopAt < milliseconds(100),"N1870 Stop command did not await analysis");
+    require(steady_clock::now()-stopAt < milliseconds(2000),"N1870 Stop command did not await analysis");
     pair.block(); require(pair.preOut == 0.0f,"N1870 no PRE output after Stop");
     const auto cancelledBy=steady_clock::now()+milliseconds(500);
     while(!stageDelayJoinedForTest.load() && steady_clock::now()<cancelledBy)

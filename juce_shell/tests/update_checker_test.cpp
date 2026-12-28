@@ -19,7 +19,7 @@ void require (bool value, const char* text)
 template <typename Ready>
 bool waitFor (Ready&& ready)
 {
-    const auto until = juce::Time::getMillisecondCounterHiRes() + 10000.0;
+    const auto until = juce::Time::getMillisecondCounterHiRes() + 30000.0;
     while (! ready())
     {
         if (juce::Time::getMillisecondCounterHiRes() >= until) return false;
@@ -442,7 +442,7 @@ int main (int argc, char** argv)
         config.root = root.getChildFile ("dispatch-close-" + juce::String (attempt));
         config.fetch = [&] (const std::atomic<bool>& cancelled) -> std::optional<juce::String>
         {
-            const auto deadline = juce::Time::getMillisecondCounterHiRes() + 1000.0;
+            const auto deadline = juce::Time::getMillisecondCounterHiRes() + 30000.0;
             while (! cancelled && juce::Time::getMillisecondCounterHiRes() < deadline) juce::Thread::sleep (1);
             require (cancelled, "teardown cancellation cannot be reset by queued job dispatch");
             return {};

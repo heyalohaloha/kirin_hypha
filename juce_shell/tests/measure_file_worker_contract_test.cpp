@@ -168,6 +168,12 @@ int main (int argc, char** argv)
     require (worker.waitForCompletionForTest());
     require (! worker.take());
     require (! worker.busy()); // no prior receipt; an already-started user save is not undone
+    const auto closing = root.getChildFile ("closing.hyphameasure");
+    {
+        MeasureFileWorker brief; // the window closes right after the destination was confirmed
+        require (brief.submit ({closing, 13, 42, false, false}, stage (false)));
+    }
+    require (closing.getSize() == static_cast<juce::int64> (n));
    #if ! defined (_WIN32)
     // The path taken where neither an exclusive rename nor a hard link exists.
     const auto source = root.getChildFile ("copy-stage");

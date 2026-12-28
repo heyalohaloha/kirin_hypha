@@ -56,10 +56,6 @@ void paintProbe (juce::Graphics& g,
             + spectrum_display::tiltAt (lower, minimumHz, maximumHz, state.settings.tiltDb()), plot, state.settings.rangeDb())
         : spectrum_geometry::yForDeltaDb (deltaDb, plot);
 
-    g.setColour (COL_NORMAL.withAlpha (focusLocked ? 0.48f : 0.30f));
-    g.drawLine (hoverX, plot.getY(), hoverX, plot.getBottom(),
-                ui_contract::spectrumStrokeScale (scale)
-                    * ui_contract::spectrumHoverLineWidth);
     const auto pointColour = state.absoluteObservation
         ? COL_SPECTRUM_POST : COL_SPECTRUM_DELTA;
     if (! state.midSideObservation && (state.absoluteObservation || deltaValid))
@@ -76,6 +72,11 @@ void paintProbe (juce::Graphics& g,
     const auto readout = state.midSideObservation
         ? spectrum_geometry::midSideReadoutBoundsFor (outerPlot, scale, expanded, state.absoluteObservation)
         : spectrum_geometry::readoutBoundsFor (outerPlot, scale, expanded, focusLocked, state.absoluteObservation);
+    g.setColour (COL_NORMAL.withAlpha (focusLocked ? 0.48f : 0.30f));
+    // 図の一番上の行（凡例と 0 dBFS）は線で横切らない。
+    g.drawLine (hoverX, juce::jmax (plot.getY(), spectrum_geometry::viewOnly (scale) ? plot.getY() : readout.getY()), hoverX, plot.getBottom(),
+                ui_contract::spectrumStrokeScale (scale)
+                    * ui_contract::spectrumHoverLineWidth);
     g.setColour (BG.brighter (0.10f).withAlpha (0.96f));
     g.fillRoundedRectangle (readout, scaled (ui_contract::spectrumHoverReadoutRadius));
     g.setColour (pointColour.withAlpha (0.38f));

@@ -273,6 +273,8 @@ void Component::resized()
         auto row = area.removeFromTop (panelPickerHeight());
         if (! presentationContext.referenceCompact && matchButton.isVisible())
         { matchButton.setBounds (row.removeFromRight (50)); row.removeFromRight (3); }
+        if (singleChartCheck() && detailsButton.isVisible())
+        { detailsButton.setBounds (row.removeFromRight (68)); row.removeFromRight (3); }
         if (songSwitch.isVisible())
         {
             const auto width = SongSwitch::widthFor ("CUE", presentationContext);
@@ -291,7 +293,7 @@ void Component::resized()
     if (checkPage()) area.removeFromBottom (checkFooterHeightFor (area));
     else if (presentationContext.referenceCheck && presentationContext.density == observatory::Density::observatory
              && ! current.viewBindings.empty()
-             && current.viewBindings.front() == "spectrum_low" && ! listeningCheck()
+             && current.viewBindings[referencePrimaryViewIndex (current, presentationContext)] == "spectrum_low" && ! listeningCheck()
              && area.getHeight() >= 18 + 96 + 2 * main_frame::insetFor (presentationContext))
         area.removeFromBottom (18);
     // The page's main window, in the frame the page draws around it (paint). B の一覧と BALANCE は枠の外の広さのまま。
@@ -399,8 +401,7 @@ juce::Rectangle<int> Component::observationWindowBounds() const noexcept
     if (chartFirstB()) return balanceBounds;
     if ((detailedLayout() || standardCheckChart()) && ! songList.isVisible() && ! (current.separateComparisons && current.comparisonSlot == 3)
         && ! (current.separateComparisons && current.comparisonSlot == 2 && listeningCheck())
-        && ((! standardCheckChart() && presentationContext.density != observatory::Density::observatory)
-            || ! presentationContext.referenceCheck || observationArea.getHeight() >= 96)
+        && (! standardCheckChart() || ! presentationContext.referenceCheck || observationArea.getHeight() >= 96)
         && configuredReferenceViewsFit (observationArea.toFloat(), current))
         return observationArea;
     return {};

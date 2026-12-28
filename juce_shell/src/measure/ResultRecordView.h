@@ -20,7 +20,24 @@ public:
     {
         if (! (*results)[2].present) return;
         (*results)[2] = {};
+        if (resultSheetMode == 2) closeResultSheet(); // the list of a reading that is being measured again
         placeResultsButton();
+    }
+    // The open list follows the pair and what can still be saved; a change reads it again.
+    void refreshOpenResultSheet()
+    {
+        if (resultSheet == nullptr || ! resultSheet->isVisible()) return;
+        const auto& record = (*results)[std::size_t (juce::jmin (2, int (displayedMeasureMode)))];
+        if (! record.present) return closeResultSheet();
+        const bool saveable = acceptsMeasureFilePresentation (measureFileToken)
+            && (resultSheetMode != 1 || record.key == measureFileToken);
+        const auto now = readResultContext ? readResultContext (0) : juce::StringArray();
+        bool earlier = false;
+        for (int i = 2; i < 5 && now.size() >= 10 && record.pair.size() >= 5; ++i)
+            earlier = earlier || now[5 + i] != record.pair[i];
+        // A SOUND reading that expired under the list says so, and the newer values that follow say they are newer.
+        if (saveable != record.saveable || earlier != record.earlierPair)
+            openResultSheet (record.reread || (resultSheetMode == 1 && ! saveable), true);
     }
     void refreshResultRecord()
     {
@@ -98,6 +115,7 @@ public:
                 }
             }
         }
+        if (had && ! record.present && resultSheetMode == mode) closeResultSheet(); // measuring again
         if (had != record.present || said != record.status) placeResultsButton();
     }
     bool resultsOffered() const noexcept
@@ -125,7 +143,8 @@ public:
         return resultSheet != nullptr && resultSheet->isVisible()
             ? resultSheet->getBounds().withHeight (40) : juce::Rectangle<int>();
     }
-    void openResultSheet (bool reread = false)
+    // keepPlace: the list is already being read; its scroll position and the keyboard focus stay.
+    void openResultSheet (bool reread = false, bool keepPlace = false)
     {
         if (! resultsOffered()) return;
         const auto mode = std::size_t (juce::jmin (2, int (displayedMeasureMode)));
@@ -176,11 +195,11 @@ public:
         // A copy of the values at this press: later playback does not change what is being read.
         resultSheet->show (mode == 1 ? measure_face::soundResultSheet (record)
                            : mode == 2 ? measure_face::signalResultSheet (record)
-                                       : measure_face::autoResultSheet (record), presentationContext(), record.saveable);
+                                       : measure_face::autoResultSheet (record), presentationContext(), record.saveable, keepPlace);
         resultSheetMode = std::uint8_t (mode);
         resultSheetOpen = true;
         placeResultSheet();
-        resultSheet->grabKeyboardFocus();
+        if (! keepPlace) resultSheet->grabKeyboardFocus();
     }
     void closeResultSheet()
     {

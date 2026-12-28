@@ -8,6 +8,13 @@
 // FREQ の図の角の小さな名。縦の単位は 1 か所、線の名は線と同じ色と太さで添える。
 namespace hypha::spectrum_corner_key
 {
+// 角の字の下地。線・塗りが字の上を通らないようにする。
+inline void backing (juce::Graphics& g, juce::Rectangle<float> area)
+{
+    g.setColour (BG.withAlpha (0.92f));
+    g.fillRect (area);
+}
+
 inline void paint (juce::Graphics& g, juce::Rectangle<float> plot, bool delta, bool peakShown,
                    presentation::Context presentation, bool unitOnly = false, bool mark = false)
 {
@@ -18,14 +25,17 @@ inline void paint (juce::Graphics& g, juce::Rectangle<float> plot, bool delta, b
     const auto y = plot.getY() + 4.0f;
     const auto word = [&] (const juce::String& text, juce::Colour colour) {
         const auto width = text_style::shownWidth (font, text) + 4.0f;
+        backing (g, { x, y, width + 10.0f, height });
         g.setColour (colour);
         text_style::drawText (g, text, juce::Rectangle<float> (x, y, width, height).toNearestInt(),
                               juce::Justification::centredLeft, false);
         x += width + 10.0f; };
     const auto line = [&] (juce::Colour colour, float thickness) {
+        backing (g, { x, y, 18.0f, height });
         g.setColour (colour);
         g.fillRoundedRectangle (x, y + height * 0.5f - thickness * 0.5f, 14.0f, thickness, thickness * 0.5f);
         x += 18.0f; };
+    backing (g, { x - 4.0f, y, 4.0f, height });
     word (delta ? "dB" : "dBFS", COL_TEXT_TERTIARY);
     if (unitOnly) return; // 止まっている・比べられない時も、縦の目盛の単位は残す。
     if (delta)

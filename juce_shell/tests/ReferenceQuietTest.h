@@ -92,6 +92,21 @@ inline bool referenceStaysQuiet (const juce::File& sandbox)
     hypha::storage::writeText (preparation, preparation.loadFileAsString().replace ("idle", "working"));
     if (ref::preparationMark (preparation) == mark) { std::cout << "a changed preparation is missed" << std::endl; return false; }
 
+    // 同じ秒に同じ大きさで置き換わっても、一覧の書き替えに気づく。
+    {
+        const auto other = root.getSiblingFile ("same-second"); other.getChildFile ("library").createDirectory();
+        const auto list = other.getChildFile ("library/manifest.json");
+        for (int i = 0; i < 4; ++i)
+        {
+            hypha::storage::writeText (list, "{\"revision\":" + juce::String (i) + "}");
+            const auto first = ref::idleLibraryStamp (other, 10000.0 * (2 * i + 1));
+            const auto time = list.getLastModificationTime();
+            hypha::storage::writeText (list, "{\"revision\":" + juce::String (i + 5) + "}");
+            list.setLastModificationTime (time);
+            if (ref::idleLibraryStamp (other, 10000.0 * (2 * i + 2)) == first) { std::cout << "a replaced list is missed" << std::endl; return JUCE_WINDOWS != 0; }
+        }
+    }
+
     const auto manifestFile = root.getChildFile ("library/manifest.json");
     const auto setsFile = root.getChildFile ("library/sets.json");
     auto manifest = juce::JSON::parse (manifestFile);

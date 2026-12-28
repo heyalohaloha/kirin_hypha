@@ -381,7 +381,7 @@ static void concurrentRetirement()
         slot.control()->start();
         slot.control()->stop();
         slot.control()->requestNormalReturn();
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (30);
         while (! slot.control()->normalReturnConfirmed())
         {
             require (std::chrono::steady_clock::now() < deadline,

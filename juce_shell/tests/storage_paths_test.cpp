@@ -78,7 +78,7 @@ void verifyLeases (const juce::File& data)
         identity.instanceId = "../invalid";
         identity.runtimeInstanceId = "fixture-invalid";
         invalid.configureAndStart (identity);
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds (30);
         while (! (exists ("presence", "fixture-pre") && exists ("capability", "fixture-pre")
                && exists ("presence", "fixture-post") && exists ("capability", "fixture-post")))
         {

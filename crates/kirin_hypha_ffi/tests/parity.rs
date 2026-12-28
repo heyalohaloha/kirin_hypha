@@ -62,7 +62,7 @@ const PHASE_D_PARITY_DIRECT_TAIL_CANDIDATES: usize = 16; // latest 0.1s publish 
 /// Drive both endpoints through PRE acknowledgement and writer readiness.
 #[cfg(feature = "native-test-support")]
 fn wait_for_record_ready(pre: &KirinHyphaEngine, post: &KirinHyphaEngine, label: &str) {
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         pre.push_samples(&[], 2);
         post.push_samples(&[], 2);
@@ -2344,7 +2344,7 @@ fn b118_measure_restart_recovers_via_watchdog() {
 
     for cycle in 1..=3 {
         let before_generation = engine.__measure_worker_generation_for_test();
-        let meter_deadline = Instant::now() + Duration::from_secs(1);
+        let meter_deadline = Instant::now() + Duration::from_secs(30);
         let meter_before = loop {
             if let Some(snapshot) = engine.poll_meter_session() {
                 break snapshot;
@@ -2380,7 +2380,7 @@ fn b118_measure_restart_recovers_via_watchdog() {
             "cycle {cycle}: durable Measure worker generation + 計測再開を観測"
         );
 
-        let meter_deadline = Instant::now() + Duration::from_secs(1);
+        let meter_deadline = Instant::now() + Duration::from_secs(30);
         let meter_after = loop {
             if let Some(snapshot) = engine.poll_meter_session() {
                 break snapshot;

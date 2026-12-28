@@ -10,6 +10,7 @@
 #include <iostream>
 #include <limits>
 #include <memory>
+#include <set>
 
 namespace hypha::tests
 {
@@ -43,6 +44,66 @@ inline void verifyLevelStripScaleFits()
             }
         }
     std::cout << "Level strip scale: 9 numbers whole at 300, 600, 900 in 2 languages\n";
+}
+
+// The first view a new insert opens (200%) and 300% show the same LEVEL: the eight readings side by
+// side in one row, for TRACK and 2MIX. Two short rows are kept only beside the wide multichannel strips.
+inline void verifyLevelFirstViewIsOneRow()
+{
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+        for (const auto size : { juce::Point<int> { 600, 400 }, { 900, 600 } })
+            for (const bool surround : { false, true })
+            for (const auto use : { meter_context::MeterContext::twoMix, meter_context::MeterContext::trackStem })
+            for (const bool paused : { false, true })
+            for (const double rate : { 48'000.0, 384'000.0 }) // True Peak cannot be read above 192 kHz
+            {
+                const i18n::ScopedLanguage scoped (language);
+                KirinObservatoryFrame frame {};
+                frame.version = KIRIN_OBSERVATORY_FRAME_VERSION;
+                frame.signal_state = paused ? KIRIN_SIGNAL_STATE_INACTIVE : KIRIN_SIGNAL_STATE_ACTIVE;
+                frame.meter.state = paused ? KIRIN_METER_SESSION_PAUSED : KIRIN_METER_SESSION_ACTIVE;
+                frame.meter.sample_rate = static_cast<decltype (frame.meter.sample_rate)> (rate);
+                frame.meter.channels = surround ? 6 : 2;
+                // The widest everyday readings.
+                frame.meter.active_frames = frame.meter.observed_frames = 48'000u * 90u;
+                frame.meter.lufs_m = -23.4; frame.meter.lufs_s = -22.8; frame.meter.lufs_i = -24.6;
+                frame.meter.true_peak = -12.3; frame.meter.max_true_peak = -10.2;
+                frame.meter.plr = 13.5; frame.meter.song_psr = 13.5;
+                frame.lra_state = KIRIN_LRA_READY; frame.meter.lra = 12.4;
+                const auto view = std::make_unique<observatory::View> (observatory::Role::post);
+                view->setSize (size.x, size.y);
+                view->setObservatoryFrame (frame, true);
+                view->setDomain (observatory::Domain::level);
+                view->setSurroundMeasurementOnly (surround);
+                view->setMeterContext (use);
+                juce::Image image (juce::Image::ARGB, size.x, size.y, true);
+                juce::Graphics g (image);
+                text_style::ShownTextLog log;
+                view->paintEntireComponent (g, true);
+                std::size_t inOneRow = 0;
+                for (int y = 0; y < size.y / 2; y += 3)
+                {
+                    std::set<juce::String> row;
+                    for (int x = 0; x < size.x; x += 3)
+                        if (const auto help = view->metricHelpAt ({ x, y }); help.isNotEmpty()) row.insert (help);
+                    inOneRow = std::max (inOneRow, row.size());
+                }
+                const bool oneRow = ! surround || size.x >= 900;
+                const bool cut = std::any_of (log.texts().begin(), log.texts().end(),
+                                              [&log] (const juce::String& text) { return log.hasOverwideLine (text); });
+                const auto why = text_style::shownText (i18n::tr ("Try 48 kHz"));
+                const bool told = std::any_of (log.texts().begin(), log.texts().end(),
+                                               [&why] (const juce::String& text) { return text.contains (why); });
+                if (cut || (! paused && told != (rate > 192'000.0)) || (oneRow && inOneRow < 8u))
+                {
+                    std::cerr << "LEVEL first view at " << size.x << (surround ? " multichannel" : "") << (paused ? " paused" : "") << (use == meter_context::MeterContext::trackStem ? " TRACK " : " 2MIX ") << rate << " Hz" << (told ? ", told" : "") << ": " << inOneRow
+                              << " readings in one row" << (cut ? ", a text is cut" : "") << '\n';
+                    for (const auto& text : log.texts())
+                        if (log.hasOverwideLine (text)) std::cerr << "  cut: " << text.toRawUTF8() << '\n';
+                    std::exit (EXIT_FAILURE);
+                }
+            }
+    std::cout << "LEVEL first view: eight readings in one row at 200% and 300%\n";
 }
 
 // A figure cut at the right reads as another figure: the longest values of the LEVEL places and

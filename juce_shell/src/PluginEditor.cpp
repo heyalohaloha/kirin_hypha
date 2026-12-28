@@ -107,7 +107,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     };
     observatoryView.onCapture = [this] { beginObservatoryCapture(); };
     observatoryView.onInformation = [this] { showInformationMenu(); };
-    observatoryView.onActionNotice = [this] (const juce::String& text) { showActionNotice (text); };
+    observatoryView.onActionNotice = [this] (const juce::String& text) { showActionNotice (text); }; observatoryView.onActionRefusal = [this] (const juce::String& text) { showActionRefusal (text); };
     observatoryView.onAutomaticNotice = [this] (const juce::String& text, bool showing) { showAutomaticNotice (text, showing); };
     configureUpdateChecking();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
@@ -394,6 +394,7 @@ void KirinHyphaEditor::updateFeedback (
         comparisonNoticeReason = KIRIN_COMPARISON_REASON_NONE;
     }
 
+    sayNoticeAfterRefusal (now);
     // Direct user-action feedback must remain visible even while a persistent producer error is
     // present (R-28). After the three-second toast, the persistent error automatically returns;
     // the short acknowledgement is the lowest-priority informational state.

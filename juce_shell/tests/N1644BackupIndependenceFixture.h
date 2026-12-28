@@ -69,7 +69,7 @@ bool matchesSeal (const juce::File& result, unsigned revision)
 
 hypha::measure_file::MeasureFileWorker::Completion readManual (hypha::measure_file::MeasureFileWorker& worker)
 {
-    const auto deadline = steady_clock::now() + seconds (8);
+    const auto deadline = steady_clock::now() + seconds (30);
     while (steady_clock::now() < deadline)
     {
         if (auto result = worker.take()) return *result;

@@ -123,9 +123,12 @@ ResultSheetData autoResultSheet (const ResultRecord& record)
     if (a.stage != SessionStage::complete || a.status.startsWith ("PARTIAL "))
     {   // Right under the title: why, that the results so far are kept, and what to press.
         const bool japanese = i18n::current() == i18n::Language::japanese;
-        auto kind = a.endCause != 0 ? autoEndKind (static_cast<signal_product::wait_cause::Cause> (a.endCause))
-                                    : AutoEndKind::userStop;
-        const auto reason = stopReason (a.endCause, a.endChannels, a.stage == SessionStage::complete, japanese);
+        // A list that reached its end did not stop: a cause noted while its last lease closed is no reason.
+        const bool finished = a.stage == SessionStage::complete;
+        const unsigned cause = finished ? 0u : unsigned (a.endCause);
+        auto kind = cause != 0 ? autoEndKind (static_cast<signal_product::wait_cause::Cause> (cause))
+                               : AutoEndKind::userStop;
+        const auto reason = stopReason (cause, a.endChannels, finished, japanese);
         if (kind == AutoEndKind::userStop) kind = AutoEndKind::timing; // nothing to check first
         sheet.add (Kind::note, { shown (reason) });
         sheet.add (Kind::note, { savingThen (record, japanese, autoEndNextStep (kind, japanese,

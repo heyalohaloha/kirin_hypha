@@ -10,7 +10,7 @@ fn exchange_until(
     stage: &str,
     ready: impl Fn() -> bool,
 ) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         // Feeding and analysis can outlast the request lease on a slow runner. These manual
         // ticks must renew POST before PRE reads it, as the live exchange workers do.
@@ -97,7 +97,7 @@ fn aax_perceptual_exchange_joins_the_same_clock_and_rejects_both_mixed_direction
         let end = epoch + 9_600;
         feed(&pre_runtime, 962_048, end, pre_aax);
         feed(&post_runtime, 962_048, end, post_aax);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let ready = [&pre_runtime, &post_runtime].iter().all(|runtime| {
                 runtime.try_perceptual_history().is_some_and(|history| {

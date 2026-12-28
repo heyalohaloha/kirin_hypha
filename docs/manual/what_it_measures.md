@@ -33,7 +33,7 @@ counted as silence.
 | True Peak | Recent peak, last 400 ms (dBTP) | ITU-R BS.1770 |
 | Crest Factor | Peak − RMS, 400 ms (dB) | — |
 
-In TIME, the True Peak line and number are the highest value in the last 3 seconds.
+In TIME HISTORY, the True Peak line and number are the highest value in the last 3 seconds. TIME LIVE shows the True Peak of the last 400 ms.
 
 PRE displays absolute values. POST shows its own values (**POST**) or the difference from the
 paired PRE (**Δ**). If that exact PRE is explicitly bypassed, the Δ views say **PRE IS OFF — ENABLE

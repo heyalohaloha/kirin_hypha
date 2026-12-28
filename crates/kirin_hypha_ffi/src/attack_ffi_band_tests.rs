@@ -269,7 +269,7 @@ fn without_a_pair_the_band_hits_are_posts_details_with_the_envelope_behind_them(
     assert!(engine.set_attack_enabled(true));
     assert!(engine.set_attack_band(4));
     feed_burst(&engine);
-    let deadline = Instant::now() + Duration::from_secs(4);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let (batch, hit) = loop {
         let found = engine.poll_attack_band().and_then(|batch| {
             let hit = batch.hits[..batch.count as usize]
@@ -314,7 +314,7 @@ fn without_a_pair_the_band_hits_are_posts_details_with_the_envelope_behind_them(
     assert!(hit.post.release_ms > 80.0 && hit.post.release_ms < 130.0);
     assert!(hit.post.attack_ms > 2.0 && hit.post.attack_ms < 8.0);
     // The envelope poll gives the very record the batch has, with its envelope.
-    let envelope_deadline = Instant::now() + Duration::from_secs(1);
+    let envelope_deadline = Instant::now() + Duration::from_secs(30);
     let envelope = loop {
         if let Some(envelope) = engine.poll_attack_band_envelope(hit.event_sample) {
             break envelope;

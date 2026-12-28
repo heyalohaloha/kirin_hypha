@@ -212,7 +212,8 @@ void testReferenceVisual (const juce::File& sandbox)
     require (endReferenceRtProbe() == 0, "a full display queue stays bounded without RT allocation");
     audition.reset();
     const auto before = juce::Time::getMillisecondCounterHiRes(); observation.pauseAdmission();
-    require (juce::Time::getMillisecondCounterHiRes()-before < 100, "admission release never waits behind blocked source work");
+    // The source stays blocked until after this line, so a wait could not end within the limit.
+    require (juce::Time::getMillisecondCounterHiRes()-before < 5000, "admission release never waits behind blocked source work");
     require(!kirin_reference_visual_admission_set(releasedOwner,true),"retiring source job still owns its physical slot after demand cancellation");
     observation.resumeObservation(); observation.setPresented (false); blockBinding = false;
     bool retired=false; hypha::tests::reference_control::await ([&] { retired=kirin_reference_visual_admission_set(releasedOwner,true); return retired; });

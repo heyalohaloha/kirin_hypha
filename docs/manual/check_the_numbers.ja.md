@@ -5,7 +5,7 @@
 1. DAWのstereo trackに1本ずつ置き、fader 0 dB、pan/balance center、mono切替なし、SRCなし、master normalisation/limiterなしにします。
 2. 同じstereo track内でHypha PRE →（処理なし）→ POSTの順に挿します。比較は受信/対応時刻が確定してから。音量合わせ・別の試聴音源・APPは終了し、元のDAW音声に戻します。
 3. 各試験前にReset Meter Session。8秒/12秒を最初から1回再生し、停止前に末尾のM/Sを読みます。短尺300msは端を越えて無音やloopを足さず、処理した標本だけを記録する時、Iは未測定、MとSはまだ足りない窓を無音として数えた値（表の値）になります。DAWが追加の無音を送る時は同じ窓として比較しません。
-4. LEVELでI/M/S/TP/CREST、TIMEでCORR、倍音は停止中SIGNAL/AUTOの対応結果を確認します。L/R単独と逆相を合算しません。未測定は0とは別です。
+4. LEVELでI/M/S/TP（CRESTはTRACKを選んだ時）、SPACEでCORR、倍音は停止中SIGNAL/AUTOの対応結果を確認します。L/R単独と逆相を合算しません。未測定は0とは別です。
 
 下表は試験信号の**独立計算**です。末尾M/Sはそれぞれ400ms/3秒、Iは400ms/75% overlapと絶対−70 LUFS・相対−10 LU gate、TPは独立32倍補間による近似。CREST欄は全fileであり、Hyphaの400ms表示と同じではない場合があります。1kHz定常のCRESTのみ3.01dBを直接比較し、2段/端ramp/pinkの値は全体参考です。試験の目安はI/M/S ±0.1 LU、一致性TP±0.2 dB（12kHzはアナログ真峰−6.0 dBTPとサンプル−9.01 dBFSの区別）、CREST±0.1 dB、CORR±0.01、H2±0.1 dB。これらは個別検算の許容線であり、[EBU Tech 3341](https://tech.ebu.ch/docs/tech/tech3341.pdf) の全適合を証明しません。
 

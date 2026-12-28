@@ -29,8 +29,8 @@ This index gives directions, not a compatibility certificate for this version.
 | Ableton Live | Common guide only / 共通手順のみ | No host-specific evidence / DAW固有の根拠なし | No host-specific evidence / DAW固有の根拠なし | Common guide only / 共通手順のみ | Common guide only / 共通手順のみ | Common guide only / 共通手順のみ | Common guide only / 共通手順のみ |
 | Bitwig Studio | Common guide only / 共通手順のみ | No host-specific evidence / DAW固有の根拠なし | No host-specific evidence / DAW固有の根拠なし | Common guide only / 共通手順のみ | Common guide only / 共通手順のみ | Common guide only / 共通手順のみ | Common guide only / 共通手順のみ |
 
-Stopped AUTO and SIGNAL can be started in Logic Pro (AU, macOS 14.2 or later), Studio Pro (AU and VST3), REAPER (VST3), Live (VST3) and Bitwig Studio (VST3) on Mac, and Cubase, Studio Pro, REAPER and Sonar (VST3) and Pro Tools (AAX) on Windows. Pro Tools (AAX) on Mac is still being checked. This is not proof of saving and opening a result in Kirin OS.
-停止中のAUTO・SIGNALを始められる組は次のとおりです。MacはLogic Pro（AU、macOS 14.2以降）・Studio Pro（AUとVST3）・REAPER（VST3）・Live（VST3）・Bitwig Studio（VST3）です。WindowsはCubase・Studio Pro・REAPER・Sonar（VST3）とPro Tools（AAX）です。MacのPro Tools（AAX）は確認中です。保存できたことやKirin OSで開けたことを示すものではありません。
+Stopped AUTO and SIGNAL can be started in Logic Pro (AU, macOS 14.2 or later), Studio Pro (AU and VST3), REAPER (VST3), Live (VST3), Bitwig Studio (VST3) and Pro Tools (AAX, macOS 14.2 or later) on Mac, and Cubase, Studio Pro, REAPER and Sonar (VST3) and Pro Tools (AAX) on Windows. This is not proof of saving and opening a result in Kirin OS.
+停止中のAUTO・SIGNALを始められる組は次のとおりです。MacはLogic Pro（AU、macOS 14.2以降）・Studio Pro（AUとVST3）・REAPER（VST3）・Live（VST3）・Bitwig Studio（VST3）・Pro Tools（AAX、macOS 14.2以降）です。WindowsはCubase・Studio Pro・REAPER・Sonar（VST3）とPro Tools（AAX）です。保存できたことやKirin OSで開けたことを示すものではありません。
 
 Each setup link explains a host’s controls, not a pass. Check the [per-host record table](screen_and_keys.md#stopped-measurement-by-host) before using stopped measurement. / 各リンクは設定の確認手順です。合否は[DAW・形式ごとの確認の一覧](screen_and_keys.md#stopped-measurement-by-host)で確認します。
 

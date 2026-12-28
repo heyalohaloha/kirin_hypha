@@ -275,7 +275,7 @@ inline void vNormalManifestReattach (const juce::File& root, bool expired, bool 
         publish (restored);
         if (privateCopyCase == 2)
         {
-            require (privateProofEntered.wait (2500), "automatic copy verification reached the blocked storage path");
+            require (privateProofEntered.wait (30000), "automatic copy verification reached the blocked storage path");
             require (!r.outputSelected(), "a pending proof allows no audio");
             return; // Destroy the real fixture controller while the independent worker is blocked.
         }

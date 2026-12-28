@@ -65,6 +65,7 @@ void KirinHyphaEditor::requestObservationTarget (hypha::observatory::Observation
         comparisonActionAfterGeneration = comparisonObservedGeneration > 0
             ? comparisonObservedGeneration - 1 : 0;
     }
+    else comparisonActionAwaitingResult = false; // a Delta answer is not said over an absolute view
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     spectrumView.setAbsoluteObservation (
         target == hypha::observatory::ObservationTarget::absolute);

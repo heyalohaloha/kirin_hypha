@@ -41,9 +41,8 @@ void KirinHyphaEditor::refreshComparisonNotice (const KirinObservatoryFrame& fra
                 if (comparisonPreInactiveSince <= 0.0) comparisonPreInactiveSince = now;
                 if (now - comparisonPreInactiveSince < 2.0) return;
             }
-            showToast (hypha::comparison_presentation::statusText (
-                frame.comparison_state,
-                frame.comparison_reason));
+            if (refusalOnStatus()) return; // looked at again when the refusal leaves, with the state of that moment
+            showToast (hypha::comparison_presentation::statusText (frame.comparison_state, frame.comparison_reason));
             comparisonNoticeReason = frame.comparison_reason;
             comparisonActionAwaitingResult = false;
         }

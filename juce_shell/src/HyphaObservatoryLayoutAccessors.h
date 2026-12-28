@@ -19,6 +19,7 @@
     // The first press went through: its question or its measurement is on the panel.
     bool measureUnderWay() const
     { return measurement.active() || measure_face::twoPressFace (measurement, autoPresented()) != measure_face::TwoPressFace::none; }
+    bool measureConfirmed() const noexcept { return measurement.automatic.stage == measure_face::SessionStage::measuring; }
     juce::Rectangle<int> footerBounds() const noexcept { return footerArea; } // the footer row's panel
     // The part of a full-width notice row right of `x`, over the footer's controls. Empty in a one-row footer.
     juce::Rectangle<int> footerNoticeBeside (int x) const noexcept

@@ -183,7 +183,7 @@ const juce::Colour truePeakInk { 0xffece6d6 };
 // 上限（−1 dBTP）を超え始めた所にだけ短い印を置く。3 秒の最大は 1 つの山を 3 秒持つので、超え始めが山の時刻で、
 // その後まで塗ると帯が窓の大半に続く。
 void truePeakTrace (juce::Graphics& g, const Presentation& presentation, const Component& component,
-                    juce::Rectangle<float> plot, Span span)
+                    juce::Rectangle<float> plot, Span span, bool unitRow)
 {
     const bool delta = component.facts.current.target == KIRIN_TIME_DELTA;
     const auto index = rangeIndex (Metric::shortTerm);
@@ -248,7 +248,9 @@ void truePeakTrace (juce::Graphics& g, const Presentation& presentation, const C
     if (! delta)
     {
         g.setColour (truePeakInk.withAlpha (0.36f));
-        g.fillRect (plot.getX(), limit - 0.5f, plot.getWidth(), 1.0f);
+        // 図の上の左右には目盛の単位（LUFS・dBTP）がある。線が同じ高さに来る時は、その間だけに引く。
+        const auto gap = unitRow && limit < plot.getY() + 20.0f ? 44.0f : 0.0f;
+        g.fillRect (plot.getX() + gap, limit - 0.5f, plot.getWidth() - 2.0f * gap, 1.0f);
     }
     // 線の色はどこでも同じ。超えた事は超え始めの短い印で示す。
     g.setColour (truePeakInk.withAlpha (0.72f));
@@ -272,7 +274,7 @@ void mainTraces (juce::Graphics& g, const Presentation& presentation, const Comp
     const bool delta = target == KIRIN_TIME_DELTA;
     const auto ink = inkFor (target);
     const auto baseline = delta ? yFor (plot, span, 0.0) : plot.getBottom();
-    truePeakTrace (g, presentation, component, plot, span);
+    truePeakTrace (g, presentation, component, plot, span, ! compact);
     const auto shortTerm = runsFor (presentation, component, plot, Metric::shortTerm, span);
     if (showMomentary)
         stroke (g, runsFor (presentation, component, plot, Metric::momentary, span), plot,

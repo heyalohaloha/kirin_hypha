@@ -41,10 +41,11 @@ test("all 56 host–feature cells identify documentation evidence, not a host pa
   }
   assert.equal(checked, 56);
   assert.match(index, /For SIGNAL, choose a plan/);
-  assert.match(index, /Stopped AUTO and SIGNAL can be started in Logic Pro \(AU.*Bitwig Studio \(VST3\) on Mac, and Cubase, Studio Pro, REAPER and Sonar \(VST3\) and Pro Tools \(AAX\) on Windows\. Pro Tools \(AAX\) on Mac is still being checked\./);
+  assert.match(index, /Stopped AUTO and SIGNAL can be started in Logic Pro \(AU.*Bitwig Studio \(VST3\) and Pro Tools \(AAX, macOS 14\.2 or later\) on Mac, and Cubase, Studio Pro, REAPER and Sonar \(VST3\) and Pro Tools \(AAX\) on Windows\./);
   assert.match(index, /This is not proof of saving and opening a result in Kirin OS/);
-  assert.match(index, /MacはLogic Pro（AU、macOS 14.2以降）.*Bitwig Studio（VST3）です。WindowsはCubase・Studio Pro・REAPER・Sonar（VST3）とPro Tools（AAX）です。/);
-  assert.match(index, /MacのPro Tools（AAX）は確認中です。保存できたことやKirin OSで開けたことを示すものではありません/);
+  assert.match(index, /MacはLogic Pro（AU、macOS 14.2以降）.*Bitwig Studio（VST3）・Pro Tools（AAX、macOS 14.2以降）です。WindowsはCubase・Studio Pro・REAPER・Sonar（VST3）とPro Tools（AAX）です。/);
+  assert.match(index, /WindowsはCubase[^\n]*Pro Tools（AAX）です。保存できたことやKirin OSで開けたことを示すものではありません/);
+  assert.doesNotMatch(index, /is still being checked|は確認中です/);
   assert.doesNotMatch(index, /qualification is Logic Pro \(AU\) only/);
   assert.match(index, /not a compatibility certificate/);
   assert.doesNotMatch(index, /All Keep|Start Record|all hosts passed/i);

@@ -76,16 +76,17 @@ public:
         addAndMakeVisible (port);
     }
     // `canSave`: a file of this reading can be saved now; the usual Save result then stands by Close.
-    void show (ResultSheetData next, presentation::Context context, bool canSave)
+    void show (ResultSheetData next, presentation::Context context, bool canSave, bool keepPlace = false)
     {
+        const auto place = keepPlace ? port.getViewPosition() : juce::Point<int>();
         body.data = std::move (next);
         body.context = context;
         close.setPresentationContext (context);
         save.setPresentationContext (context);
         save.setVisible (canSave);
         setTitle (body.data.title);
-        port.setViewPosition (0, 0);
         resized();
+        port.setViewPosition (place);
         repaint();
     }
     const ResultSheetData& data() const noexcept { return body.data; }

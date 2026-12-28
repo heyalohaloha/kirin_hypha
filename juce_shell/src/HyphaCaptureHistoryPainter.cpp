@@ -104,7 +104,8 @@ void paintCurrentLoudness (juce::Graphics& g,
     const auto valueText = hidden ? juce::String ("---") : belowFloor
         ? juce::String ("< -36")
         : observatory::level_value_text::valueText (displayValue, 1, scale.delta);
-    const auto text = juce::String (held ? "HOLD  " : stopped ? "LAST  " : "NOW  ") + valueText;
+    // HOLD 中の右端は、止めた時の最後の値。選んだ点の値は図の上の帯が「HOLD」と言って出す。
+    const auto text = juce::String (held || stopped ? "LAST  " : "NOW  ") + valueText;
     const auto font = monoFont (presentation, typography::TextRole::readout,
                                typography::Composition::visualization);
     const auto labelHeight = inspection ? 18.0f : 15.0f;
@@ -305,7 +306,7 @@ void paint (juce::Graphics& g,
         facts.maximumPeak = display_number::withMinus (history_inspection::peakText (peakSummary.windowMaximumDbtp));
         const auto secondUnit = i18n::tr ("sec"); // 訳がある言語だけ単位の語を替える。
         facts.peakTime = relativeTimeText (peakSummary.secondsBeforeEnd);
-        if (stopped && facts.peakTime == "NOW") facts.peakTime = "LAST";
+        if ((stopped || holding) && facts.peakTime == "NOW") facts.peakTime = "LAST";
         if (secondUnit != "sec") facts.peakTime = facts.peakTime.replace (" s", " " + secondUnit);
     }
     juce::String detail;
@@ -439,8 +440,9 @@ void paint (juce::Graphics& g,
                           layout.timeLabels.withWidth (56), juce::Justification::centredLeft);
     text_style::drawText (g, "-30", layout.timeLabels.withSizeKeepingCentre (30, layout.timeLabels.getHeight()),
                 juce::Justification::centred);
-    const int endWidth = stopped ? 48 : 24; // 300% の字でも LAST が欠けない幅。
-    text_style::drawText (g, stopped ? "LAST" : "NOW", layout.timeLabels.withLeft (layout.timeLabels.getRight() - endWidth),
+    const bool frozen = stopped || holding;
+    const int endWidth = frozen ? 48 : 24; // 300% の字でも LAST が欠けない幅。
+    text_style::drawText (g, frozen ? "LAST" : "NOW", layout.timeLabels.withLeft (layout.timeLabels.getRight() - endWidth),
                 juce::Justification::centredRight);
     paintHover (g, layout, loudnessPlot, history, axis, hoveredIndex, scale, showsBand,
                 sampleRate);

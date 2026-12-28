@@ -1,4 +1,5 @@
 #include "ReferenceRuntimeV2Controller.h"
+#include "ReferenceIdleWatch.h"
 #include "../HyphaThreadName.h"
 #include "ReferenceDevicePagePreparation.h"
 #include "ReferenceMetricRuntime.h"
@@ -425,6 +426,7 @@ namespace hypha::reference_audition
                 && sourceVerification.check.wait_for (std::chrono::seconds (0)) != std::future_status::timeout;
             if (! fading && !prepared && (selectionWaits || sourceChecked || untilPoll-- <= 0))
             {
+                if (! quietNow) quietStamp = idleLibraryStamp (root, juce::Time::getMillisecondCounterHiRes()); // 読む前の印
                 refreshWorkspace (configuration, juce::Time::currentTimeMillis());
                 if (versionComparison && workspace != nullptr)
                     versionIdentifier.prepare (root, *workspace, juce::Time::currentTimeMillis());

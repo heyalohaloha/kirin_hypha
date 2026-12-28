@@ -258,6 +258,14 @@ inline void verifyCurrentSaveHistoricalOpenAndCompareStaySeparate()
     view.setAutoSnapshot (current);
     KIRIN_REQUIRE (view.currentAutoComparison() && view.currentAutoComparison()->revision != displayedRevision
         && sameHistoricalCopyOffer (27, 27));
+    // A rolling SOUND value keeps the generation a saved notice is tied to; losing the offer does not.
+    view.restoreMeasureMode (1);
+    view.setMeasureFilePresentation (91);
+    const auto sound = view.measureFileModeGeneration();
+    view.setMeasureFilePresentation (92);
+    KIRIN_REQUIRE (view.acceptsMeasureFilePresentation (92) && view.measureFileModeGeneration() == sound);
+    view.setMeasureFilePresentation (0);
+    KIRIN_REQUIRE (view.measureFileModeGeneration() != sound);
 }
 
 inline void verifyMeasurePanel()
@@ -402,8 +410,6 @@ inline void verifyMeasurePanel()
     KIRIN_REQUIRE (! view.showFinishedSound (13, meter));
     view.restoreMeasureMode (2);
     KIRIN_REQUIRE (! save->isVisible() && ! view.acceptsMeasureFilePresentation (10));
-    view.setMeasureStatusCaption ("Measurement is not ready. Use SOUND to check incoming audio");
-    KIRIN_REQUIRE (read().contains (juce::String::fromUTF8 (u8"測定の準備を確認できません")) && ! read().contains ("not ready"));
     measure_face::SignalSnapshot bounded; // a floor bound follows the reason; the reason is still translated
     bounded.status = juce::String::fromUTF8 (u8"PARTIAL NEED PINK  < −144 dBFS");
     view.setSignalSnapshot (bounded);

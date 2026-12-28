@@ -84,7 +84,7 @@ inline std::vector<Notice> notices()
     for (const char* text : { "LISTEN not started. Press LISTEN again", "Choose the PRE first", "Rounds setting could not be saved",
         "Mono / stereo only", "Use mono or stereo. Retry when ready.",
         "Check POST setup and retry", "PRE not running; choose again", "PRE is multi-mono: insert it as stereo",
-        "Select PRE again", "LISTEN ended; POST plays",
+        "LISTEN ended; POST plays",
         "MATCH failed; try again", "MATCH over 24 dB. Check levels", "Timing not confirmed. Retry MATCH", "Signal too weak. Check input levels", "No MATCH: the window changed.\nPlay the passage again.", "POST back to normal", "MATCH off: original levels", "MATCH on",
         "Press RETURN first", "Returning POST to normal, then LISTEN", "Returning POST to normal, then BLIND", "BLIND did not start; A/B continues", "PRE over TP ceiling", "PRE held: latency changed", "AUTO on: within 0.5 dB",
         "AUTO off", "AUTO stopped while hidden. Retry", "AUTO at TP ceiling: PRE 12.3 dB quieter", "AUTO 6 dB from MATCH: PRE 12.3 dB quieter", "AUTO 6 dB from MATCH: PRE 12.3 dB louder", "AUTO at 24 dB: PRE 12.3 dB quieter", "AUTO at 24 dB: PRE 12.3 dB louder", "Delay compensation is off in Pro Tools",

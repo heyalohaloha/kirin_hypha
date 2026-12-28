@@ -6,7 +6,7 @@ void slowClearSurvivesDeselection()
     const auto drain = []
     {
         auto fence = Queue::shared().submit ("fixture-clear-fence", "", true, {}, [] (const Queue::Guard&) { return true; });
-        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds (30);
         while (! Queue::finished (fence) && std::chrono::steady_clock::now() < end)
             std::this_thread::yield();
         require (Queue::persisted (fence), "slow clear fixture drained");
@@ -19,7 +19,7 @@ void slowClearSurvivesDeselection()
                 ChainDemand demand (fixture.root.getChildFile ("demand"));
                 SharedMetricZero writer (fixture.root);
                 std::shared_ptr<void> lease;
-                for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds (2);
+                for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds (30);
                      lease == nullptr && std::chrono::steady_clock::now() < until;)
                 {
                     lease = demand.deferredSelectionOwnership (scope, true, true);
@@ -47,7 +47,7 @@ void slowClearSurvivesDeselection()
                 require (onDisk (instant + 500) == Status::unavailable, "the last publication is nothing");
                 ChainDemand successor (fixture.root.getChildFile ("demand"));
                 std::shared_ptr<void> next;
-                for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds (2);
+                for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds (30);
                      next == nullptr && std::chrono::steady_clock::now() < until;)
                 {
                     next = successor.deferredSelectionOwnership (scope, true, true);

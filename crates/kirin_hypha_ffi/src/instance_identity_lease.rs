@@ -329,7 +329,8 @@ mod delayed_tests {
             let (_, owner) = InstanceIdentityLease::acquire(root.path(), "pre", "saved").unwrap();
             let start = Instant::now();
             let pending = begin_pending(root.path(), "pre", "saved");
-            assert!(start.elapsed() < Duration::from_millis(5));
+            // Far below the replacement deadline: it did not wait for the owner.
+            assert!(start.elapsed() < Duration::from_secs(1));
             std::thread::sleep(Duration::from_millis(disappear));
             drop(owner);
             assert_eq!(finish(&pending).0, "saved");

@@ -221,7 +221,7 @@ juce::String View::footerStatusText() const
             return complete; // SIGNAL has no persisted saved-state receipt in this view.
     }
     // SOUND の図が鳴っている音を描いている間は、LEVEL 側の計測がまだ空でも「待機中」と言わない。
-    if (measureLiveSelected() && ! showingFinishedSound && measureSoundSnapshot.count > 0
+    if (measureLiveSelected() && ! showingFinishedSound && measureSoundSnapshot.count > 0 && heldSoundResult() == 0
         && observatoryFrame.signal_state != KIRIN_SIGNAL_STATE_BYPASSED)
         return "LIVE";
     if (! frameAvailable || observatoryFrame.meter.state == KIRIN_METER_SESSION_EMPTY)

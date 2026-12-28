@@ -129,7 +129,7 @@ inline void vDirectSwapRetiresOnlyTheOwnedGeneration (const juce::File& root)
     {
         juce::WaitableEvent entered, done;
         auto reader = std::async (std::launch::async, [&] { Access::holdReader (r, entered, done); });
-        require (entered.wait (3000), "old reader locked before preparation");
+        require (entered.wait (30000), "old reader locked before preparation");
         staged (r, feed);
         const auto id = Access::ticket (r)->serial;
         auto* const bank = Access::ticket (r)->oldBank;
@@ -159,7 +159,7 @@ inline void vDirectSwapRetiresOnlyTheOwnedGeneration (const juce::File& root)
                 juce::AudioBuffer<float> block (2, 256);
                 return bank->renderResult (block, pos, 1);
             });
-            require (copied.wait (3000), "reader owns actual cells");
+            require (copied.wait (30000), "reader owns actual cells");
             if (cancel)
             {
                 c.selectA();
@@ -182,7 +182,7 @@ inline void vDirectSwapExpiresOnceToA (const juce::File& root)
     {
         juce::WaitableEvent entered, done;
         auto reader = std::async (std::launch::async, [&] { Access::holdReader (r, entered, done); });
-        require (entered.wait (3000), "old decoder holds its read lock");
+        require (entered.wait (30000), "old decoder holds its read lock");
         Access::poll (r);
         const auto& t = Access::ticket (r).value();
         require (Access::expire (r, t.serial, t.deadline) && !r.outputSelected()

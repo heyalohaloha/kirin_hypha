@@ -289,8 +289,9 @@ bool measuredLoad (juce::Graphics& g, const presentation::Context& c,
     const auto& b = snap.results[snap.results.front().reference == "P50" ? 1 : 0];
     if (a.reference != "P50" || b.reference != "P99" || ! a.matches (snap.selection) || ! b.matches (snap.selection)
         || ! a.supportsPlot() || ! b.supportsPlot() || a.metric != b.metric || a.trial != b.trial
-        || a.revision != b.revision || a.focus != b.focus || a.bins.size() != b.bins.size() || a.focus >= a.bins.size()
-        || box.getHeight() < 32 || a.bins.size() > static_cast<std::size_t> (box.getHeight() / 32)) return invalid();
+        || a.revision != b.revision || a.focus != b.focus || a.bins.size() != b.bins.size() || a.focus >= a.bins.size()) return invalid();
+    if (box.getHeight() < 32 || a.bins.size() > static_cast<std::size_t> (box.getHeight() / 32)) // room, not the measurement
+    { label (g, c, i18n::tr ("The figure does not fit here. Enlarge the window."), box, muted, 17, juce::Justification::centred); return true; }
     const auto valid = [] (const SampleBin& low, const SampleBin& high) {
         return inRange (low, true) && inRange (high, true) && validValue (low.post)
             && validValue (high.post) && *low.post > 0. && *low.post <= *high.post;

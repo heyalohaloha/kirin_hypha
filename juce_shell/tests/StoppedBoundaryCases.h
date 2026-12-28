@@ -100,7 +100,7 @@ inline void verifyStoppedBoundaryCases()
         for (auto order : {BoundaryResume::postFirst,BoundaryResume::preFirst,BoundaryResume::both})
             verifyBoundaryCase (base, "ef1c2a4e-bbbb-4c8e-9d2b-0a1b2c3d4e5f", ms, order, false, true);
     StalledEndpoints expired (base, "ef1c2a4e-cccc-4c8e-9d2b-0a1b2c3d4e5f");
-    expired.play (110); require (expired.wasReady, "expired rig ready");
+    expired.playUntilPressable(); require (expired.wasReady, "expired rig ready");
     wait_cause::endpointLatch.take();
     const auto end = expired.clock.nanos() + 10100000000ULL;
     while (expired.clock.nanos() < end) expired.block (false);

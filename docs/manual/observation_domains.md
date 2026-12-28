@@ -94,11 +94,14 @@ includes about 3 s after the last sound; the newest run (*) is shown large at th
 M maximum in LUFS as the main value, and earlier runs follow, newest first), signed **SHARP**, or three absolute
 **LIVE** facts. Only the selected optional analyzer runs.
 
-![TIME HISTORY: M, S and TP over 30 seconds, with PLR, correlation and PSR below](../media/readme/time.jpg)
+![TIME HISTORY: M, S and True Peak over 30 seconds, with PSR below](../media/readme/time.jpg)
+
+This picture is from an earlier version. The current screen does not show the PLR and CORR it contains; read PLR on LEVEL and CORR on SPACE.
+
+S is the thick line and M a thinner, fainter line of the same colour (M is not drawn at 100%). The colour is gold for POST, grey-beige for PRE and cyan for Δ. True Peak is an ivory line, the highest value of the last 3 seconds. POST and PRE also show a −1 dBTP line, with a small triangle where the trace starts to go over it.
 
 TIME's PSR has its own target and cutoff: it automatically shows Δ for a selected pair, while the
-main POST/Δ choice still controls M, S, TP, PLR and CORR. TIME PLR belongs to its completed
-100 ms point and uses that point's processed prefix; it does not include later pending input. A comparison that is waiting or expired
+main POST/Δ choice still controls M, S and True Peak. A comparison that is waiting or expired
 keeps the Δ label and its reason. It does not silently become POST. Current values expire from the
 original 100 ms slot's completion: absolute readings last 400 ms. Matched LEVEL/TIME readings
 remain active for less than 1 s while the same pair, source spans and clock run continue, and
@@ -109,13 +112,13 @@ FREQ uses its own spectrum freshness; LEVEL warming or delayed measurement does 
 that comparison is stopped; it does not ask you to select the same PRE again. A PRE that stops
 while POST continues is shown as inactive. Clearing the selection still reports no matching PRE.
 After a playback boundary, current Δ requires a complete, continuous aperture on both sides:
-400 ms for M, TP and LEVEL CREST, and 3 s for S, PSR and CORR. These LEVEL and TIME
+400 ms for M, TP and LEVEL CREST, and 3 s for S and PSR. These LEVEL and TIME
 readings also work when the DAW omits its optional presentation-latency report.
 Absolute POST observations and Session statistics continue independently. A cumulative PLR
 without equivalent prefix proof stays unavailable in Δ.
 The TIME history range includes its two selected endpoints when retained observations are available.
 Where a retained point covers several observations, the M and S values of POST or PRE are
-energy averages. Δ values, CORR and PSR are arithmetic means. Neither is a new
+energy averages. Δ values and PSR are arithmetic means. Neither is a new
 integrated-loudness measurement. Missing observations are not zero. A retained peak
 remains the maximum of its bucket, even when the mean is quieter.
 

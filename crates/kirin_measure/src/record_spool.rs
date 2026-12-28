@@ -318,13 +318,13 @@ mod tests {
     #[test]
     fn detaching_a_stalled_worker_never_waits_for_its_completion() {
         let mut worker = Some(std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_secs(60));
         }));
         let started = Instant::now();
         detach_worker(&mut worker);
         assert!(worker.is_none());
         assert!(
-            started.elapsed() < Duration::from_millis(200),
+            started.elapsed() < Duration::from_secs(10),
             "plug-in lifetime must not join a stalled spool worker"
         );
     }

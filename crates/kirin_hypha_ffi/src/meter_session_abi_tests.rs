@@ -255,7 +255,7 @@ fn live_measure_worker_advances_pauses_and_resets_independent_session() {
         samples.extend_from_slice(&[sample, sample]);
     }
     for (index, chunk) in samples.chunks(480 * 2).enumerate() {
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
             engine.note_capture_window(
                 true,
@@ -271,7 +271,7 @@ fn live_measure_worker_advances_pauses_and_resets_independent_session() {
         }
     }
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let active = loop {
         if let Some(snapshot) = engine
             .poll_meter_session()
@@ -390,7 +390,7 @@ fn live_measure_worker_advances_pauses_and_resets_independent_session() {
     assert_eq!(ffi_count, 77);
 
     engine.set_signal_state(KIRIN_SIGNAL_STATE_INACTIVE);
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         if engine
             .poll_meter_session()

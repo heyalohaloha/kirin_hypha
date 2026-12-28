@@ -150,6 +150,7 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
     const bool unsupportedCurrentLoudness = unsupported (meter.sample_rate, 1);
     const bool unsupportedSummaryLoudness = unsupported (summaryMeter.sample_rate, 1);
     const auto unsupportedRateText = i18n::tr ("Rate unsupported. Try a 48 kHz project");
+    const auto rateCell = i18n::tr ("Try 48 kHz"); // the same reason where a cell has room for a word only
     const auto maximumBound = cumulativeAvailable && ! unsupportedSummaryTp ? sessionMaximumBoundText (&summaryMeter) : juce::String();
     const auto stoppedPeak = stoppedMaximumCoverage();
     const auto maximumValue = stoppedPeak.value_or (summaryMeter.max_true_peak);
@@ -166,18 +167,19 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
     const bool levelWide = ! includeChannelStrips && ! compact && levelSplit.wide();
     const auto paintCells = [&] (const std::vector<LevelCell>& cells) {
         std::vector<juce::Rectangle<int>> places;
-        if (split == level_split::Form::strip && levelWide)
+        // 多チャンネルの 200% は右の縦のメーターが広く、8 つの枠では字が切れるので 2 行にする。
+        if (split == level_split::Form::strip && (levelWide || area.getWidth() >= 440))
         {
             float total = 0.0f, used = 0.0f;
-            for (const auto& cell : cells) total += stripWeight (cell);
+            for (const auto& cell : cells) total += stripWeight (cell, levelWide, area.getWidth());
             for (const auto& cell : cells)
             {
                 const auto left = area.getX() + juce::roundToInt (area.getWidth() * used / total);
-                used += stripWeight (cell);
+                used += stripWeight (cell, levelWide, area.getWidth());
                 places.push_back (juce::Rectangle<int>::leftTopRightBottom (left, area.getY(),
-                    area.getX() + juce::roundToInt (area.getWidth() * used / total), area.getBottom()).reduced (2));
+                    area.getX() + juce::roundToInt (area.getWidth() * used / total), area.getBottom()).reduced (levelWide ? 2 : 1, 2));
             }
-            paintLevelStrip (g, area, cells, places, family, context);
+            paintLevelStrip (g, area, cells, places, family, context, levelWide);
         }
         else places = levelLinePlaces (area, cells, context, true, g);
         for (std::size_t i = 0; i < places.size(); ++i) metricHelpArea (places[i], cells[i].metric); };
@@ -239,8 +241,9 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
             std::vector<LevelCell> cells;
             for (std::size_t i = 0; i < 4; ++i)
             {
-                const auto value = optionValue (levelDeltaDisplayValue (facts[i]), levelDeltaAvailable);
-                cells.push_back ({ hypha::delta() + names[i], valueText (value, 1, true), units[i], {},
+                const bool rateMissing = i < 2 ? unsupportedCurrentLoudness : i == 2 && unsupportedCurrentTp;
+                const auto value = optionValue (levelDeltaDisplayValue (facts[i]), levelDeltaAvailable && ! rateMissing);
+                cells.push_back ({ hypha::delta() + names[i], valueText (value, 1, true), rateMissing ? "" : units[i], rateMissing ? rateCell : juce::String(),
                                    std::isfinite (value), true, metrics[i] });
             }
             paintCells (cells);
@@ -281,12 +284,15 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
         const std::array<const char*, 4> labels { "M", "S", "TP", "CREST" };
         const std::array<const char*, 4> units { "LU", "LU", "dB", "dB" };
         for (int index = 0; index < 4; ++index)
+        {
+            const bool rateMissing = index < 2 ? unsupportedCurrentLoudness : index == 2 && unsupportedCurrentTp;
             drawMetric (g, metricHelpArea (area.removeFromLeft (area.getWidth() / (4 - index)).reduced (2),
                         std::array { level_metrics::Metric::momentary, level_metrics::Metric::shortTerm,
                             level_metrics::Metric::truePeak, level_metrics::Metric::crest }[(size_t) index]),
                         hypha::delta() + labels[(size_t) index],
-                        optionValue (levelDeltaDisplayValue (values[(size_t) index]), levelDeltaAvailable && !(index == 2 && unsupportedCurrentTp)),
-                        units[(size_t) index], family, context, true, 1, index == 2 && unsupportedCurrentTp ? unsupportedRateText : juce::String());
+                        optionValue (levelDeltaDisplayValue (values[(size_t) index]), levelDeltaAvailable && ! rateMissing),
+                        units[(size_t) index], family, context, true, 1, rateMissing ? unsupportedRateText : juce::String());
+        }
         return;
     }
 
@@ -407,8 +413,8 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
         {
             const bool rateMissing = i < 2 ? unsupportedCurrentLoudness : ! trackStem && unsupportedSummaryLoudness;
             const auto value = optionValue (mainValues[i], mainAvailable[i] && ! rateMissing);
-            cells.push_back ({ level_metrics::label (metricLayout.main[i]), valueText (value, 1, false), mainUnits[i],
-                               rateMissing ? unsupportedRateText : ! trackStem && i == 2 && iProcessedOnly ? soFar : juce::String(),
+            cells.push_back ({ level_metrics::label (metricLayout.main[i]), valueText (value, 1, false), rateMissing ? "" : mainUnits[i],
+                               rateMissing ? rateCell : ! trackStem && i == 2 && iProcessedOnly ? soFar : juce::String(),
                                std::isfinite (value), true, metricLayout.main[i] });
         }
         for (std::size_t i = 0; i < 5; ++i)
@@ -423,10 +429,10 @@ void View::paintLevel (juce::Graphics& g, juce::Rectangle<int> area,
             const bool bounded = ! rateMissing && maximum && maximumBound.isNotEmpty();
             auto note = metric == level_metrics::Metric::psr ? songText + " dB" : juce::String();
             if ((i == 4 && lraProcessedOnly) || (trackStem && i == 3 && iProcessedOnly)) note = soFar;
-            if (rateMissing) note = unsupportedRateText;
+            if (rateMissing) note = rateCell;
             auto shown = bounded ? maximumBound : valueText (value, 1, false);
             if (warming) { shown = hypha::emDash(); note = warmingLra (observatoryFrame); }
-            cells.push_back ({ level_metrics::label (metric), shown, warming ? "" : supportUnits[i], note,
+            cells.push_back ({ level_metrics::label (metric), shown, warming || rateMissing ? "" : supportUnits[i], note,
                                bounded || std::isfinite (value),
                                metric == level_metrics::Metric::truePeak && split == level_split::Form::line, metric, warming,
                                bounded ? maximumBound : juce::String(), compact });

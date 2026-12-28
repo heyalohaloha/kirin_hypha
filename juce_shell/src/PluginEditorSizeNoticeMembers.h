@@ -33,6 +33,12 @@
     void followAuditionRefusal (std::uint64_t intent);
     double refusalUntil = 0.0;
     juce::String refusalShown; // 足元に出した断りの字（次の押しで下げる）
+    // 自動の知らせは、足元の断りを上書きせず、断りが終わってから出す。
+    juce::String noticeAfterRefusal;
+    bool refusalOnStatus() const { return refusalHeld() && refusalShown.isNotEmpty() && toastText == refusalShown; }
+    bool showFollowupNotice (const juce::String& english);
+    void sayNoticeAfterRefusal (double now);
+    void noteMeasureFileSaved (const hypha::measure_file::MeasureFileWorker::Intent&); // PluginEditorHelpLine.cpp
     std::uint64_t refusalIntent = 0;
     bool refusalIntentWaiting = false;
    #if ! KIRIN_HYPHA_PRE_DISPLAY

@@ -33,6 +33,7 @@ inline void verifyCrowdedSessionKeepsMeasuring (hypha::signal_product::EndpointI
     require (offers() == admitted - 1, "the process admits 64 pairs, and the next one is refused");
     first.through = true;
     for (int i = 0; i < 110; ++i) round (i);
+    first.untilPressable (round);
     require (first.wasReady && first.pressOnceReady (1), "one of 64 pairs starts AUTO");
     Word previous = 0, sequence = 1;
     int results = 0;

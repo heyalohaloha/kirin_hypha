@@ -245,15 +245,13 @@ const APPROVED_FAMILIES: &[ApprovedFamily] = &[
         u07_evidence: "accept/REAL_1227/U07/STUDIOPRO-MAC-AU/SUPERVISOR-JUDGE.tsv",
         u07_sha256: "0b10d57d85e3cdf29c152b307e9ba6c54535f20a950f88669c93d0f73791ecb5",
     },
-    // No judgement on the released Pro Tools yet: the pending file says what is missing, and the
-    // public table says Checking (scripts/check_stopped_rows_pending.mjs).
     ApprovedFamily {
         family: HostFamily::ProTools,
         wrapper: Wrapper::Aax,
         exact_scope: None,
         platform: Some(HostPlatform::MacOs),
-        u07_evidence: "docs/release/1.1.60-stopped-rows-pending.tsv",
-        u07_sha256: "a7bfc637c184e5edc83b6ca660c3089d64c6d7d9573ee661bea77773f02b16f2",
+        u07_evidence: "accept/REAL_1227/U07/PROTOOLS-MAC-AAX/SUPERVISOR-JUDGE.tsv",
+        u07_sha256: "38e445502b6e70c54e7276213fe0bfaf8c0401fd615a17b931d00c7dd4582042",
     },
 ];
 

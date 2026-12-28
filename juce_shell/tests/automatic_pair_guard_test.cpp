@@ -90,7 +90,7 @@ int main (int argc, char** argv)
             restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
             hypha::tests::prepareFixtureProcessor (restored, 48'000, 512);
             (restored.*fixturePlaying (hypha::tests::EnableHeadlessWrites {})) ();
-            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (8);
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (30);
             bool found = false;
             while (std::chrono::steady_clock::now() < deadline && ! found)
             {

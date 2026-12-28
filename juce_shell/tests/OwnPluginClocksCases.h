@@ -323,6 +323,7 @@ inline void verifyThrough (EndpointIdentity id, std::int64_t preAhead, const cha
         require (pair.pre.ownPluginClock() && pair.post.ownPluginClock(), "Sonar is known by its name at once");
     }
     for (int i = 0; i < 300; ++i) round (i);
+    pair.untilPressable (round);
     const bool separate = preAhead != 0 || sonar || studioAu;
     require ((kirin_hypha_product_own_clocks_v1() == 1) == (separate && ! sonar && ! studioAu)
              && pair.pre.ownPluginClock() == separate && pair.post.ownPluginClock() == separate,

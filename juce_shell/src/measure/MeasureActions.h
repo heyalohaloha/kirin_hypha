@@ -233,13 +233,13 @@ private:
     void changedMeasureChoice()
     {
         if (! measureDisclosureBlocked && onActionNotice)
-            onActionNotice (i18n::tr ("The choice changed. Press again."));
+            refuseAction (i18n::tr ("The choice changed. Press again."));
     }
     void changingMeasureMode()
     {
         const auto& status = autoPresented() ? measurement.automatic.status : measurement.signal.status;
         if (! measureDisclosureBlocked && onActionNotice && measure_face::asksAfterQuiet (measure_face::stepWords (status)))
-            onActionNotice (i18n::tr ("Mode changed. Start the checks again."));
+            refuseAction (i18n::tr ("Mode changed. Start the checks again."));
     }
     void adoptMeasureChoice (std::uint8_t mode)
     {
@@ -403,7 +403,7 @@ private:
         const auto revision = measureFileModeRevision;
         if (menu.getNumItems() < (field == 0 ? 1 : 2))
         {
-            if (onActionNotice) onActionNotice (i18n::tr (field == 1 ? "No other frequency in this plan"
+            if (onActionNotice) refuseAction (i18n::tr (field == 1 ? "No other frequency in this plan"
                 : field == 3 ? "No other waveform in this plan" : "No other plan"));
             return;
         }

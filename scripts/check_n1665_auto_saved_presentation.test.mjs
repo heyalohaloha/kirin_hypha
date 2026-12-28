@@ -6,8 +6,13 @@ const src = p=>readFileSync(new URL('../juce_shell/src/'+p,import.meta.url),'utf
 test('only the existing completed ordinary JSON and CSV receipt may set the current AUTO badge',()=>{
   const f=src('PluginEditorFeedback.cpp');
   const entry=f.split('void KirinHyphaEditor::serviceMeasureFileWrite()')[1];
-  assert.match(entry,/if \(measureSavedNotice\.showForWrite \(done->code, intent\.automatic, intent\.destination, done->receipt\)\)[\s\S]{0,350}intent\.automatic && done->code == KIRIN_MEASURE_FILE_WRITTEN[\s\S]{0,110}noteCurrentAutoFileWritten \(intent\.presentation, intent\.authority\)/);
-  assert.equal(entry.split('noteCurrentAutoFileWritten').length,2);
+  assert.match(entry,/if \(! moved && measureSavedNotice\.showForWrite \(done->code, intent\.automatic, intent\.destination, done->receipt\)\)\s+\{\s+if \(done->code == KIRIN_MEASURE_FILE_WRITTEN\) noteMeasureFileSaved \(intent\);/);
+  // A write that ended while another tab was open is the same proven write.
+  assert.match(entry,/if \(moved && done->code == KIRIN_MEASURE_FILE_WRITTEN && ! done->receipt\.publicationUncertain\)\s+\{ noteMeasureFileSaved \(intent\);/);
+  assert.equal(entry.split('noteMeasureFileSaved').length,3);
+  const note=src('PluginEditorHelpLine.cpp').split('void KirinHyphaEditor::noteMeasureFileSaved')[1].split(/\n\}\n/)[0];
+  assert.match(note,/if \(! intent\.automatic\) return;\s+processorRef\.noteCurrentAutoFileWritten \(intent\.presentation, intent\.authority\);\s+observatoryView\.setSavedAutoFilePresentation \(processorRef\.savedAutoFileFor \(intent\.presentation\)\);/);
+  assert.doesNotMatch(f,/noteCurrentAutoFileWritten/);
   assert.match(entry,/intent\.modeGeneration != observatoryView\.measureFileModeGeneration\(\)/);
   const memory=src('MeasureProcessorFileExports.h');
   assert.match(memory,/measureModePreference\(\) == 0 && measureFilePresentation\(\) == token/);

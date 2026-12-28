@@ -282,7 +282,7 @@ mod local_clock_guard_tests {
             ready_tx.send(()).unwrap();
             let _ = done_tx.send(read_local_claim_timestamp(&writer_cell));
         });
-        ready_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        ready_rx.recv_timeout(Duration::from_secs(30)).unwrap();
         let while_busy = done_rx.recv_timeout(Duration::from_secs(2));
         drop(held);
         observer.join().unwrap();

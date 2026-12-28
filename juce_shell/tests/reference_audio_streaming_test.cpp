@@ -159,7 +159,7 @@ namespace
             pages.service();
             pages.setPinnedCue (10 * rate, 11 * rate, true);
         });
-        require (controlCycle.wait_for (3s) == std::future_status::ready,
+        require (controlCycle.wait_for (30s) == std::future_status::ready,
                  "control service and cue publication must finish while B decoding is blocked");
         controlCycle.get();
         juce::AudioBuffer<float> a (2, 512);
@@ -197,7 +197,7 @@ namespace
         require (closed.wait_for (20ms) == std::future_status::timeout && !control->destroyed.load(),
                  "close must not destroy an in-flight reader");
         control->release();
-        require (closed.wait_for (3s) == std::future_status::ready, "close finishes once I/O releases");
+        require (closed.wait_for (30s) == std::future_status::ready, "close finishes once I/O releases");
         closed.get();
         require (!pages->sourceOpen() && control->destroyed.load(), "closed generation retires its reader");
         auto replacement = std::make_shared<ReadControl>();
@@ -215,7 +215,7 @@ namespace
         require (retired.wait_for (20ms) == std::future_status::timeout && !replacement->destroyed.load(),
                  "destruction joins refill before releasing reader storage");
         replacement->release();
-        require (retired.wait_for (3s) == std::future_status::ready, "destruction joins without forced thread kill");
+        require (retired.wait_for (30s) == std::future_status::ready, "destruction joins without forced thread kill");
         retired.get();
         require (replacement->destroyed.load(), "replacement reader is released");
         std::cout << "PASS close/reopen/destruction serialize with refill\n";

@@ -96,7 +96,7 @@ void Component::configureCheckPage()
     detailsButton.setTooltip ("Show or hide details without changing the sound or comparison.");
     detailsButton.onClick = [this]
     {
-        if (standardCheckChart() && detailsOpen && ! listeningCheck())
+        if (chartMenuEntry())
         {
             openCompactChartMenu();
             return;
@@ -180,8 +180,9 @@ void Component::syncCheckPage (bool blindSession)
     syncSelectionControl (checkChooser, choices, vPage ? versionTab : group != nullptr ? group->checkId : juce::String {});
     unavailable::set (checkChooser, ! choices.empty(), "Nothing to choose yet");
     checkChooser.setVisible ((page && ! groups.empty()) || (vPage && versionDetailsOpen));
-    const bool chartEntry = standardCheckChart() && detailsOpen && ! listeningCheck();
-    detailsButton.setButtonText (chartEntry ? (i18n::tr ("Chart") + " " + juce::String::charToString (0x25be)) : "DETAILS");
+    const bool chartEntry = chartMenuEntry();
+    detailsButton.setButtonText (chartEntry ? i18n::tr ("Chart") : juce::String ("DETAILS"));
+    detailsButton.getProperties().set ("opens_menu", chartEntry); // the button draws the menu arrow itself
     juce::String chartTitle = i18n::tr ("Chart");
     if (chartEntry && juce::isPositiveAndBelow (current.checkChartIndex, static_cast<int> (current.viewBindings.size())))
         chartTitle += ": " + compactChartName (current.viewBindings[static_cast<size_t> (current.checkChartIndex)]);
@@ -193,7 +194,7 @@ void Component::syncCheckPage (bool blindSession)
     }
     detailsButton.setTitle (chartEntry ? chartTitle : juce::String ("Details"));
     detailsButton.setTooltip (chartEntry ? chartTitle : juce::String ("Show or hide details without changing the sound or comparison."));
-    detailsButton.setVisible (page || vPage || compactCheck);
+    detailsButton.setVisible (page || vPage || compactCheck || chartEntry);
     detailsButton.setToggleState (vPage ? versionDetailsOpen : detailsOpen, juce::dontSendNotification);
     // V を鳴らしていなくても、WHOLE と同じ位置合わせの gain（同じ区間の音量差）で合わせて比べる（鳴らしていれば実際の
     // gain）。2026-10-04 まで V を鳴らさないと「音量未調整」で 4 帯域が「—」だった。

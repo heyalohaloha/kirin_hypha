@@ -71,12 +71,12 @@ juce::String Component::compactChartName (const juce::String& binding)
 
 bool Component::compactChartOffset() const
 {
-    return standardCheckChart() && detailsOpen && current.followA && ! current.checks.empty() && ! listeningCheck();
+    return chartMenuEntry() && current.followA && ! current.checks.empty();
 }
 
 void Component::openCompactChartMenu()
 {
-    if (! standardCheckChart() || ! detailsOpen || listeningCheck() || compactChartMenuActive
+    if (! chartMenuEntry() || compactChartMenuActive
         || (pageCurrent && ! pageCurrent (current.comparisonSlot))) return;
     juce::PopupMenu menu;
     menu.setLookAndFeel (&hypha::kirin_popup::appearance());
@@ -87,7 +87,7 @@ void Component::openCompactChartMenu()
     for (int index = 0; index < count; ++index)
         menu.addItem (index + 1, compactChartName (bindings[static_cast<size_t> (index)]),
                       true, current.checkChartIndex == index);
-    if (count > 0) menu.addSeparator();
+    if (count > 0 && (compactChartOffset() || standardCheckChart())) menu.addSeparator();
     const auto epoch = ++chartMenuEpoch;
     if (compactChartOffset())
     {
@@ -105,9 +105,9 @@ void Component::openCompactChartMenu()
         row->value.onClick = [invoke] { invoke (3); };
         row->ahead.onClick = [invoke] { invoke (4); };
         menu.addCustomItem (adjustChartOffset, std::move (row));
-        menu.addSeparator();
+        if (standardCheckChart()) menu.addSeparator();
     }
-    menu.addItem (closeChartDetails, i18n::tr ("Close Details"));
+    if (standardCheckChart()) menu.addItem (closeChartDetails, i18n::tr ("Close Details"));
     const juce::Component::SafePointer<Component> self (this);
     compactChartMenuActive = true;
     const auto chosen = [self, checkId, cueId, bindings, count, epoch] (int result)
@@ -115,7 +115,7 @@ void Component::openCompactChartMenu()
         if (self == nullptr || self->chartMenuEpoch != epoch) return;
         self->compactChartMenuActive = false;
         self->chartOffsetValue = nullptr;
-        if (! self->standardCheckChart() || ! self->detailsOpen || self->listeningCheck()
+        if (! self->chartMenuEntry()
             || self->current.checkId != checkId || self->current.cueId != cueId || self->current.viewBindings != bindings
             || (self->pageCurrent && ! self->pageCurrent (self->current.comparisonSlot))) return;
         if (result == closeChartDetails)

@@ -35,7 +35,7 @@ const Entry entries[] = {
     { "Reset offset", u8"位置を 0 にリセット" },
     { "Move ahead", u8"早める" },
     { "Close Details", u8"詳細を閉じる" },
-    { "Chart", u8"グラフ" },
+    { "Chart", u8"Chart" },
     { ". Adjust offset here: %1", u8"。オフセットの調整もここ：%1" },
     { "chorus", u8"サビ" },
     { "the whole song", u8"曲全体" },

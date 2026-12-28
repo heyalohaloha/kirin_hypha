@@ -69,7 +69,7 @@ bool KirinHyphaEditor::keyPressed (const juce::KeyPress& key)
     if (! result.assigned) return false;
     if (! heldShortcutKeys.press (press.key, key.getKeyCode())) return true;  // the same press, repeating
     if (result.binding != nullptr) performShortcut (result.binding->command);
-    else showActionNotice (result.refusal);
+    else showActionRefusal (result.refusal);
     return true;
 }
 

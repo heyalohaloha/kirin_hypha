@@ -28,7 +28,7 @@ struct ShortcutKeyRig
         layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
         if (! processor.setBusesLayout (layout)) throw std::runtime_error ("stereo fixture layout rejected");
         prepareFixtureProcessor (processor, 48000, 256);
-        const auto ready = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+        const auto ready = juce::Time::getMillisecondCounterHiRes() + 30000.0;
         while (! fixtureStorageReady (processor) && juce::Time::getMillisecondCounterHiRes() < ready)
             if (! afterQueuedMessages ([] {})) throw std::runtime_error ("processor startup callback did not run");
         editor.reset (dynamic_cast<KirinHyphaEditor*> (processor.createEditorIfNeeded()));

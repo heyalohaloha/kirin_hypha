@@ -130,6 +130,7 @@ struct ThirdTrackScene
     {
         pair->through = true;
         for (int i = 0; i < 115; ++i) round (i);
+        pair->untilPressable ([this] (int i) { round (i); });
         require (pair->wasReady && pair->press (1), "a third-track scene starts AUTO");
         for (int i = 0; i < 600 && pair->preOut == 0.0f && ! pair->wasRevoked; ++i)
         {

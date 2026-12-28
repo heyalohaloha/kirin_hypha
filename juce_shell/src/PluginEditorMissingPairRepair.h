@@ -44,5 +44,5 @@ void KirinHyphaEditor::handleFooterAction()
         comparisonActionAfterGeneration = comparisonObservedGeneration;
         nameField.setModelName (processorRef.pairDisplayName());
     }
-    else showToast ("PRE choice changed. Open the PRE list again.");
+    else showRefusal ("PRE choice changed. Open the PRE list again.");
 }

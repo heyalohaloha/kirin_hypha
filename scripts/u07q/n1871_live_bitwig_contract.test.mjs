@@ -4,7 +4,7 @@ test('normal approved family table is exactly the twelve frozen rows',()=>{
  const s=read('crates/kirin_measure/src/measure_probe_qualification.rs');
  const a=s.indexOf('const APPROVED_FAMILIES:');
  const table=s.slice(a,s.indexOf('\n];',a)+3);
- assert.equal(createHash('sha256').update(table).digest('hex'),'75c9175c47f2ed5b961aee54c734305ad75e0730bb5d880313b5e58665a387f2');
+ assert.equal(createHash('sha256').update(table).digest('hex'),'a38d2acc214bb436922939eb1017f827635486c44204c559a59679e080676310');
  assert.equal((table.match(/ApprovedFamily \{/g)||[]).length,12);
  assert.match(s,/#\[cfg\(feature = "u07q"\)\]\s*pub fn qualification_pair/);
  const privateLane=s.slice(s.indexOf('pub fn qualification_pair'));

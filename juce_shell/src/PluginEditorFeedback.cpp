@@ -9,14 +9,11 @@
 #include "HyphaMeasureLocalFile.h"
 #include "HyphaMeasureOpenPlatform.h"
 #include "MeasureBackupEditorService.h"
-
-
 void KirinHyphaEditor::showToast (const juce::String& msg) { showToast (msg, {}); }
-
 void KirinHyphaEditor::showToast (const juce::String& msg, hypha::live_compare_ui::NamedMatchToastScope scope)
 {
     namedMatchToastScope = scope;
-    automaticPairNotice = false;
+    automaticPairNotice = false; noticeAfterRefusal.clear(); // a newer notice replaces a waiting one
     comparisonNoticeReason = KIRIN_COMPARISON_REASON_NONE;
     toastUntil = nowSecs() + 3.0; // TOAST_DURATION_SECS
     toastText = msg;
@@ -147,7 +144,6 @@ bool KirinHyphaEditor::automaticNoticeMayShow() const
 
 void KirinHyphaEditor::cancelMeasureResultFile()
 {
-    measureFileWorker.retire();
     const auto request = measureFileRequest;
     measureFileRequest = measureFileChosenPresentation = 0;
     if (request != 0) processorRef.cancelMeasureFile (request);
@@ -220,6 +216,7 @@ void KirinHyphaEditor::chooseMeasureResultFile (std::uint64_t presentation)
 {
     const auto showing = isVisible() && (getPeer() == nullptr || isShowing());
     using hypha::measure_file::SavePress;
+    if (isPost && showing && measureFileWorker.busy()) showActionNotice ("Saving the result. Wait until it finishes.");
     const auto press = hypha::measure_file::savePress (isPost, showing,
         informationBlockedByBlind(), measureFileRequest != 0 || measureFileWorker.busy(),
         observatoryView.acceptsMeasureFilePresentation (presentation));
@@ -336,20 +333,23 @@ void KirinHyphaEditor::serviceMeasureFileWrite()
    #if ! KIRIN_HYPHA_PRE_DISPLAY && ! defined (KIRIN_HYPHA_U07Q)
     serviceMeasureBackupUi();
    #endif
+    // The answer waits in the worker while nobody can read it (a hidden window, BLIND).
+    if (! isVisible() || (getPeer() != nullptr && ! isShowing()) || informationBlockedByBlind()) return;
     auto done = measureFileWorker.take();
     if (! done) return;
     const auto& intent = done->intent;
-    const auto showing = isVisible() && (getPeer() == nullptr || isShowing());
-    if (! showing || ! observatoryView.measurePanelVisible() || informationBlockedByBlind()
+    // A confirmed write is reported even after the mode, tab or pair moved on; only its notice differs.
+    const bool moved = ! observatoryView.measurePanelVisible()
         || intent.modeGeneration != observatoryView.measureFileModeGeneration()
-        || ! hypha::live_compare::Authority::sameSettledTicket (intent.authority, processorRef.restoreOrPairTicket()))
-        return;
+        || ! hypha::live_compare::Authority::sameSettledTicket (intent.authority, processorRef.restoreOrPairTicket());
+    if (moved && done->code == KIRIN_MEASURE_FILE_WRITTEN && ! done->receipt.publicationUncertain)
+    { noteMeasureFileSaved (intent); showActionNotice (hypha::measure_file::writeNotice (done->code, intent.automatic)); return; }
     if (done->receipt.publicationUncertain)
     {
         showActionRefusal (hypha::i18n::tr (hypha::measure_open::SavedResultNotice::missingReceiptText));
         return;
     }
-    if (done->occupied || (done->destinationIssue && hypha::measure_file::isNameTaken (done->destinationIssue)))
+    if (! moved && (done->occupied || (done->destinationIssue && hypha::measure_file::isNameTaken (done->destinationIssue))))
     {
         measureSavedModeGeneration = intent.modeGeneration;
         measureSavedAuthority = intent.authority;
@@ -366,19 +366,14 @@ void KirinHyphaEditor::serviceMeasureFileWrite()
     }
     measureSavedModeGeneration = intent.modeGeneration;
     measureSavedAuthority = intent.authority;
-    if (measureSavedNotice.showForWrite (done->code, intent.automatic, intent.destination, done->receipt))
+    if (! moved && measureSavedNotice.showForWrite (done->code, intent.automatic, intent.destination, done->receipt))
     {
-        feedbackStrip.faults.resolvedSave();
-        if (intent.sound) observatoryView.markFinishedSoundSaved (intent.presentation);
-        if (intent.automatic && done->code == KIRIN_MEASURE_FILE_WRITTEN)
-        {
-            processorRef.noteCurrentAutoFileWritten (intent.presentation, intent.authority);
-            observatoryView.setSavedAutoFilePresentation (processorRef.savedAutoFileFor (intent.presentation));
-        }
+        if (done->code == KIRIN_MEASURE_FILE_WRITTEN) noteMeasureFileSaved (intent);
+        else { feedbackStrip.faults.resolvedSave(); if (intent.sound) observatoryView.markFinishedSoundSaved (intent.presentation); }
         layoutMeasureSavedNotice();
         measureSavedNotice.toFront (false);
     }
-    else if (hypha::measure_open::SavedResultNotice::reportedSave (done->code, intent.automatic))
+    else if (! moved && hypha::measure_open::SavedResultNotice::reportedSave (done->code, intent.automatic))
         showActionRefusal (hypha::i18n::tr (hypha::measure_open::SavedResultNotice::missingReceiptText));
     else if (intent.sound)
         showActionRefusal (hypha::i18n::tr (hypha::measure_file::soundSaveFailure (done->code,

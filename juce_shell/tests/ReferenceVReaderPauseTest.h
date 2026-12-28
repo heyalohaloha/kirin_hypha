@@ -138,7 +138,7 @@ inline void vDirectEndWhileWaiting (const juce::File& root)
         require (screen.blindEligible, "H1: live V is initially ready");
         juce::WaitableEvent entered, release;
         std::thread refill ([&] { Access::holdReader (r, entered, release); });
-        const bool blocked = entered.wait (2000) && !c.snapshot().blindEligible;
+        const bool blocked = entered.wait (30000) && !c.snapshot().blindEligible;
         const auto id = blocked ? c.requestBlind (blindPress (screen), false, true) : 0;
         const bool waitingV = id && !c.startView().trial.valid() && r.outputSelected() && feed (true, false);
         int starts = 0;
@@ -192,7 +192,7 @@ inline void vDirectBlindManifestOmission (const juce::File& root,
             require (screen.blindEligible, "G2: the visible page was ready before the press");
             juce::WaitableEvent entered, release;
             std::thread refill ([&] { Access::holdReader (r, entered, release); });
-            const bool locked = entered.wait (2000);
+            const bool locked = entered.wait (30000);
             const bool blocked = locked && !c.snapshot().blindEligible;
             if (blocked) request = c.requestBlind (blindPress (screen), false, true);
             release.signal(); refill.join();

@@ -20,17 +20,17 @@ void KirinHyphaEditor::requestBlindStart()
     if (blindRunning()) return;
     if (observatoryDomain == hypha::observatory::Domain::reference)
     {
-        showActionNotice (referenceView.requestVersionBlind());
+        showActionRefusal (referenceView.requestVersionBlind());
         return;
     }
     // The host can prepare after the last editor tick. Check the processor again on this press.
     if (processorRef.isRecording())
-        showActionNotice ("Finish Record before PRE / POST Blind");
+        showActionRefusal ("Finish Record before PRE / POST Blind");
     else if (! isPost || ! processorRef.localBlindProductSupported())
-        showActionNotice (processorRef.stereoWorkflowsSupported() ? "Try BLIND again when POST is ready"
+        showActionRefusal (processorRef.stereoWorkflowsSupported() ? "Try BLIND again when POST is ready"
                                                                   : "Use mono or stereo. Retry when ready.");
     else if (const auto* reason = liveCompareEntryRefusal (true); *reason != 0)
-        showActionNotice (reason);
+        showActionRefusal (reason);
     else
         openLiveBlind();
 }

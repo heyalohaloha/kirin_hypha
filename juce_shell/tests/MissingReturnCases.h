@@ -10,7 +10,7 @@ inline void verifyMissingReturn (hypha::signal_product::EndpointIdentity id, uns
     StalledEndpoints pair (id, project);
     pair.through = true;
     pair.silentChannels = silent;
-    pair.play (110);
+    pair.playUntilPressable();
     require (pair.wasReady && pair.press (1), "missing return: a real take starts");
     const auto action = pair.post.currentUserActionId();
     const auto from = pair.clock.nanos();

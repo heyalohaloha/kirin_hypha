@@ -24,6 +24,7 @@ struct StalledEndpoints
     std::int64_t preAhead {};
     float preOut {};
     bool wasReady {}, wasRevoked {}, through {};
+    int readyBlocks {}; // in a row, up to the latest block
     // A chain that drops channels (bit 0 left, bit 1 right), a constant input to
     // POST in place of the chain, and the loudest sample POST let out.
     unsigned silentChannels {};
@@ -108,6 +109,7 @@ struct StalledEndpoints
             const bool answered = post.inspectCurrent (state);
             wasReady = answered && state.ready;
             wasRevoked = ! answered || state.revoked;
+            readyBlocks = wasReady ? readyBlocks + 1 : 0;
         }
         if (own) clock.advanceBlock (told.frames, h.rate);
         render += told.frames;
@@ -115,6 +117,15 @@ struct StalledEndpoints
     // Blocks with a window tick every five of them, as a plug-in timer gives.
     void play (int blocks)
     { for (int i = 0; i < blocks; ++i) { if (i % 5 == 0) tick(); block(); } }
+    // PRE's answer reaches the offer through the pair's own reader thread. On a loaded machine the test
+    // clock can be through a fixed number of blocks before that thread ran once (hosted macOS, 2026-12-28).
+    // So the blocks go on, now with real time, until the offer has stood ready for the second a press needs.
+    bool pressable() const { return Word (readyBlocks) * Word (told.frames) * 4 > Word (postId.host.rate) * 5; }
+    template <typename Round> void untilPressable (Round&& round)
+    { for (int i = 0; i < 4000 && ! pressable(); ++i) { stoppedRealTime(); round (i); }
+      require (pressable(), "the offer stands ready for the second a press needs"); }
+    void playUntilPressable()
+    { play (110); untilPressable ([this] (int i) { if (i % 5 == 0) tick(); block(); }); }
     // The window does not answer; audio does.
     void stall (int milliseconds)
     { for (const auto end = clock.nanos() + Word (milliseconds) * 1000000ULL; clock.nanos() < end;) block(); }
@@ -139,7 +150,7 @@ inline void verifyN1860AutoOwnerHandoff (hypha::signal_product::EndpointIdentity
     StalledEndpoints pair (describedStopped(id, "Logic Pro", "AUHostVersion 0x000c0400", 1),
                            "2f1c2a4e-bbbb-4c8e-9d2b-0a1b2c3d4e7b");
     pair.through = true;
-    pair.play(110);
+    pair.playUntilPressable();
     require(pair.wasReady && pair.pressOnceReady (1), "N1860 real AUTO start");
     Word previousRun = 0;
     unsigned distinct = 0;
@@ -172,7 +183,7 @@ inline void verifyStalledWindow (hypha::signal_product::EndpointIdentity id)
     const auto described = describedStopped (id, "Logic Pro", "AUHostVersion 0x000c0400", 1);
     {
         StalledEndpoints pair (described, "1f1c2a4e-aaaa-4c8e-9d2b-0a1b2c3d4e5f");
-        pair.play (110);
+        pair.playUntilPressable();
         require (pair.wasReady, "offer ready");
         const auto offer = pair.post.currentActionGeneration();
         for (const int gone : { 2500, 9000 })
@@ -181,7 +192,7 @@ inline void verifyStalledWindow (hypha::signal_product::EndpointIdentity id)
             require (! pair.wasRevoked && pair.post.currentActionGeneration() == offer,
                      "a waiting offer outlives a stalled window");
             require (! pair.press (1), "nothing starts on evidence from before the stall");
-            pair.play (110);
+            pair.playUntilPressable();
             require (pair.wasReady && pair.post.currentActionGeneration() == offer,
                      "the same offer can be pressed again after the window came back");
         }
@@ -196,7 +207,7 @@ inline void verifyStalledWindow (hypha::signal_product::EndpointIdentity id)
     }
     {
         StalledEndpoints pair (described, "2f1c2a4e-bbbb-4c8e-9d2b-0a1b2c3d4e5f");
-        pair.play (110);
+        pair.playUntilPressable();
         require (pair.wasReady, "offer ready");
         pair.stall (10100);
         require (pair.wasRevoked, "ten seconds without the window still end the offer");
@@ -204,7 +215,7 @@ inline void verifyStalledWindow (hypha::signal_product::EndpointIdentity id)
     {
         // Only the POST read its host again: the press is accepted, the PRE must not begin.
         StalledEndpoints pair (described, "3f1c2a4e-cccc-4c8e-9d2b-0a1b2c3d4e5f");
-        pair.play (110);
+        pair.playUntilPressable();
         pair.stall (2500);
         pair.read (false);
         for (int i = 0; i < 60; ++i) { if (i % 5 == 0) pair.read (false); pair.block(); }

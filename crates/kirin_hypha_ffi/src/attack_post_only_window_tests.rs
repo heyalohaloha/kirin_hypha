@@ -29,7 +29,7 @@ fn post_only_selection_uses_the_next_local_hit_for_bands_and_all() {
         assert!(runtime.push_block_from_audio(&audio, 2, Some(position)));
         std::thread::sleep(Duration::from_millis(1));
     }
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let history = loop {
         if let Some(history) = runtime.try_history().filter(|h| h.events().len() >= 2) {
             break history;

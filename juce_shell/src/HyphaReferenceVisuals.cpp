@@ -404,8 +404,9 @@ void paintOne (juce::Graphics& g, juce::Rectangle<float> area,
 
 size_t visibleViewIndex (const State& state, presentation::Context context, size_t index)
 {
-    if (state.separateComparisons && state.comparisonSlot == 2 && state.checkDetailsOpen
-        && context.density == observatory::Density::standard && ! state.viewBindings.empty())
+    if (state.separateComparisons && state.comparisonSlot == 2 && ! state.viewBindings.empty()
+        && (context.density == observatory::Density::observatory
+            || (state.checkDetailsOpen && context.density == observatory::Density::standard)))
         return static_cast<size_t> (juce::jlimit (0, static_cast<int> (std::min<size_t> (3, state.viewBindings.size())) - 1, state.checkChartIndex));
     return index;
 }
@@ -413,7 +414,7 @@ size_t visibleViewIndex (const State& state, presentation::Context context, size
 size_t visibleViews (const State& state, presentation::Context context)
 {
     const auto count = std::min<size_t> (3, state.viewBindings.size());
-    return state.separateComparisons && state.comparisonSlot == 2 && (! state.checkDetailsOpen || context.density == observatory::Density::standard)
+    return state.separateComparisons && state.comparisonSlot == 2 && (! state.checkDetailsOpen || context.density == observatory::Density::standard || context.density == observatory::Density::observatory)
         ? std::min<size_t> (1, count) : count;
 }
 

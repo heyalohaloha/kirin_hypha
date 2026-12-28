@@ -128,9 +128,12 @@ void KirinHyphaEditor::refreshPairPreview (bool demand)
                     absoluteView.clearSnapshot();
                    #endif
                     nameField.setModelName (processorRef.pairDisplayName());
-                    showToast (name.isNotEmpty() ? "Paired with PRE  " + name : juce::String ("Paired with PRE"));
-                    automaticPairNotice = true;
-                    automaticPairNoticeId = id;
+                    if (! refusalOnStatus()) // the name field already says it; the refusal stays its six seconds
+                    {
+                        showToast (name.isNotEmpty() ? "Paired with PRE  " + name : juce::String ("Paired with PRE"));
+                        automaticPairNotice = true;
+                        automaticPairNoticeId = id;
+                    }
                     updateFeedback (nowSecs(), false, {});
                     return;
                 }

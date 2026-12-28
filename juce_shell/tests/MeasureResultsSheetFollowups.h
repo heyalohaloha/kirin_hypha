@@ -215,6 +215,26 @@ inline bool resumeChosen()
     }
     return ok;
 }
+// A finished list with one item missing names that, whatever cause was noted as its last lease closed.
+inline bool finishedWithGaps()
+{
+    using namespace measure_face;
+    at = "finished with gaps";
+    bool ok = true;
+    for (const auto cause : { signal_product::wait_cause::Cause::none, signal_product::wait_cause::Cause::requestChanged })
+        for (const bool finished : { true, false })
+        {
+            ResultRecord record;
+            record.automatic = real_run_1223::view();
+            record.automatic.stage = finished ? SessionStage::complete : SessionStage::stopped;
+            record.automatic.status = finished ? "PARTIAL 1" : "STOP";
+            record.automatic.endCause = std::uint8_t (cause);
+            const auto first = autoResultSheet (record).lines.front().cells[0];
+            const bool gaps = first.contains (japaneseNow() ? juce::String::fromUTF8 (u8"一部の項目") : juce::String ("Some items"));
+            if (gaps != finished) ok = fail ((finished ? "finished: " : "stopped: ") + first);
+        }
+    return ok;
+}
 // sky40 7. The difference column names its own unit.
 inline bool differenceUnits()
 {
@@ -454,6 +474,7 @@ inline bool verify()
     ok = numbersBeforeGuidance() && ok;
     ok = partialEverywhere() && ok;
     ok = resumeChosen() && ok;
+    ok = finishedWithGaps() && ok;
     ok = differenceUnits() && ok;
     ok = listWords() && ok;
     ok = signs() && ok;

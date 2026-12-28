@@ -109,12 +109,12 @@ DAWを停止してから、POSTの **MEASURE** でつないだPREを選びます
 
 SIGNALは **試験音の計画** の **計画** で内容を選び、**波形** と周波数を決めます。
 
-停止中のAUTO・SIGNALを始められるのは、次の組です。MacのPro Tools（AAX）は確認中です。
+停止中のAUTO・SIGNALを始められるのは、次の組です。
 
 - Logic Pro（AU、macOS 14.2以降）
 - Studio Pro（MacのAUとVST3、WindowsのVST3）
 - REAPER（MacとWindowsのVST3）
-- Pro Tools（AAX、Windows）
+- Pro Tools（MacとWindowsのAAX。MacはmacOS 14.2以降）
 - Cubase・Sonar（WindowsのVST3）
 - Live・Bitwig Studio（MacのVST3）
 

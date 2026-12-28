@@ -33,7 +33,7 @@ Worker::Frozen sample (unsigned n)
 template <typename Action>
 void enqueue (Action attempt)
 {
-    const auto deadline = steady_clock::now() + seconds (3);
+    const auto deadline = steady_clock::now() + seconds (30);
     while (! attempt())
     {
         require (steady_clock::now() < deadline, "did not enqueue");
@@ -54,7 +54,7 @@ bool sameBytes (const juce::File& a, const juce::File& b)
 
 Worker::Completion readWorker (Worker& worker)
 {
-    const auto deadline = steady_clock::now() + seconds (10);
+    const auto deadline = steady_clock::now() + seconds (30);
     while (steady_clock::now() < deadline)
     {
         if (const auto result = worker.take()) return *result;

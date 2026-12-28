@@ -252,9 +252,13 @@ void KirinHyphaEditor::timerCallback()
     if (! observatoryView.measureLiveSelected() || filePresentation == 0)
         observatoryView.setMeasureFilePresentation (filePresentation);
     observatoryView.setSavedAutoFilePresentation (processorRef.savedAutoFileFor (filePresentation));
+    observatoryView.refreshOpenResultSheet();
     const auto currentResult = observatoryView.acceptsMeasureFilePresentation (filePresentation);
     if (measureFileRequest != 0 && (! currentResult || measureFileChosenPresentation != filePresentation))
+    {
         cancelMeasureResultFile();
+        if (measureMayDisclose) showActionRefusal ("Not saved: the display changed. Save again.");
+    }
     // Explanation only. The processor remains the sole admission authority.
     const auto signalBlock = [&] () -> juce::String {
         if (! isPost) return "BLOCKED POST";
@@ -428,6 +432,11 @@ void KirinHyphaEditor::timerCallback()
         refusalShown = toastText;
         endRefusal();
     }
+    // "Waiting for PRE and POST" and "Stopping" end with their stage, not only with their three seconds.
+    if (toastText.isNotEmpty()
+        && ((toastText == hypha::i18n::tr (hypha::measure_face::MeasureLayout::acceptedRequest()) && observatoryView.measureConfirmed())
+            || ((toastText == "Stopping AUTO" || toastText == "SIGNAL stop requested") && ! observatoryView.measureUnderWay())))
+        toastUntil = 0.0, toastText.clear();
     updateHelpLine();
     refreshKeysList();
     refreshUpdateChecking();

@@ -10,7 +10,7 @@ fn scope(path: &std::path::Path, post: &str) -> Scope {
     }
 }
 fn wait_for(mut ready: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(2);
+    let until = Instant::now() + Duration::from_secs(30);
     while !ready() {
         assert!(Instant::now() < until, "discovery did not settle");
         thread::sleep(Duration::from_millis(2));

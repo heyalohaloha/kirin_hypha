@@ -122,11 +122,16 @@ namespace hypha::spectrum_geometry
     // カーソルの読みの札は図の中に出す（上の釦と RAW・SHAPE・凡例の行に重ねない）。
     // 指の読みの札は図の上端に置く（中ほどの線を隠さない）。指している間だけ角の凡例を覆う。
     // POST だけの図は上の釦が 1 段なので、比べる図より高い所から始まる。
+    constexpr float plotLegendRow = 22.0f;
+
     inline float readoutTop (float scale, bool absolute = false) noexcept
     {
         if (viewOnly (scale)) return 17.0f * scale;
-        return (absolute ? (float) (ui_contract::spectrumChannelModeTop + ui_contract::spectrumChannelModeHeight + 5) * scale
-                         : curveHeaderHeight (scale)) + 3.0f * scale;
+        // 差の図は中央の 0 dB の線が読む所。200% は図が低いので、帯は上端に置き、中央へ下げない。
+        if (! absolute) return curveHeaderHeight (scale) + 3.0f * scale;
+        // POST だけの図の一番上の行は単位・線の名と右の「0 dBFS」。値の帯はその下に出して、字を隠さない。
+        return (float) (ui_contract::spectrumChannelModeTop + ui_contract::spectrumChannelModeHeight + 5) * scale
+            + juce::jmax (3.0f * scale, plotLegendRow);
     }
 
     inline juce::Rectangle<float> readoutBoundsFor (juce::Rectangle<float> plot,

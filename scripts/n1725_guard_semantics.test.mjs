@@ -35,6 +35,7 @@ struct View{
  std::function<void(const char*)> onActionNotice=[this](const char*){++notice;};
  std::function<void(uint8_t)> onMeasureModeChanged=[this](uint8_t){++changed;};
  std::function<void(int)> onPlanChange=[this](int){++planned;};
+ void refuseAction(const char* why){onActionNotice(why);}
  bool measureBusy(){return busy;}
  void changedMeasureChoice(){}
  bool autoPresented(){return displayedMeasureMode==0;}

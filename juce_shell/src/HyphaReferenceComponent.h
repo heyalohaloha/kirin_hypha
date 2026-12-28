@@ -353,7 +353,7 @@ public:
             ? reference_audition::VisualViewChoice { current.visualTimeline->binding.source->sourceFileSha256,
                 range.getStart(), range.getEnd(), comparisonView.selectionFollowsPlayback(), false } : reference_audition::VisualViewChoice {};
     }
-    bool standardCheckChart() const noexcept { return checkPage() && presentationContext.density == observatory::Density::standard; }
+    bool standardCheckChart() const noexcept { return checkPage() && presentationContext.density == observatory::Density::standard; }  bool singleChartCheck() const noexcept { return presentationContext.referenceCheck && presentationContext.density == observatory::Density::observatory && ! checkPage(); } bool chartMenuEntry() const { return ! listeningCheck() && ((standardCheckChart() && detailsOpen) || (singleChartCheck() && ! isBlindSession (current.blindPhase) && ! current.viewBindings.empty())); } // 200% の C も 150% と同じ「図」の一覧
     bool denseStatusCChart() const noexcept
     {
         return standardCheckChart() && (statusRowHeight() > 24 || (! guideShown && checkFooterHeight() > 0));

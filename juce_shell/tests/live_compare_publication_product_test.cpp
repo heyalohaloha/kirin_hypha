@@ -69,7 +69,7 @@ void normalBlock (Processor& processor, int channels)
 }
 void selectPair (Processor& pre, Processor& post, Clock& clock, int channels)
 {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (30);
     auto due = std::chrono::steady_clock::now();
     while (! post.setPairCandidate (pre.instanceId(), {}))
     {

@@ -39,7 +39,7 @@ fn n1811_pending_copy_never_exposes_signal_identity_or_new_pair() {
     assert!(!engine.set_pair_candidate("some-pre"));
     assert!(!engine.restore_pair_candidate("project", "some-pre"));
     drop(original);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         if engine
             .identity

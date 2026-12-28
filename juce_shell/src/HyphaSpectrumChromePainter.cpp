@@ -202,11 +202,17 @@ namespace
         if (state.midSideObservation)
         {
             g.setColour (COL_SPECTRUM_MID.withAlpha (0.98f));
-            text_style::drawText (g, "MID", juce::Rectangle<float> { outerPlot.getX(), legendTop,
+            // 図の枠に字が触れないように、ほかの表示の角の名と同じだけ内側へ置く。
+            const auto legendLeft = outerPlot.getX() + 7.0f;
+            for (const auto offset : { 0.0f, 42.0f })
+                spectrum_corner_key::backing (g, { legendLeft + scaled (offset) - 3.0f, legendTop,
+                            scaled (offset > 0.0f ? 36.0f : 30.0f), scaled ((float) ui_contract::spectrumLegendHeight) });
+            g.setColour (COL_SPECTRUM_MID.withAlpha (0.98f));
+            text_style::drawText (g, "MID", juce::Rectangle<float> { legendLeft, legendTop,
                         scaled (36.0f), scaled ((float) ui_contract::spectrumLegendHeight) }
                         .toNearestInt(), juce::Justification::centredLeft);
             g.setColour (COL_SPECTRUM_SIDE.withAlpha (0.98f));
-            text_style::drawText (g, "SIDE", juce::Rectangle<float> { outerPlot.getX() + scaled (42.0f),
+            text_style::drawText (g, "SIDE", juce::Rectangle<float> { legendLeft + scaled (42.0f),
                         legendTop, scaled (42.0f),
                         scaled ((float) ui_contract::spectrumLegendHeight) }.toNearestInt(),
                         juce::Justification::centredLeft);
@@ -214,7 +220,7 @@ namespace
             {
                 g.setColour (COL_TEXT_SECONDARY);
                 text_style::drawText (g, "TILT " + slope,
-                    outerPlot.withTrimmedLeft (scaled (92.0f)).withY (legendTop)
+                    outerPlot.withTrimmedLeft (scaled (92.0f) + 7.0f).withY (legendTop)
                         .withHeight (scaled (ui_contract::spectrumLegendHeight)).toNearestInt(), juce::Justification::centredLeft);
             }
             return;
@@ -444,9 +450,14 @@ void paint (juce::Graphics& g,
                 g.setColour (COL_SPECTRUM_POST.withAlpha (0.78f));
                 const auto row = plot.reduced (5.0f, 3.0f).toNearestInt();
                 const auto line = juce::roundToInt (std::ceil (g.getCurrentFont().getHeight())) + 2;
-                text_style::drawText (g, "0 dBFS", row.withHeight (line), juce::Justification::centredRight, false);
-                text_style::drawText (g, hypha::display_number::fixedAscii (-range, 0),
-                                      row.withTop (row.getBottom() - line), juce::Justification::centredRight, false);
+                const auto font = g.getCurrentFont();
+                const auto endLabel = [&] (const juce::String& text, juce::Rectangle<int> at) {
+                    const auto width = juce::roundToInt (std::ceil (text_style::shownWidth (font, text))) + 4;
+                    spectrum_corner_key::backing (g, at.withLeft (at.getRight() - width).toFloat());
+                    g.setColour (COL_SPECTRUM_POST.withAlpha (0.78f));
+                    text_style::drawText (g, text, at, juce::Justification::centredRight, false); };
+                endLabel ("0 dBFS", row.withHeight (line));
+                endLabel (hypha::display_number::fixedAscii (-range, 0), row.withTop (row.getBottom() - line));
             }
             // SHAPE with no energy says so in the legend row already.
             if (! spectrum_painter::anyBand (told) && (! state.shapeObservation || spectrum_painter::anyBand (state.deltaValid)))

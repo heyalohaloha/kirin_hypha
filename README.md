@@ -57,12 +57,16 @@ your processing chain and POST after it. POST shows its own readings or the diff
 | Studio Pro | Mac, AU | Not checked / 未確認 | Yes / 始められる |
 | Studio Pro | Mac, VST3 | Not checked / 未確認 | Yes / 始められる |
 | Studio Pro | Windows, VST3 | Completed / 通した | Yes / 始められる |
-| Pro Tools | Mac (macOS 14.2+), AAX | Checking / 確認中 | Checking / 確認中 |
+| Pro Tools | Mac (macOS 14.2+), AAX | Not checked / 未確認 | Yes / 始められる |
 | Pro Tools | Windows, AAX | Completed / 通した | Yes / 始められる |
 | Bitwig Studio | Mac, VST3 | Completed / 通した | Yes / 始められる |
 | Ableton Live | Mac, VST3 | Completed / 通した | Yes / 始められる |
 
-Status for 1.1.60: the third column records runs that included pre-release test builds. The fourth is where the release lets AUTO and SIGNAL start. Rows marked Checking are not yet counted as supported. / 1.1.60の状況：3列目の確認には、公開前の試験版を含みます。4列目は、公開の版でAUTO・SIGNALを開始できる組です。「確認中」の行は、対応表に含めていません。
+Status for 1.1.60: the third column records runs that included pre-release test builds. The fourth is where the release lets AUTO and SIGNAL start. / 1.1.60の状況：3列目の確認には、公開前の試験版を含みます。4列目は、公開の版でAUTO・SIGNALを開始できる組です。
+
+Not checked on Mac: saving an Ableton Live set or a Bitwig Studio project with Hypha in it, then opening it again.
+
+Macで確かめていない事：Hyphaを挿したAbleton LiveとBitwig Studioのプロジェクトを、保存して開き直す動作です。
 
 For a new AUTO or SIGNAL run, stop the DAW and press Start when offered for the current route. In POST, open **MEASURE**, choose **AUTO** (QUICK: 34 items, about 7 minutes; FULL: 184 items, about 30) or **SIGNAL**, and press Start only when it is available for the current route. Use SOUND for live playback. A retained SIGNAL result can be viewed during playback; that does not start another measurement.
 
@@ -154,6 +158,8 @@ verified matching observations.
 
 ## What you can do
 
+The screenshots in this section are from an earlier version; current screens differ in some details.
+
 <table>
 <tr>
 <td width="50%" valign="top">
@@ -171,10 +177,10 @@ any frequency.
 </tr>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/media/readme/time.jpg" alt="TIME HISTORY: momentary and short-term loudness and true peak, with PLR, correlation and PSR below">
+<img src="docs/media/readme/time.jpg" alt="TIME HISTORY: momentary and short-term loudness and true peak, with PSR below">
 <br><b>What changed over time</b> · TIME / HISTORY<br>
-Follow momentary and short-term loudness and true peak, with PLR, correlation and PSR as
-supporting readings.
+Follow short-term and momentary loudness and true peak, with PSR in its own row below. (The
+picture is from an earlier version and also shows PLR and CORR, which this view no longer shows.)
 </td>
 <td width="50%" valign="top">
 <img src="docs/media/readme/space.jpg" alt="SPACE: stereo trace, L/R balance, correlation and the mono sum">

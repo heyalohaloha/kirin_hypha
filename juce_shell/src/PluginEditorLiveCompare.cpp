@@ -216,7 +216,7 @@ bool KirinHyphaEditor::refreshLiveCompare()
     if (liveBlindOpen) return false; // no identity-bearing notices or gain labels in Blind
     bool newFault = false;
     if (liveCompareFinishingSeen && ! status.finishing)
-        showToast ("POST back to normal");
+        showFollowupNotice ("POST back to normal");
     liveCompareFinishingSeen = status.finishing;
     liveCompareMatched = status.matched;
     liveCompareLimited = status.matchLimited;
@@ -246,19 +246,19 @@ bool KirinHyphaEditor::refreshLiveCompare()
     const bool guardTripped = processorRef.takeLiveCompareGuardTrip();
     if (guardTripped && sessionObserved)
     {
-        showToast (hypha::live_compare_ui::namedRecovery (status));
+        showFollowupNotice (hypha::live_compare_ui::namedRecovery (status));
         newFault = true;
     }
     else if (status.interrupted && ! liveCompareInterruptSeen && sessionObserved)
     {
-        showToast (hypha::live_compare_ui::namedRecovery (status));
+        showFollowupNotice (hypha::live_compare_ui::namedRecovery (status));
         newFault = true;
     }
     liveCompareInterruptSeen = status.interrupted;
     // A format change, a changed pair or a closed PRE ended the session without END: say so.
     if (liveCompareActiveSeen && ! status.active && ! status.finishing)
     {
-        showToast (hypha::live_compare_ui::namedRecovery (status));
+        showFollowupNotice (hypha::live_compare_ui::namedRecovery (status));
         newFault = true;
     }
     liveCompareActiveSeen = status.active && ! status.finishing;

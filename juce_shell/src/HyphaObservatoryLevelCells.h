@@ -12,8 +12,15 @@ struct LevelCell
 };
 
 // 帯の幅の割り。MAX TP は「dBTP 以上」が入る幅をいつも持つ（下限の間だけ広げると他が動くため）。
-inline float stripWeight (const LevelCell& cell)
+// 200% の窓（幅 600）は、どの欄も 11 px の字が入る幅に割る。
+inline float stripWeight (const LevelCell& cell, bool wide, int width)
 {
+    if (! wide)
+        return cell.metric == level_metrics::Metric::psr ? 78.0f : cell.major ? 59.0f
+             : cell.metric == level_metrics::Metric::loudnessRange ? 61.0f // 「あと 60 秒」
+             : cell.metric == level_metrics::Metric::maximumTruePeak ? 58.0f
+             : cell.metric == level_metrics::Metric::truePeak ? 47.0f : 42.0f;
+    if (width < 700 && cell.metric == level_metrics::Metric::psr) return 1.4f; // 多チャンネルの 300%：「SONG 13.5 dB」
     return cell.major || cell.metric == level_metrics::Metric::maximumTruePeak ? 1.45f : 1.0f;
 }
 
@@ -21,13 +28,13 @@ using maximum_peak_display::boundWidth;
 using maximum_peak_display::steadyBoundWidth;
 
 inline void cellNumber (juce::Graphics& g, const LevelCell& cell, juce::Font font, bool prefix,
-                        juce::Rectangle<float> area, juce::Justification place)
+                        juce::Rectangle<float> area, juce::Justification place, int digits = 3)
 {
-    const auto wanted = steadyBoundWidth (font, cell.lower, prefix);
+    const auto wanted = steadyBoundWidth (font, cell.lower, prefix, digits);
     font = bounded_text::fitFont (font, area.getWidth(), wanted);
     g.setColour (COL_OBSERVATORY_VALUE);
     g.setFont (labelFont (font, font.getHeight()));
-    maximum_peak_display::paintNumber (g, font, cell.value, cell.lower, prefix, area, place);
+    maximum_peak_display::paintNumber (g, font, cell.value, cell.lower, prefix, area, place, digits);
 }
 
 inline float cellTextWidth (const juce::Font& font, const juce::String& text)
@@ -48,11 +55,11 @@ inline float warmingWidth (const juce::Font& font, const juce::String& text)
 }
 
 // The width a reading may grow to, so the figures beside it, and its own decimal point, never move.
-inline float steadyWidth (const juce::Font& font, const LevelCell& cell)
+inline float steadyWidth (const juce::Font& font, const LevelCell& cell, int digits = 3)
 {
     const auto shown = cellTextWidth (font, cell.value);
     return cell.warming ? shown
-        : juce::jmax (shown, cellTextWidth (font, maximum_peak_display::steadyTemplate (cell.value, cell.unit, cell.signedUnit || cell.value.startsWithChar ('-') || cell.value.startsWithChar ('+'))));
+        : juce::jmax (shown, cellTextWidth (font, maximum_peak_display::steadyTemplate (cell.value, cell.unit, cell.signedUnit || cell.value.startsWithChar ('-') || cell.value.startsWithChar ('+'), digits)));
 }
 
 inline void cellText (juce::Graphics& g, const juce::String& text, juce::Font font, juce::Colour colour,
@@ -101,40 +108,42 @@ struct LevelInlineReading
     juce::String label, value, unit;
 };
 
-// 帯（300% 以上）: 名・値・単位の 3 段の面を 1 列に。M・S・I は広く大きい字。
+// 帯: 名・値・単位の 3 段の面を 1 列に。M・S・I は広く大きい字。200% も同じ並びで、字と余白だけを詰める。
 inline void paintLevelStrip (juce::Graphics& g, juce::Rectangle<int> area, const std::vector<LevelCell>& cells,
                              const std::vector<juce::Rectangle<int>>& places, ExperienceFamily family,
-                             presentation::Context context)
+                             presentation::Context context, bool wide)
 {
     juce::ignoreUnused (area);
-    const auto name = labelFont (labelFont (context, typography::TextRole::metricLabel, typography::Composition::facts), 15.0f);
+    const float line = wide ? 18.0f : 15.0f, majorHeight = wide ? 36.0f : 17.0f, minorHeight = wide ? 22.0f : 13.5f;
+    constexpr int digits = 2; // 普段の 2 桁の値を枠の中央に置く。3 桁ぶんを空けると右の縁へ寄る。
+    const auto name = labelFont (labelFont (context, typography::TextRole::metricLabel, typography::Composition::facts), wide ? 15.0f : 11.0f);
     const auto number = monoFont (context, typography::TextRole::secondaryValue, typography::Composition::facts);
     for (std::size_t i = 0; i < cells.size(); ++i)
     {
         const auto& cell = cells[i];
         drawPanel (g, places[i], family);
-        auto inner = places[i].reduced (4, 2).toFloat();
-        cellText (g, cell.name, name, COL_TEXT_TERTIARY, inner.removeFromTop (18.0f), juce::Justification::centred);
-        const auto bottom = inner.removeFromBottom (18.0f);
+        auto inner = places[i].reduced (wide ? 4 : 2, wide ? 2 : 1).toFloat();
+        cellText (g, cell.name, name, COL_TEXT_TERTIARY, inner.removeFromTop (line), juce::Justification::centred);
+        const auto bottom = inner.removeFromBottom (line);
         const auto note = cell.note.isEmpty() ? cell.unit
             : cell.metric == level_metrics::Metric::psr || cell.unit.isEmpty() ? cell.note : cell.unit + " " + i18n::tr (cell.note);
         if (cell.lower.isNotEmpty())
         {
             const auto unit = labelFont (context, typography::TextRole::unit, typography::Composition::facts);
-            const auto shown = maximum_peak_display::appearance (cell.unit, cell.lower, unit, bottom.getWidth());
+            const auto shown = maximum_peak_display::appearance (cell.unit, cell.lower, unit, wide ? bottom.getWidth() : 0.0f); // 200% は日英とも値の前の ≥
             g.setColour (COL_TEXT_TERTIARY);
             g.setFont (labelFont (unit, unit.getHeight()));
             maximum_peak_display::paintUnit (g, shown.unit, cell.lower, bottom, juce::Justification::centred);
-            cellNumber (g, cell, labelFont (number, 22.0f), shown.prefix, inner, juce::Justification::centred);
+            cellNumber (g, cell, labelFont (number, minorHeight), shown.prefix, inner, juce::Justification::centred, wide ? digits : 1);
             continue;
         }
         // LRA の準備中は残りの秒が読む値（数字の段・行と同じく値の色）。
         cellText (g, note, name, cell.warming ? COL_OBSERVATORY_VALUE : COL_TEXT_TERTIARY, bottom,
                   juce::Justification::centred);
-        const auto base = labelFont (number, cell.major ? 36.0f : 22.0f);
-        const auto valueFont = bounded_text::fitFont (base, inner.getWidth(), steadyWidth (base, cell));
+        const auto base = labelFont (number, cell.major ? majorHeight : minorHeight);
+        const auto valueFont = bounded_text::fitFont (base, inner.getWidth(), steadyWidth (base, cell, digits));
         cellText (g, cell.value, valueFont, cell.have ? COL_OBSERVATORY_VALUE : COL_MUTED,
-                  maximum_peak_display::steadyArea (inner, cellTextWidth (valueFont, cell.value), steadyWidth (valueFont, cell)),
+                  maximum_peak_display::steadyArea (inner, cellTextWidth (valueFont, cell.value), steadyWidth (valueFont, cell, digits)),
                   juce::Justification::centred);
     }
 }

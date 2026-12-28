@@ -13,7 +13,7 @@ test('positive save enums without an original writer receipt never show success 
 });
 test('a claimed write without proof is distinct from a proven failure', () => {
   const editor = read('src/PluginEditorFeedback.cpp');
-  assert.match(editor, /showForWrite \(done->code, intent.automatic, intent.destination, done->receipt\)[\s\S]*?else if \(hypha::measure_open::SavedResultNotice::reportedSave \(done->code, intent.automatic\)\)\s*showActionRefusal \(hypha::i18n::tr \(hypha::measure_open::SavedResultNotice::missingReceiptText\)\);\s*else if \(intent.sound\)/);
+  assert.match(editor, /showForWrite \(done->code, intent.automatic, intent.destination, done->receipt\)[\s\S]*?else if \(! moved && hypha::measure_open::SavedResultNotice::reportedSave \(done->code, intent.automatic\)\)\s*showActionRefusal \(hypha::i18n::tr \(hypha::measure_open::SavedResultNotice::missingReceiptText\)\);\s*else if \(intent.sound\)/);
   const queue = editor.slice(editor.indexOf('const auto state = processorRef.freezeMeasureFile'), editor.indexOf('void KirinHyphaEditor::serviceMeasureFileWrite'));
   assert.match(queue, /measureFileWorker.submit[\s\S]*?return;/);
   assert.doesNotMatch(queue, /showForWrite|show.*Saved/);

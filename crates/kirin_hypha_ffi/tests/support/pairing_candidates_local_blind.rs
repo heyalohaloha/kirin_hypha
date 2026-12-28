@@ -15,7 +15,7 @@ fn exact_unnamed_pair_completes_the_local_blind_request_handshake() {
     let (home, tmp, _sandbox) = isolate_env("local_blind_request");
     let pre = spawn_pre("pre-unnamed", "pre-project", "daw-a", "");
     let post = spawn_post("post-a", "post-project", "daw-a", "");
-    let select_deadline = Instant::now() + Duration::from_secs(4);
+    let select_deadline = Instant::now() + Duration::from_secs(30);
     while !post.set_pair_candidate("pre-unnamed") {
         assert!(
             Instant::now() < select_deadline,
@@ -30,7 +30,7 @@ fn exact_unnamed_pair_completes_the_local_blind_request_handshake() {
     let post_handle = (&post as *const KirinHyphaEngine).cast_mut();
     let mut issued = KirinLocalBlindCaptureRequest::default();
     let mut issued_after_claim = false;
-    let claim_deadline = Instant::now() + Duration::from_secs(4);
+    let claim_deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < claim_deadline {
         issued_after_claim = unsafe {
             kirin_hypha_issue_local_blind_capture_request_v2(

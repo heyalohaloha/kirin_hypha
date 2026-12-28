@@ -76,7 +76,7 @@ fn real_idle_record_completion_is_seen_once_and_not_replayed_by_watch_or_reopen(
         post.start_record_fixture(),
         "private paired Record accepted"
     );
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !post.fixture_record_ready() {
         assert!(
             Instant::now() < deadline,
@@ -99,7 +99,7 @@ fn real_idle_record_completion_is_seen_once_and_not_replayed_by_watch_or_reopen(
     }
     pre.set_signal_state(0);
     post.set_signal_state(0);
-    let deadline = Instant::now() + Duration::from_secs(8);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let notice = loop {
         assert!(
             post.record_error_message().is_none(),

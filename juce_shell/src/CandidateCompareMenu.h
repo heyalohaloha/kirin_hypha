@@ -6,9 +6,9 @@
 void KirinHyphaEditor::showCandidateCompareMenu()
 {
     if (processorRef.isRecording())
-    { showToast ("A/B: finish Record first"); return; }
+    { showRefusal ("A/B: finish Record first"); return; }
     const auto original = processorRef.pairedPreInstanceId();
-    if (original.isEmpty()) { showToast ("Choose the PRE first"); showCandidateMenu(); return; }
+    if (original.isEmpty()) { showRefusal ("Choose the PRE first"); showCandidateMenu(); return; }
     juce::PopupMenu menu;
     menu.setLookAndFeel (&pairMenuLookAndFeel());
     menu.addSectionHeader ("A/B: PRE2");
@@ -21,7 +21,7 @@ void KirinHyphaEditor::showCandidateCompareMenu()
     const auto claims = processorRef.enumeratePostPairClaims (&claimsComplete);
     if (! preComplete || ! claimsComplete)
     {
-        showToast ("Incomplete PRE list. Reopen the list to check connections.");
+        showRefusal ("Incomplete PRE list. Reopen the list to check connections.");
         return;
     }
     const hypha::pair_labels::MenuLabelIndex labelIndex (candidates);
@@ -36,7 +36,7 @@ void KirinHyphaEditor::showCandidateCompareMenu()
             menu.addItem (choices.size(), (claimed ? "In use by another POST: " : "")
                 + labelIndex.label (candidate));
         }
-    if (choices.isEmpty()) { showToast ("A/B: add PRE2 between A and B"); return; }
+    if (choices.isEmpty()) { showRefusal ("A/B: add PRE2 between A and B"); return; }
     if (!chainWatchMenu.availability) chainWatchMenu.availability = 2u;
     const auto ticket = chainWatchMenuTicket; // the PRE2 snapshot was built for this ticket
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
@@ -53,7 +53,7 @@ void KirinHyphaEditor::confirmCandidateCompare (const juce::String& pre2, std::u
 {
     if (ticket != processorRef.restoreOrPairTicket())
     {
-        if (! informationBlockedByBlind()) showToast ("The PRE pair changed. Open A/B again.");
+        if (! informationBlockedByBlind()) showRefusal ("The PRE pair changed. Open A/B again.");
         return;
     }
     chainWatchMenu = {};
@@ -76,7 +76,7 @@ void KirinHyphaEditor::confirmCandidateCompare (const juce::String& pre2, std::u
             if (ticket != safe->processorRef.restoreOrPairTicket())
             {
                 if (selected == 1 && ! safe->informationBlockedByBlind())
-                    safe->showToast ("The PRE pair changed. Open A/B again.");
+                    safe->showRefusal ("The PRE pair changed. Open A/B again.");
                 return;
             }
             if (selected != 1) { safe->chainWatchMenu = {}; return; }
@@ -117,15 +117,15 @@ void KirinHyphaEditor::startCandidateConfirmed (const juce::String& pre2, std::u
         showToast ("Returning to normal, then A/B");
     }
     else if (result != hypha::live_compare::StartResult::started)
-        showToast (result == hypha::live_compare::StartResult::comparisonBusy
+        showRefusal (result == hypha::live_compare::StartResult::comparisonBusy
             ? "End Record or the other comparison before A/B"
             : result == hypha::live_compare::StartResult::formatChanged
                 ? "Audio format changed. Reopen A/B and confirm placement."
             : result == hypha::live_compare::StartResult::notReady
                 ? "A/B not started. Open A/B again" : hypha::live_compare_ui::startFailure (result));
-    else if (processorRef.candidateTrackMismatch()) showToast ("Track names differ. Check A/B placement");
+    else if (processorRef.candidateTrackMismatch()) showRefusal ("Track names differ. Check A/B placement");
     else if (! fault && processorRef.candidateCompareActive()  // said only for the A/B that just started and still runs
              && hypha::live_compare_ui::currentNamedAction (processorRef.liveCompareStatus(), generation, false)
-             && processorRef.takeRealtimeBounceNotice()) showToast (hypha::live_compare_ui::realtimeBounceNotice);
+             && processorRef.takeRealtimeBounceNotice()) showRefusal (hypha::live_compare_ui::realtimeBounceNotice);
 }
 #endif

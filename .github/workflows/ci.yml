@@ -143,6 +143,7 @@ jobs:
     # 2026-11-16: under hosted macOS capacity limits the native build alone took about 70 min
     # and native3 hit 75 min twice, so each native shard got 150 min. No test is skipped.
     # 2026-12-28: 749 native and 3,085 kirin_measure tests (593 and 2,472 on 2026-12-18): native 210, Rust 100.
+    # The first full Rust run took 74 min; 150 leaves room for a slow runner or a cold cache.
     strategy:
       fail-fast: false
       matrix:
@@ -150,7 +151,7 @@ jobs:
           - phase: checks
             minutes: 45
           - phase: rust
-            minutes: 100
+            minutes: 150
           - phase: ffi
             minutes: 60
           - phase: native1

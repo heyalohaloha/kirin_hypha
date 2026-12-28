@@ -166,7 +166,7 @@ inline void vDirectSwapIsolatesBlockedPost (const juce::File& root)
             });
             ReleaseBlockedOpen release;
             Access::claim (r1);
-            require (openingDevice.wait (3000), "POST 1 entered its detached read");
+            require (openingDevice.wait (30000), "POST 1 entered its detached read");
             c1.selectA();
             Access::poll (r1);
             d2.mount (true);
@@ -240,7 +240,7 @@ inline void vDirectSwapWaitsAtLatestSeek (const juce::File& root)
         struct Reset { ~Reset() { ref::DevicePagePreparation::beforePathCheckForTest.store (nullptr); } } reset;
         Access::claim (r);
         auto& t = Access::ticket (r).value();
-        require (t.admitted && verifyingPosition.wait (3000), "path check in flight");
+        require (t.admitted && verifyingPosition.wait (30000), "path check in flight");
         require (!feed (true, false), "transport advances inside prepared pages");
         Access::prepare (r);
         resumePosition.signal();

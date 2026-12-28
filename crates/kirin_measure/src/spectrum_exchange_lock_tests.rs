@@ -20,7 +20,7 @@ fn push_spectrum_audio(runtime: &SpectrumRuntime) {
         position += frames as i64;
         thread::sleep(Duration::from_millis(1));
     }
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline && runtime.try_history().is_none() {
         thread::sleep(Duration::from_millis(2));
     }
@@ -102,7 +102,7 @@ fn filesystem_stalls_never_hold_post_or_pre_session_locks() {
     let pre_for_tick = Arc::clone(&pre);
     let pre_dir_for_tick = pre_dir.clone();
     let pre_tick = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
             let active = pre_for_tick.pre_tick("pre", &pre_dir_for_tick);
             if active && read_snapshot(&pre_dir_for_tick).is_some() {

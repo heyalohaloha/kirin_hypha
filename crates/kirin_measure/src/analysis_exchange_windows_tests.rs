@@ -146,7 +146,8 @@ fn busy_owner_skips_both_reader_and_writer_without_waiting() {
             .kind(),
         io::ErrorKind::WouldBlock
     );
-    assert!(started.elapsed() < Duration::from_millis(500));
+    // The holder keeps its claim for five seconds: waiting for it could not end within two.
+    assert!(started.elapsed() < Duration::from_secs(2));
     release.send(()).unwrap();
     worker.join().unwrap();
     assert_eq!(

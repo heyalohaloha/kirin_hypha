@@ -117,7 +117,7 @@ LRA appears after 60 seconds or more. True Peak is an estimate and can differ by
 
 The rest covers troubleshooting and settings for each DAW.
 
-Version 1.1.60 allows a stopped start in Logic Pro (AU, macOS 14.2 or later), Studio Pro (AU and VST3), REAPER (VST3), Live (VST3) and Bitwig Studio (VST3) on Mac, and Cubase, Studio Pro, REAPER and Sonar (VST3) and Pro Tools (AAX) on Windows. Pro Tools (AAX, macOS 14.2 or later) on Mac is still being checked. Cubase on Mac, the REAPER AU build, and Live and Bitwig Studio on Windows cannot start it. Use SOUND while playing (REAPER can start it with VST3). Stop playback and recording, then proceed only when the current PRE/POST route offers Start. Checking settings, completing a run, and saving the result are separate steps. Viewing a saved SIGNAL during playback does not start a run.
+Version 1.1.60 allows a stopped start in Logic Pro (AU, macOS 14.2 or later), Studio Pro (AU and VST3), REAPER (VST3), Live (VST3), Bitwig Studio (VST3) and Pro Tools (AAX, macOS 14.2 or later) on Mac, and Cubase, Studio Pro, REAPER and Sonar (VST3) and Pro Tools (AAX) on Windows. Cubase on Mac, the REAPER AU build, and Live and Bitwig Studio on Windows cannot start it. Use SOUND while playing (REAPER can start it with VST3). Stop playback and recording, then proceed only when the current PRE/POST route offers Start. Checking settings, completing a run, and saving the result are separate steps. Viewing a saved SIGNAL during playback does not start a run.
 
 ### If a quiet test signal cannot pass
 
@@ -179,7 +179,7 @@ THD is measured within the observed interval. With slowly varying processing, it
 | Studio Pro | Mac / AU | AUTO and SIGNAL. Before starting, use **Choose device buffer** and pick the value set in Studio Pro. |
 | Studio Pro | Mac / VST3 | Same as above. |
 | Studio Pro | Windows / VST3 | Same as above. |
-| Pro Tools | Mac / AAX | AUTO and SIGNAL. macOS 14.2 or later. Checking. |
+| Pro Tools | Mac / AAX | AUTO and SIGNAL. macOS 14.2 or later. |
 | Pro Tools | Windows / AAX | AUTO and SIGNAL. Pick the H/W Buffer Size shown in Playback Engine. |
 | Live | Mac / VST3 | AUTO and SIGNAL. Pick the buffer value from Live's Audio settings. |
 | Bitwig Studio | Mac / VST3 | AUTO and SIGNAL. Pick the Block size from Bitwig Studio. |

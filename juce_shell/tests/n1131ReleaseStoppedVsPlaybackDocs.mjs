@@ -12,9 +12,9 @@ const stoppedEnglish = /For a new AUTO or SIGNAL run, (?:stop the DAW and press 
 const stoppedJapanese = /AUTO・SIGNALで新(?:しく|たに)測るときは(?:、DAWを停止し、現在の経路で開始が表示された場合に押します|再生と録音を止め、今の経路で開始の確認が出た場合にだけ、DAWのマスターが無音であることを確かめて表示されたボタンを一度押します)/;
 check('public-distinguishes-playing',[r,n0,m].every(a=>useLiveSound.test(a)&&oldSignalIsNotNew.test(a)&&a.includes('新しい測定は始まりません'))&&s.includes('Elsewhere, use SOUND while playing')&&s.includes('その他の組では、再生しながらSOUNDで測ります'));
 check('explicit-stop-and-press',[r,n0,m].every(a=>stoppedEnglish.test(a)&&stoppedJapanese.test(a))&&s.includes('normally you press twice'));
-check('release-scope-not-overstated',[r,m].every(a=>a.includes('Rows marked Checking are not yet counted as supported')&&a.includes('「確認中」の行は、対応表に含めていません'))&&[n0,s].every(a=>a.includes('is still being checked')&&a.includes('は確認中です'))&&!(r+n0+s+m).includes('Stopped start is unverified in this candidate'));
+check('release-scope-not-overstated',[r,m].every(a=>!a.includes('Checking / 確認中')&&!a.includes('「確認中」の行')&&a.includes('Not checked on Mac: saving an Ableton Live set'))&&[n0,s].every(a=>!a.includes('is still being checked')&&!a.includes('は確認中です')&&a.includes('Pro Tools (AAX, macOS 14.2 or later)')&&a.includes('Pro Tools（AAX、macOS 14.2以降）'))&&!(r+n0+s+m).includes('Stopped start is unverified in this candidate'));
 check('no-auto-start-promise',!r.includes('automatic start requires')&&!r.includes('pairs that can start are listed'));
-check('matrix-keeps-feature-keys',(m.match(/^\| Studio Pro \| Mac, (?:AU|VST3) \| Yes/gm)||[]).length===2 && /^\| Pro Tools \| Mac \(macOS 14\.2\+\), AAX \| Checking/m.test(m));
+check('matrix-keeps-feature-keys',(m.match(/^\| Studio Pro \| Mac, (?:AU|VST3) \| Yes/gm)||[]).length===2 && /^\| Pro Tools \| Mac \(macOS 14\.2\+\), AAX \| Yes \/ 始められる \|/m.test(m));
 check('playing-blocked-source',o.includes('f.transport == 1 && f.recording == 1')&&o.includes('f.transport == 2 ? ReadState::playing'));
 check('old-SIGNAL-not-new',c.includes('displayCompletedSignalWhilePlayback (')&&c.includes('the next press, not the accepted result')&&c.includes('pathWasInterrupted'));
 check('actual-pair-list',f.includes('match approved_probe_pair_for_mode(automatic, route, pre_host, a, post_host, z)')&&q.includes('family: HostFamily::LogicPro,')&&q.includes('wrapper: Wrapper::Au,'));

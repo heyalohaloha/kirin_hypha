@@ -5,7 +5,7 @@ public:
     bool refuseBusyMeasureSwitch()
     {
         if (! measureBusy()) return false;
-        if (onActionNotice) onActionNotice (i18n::tr ("Measuring. Press Stop first to switch."));
+        refuseAction (i18n::tr ("Measuring. Press Stop first to switch."));
         return true;
     }
     void restoreMeasureMode (std::uint8_t mode)
@@ -193,7 +193,7 @@ public:
         if (measureFileToken == presented) return;
         // Closing/blocking the panel revokes the offered action even when
         // the same accepted result is visible again later.
-        if (measureFileToken != 0) ++measureFileModeRevision;
+        if (measureFileToken != 0 && ! (presented != 0 && displayedMeasureMode == 1)) ++measureFileModeRevision; // a rolling SOUND value keeps the saved notice
         const bool replacing = presented != 0 && measureFileToken != 0;
         measureFileToken = presented;
         refreshResultRecord();

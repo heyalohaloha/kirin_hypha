@@ -64,6 +64,7 @@ void verifyObservatoryViewContract()
     verifySurroundObservatoryContract();
     verifyLevelStripScaleFits();
     verifyLevelValuesFit();
+    verifyLevelFirstViewIsOneRow();
     verifyLiveCompareFooterContract();
     const std::unique_ptr<observatory::View> connectionProbeHeap (new observatory::View(observatory::Role::post));
     auto& connectionProbe = *connectionProbeHeap;
