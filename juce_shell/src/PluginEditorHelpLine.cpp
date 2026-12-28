@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "HyphaFaultTriggers.h"
 
 #include "HyphaHelpLineText.h"
 #include "HyphaQueuedStartText.h"
