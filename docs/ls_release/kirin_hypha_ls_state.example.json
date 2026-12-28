@@ -23,8 +23,8 @@
   "expectedPayloads": [
     "Library/Audio/Plug-Ins/Components/Kirin Hypha PRE.component",
     "Library/Audio/Plug-Ins/Components/Kirin Hypha POST.component",
-    "Library/Audio/Plug-Ins/VST3/PRE Kirin Hypha.vst3",
-    "Library/Audio/Plug-Ins/VST3/POST Kirin Hypha.vst3"
+    "Library/Audio/Plug-Ins/VST3/Kirin Hypha PRE.vst3",
+    "Library/Audio/Plug-Ins/VST3/Kirin Hypha POST.vst3"
   ],
   "lemonSqueezy": {
     "storeName": null,

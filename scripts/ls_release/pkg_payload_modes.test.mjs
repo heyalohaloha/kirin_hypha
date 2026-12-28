@@ -38,8 +38,8 @@ test('expanded PRE/POST roles must both occupy their one manifest destination', 
   const relative = [
     'Library/Audio/Plug-Ins/Components/Kirin Hypha PRE.component',
     'Library/Audio/Plug-Ins/Components/Kirin Hypha POST.component',
-    'Library/Audio/Plug-Ins/VST3/PRE Kirin Hypha.vst3',
-    'Library/Audio/Plug-Ins/VST3/POST Kirin Hypha.vst3',
+    'Library/Audio/Plug-Ins/VST3/Kirin Hypha PRE.vst3',
+    'Library/Audio/Plug-Ins/VST3/Kirin Hypha POST.vst3',
     'Library/Application Support/Avid/Audio/Plug-Ins/Kirin Hypha PRE.aaxplugin',
     'Library/Application Support/Avid/Audio/Plug-Ins/Kirin Hypha POST.aaxplugin',
   ];

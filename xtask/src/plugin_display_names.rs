@@ -122,7 +122,7 @@ mod tests {
         );
         assert_eq!(
             pre_vst3.install_relative.to_string_lossy(),
-            "Library/Audio/Plug-Ins/VST3/PRE Kirin Hypha.vst3"
+            "Library/Audio/Plug-Ins/VST3/Kirin Hypha PRE.vst3"
         );
         assert_eq!(pre_vst3.executable_name, "Kirin Hypha PRE");
         assert_eq!(pre_vst3.display_name, "PRE Kirin Hypha");

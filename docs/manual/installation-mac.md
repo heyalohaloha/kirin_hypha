@@ -26,13 +26,13 @@ No standalone Mac uninstaller is included in this package definition. Use the do
 | Item | Standard location / scope |
 |---|---|
 | AU PRE and POST | System Components folder: Kirin Hypha PRE.component and Kirin Hypha POST.component |
-| VST3 PRE and POST | System VST3 folder: PRE Kirin Hypha.vst3 and POST Kirin Hypha.vst3 |
+| VST3 PRE and POST | System VST3 folder: Kirin Hypha PRE.vst3 and Kirin Hypha POST.vst3 |
 | AAX PRE and POST | System Avid Audio Plug-Ins folder: Kirin Hypha PRE.aaxplugin and Kirin Hypha POST.aaxplugin, only for an explicitly AAX package |
 | APP audio helper | System Application Support, Kirin Hypha/APP/HyphaAppHelper.app |
 | Included notices | Kirin Hypha/Legal, when supplied |
 | Previous installer recovery | Kirin Hypha/installer-previous; retain until successful restoration or removal is verified |
 
-The older 1.1.59 package used the same PRE/POST bundle families, and legacy VST3 names (Kirin Hypha PRE.vst3 and Kirin Hypha POST.vst3) may be present. An update's recovery procedure is not an uninstaller. Check the precise package and loaded versions if an older copy is still visible; do not remove the enclosing folders or unrelated plug-ins.
+The older 1.1.59 package used the same PRE/POST bundle families, and its VST3 names (PRE Kirin Hypha.vst3 and POST Kirin Hypha.vst3) may be present. The 1.1.60 installer moves those two aside when it adds the new names; a manual copy from the ZIP does not, so quit the DAW and remove both old VST3 bundles first. An update's recovery procedure is not an uninstaller. Check the precise package and loaded versions if an older copy is still visible; do not remove the enclosing folders or unrelated plug-ins.
 
 If removal was attempted with the DAW open, close it normally, then verify the result with the matching removal procedure before reopening the DAW. Preserve DAW projects, saved measurement files (including .hyphameasure and CSV), recordings, backups, calibration and settings. Reinstalling does not prove that previous settings were read or that older bundles are gone; check a copy of the project and the loaded PRE/POST formats and versions. A plug-in missing from a DAW is not proof that all associated components were removed. Keep the installer log until removal or restoration is verified.
 

@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 const read=n=>fs.readFileSync('docs/manual/'+n,'utf8');
 test('Mac removal distinguishes installer payload/helper from data and prior recovery copies',()=>{
  const en=read('installation-mac.md'),ja=read('installation-mac.ja.md');
- for(const s of [en,ja])for(const k of ['HyphaAppHelper.app','Kirin Hypha PRE.component','PRE Kirin Hypha.vst3','Kirin Hypha PRE.aaxplugin','Legal','installer-previous'])assert.ok(s.includes(k),k);
+ for(const s of [en,ja])for(const k of ['HyphaAppHelper.app','Kirin Hypha PRE.component','PRE Kirin Hypha.vst3','Kirin Hypha PRE.vst3','Kirin Hypha POST.vst3','Kirin Hypha PRE.aaxplugin','Legal','installer-previous'])assert.ok(s.includes(k),k);
  assert.match(en,/no standalone Mac uninstaller is included/i);
  assert.match(ja,/専用のMacアンインストーラは含まれていません/);
  assert.match(en,/do not remove the enclosing folders/);

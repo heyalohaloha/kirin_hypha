@@ -14,6 +14,7 @@ import {
   localReleaseStateFor,
   parseArgs as parseWindowsArgs,
 } from './build_kirin_hypha_windows_vst3_zip.mjs';
+import { loadMacAaxBundleManifest } from './kirin_hypha_aax_bundles.mjs';
 import { loadMacShipBundleManifest } from './kirin_hypha_ship_bundles.mjs';
 import { verifyReadmeMedia } from './readme_media_contract.mjs';
 import { anchorsOf, manualLinkProblems, publicManualFiles } from './readme_manual_contract.mjs';
@@ -93,19 +94,43 @@ test('release_state stays ignored and absent from public source history', () => 
   verifyReleaseStateBoundary({ trackedPathBytes, ignoreProbePasses, publicHistory });
 });
 
-test('macOS ship manifest separates installed VST3 names from declared executables', () => {
+test('macOS ship manifest installs each VST3 under its executable name', () => {
   const manifest = loadMacShipBundleManifest({ root: repoRoot });
   assert.equal(manifest.bundles.length, 4);
   const vst3 = manifest.bundles.filter((bundle) => bundle.kind === 'vst3');
   assert.deepEqual(
     vst3.map((bundle) => path.basename(bundle.install_relative)),
-    ['PRE Kirin Hypha.vst3', 'POST Kirin Hypha.vst3'],
+    ['Kirin Hypha PRE.vst3', 'Kirin Hypha POST.vst3'],
   );
   assert.deepEqual(
     vst3.map((bundle) => bundle.executable_name),
     ['Kirin Hypha PRE', 'Kirin Hypha POST'],
   );
   assert.ok(vst3.every((bundle) => bundle.sourcePath.startsWith(manifest.defaultBuildRoot)));
+});
+
+// The role-first outer names shipped until 1.1.59 made PEER_MISSING permanent for the stopped
+// measurement on macOS VST3 only: the PRE derives its POST from its own installed path.
+test('every installed macOS PRE reaches its POST by the path rule of the product', (context) => {
+  const endpoint = fs.readFileSync(path.join(repoRoot, 'juce_shell/src/signal/ProductEndpoint.cpp'), 'utf8');
+  assert.match(endpoint, /own\.replace \("Kirin Hypha PRE", "Kirin Hypha POST"\)/);
+  const bundles = [...loadMacShipBundleManifest({ root: repoRoot }).bundles, ...loadMacAaxBundleManifest({ root: repoRoot }).bundles];
+  const binary = (role, extension) => {
+    const found = bundles.filter((b) => b.role === role && path.extname(b.install_relative) === extension);
+    assert.equal(found.length, 1, `${role} ${extension}`);
+    return `/${found[0].install_relative}/Contents/MacOS/${found[0].executable_name}`;
+  };
+  for (const extension of ['.component', '.vst3', '.aaxplugin']) {
+    assert.equal(binary('PRE', extension).replaceAll('Kirin Hypha PRE', 'Kirin Hypha POST'), binary('POST', extension));
+  }
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kirin-hypha-ship-names-'));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = JSON.parse(fs.readFileSync(path.join(repoRoot, 'config/hypha_macos_ship_bundles.json'), 'utf8'));
+  Object.assign(source.bundles[2], { install_relative: 'Library/Audio/Plug-Ins/VST3/PRE Kirin Hypha.vst3',
+    archive_relative: 'VST3/PRE Kirin Hypha.vst3', legacy_install_relative: [] });
+  fs.mkdirSync(path.join(root, 'config'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'config/hypha_macos_ship_bundles.json'), `${JSON.stringify(source)}\n`);
+  assert.throws(() => loadMacShipBundleManifest({ root }), /installed bundle name must match executable_name/);
 });
 
 test('macOS ship manifest rejects a preinstall path outside approved plug-in folders', (context) => {

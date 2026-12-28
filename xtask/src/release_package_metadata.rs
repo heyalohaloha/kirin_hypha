@@ -29,7 +29,8 @@ pub fn install_text(version: &str, with_aax: bool) -> String {
         "Kirin Hypha {version}\n\n\
          Install either or both formats. Remove old Kirin Hypha PRE/POST copies from user-level and system-level plug-in folders first if your DAW still loads stale binaries.\n\n\
          VST3:\n\
-         - Copy VST3/PRE Kirin Hypha.vst3 and VST3/POST Kirin Hypha.vst3 to ~/Library/Audio/Plug-Ins/VST3/\n\n\
+         - Copy VST3/Kirin Hypha PRE.vst3 and VST3/Kirin Hypha POST.vst3 to ~/Library/Audio/Plug-Ins/VST3/\n\
+         - Keep these two names. Versions up to 1.1.59 used PRE Kirin Hypha.vst3 and POST Kirin Hypha.vst3: quit your DAW and remove both old bundles from ~/Library/Audio/Plug-Ins/VST3/ and /Library/Audio/Plug-Ins/VST3/ first.\n\n\
          Audio Unit:\n\
          - Copy Audio Unit/Kirin Hypha PRE.component and Audio Unit/Kirin Hypha POST.component to ~/Library/Audio/Plug-Ins/Components/\n\n\
          {aax}\n\

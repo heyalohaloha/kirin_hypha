@@ -162,7 +162,7 @@ test('a home with a linked plug-in folder is skipped as a whole, not half moved'
  for(const p of paths)f.bundle(p,version);ok(f.run('postinstall'));assert.equal(f.marker(u),'1.1.58');
 });
 
-const externalPost='Library/Audio/Plug-Ins/VST3/POST Kirin Hypha.vst3';
+const externalPost='Library/Audio/Plug-Ins/VST3/Kirin Hypha POST.vst3';
 function externalFixture(t){
  const f=fixture(t,[pre,externalPost],true);
  const pluginParent=path.dirname(path.join(f.root,externalPost)),disk=path.join(f.root,'external-root'),actual=path.join(disk,'plugins');

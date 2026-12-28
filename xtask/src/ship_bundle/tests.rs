@@ -107,7 +107,7 @@ mod macos {
     }
 
     #[test]
-    fn role_first_outer_bundle_uses_declared_juce_executable_for_copy_verification() {
+    fn renamed_outer_bundle_uses_declared_juce_executable_for_copy_verification() {
         let tmp = TestDir::new();
         let spec = pre_vst3();
         let bytes = b"binary payload with PRE Kirin Hypha display identity";

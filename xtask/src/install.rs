@@ -130,7 +130,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         return Ok(());
     }
 
-    // 2. Reproduce the exact role-first installed layout without privileges and verify it before
+    // 2. Reproduce the exact installed layout without privileges and verify it before
     //    removing or replacing any live plug-in.
     verify_staged_install_layout(&bundles)?;
 
@@ -431,9 +431,7 @@ fn verify_staged_install_layout(bundles: &[InstallBundle]) -> Result<()> {
         verify_signed(&staged)?;
         ship_bundle::verify_bundle_contract(&staged, &bundle.spec)?;
     }
-    eprintln!(
-        "[install] exact role-first staging layout verified before user/system-level changes"
-    );
+    eprintln!("[install] exact installed staging layout verified before user/system-level changes");
     Ok(())
 }
 

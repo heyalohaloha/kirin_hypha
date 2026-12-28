@@ -89,6 +89,11 @@ function validateManifest(manifest) {
     ) {
       fail(`${identity} source bundle name must match executable_name`);
     }
+    // A stopped measurement finds its POST by replacing the role in the PRE's own path
+    // (ProductEndpoint.cpp). Any other installed name leaves that peer unreachable.
+    if (path.posix.basename(bundle.install_relative, extension) !== bundle.executable_name) {
+      fail(`${identity} installed bundle name must match executable_name`);
+    }
     if (path.posix.dirname(bundle.install_relative) !== INSTALL_PARENTS[bundle.kind]) {
       fail(`${identity} install path is outside the approved plug-in directory`);
     }

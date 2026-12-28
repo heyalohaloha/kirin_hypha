@@ -1,15 +1,15 @@
 id	platform	item	scope/relative location	fixed source:line	removal claim	user measurement/data	remaining check
 1	Mac	AU PRE	/Library/Audio/Plug-Ins/Components/Kirin Hypha PRE.component	config/hypha_macos_ship_bundles.json:9	package definition includes; no standalone uninstall verified	no	official format-specific removal + loaded version
 2	Mac	AU POST	/Library/Audio/Plug-Ins/Components/Kirin Hypha POST.component	same:20	same	no	same
-3	Mac	VST3 PRE	/Library/Audio/Plug-Ins/VST3/PRE Kirin Hypha.vst3	same:31	same	no	same
-4	Mac	VST3 POST	/Library/Audio/Plug-Ins/VST3/POST Kirin Hypha.vst3	same:44	same	no	same
+3	Mac	VST3 PRE	/Library/Audio/Plug-Ins/VST3/Kirin Hypha PRE.vst3	same:31	same	no	same
+4	Mac	VST3 POST	/Library/Audio/Plug-Ins/VST3/Kirin Hypha POST.vst3	same:44	same	no	same
 5	Mac	optional AAX PRE	/Library/Application Support/Avid/Audio/Plug-Ins/Kirin Hypha PRE.aaxplugin	config/hypha_macos_aax_bundles.json:8	only AAX package; no generic removal	no	confirm exact AAX bundle
 6	Mac	optional AAX POST	same parent/Kirin Hypha POST.aaxplugin	same:16	same	no	same
 7	Mac	APP audio helper	/Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app	scripts/ls_release/pkg_app_helper.mjs:5–7,62–70	package installs; remove only via official package decision	no	normal comparison END/DAW quit and confirm process retired
 8	Mac	legal delivery	/Library/Application Support/Kirin Hypha/Legal	scripts/ls_release/build_kirin_hypha_pkg.mjs:54,369	optional payload, no standalone uninstall	no	document exact ownership; never parent wipe
 9	Mac	package receipt	Installer component identifier	scripts/ls_release/build_kirin_hypha_pkg.mjs:410–414	receipt exists is not proof removal	no	verify package/actual format
-10	Mac	legacy PRE VST3	Kirin Hypha PRE.vst3 system and supported user locations	config/hypha_macos_ship_bundles.json:36; pkg_recovery_scripts.mjs:4–9	update recovery allowlist only; not uninstall	no	1.1.59 source same family; extra or unsupported paths remain possible
-11	Mac	legacy POST VST3	Kirin Hypha POST.vst3 system and supported user locations	same:49	update recovery only	no	same
+10	Mac	legacy PRE VST3	PRE Kirin Hypha.vst3 system and supported user locations	config/hypha_macos_ship_bundles.json:36; pkg_recovery_scripts.mjs:4–9	update recovery allowlist only; not uninstall	no	1.1.59 source same family; extra or unsupported paths remain possible
+11	Mac	legacy POST VST3	POST Kirin Hypha.vst3 system and supported user locations	same:49	update recovery only	no	same
 12	Mac	user-level legacy AU/VST3/AAX	user Library standard supported per package	scripts/ls_release/pkg_recovery_scripts.mjs:22,39–49	update supported candidate only; no broad other-user cleanup	no	actual ownership and format required
 13	Mac	installer recovery	System Application Support/Kirin Hypha/installer-previous	same:27,305–333	preserve until restore/verification; not user deletion target	recovery originals	keep log and backup
 14	Mac	helper process	lifetime attached authenticated parent not same as hidden window	HelperProductControlLifetime.h:51–84; HelperProductAppReceiver.h:140–169	parent loss/control close stops and returns source; actual process termination unmeasured	no	normal quit, if helper still running stop removing and ask support

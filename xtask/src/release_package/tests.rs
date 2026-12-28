@@ -47,8 +47,8 @@ fn release_manifest_mentions_all_four_installed_files() {
     for file in [
         "Kirin Hypha PRE.component",
         "Kirin Hypha POST.component",
-        "PRE Kirin Hypha.vst3",
-        "POST Kirin Hypha.vst3",
+        "Kirin Hypha PRE.vst3",
+        "Kirin Hypha POST.vst3",
     ] {
         assert!(json.contains(file));
     }
@@ -90,4 +90,6 @@ fn aax_opt_in_adds_both_roles_to_metadata_and_install_text() {
     assert!(install.contains("/Library/Application Support/Avid/Audio/Plug-Ins/"));
     assert!(install.contains("AAX/Kirin Hypha PRE.aaxplugin"));
     assert!(install.contains("AAX/Kirin Hypha POST.aaxplugin"));
+    assert!(install.contains("Copy VST3/Kirin Hypha PRE.vst3 and VST3/Kirin Hypha POST.vst3"));
+    assert!(install.contains("remove both old bundles"));
 }
