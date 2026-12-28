@@ -134,7 +134,7 @@ inline void testReferenceInitialVersionReadRetry (const juce::File& sandbox, boo
         sounded = feed(); control::waitBehindWorkerFor (runtime, {});
         if (cancel) require (!sounded, "A cancels the initial V press throughout automatic recovery");
     }
-    require (c.snapshot().versionReady && runtime.requestedGeneration() == generation,
+    require (control::settledVersionSnapshot (c).versionReady && runtime.requestedGeneration() == generation,
              "the same Version generation recovers and establishes alignment without reselection");
     for (int n = 0; n < 4; ++n) require (feed() == !cancel, "recovery respects the held V press or its explicit A cancellation");
     if (!cancel)
@@ -379,7 +379,7 @@ inline void testReferenceVersionSwitch (const juce::File& sandbox, bool edited =
     // 替えている途中で鳴っている Version へ選び直すと、音は切れず、待ちの印も残らない。
     require (c.selectVersion (ids[0]) && c.selectVersion (ids[1]), "choose another Version and come back");
     for (int n = 0; n < 8; ++n) require (feed (true), "the audible Version never stopped");
-    require (c.snapshot().switchingSlot == 0 && c.snapshot().versionReady, "nothing is left waiting after coming back");
+    require (c.snapshot().switchingSlot == 0 && control::settledVersionSnapshot (c).versionReady, "nothing is left waiting after coming back");
     verifyOutput (2);
     // V を押し直しても、替えている途中の V は止めない（C と同じ）。A を押せば止まり、公開されても勝手に鳴らない。
     require (c.selectVersion (ids[0]) && c.requestAudition (1, -22, -6) && feed (true), "pressing V keeps the switch");

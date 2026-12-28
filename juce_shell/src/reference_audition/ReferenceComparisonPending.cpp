@@ -131,11 +131,7 @@ bool ReferenceComparisonController::requestAuditionOnce (int slot, double loudne
         && state.checkSelection->comparisonMode == "loudness_match" && ! std::isfinite (loudness);
     // A を下げている途中（承認・bypass の後）は鳴らし始めない（下げ終わる前に鳴ると一瞬大きく聴こえる）。待たせる。
     if (state.transportPlaying && ! waitForLevel && heldA.settled() && approvedStartBegins (slot))
-    {
-        if (slot == 1 ? selectB (loudness, peak) : slot == 2 ? selectC (loudness, peak) : selectRef (loudness, peak))
-            return true;
-        return ! refusedInStart (slot, met) && waitWhilePreparing (slot, loudness, peak);
-    }
+        return startOrWait (slot, loudness, peak, met);
     return queueAudition (slot, safety, loudness, peak) || (! refusedInStart (slot, met) && waitWhilePreparing (slot, loudness, peak));
 }
 

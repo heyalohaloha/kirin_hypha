@@ -26,18 +26,11 @@ template <auto Method> struct StartProbeAccess
 };
 template struct StartProbeAccess<&Comparison::tryStartBlind>;
 
-struct ReaderLockProbe {};
-juce::CriticalSection& readerLockFor (reference_audition::AudioPages&, ReaderLockProbe);
-template <auto Member> struct ReaderLockProbeAccess
-{
-    friend juce::CriticalSection& readerLockFor (reference_audition::AudioPages& bank, ReaderLockProbe)
-    { return bank.*Member; }
-};
-template struct ReaderLockProbeAccess<&reference_audition::AudioPages::readerLock>;
 }
 
 #include "ReferenceBlindCommitRaceFixture.h"
 #include "ReferenceMissingVersionLevelTest.h"
+#include "ReferencePressReadyRaceTest.h"
 
 static void testRepeatedVersionWait (const juce::File& sandbox)
 {
@@ -198,6 +191,7 @@ static void testRepeatedVersionWait (const juce::File& sandbox)
         "duplicate readiness cannot create another trial; END is scoped to that trial");
     std::cout << "repeated V checkpoint: one commit confirmed; race checks begin" << std::endl;
     verifyBlindCommitRaces (controller, fixture, cursor);
+    verifyPressMeetsReadiness (controller, fixture, cursor, clock);
     std::cout << "repeated V checkpoint: races passed; fixture scope exit follows" << std::endl;
 }
 bool runReferencePendingTests (int argc, char** argv, const juce::File&);

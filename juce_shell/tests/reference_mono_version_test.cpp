@@ -6,6 +6,7 @@
 #include "ReferenceWholeSongInputClock.h"
 #include "reference_rt_probe.h"
 #include "TestTemporaryDirectory.h"
+#include "ReferencePageWaitTestAccess.h"
 #include "../src/reference_audition/ReferenceContentAlignment.h"
 #include "../src/reference_audition/ReferenceAudioPages.h"
 
@@ -151,7 +152,7 @@ void versionFollow (const juce::File& root, int trackChannels, int sourceChannel
     int cursor = 0; WholeSongInputClock clock;
     require (clock.waitFor (controller, fixture, cursor,
         [] (const auto& state) { return state.versionReady; }, trackChannels), "Version calibration worker completes");
-    require (controller.snapshot().versionReady, "mono Version finishes acoustic calibration");
+    require (control::settledVersionSnapshot (controller).versionReady, "mono Version finishes acoustic calibration");
     controller.observeTransport (std::max (0, cursor - wholeSongObservationFrames), true, true);
     require (controller.selectB (-22, -6), "calibrated mono Version can be selected explicitly");
     const auto audible = control::roleFor (controller, {1}).snapshot();

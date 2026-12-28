@@ -85,6 +85,7 @@ public:
     bool selectRef (double, double) noexcept;              // B（REF）を鳴らす
     bool startRole (int slot, double, double, const juce::String& expectedPlayback = {}) noexcept;
     bool notReadyToStart (int slot);
+    bool startOrWait (int slot, double loudness, double peak, int refusalsBefore);
     // B の曲。B が鳴っていれば鳴らしたまま準備して替える。loudness・peak は押したときの A（読めなければ NaN）。
     bool selectSong (const juce::String& songId, double loudness = std::numeric_limits<double>::quiet_NaN(),
                      double peak = std::numeric_limits<double>::quiet_NaN());

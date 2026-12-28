@@ -97,7 +97,7 @@ inline void testReferencePageStart (const juce::File& sandbox, bool switching, b
         control::waitBehindWorkerFor (control::roleFor (c, { 1 }), {});
         feed (false, true);
     }
-    require (c.snapshot().versionReady, "real capture and calibration are ready");
+    require (control::settledVersionSnapshot (c).versionReady, "real capture and calibration are ready");
     if (approvalDiagnostic)
     {
         require (c.requestAudition (1, -22, -6), "louder live A plays V at the ceiling");
@@ -128,7 +128,7 @@ inline void testReferencePageStart (const juce::File& sandbox, bool switching, b
         require (c.requestAudition (1, -22, -6) && feed (true, true), "positive control actually hears initial V");
         require (c.selectVersion (ids[1]), "switch while V is audible");
         for (int n = 0; n < 4; ++n) feed (true, true);
-        require (c.snapshot().selectedVersionId == ids[1] && c.snapshot().versionReady,
+        require (c.snapshot().selectedVersionId == ids[1] && control::settledVersionSnapshot (c).versionReady,
                  "replacement publication and calibration are ready before pending start");
     }
     auto& runtime = control::roleFor (c, { 1 });

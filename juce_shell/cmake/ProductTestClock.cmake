@@ -100,7 +100,8 @@ target_include_directories(KirinProcessorWallClockTests PRIVATE "$<TARGET_PROPER
 target_link_libraries(KirinProcessorWallClockTests PRIVATE KirinNativeTestProcessor juce::juce_recommended_warning_flags)
 add_test(NAME kirin_processor_wall_clock COMMAND KirinProcessorWallClockTests)
 add_test(NAME kirin_stopped_format_transition COMMAND KirinProcessorWallClockTests --stopped-format-transition-only)
-set_tests_properties(kirin_stopped_format_transition PROPERTIES TIMEOUT 90)
+# Desk 46 s; the hosted Mac stretches its 2 ms sleeps, and 180 s cut the last scenes off while they still ran.
+set_tests_properties(kirin_stopped_format_transition PROPERTIES TIMEOUT 300)
 add_test(NAME kirin_vst3_prefetch_transport COMMAND KirinProcessorWallClockTests --vst3-prefetch-only)
 set_tests_properties(kirin_vst3_prefetch_transport PROPERTIES TIMEOUT 90)
 add_test(NAME kirin_app_compare_ref_return_interleave COMMAND KirinProcessorWallClockTests --app-ref-return-only)

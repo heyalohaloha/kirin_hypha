@@ -3,12 +3,38 @@
 #include "ReferencePinnedSource.h"
 #include "ReferenceRuntimeV2PlaybackIdentity.h"
 #include "ReferenceTestCommitObserver.h"
+#include <chrono>
 #include <cmath>
 #include <limits>
+#include <thread>
 #include <utility>
 
 namespace hypha::reference_audition
 {
+    namespace
+    {
+        // The page worker takes its reader lock on every pass, for microseconds unless it decodes. A look or a
+        // press in that instant read a ready Version as not ready: the V button showed PREPARING for one
+        // repaint, and a press could be lost. Give the worker about 2 ms and no more: a refill stuck on a
+        // slow disk must not hold the screen. Control threads only.
+        class BriefReaderLock
+        {
+        public:
+            explicit BriefReaderLock (const juce::CriticalSection& reader) noexcept : lock (reader)
+            {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds (2);
+                while (! (held = lock.tryEnter()) && std::chrono::steady_clock::now() < until)
+                    std::this_thread::yield();
+            }
+            ~BriefReaderLock() { if (held) lock.exit(); }
+            bool isLocked() const noexcept { return held; }
+        private:
+            const juce::CriticalSection& lock;
+            bool held = false;
+            JUCE_DECLARE_NON_COPYABLE (BriefReaderLock)
+        };
+    }
+
     juce::String RuntimeV2Controller::openReattachBank (
         std::shared_ptr<const RuntimeSource> source, const Configuration& configuration)
     {
@@ -99,7 +125,7 @@ namespace hypha::reference_audition
     std::optional<AudioPages::VersionPositionView> AudioPages::tryInspectVersionPosition (
         std::uint64_t generation, std::int64_t position) const noexcept
     {
-        const juce::ScopedTryLock lock (readerLock);
+        const BriefReaderLock lock (readerLock);
         if (!lock.isLocked()) return {};
         return inspectVersionPositionLocked (generation, position);
     }
@@ -107,7 +133,7 @@ namespace hypha::reference_audition
     std::optional<AudioPages::VersionPositionView> AudioPages::tryRequestVersionPosition (
         std::uint64_t generation, std::int64_t position) noexcept
     {
-        const juce::ScopedTryLock lock (readerLock);
+        const BriefReaderLock lock (readerLock);
         if (!lock.isLocked()) return {};
         const auto view = inspectVersionPositionLocked (generation, position);
         // Generation check and write share the open/close/refill lock. A later

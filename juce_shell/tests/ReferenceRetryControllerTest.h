@@ -77,7 +77,7 @@ inline void testReferenceRetryController (const juce::File& sandbox)
         c.observeTransport (cursor, true, true); c.observeAInput (input, cursor, true, true, true);
         control::service (c);
     }
-    require (c.snapshot().versionReady && c.snapshot().versionSelection->rejectionCode.isEmpty(),
+    require (control::settledVersionSnapshot (c).versionReady && c.snapshot().versionSelection->rejectionCode.isEmpty(),
              "the unchanged source becomes ready after reads recover");
 }
 
@@ -278,7 +278,7 @@ inline void testReferenceReselectionRetry (const juce::File& sandbox)
         c.observeTransport (cursor, true, true); c.observeAInput (input, cursor, true, true, true);
         control::service (c);
     }
-    require (c.snapshot().versionReady && c.snapshot().versionSelection->rejectionCode.isEmpty(),
+    require (control::settledVersionSnapshot (c).versionReady && c.snapshot().versionSelection->rejectionCode.isEmpty(),
              "the chosen-again source becomes ready without the old reservation");
 }
 

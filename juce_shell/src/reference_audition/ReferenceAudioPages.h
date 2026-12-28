@@ -60,7 +60,7 @@ namespace hypha::reference_audition
             std::uint64_t unavailableReason;
             bool sourceOpen, ready, persistentReadFailure;
         };
-        // Non-audio observations: return no view instead of waiting on a refill.
+        // Control threads only: give the refill 2 ms at most, then return no view instead of waiting on it.
         std::optional<VersionPositionView> tryInspectVersionPosition (std::uint64_t generation,
                                                                     std::int64_t position) const noexcept;
         std::optional<VersionPositionView> tryRequestVersionPosition (std::uint64_t generation,

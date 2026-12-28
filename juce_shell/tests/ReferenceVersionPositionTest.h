@@ -1,6 +1,6 @@
 #pragma once
 #include "reference_runtime_v2_analysis_test_support.h"
-#include "ReferenceManualService.h"
+#include "ReferencePageWaitTestAccess.h"
 #include "ReferenceWholeSongAudioFixture.h"
 #include "reference_library_manifest_fixture.h"
 #include "reference_rt_probe.h"
@@ -89,7 +89,7 @@ inline void testReferenceVersionPosition (const juce::File& sandbox, bool laterC
             feed (source + frame, host + frame, false);
             control::waitBehindWorkerFor (control::roleFor (c, {1}), {});
         }
-        require (c.snapshot().versionReady, "four seconds of actual PCM establishes the map");
+        require (control::settledVersionSnapshot (c).versionReady, "four seconds of actual PCM establishes the map");
     };
     calibrate (0, 0);
     require (c.requestAudition (1, -22, -6), "V starts with its matched registered PCM");

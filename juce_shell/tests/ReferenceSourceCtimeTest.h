@@ -147,7 +147,7 @@ inline void testReferenceSourceCtime (const juce::File& sandbox, SourceChange ch
         return sounded;
     };
     while (cursor < 192000) feed (false);
-    require (c.snapshot().versionReady && c.requestAudition (1, -22, -6) && feed (true), "V is audible before metadata change");
+    require (control::settledVersionSnapshot (c).versionReady && c.requestAudition (1, -22, -6) && feed (true), "V is audible before metadata change");
     auto& currentPages = control::currentPagesFor (control::roleFor (c, { 1 }), {});
     for (int slot = 1; slot <= 3; ++slot)
         control::stopPageRefill (control::currentPagesFor (control::roleFor (c, { slot }), {}));

@@ -1,6 +1,6 @@
 #pragma once
 #include "ReferenceVersionFormatFixture.h"
-#include "ReferenceManualService.h"
+#include "ReferencePageWaitTestAccess.h"
 
 inline void testReferenceWorkingMix (const juce::File& sandbox, bool stableProof = false, bool exactCopy = false)
 {
@@ -39,7 +39,7 @@ inline void testReferenceWorkingMix (const juce::File& sandbox, bool stableProof
         if (at == 192000 - 256)
         {
             confirmedMap = control::roleFor (c, {1}).visualBinding().key;
-            require (c.snapshot().versionReady && c.requestAudition (1, -22, -6),
+            require (control::settledVersionSnapshot (c).versionReady && c.requestAudition (1, -22, -6),
                      "a small mix change still establishes the registered song");
         }
         if (stableProof && at >= 192000)

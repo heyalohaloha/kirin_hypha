@@ -17,7 +17,7 @@ inline void atReferenceTakeOverForTest (bool taken)
     if (const auto hook = referenceTakeOverTestHook.load (std::memory_order_acquire)) hook (taken);
 }
 // Between two looks of one press, where a refusal may come or go unseen.
-enum class ReferencePressStep { waitedLooked, firstLooked, pressLooks, pressLooked, queueLooks, queueLooked, roleStarts, roleDidNotStart, blindLooks, blindLooked, blindBegan };
+enum class ReferencePressStep { waitedLooked, firstLooked, pressLooks, pressLooked, queueLooks, queueLooked, roleStarts, roleDidNotStart, turnedAway, blindLooks, blindLooked, blindBegan };
 inline std::atomic<void (*) (ReferencePressStep)> referencePressStepTestHook { nullptr };
 inline void atReferencePressStepForTest (ReferencePressStep step)
 {

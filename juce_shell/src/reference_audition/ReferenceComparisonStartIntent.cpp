@@ -426,6 +426,21 @@ bool ReferenceComparisonController::approvedStartBegins (int slot)
 bool ReferenceComparisonController::notReadyToStart (int slot)
 {
     if (! slotController (slot).startMayNotBegin()) { clearPendingAudition(); switchSlot.store (0, std::memory_order_release); }
+    KIRIN_REFERENCE_PRESS_STEP_FOR_TEST (turnedAway);
     return false;
+}
+
+// A press while the host plays: the role starts now, or waits for what is still being prepared. It may come to be ready
+// between the look that turned the press away and the look that would have it wait. Neither holds the press then, so the
+// role is started once more; a second no is the answer.
+bool ReferenceComparisonController::startOrWait (int slot, double loudness, double peak, int refusalsBefore)
+{
+    const auto start = [&] { return slot == 1 ? selectB (loudness, peak) : slot == 2 ? selectC (loudness, peak) : selectRef (loudness, peak); };
+    if (start()) return true;
+    if (refusedInStart (slot, refusalsBefore)) return false;
+    if (waitWhilePreparing (slot, loudness, peak)) return true;
+    const auto now = slotController (slot).snapshot();
+    return now.state == RuntimeState::ready && now.auditionBuffered && now.matchFailure == MatchFailure::none
+        && now.rejectionCode.isEmpty() && ! refusedInStart (slot, refusalsBefore) && start();
 }
 }
