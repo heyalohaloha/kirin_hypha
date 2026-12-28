@@ -103,7 +103,10 @@ inline bool referenceStaysQuiet (const juce::File& sandbox)
             const auto time = list.getLastModificationTime();
             hypha::storage::writeText (list, "{\"revision\":" + juce::String (i + 5) + "}");
             list.setLastModificationTime (time);
-            if (ref::idleLibraryStamp (other, 10000.0 * (2 * i + 2)) == first) { std::cout << "a replaced list is missed" << std::endl; return JUCE_WINDOWS != 0; }
+            [[maybe_unused]] const bool missed = ref::idleLibraryStamp (other, 10000.0 * (2 * i + 2)) == first;
+           #if ! JUCE_WINDOWS // Windows の印は時刻と大きさだけ（番号を読むには file を開く）
+            if (missed) { std::cout << "a replaced list is missed" << std::endl; return false; }
+           #endif
         }
     }
 
