@@ -280,7 +280,7 @@ trap - 0 HUP INT TERM
 `;
  const verify=signed?`
     /usr/bin/codesign --verify --deep --strict --all-architectures \\
-      -R ${quote('anchor apple generic and certificate leaf[subject.OU] = "'+teamId+'"')} "$bundle" || return 1
+      -R=${quote('anchor apple generic and certificate leaf[subject.OU] = "'+teamId+'"')} "$bundle" || return 1
 `:'';
  const post=common+`
 [ -n "$active" ] || fail "no preinstall transaction"
