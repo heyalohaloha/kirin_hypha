@@ -253,10 +253,11 @@ void verifyCaptureHistoryContract()
                                                     : "Play your DAW and the loudness lines appear here.").removeCharacters (" \n");
             const auto brief = i18n::tr (difference ? "Play with a PRE paired" : "Play your DAW").removeCharacters (" \n");
             bool usedWhole = false, usedBrief = false;
-            for (int height = 64; height >= 26; --height) // 全文が 2 行になる幅で、1 行だけ入る高さまで
+            // 全文が 2 行になる幅は、言葉と文で違う。1 行だけ入る高さまで縮める。
+            for (const int width : { 240, 300, 360 }) for (int height = 64; height >= 26; --height)
             {
                 text_style::ShownTextLog shown; shown.enableNativeMetrics();
-                juce::Image seat (juce::Image::ARGB, 240, height, true);
+                juce::Image seat (juce::Image::ARGB, width, height, true);
                 juce::Graphics graphics (seat);
                 if (difference) play_first::time (graphics, seat.getBounds(), presentation::forEditor (600, 400), true);
                 else play_first::level (graphics, seat.getBounds(), presentation::forEditor (600, 400));

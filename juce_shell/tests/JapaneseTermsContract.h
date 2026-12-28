@@ -11,7 +11,7 @@ inline bool keptEnglishFactsLabel (const juce::String& text)
 {
     for (const auto* allowed : { "Max age ", " / presentation ",
         "Whole interval ", "Exact median ", "Raw interval ", " / Whole within",
-        "FREQ" })
+        "FREQ", "Chart" })
         if (text == juce::String::fromUTF8 (allowed)) return true;
     return false;
 }

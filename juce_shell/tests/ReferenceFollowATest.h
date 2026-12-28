@@ -3,8 +3,8 @@
 // DAW の位置＋手のずらしで曲全体を鳴らし、seek・停止と再開でも A と同じ位置にいる。曲の外（頭より前・終わりの後）は
 // A のまま理由を出し、曲の中へ戻れば押し直さずに戻る。ずらしは曲・役が替わると 0。流し方は state に残り、復元だけでは
 // 鳴らし始めない（R-12）。
+#include "ReferenceRestartFacts.h"
 #include "reference_runtime_v2_analysis_test_support.h"
-#include "../src/reference_audition/ReferenceComparisonController.h"
 #include "reference_library_manifest_fixture.h"
 #include "reference_rt_probe.h"
 #include "ReferenceControllerTestAccess.h"
@@ -420,7 +420,7 @@ inline void testReferenceFollowA (const juce::File& sandbox)
     require (play (wait, [&] { const auto now = controller.snapshot(); return now.audibleComparisonSlot == 3 && now.referenceSelection
                  && std::abs (now.referenceSelection->appliedGainDb - 5.0) < 1.0e-6 && playsAt (5.0); }) && loudest <= ceiling,
              ("after a switch while stopped, B comes back with a new whole-song MATCH and never exceeds the ceiling: "
-                 + juce::String (loudest)).toRawUTF8());
+                 + referenceRestartFacts (controller, loudest)).toRawUTF8());
     // 合わせられない（A の値が無い）：新しい写像は鳴らさず A へ戻し、A を測っていると言って待つ。測れれば新しい MATCH で鳴る。
     serviceLoudness = std::numeric_limits<double>::quiet_NaN();
     loudest = 0.0f;
