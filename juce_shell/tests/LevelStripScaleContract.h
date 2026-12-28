@@ -50,6 +50,7 @@ inline void verifyLevelStripScaleFits()
 // side in one row, for TRACK and 2MIX. Two short rows are kept only beside the wide multichannel strips.
 inline void verifyLevelFirstViewIsOneRow()
 {
+    bool failed = false; // every case is named before the test ends
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
         for (const auto size : { juce::Point<int> { 600, 400 }, { 900, 600 } })
             for (const bool surround : { false, true })
@@ -102,9 +103,10 @@ inline void verifyLevelFirstViewIsOneRow()
                               << " readings in one row" << (cut ? ", a text is cut" : "") << '\n';
                     for (const auto& text : log.texts())
                         if (log.hasOverwideLine (text)) std::cerr << "  cut: " << text.toRawUTF8() << '\n';
-                    std::exit (EXIT_FAILURE);
+                    failed = true;
                 }
             }
+    if (failed) std::exit (EXIT_FAILURE);
     std::cout << "LEVEL first view: eight readings in one row at 200% and 300%\n";
 }
 

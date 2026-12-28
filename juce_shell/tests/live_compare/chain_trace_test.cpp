@@ -1,3 +1,4 @@
+#undef NDEBUG // the checks below must also run in a Release build
 #include "../../src/chain_trace/ChainTraceWriter.h"
 #include "../host_clock_diagnostic/ChainTraceFixture.h"
 #include "../host_clock_diagnostic/IdentityAudit.h"

@@ -128,15 +128,21 @@ inline void verifySpectrumImmediateInteraction()
                    <= spectrum_geometry::dataPlotBoundsFor (box, true, 96.0f, false).getCentreY(),
                "the difference band stays clear of the 0 dB line");
     }
-    // 凡例の下地：明るい線の上に描いても、字の周りは暗くなる。
-    juce::Image key (juce::Image::ARGB, 320, 40, true);
+    // 凡例の下地：200% 以上では、明るい線の上に描いても字の周りは暗くなる。小さい窓では敷かず、線を隠さない。
+    for (const int width : { 450, 600, 900 })
     {
-        juce::Graphics g (key);
-        g.fillAll (juce::Colours::white);
-        spectrum_corner_key::paint (g, key.getBounds().toFloat(), false, true, {});
+        juce::Image key (juce::Image::ARGB, 320, 40, true);
+        {
+            juce::Graphics g (key);
+            g.fillAll (juce::Colours::white);
+            spectrum_corner_key::paint (g, key.getBounds().toFloat(), false, true, presentation::forEditor (width, width * 2 / 3));
+        }
+        if (width >= 600)
+            for (const int x : { 4, 8, 40, 60 })
+                check (key.getPixelAt (x, 4).getBrightness() < 0.3f, "legend backing keeps curves off the words");
+        else
+            check (key.getPixelAt (4, 4).getBrightness() > 0.9f, "a small window keeps the curve under the legend");
     }
-    for (const int x : { 4, 8, 40, 60 })
-        check (key.getPixelAt (x, 4).getBrightness() < 0.3f, "legend backing keeps curves off the words");
     before = view.interactionRepaintsForTest();
     view.mouseDown (event (spectrum_geometry::focusClearBoundsFor (readout, scale).getCentre()));
     check (view.focusLockFrequencyHz() <= 0 && view.interactionRepaintsForTest() > before,

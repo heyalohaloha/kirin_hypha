@@ -23,7 +23,8 @@ You can start on the first pass of a cycle once timing is verified. See [loop pl
 
 Choose **ROUNDS 1× / 5× / 10×** near REVEAL in the BLIND screen. **1** is the default and keeps
 the existing comparison without a question. MENU offers the same **ROUNDS** setting and stays in
-sync with the screen. At small sizes where the screen control cannot fit legibly, use MENU instead.
+sync with the screen. At small sizes where the screen control cannot fit legibly, use MENU
+before starting **BLIND**.
 You can change the count before the first answer while the controls are available. The count is locked during preparation and after an answer or reveal. After an answer, the control
 shows progress such as **Round 3 of 5** and cannot be changed; you can choose again for the next trial.
 

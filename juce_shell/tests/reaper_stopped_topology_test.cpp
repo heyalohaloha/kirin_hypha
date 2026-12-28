@@ -1,4 +1,5 @@
 #include "../src/live_compare/ReaperStoppedTopology.h"
+#undef NDEBUG // the checks below must also run in a Release build
 #include <cassert>
 #include <cstdio>
 using hypha::live_compare::reaperStoppedTopology;

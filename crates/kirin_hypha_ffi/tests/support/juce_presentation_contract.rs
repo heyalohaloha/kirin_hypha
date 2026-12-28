@@ -60,7 +60,13 @@ fn shipped_au_and_vst3_compile_the_same_editor_processor_and_control_contract() 
     assert!(juce_editor.contains("withMinimumWidth (ui::pairMenuMinimumWidth)"));
     assert!(juce_editor.contains("withMaximumNumColumns (ui::pairMenuMaximumColumns)"));
     assert!(juce_editor.contains("withStandardItemHeight (ui::pairMenuItemHeight)"));
-    assert!(juce_editor.contains("&& now < bannerUntil, status)"));
+    // Both ticks show the Record banner only while recording and before it is being finished.
+    assert_eq!(
+        juce_editor
+            .matches("updateFeedback (now, recording && recordPhase != KIRIN_RECORD_DISPLAY_FINALIZING && now < bannerUntil, status);")
+            .count(),
+        2
+    );
     assert!(!juce_editor.contains("bannerLabel"));
     assert!(!juce_editor.contains("toastLabel"));
     assert!(!juce_editor.contains("recordErrorLabel"));

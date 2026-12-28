@@ -139,8 +139,11 @@ inline void paintLevelStrip (juce::Graphics& g, juce::Rectangle<int> area, const
             cellText (g, "48 kHz", name, COL_TEXT_TERTIARY, bottom, juce::Justification::centred);
             continue;
         }
-        const auto note = cell.note.isEmpty() ? cell.unit
+        auto note = cell.note.isEmpty() ? cell.unit
             : cell.metric == level_metrics::Metric::psr || cell.unit.isEmpty() ? cell.note : cell.unit + " " + i18n::tr (cell.note);
+        // 狭い欄で単位と注が並ばない時は、注を切らず単位を省く（単位は左の同じ欄が出している）。
+        if (note.length() > cell.note.length() && cell.note.isNotEmpty() && cellTextWidth (name, note) > bottom.getWidth())
+            note = i18n::tr (cell.note);
         if (cell.lower.isNotEmpty())
         {
             const auto unit = labelFont (context, typography::TextRole::unit, typography::Composition::facts);

@@ -25,7 +25,7 @@ BLIND keeps its assignment and resumes automatically. That interval is not count
 In A/B, **ROUNDS → 5 / 10** asks **Which do you prefer?**, just as in
 PRE/POST BLIND. Each round independently hides A and B behind SOURCE 1 and SOURCE 2. The default **1** keeps
 the existing BLIND flow without a question. The screen and MENU share the same count; use MENU
-at small sizes where the screen switch does not fit. Change it before the first answer, not during
+before starting **BLIND** at small sizes where the screen switch does not fit. Change it before the first answer, not during
 a partially answered trial. To use REVEAL early, answer at least once and hear both sources in the
 current round. You can leave that round unanswered. REVEAL summarizes only the answered choices;
 Details shows the round-by-round choices

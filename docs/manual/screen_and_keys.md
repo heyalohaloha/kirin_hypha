@@ -121,8 +121,8 @@ that feeds it. For **AUTO**, choose **QUICK** or **FULL** beside **AUTO MEASURE*
 buttons do not fit, open **MENU → AUTO duration** (**AUTOの長さ** in Japanese) when it is offered.
 The displayed plan time is an estimate for that plan, not the time remaining in the current run. See
 [the stopped-measurement guide](measure_stopped.md#auto-plans-and-time-left) for what the two plans cover.
-Then choose **AUTO MEASURE** when it is ready. When Hypha asks for confirmation,
-the button label can change to **Start measurement** or, for example, **Check −60 dBFS**.
+For a new measurement, press the button when it is ready. Its label shows the next step, for example
+**Check −60 dBFS** and then **Start measurement**; a paused run shows **Resume**.
 Watch the master meter during both quiet checks. If it moves or you hear a sound, press **Stop**. Otherwise press **Start measurement** if asked.
 Hypha offers a stopped start for AUTO and SIGNAL in these setups:
 

@@ -95,7 +95,7 @@ Scroll down for more rows. Press **Close** at the top right or Esc to return. Op
 ## Saving
 
 1. Press **Save result**.
-2. Check the **Save in Documents** line, then press **Save result** again. **Change location...** picks another place.
+2. Check the line that says where it saves (**Save in Documents**; for AUTO, **Saves 2 files in Documents**), then press **Save result** again. If the line says **Choose a save location**, or to save elsewhere, press **Change location...** first.
 
 - The result file is `.hyphameasure`. Press **Open in Kirin OS** and check that Kirin OS shows the result from the same file.
 - AUTO also writes a `.csv` with the same name. Open it in a spreadsheet.

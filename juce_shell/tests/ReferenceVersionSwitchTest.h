@@ -270,8 +270,18 @@ inline void testReferenceVersionSwitch (const juce::File& sandbox, bool edited =
                      "the chosen format actually sounds at its known aligned position and gain");
     };
     while (cursor < 192000) { feed (false); control::waitBehindWorkerFor (control::roleFor (c, {1}), {}); }
-    require (c.snapshot().versionReady && c.requestAudition (1, -22, -6), "initial V is matched and explicitly started");
-    require (feed (true), "positive control: initial V is audible");
+    const auto atPress = c.snapshot();
+    const bool started = atPress.versionReady && c.requestAudition (1, -22, -6);
+    if (! started) // say what the press met
+        std::cout << "INITIAL_V ready=" << atPress.versionReady << " armable=" << atPress.versionArmable << " state="
+                  << (atPress.versionSelection ? int (atPress.versionSelection->state) : -1) << " code="
+                  << (atPress.versionSelection ? atPress.versionSelection->rejectionCode : juce::String ("-")) << " buffered="
+                  << (atPress.versionSelection && atPress.versionSelection->auditionBuffered) << " after="
+                  << (c.snapshot().versionSelection ? c.snapshot().versionSelection->rejectionCode : juce::String ("-")) << std::endl;
+    require (started, "initial V is matched and explicitly started");
+    bool heard = feed (true); // a press that meets a recheck of the source waits for it and then sounds
+    for (int n = 0; n < 400 && ! heard; ++n) { control::waitBehindWorkerFor (control::roleFor (c, {1}), {}); heard = feed (true); }
+    require (heard, "positive control: initial V is audible");
     if constexpr (!std::is_same_v<Exercise, std::nullptr_t>)
     {
         control::stopPageRefill (control::currentPagesFor (control::roleFor (c, {1}), {}));
