@@ -19,22 +19,39 @@ pub struct ManifestInput<'a> {
 }
 
 pub fn install_text(version: &str, with_aax: bool) -> String {
-    let aax = if with_aax {
-        "\nAAX:\n\
-         - Copy AAX/Kirin Hypha PRE.aaxplugin and AAX/Kirin Hypha POST.aaxplugin to /Library/Application Support/Avid/Audio/Plug-Ins/ (administrator access is required).\n"
+    let (aax_folder, aax_copy) = if with_aax {
+        (
+            "   /Library/Application Support/Avid/Audio/Plug-Ins/\n",
+            "   AAX (administrator access is required)\n\
+             \x20    AAX/Kirin Hypha PRE.aaxplugin and AAX/Kirin Hypha POST.aaxplugin\n\
+             \x20    to /Library/Application Support/Avid/Audio/Plug-Ins/\n",
+        )
     } else {
-        ""
+        ("", "")
     };
     format!(
         "Kirin Hypha {version}\n\n\
-         Install either or both formats. Remove old Kirin Hypha PRE/POST copies from user-level and system-level plug-in folders first if your DAW still loads stale binaries.\n\n\
-         VST3:\n\
-         - Copy VST3/Kirin Hypha PRE.vst3 and VST3/Kirin Hypha POST.vst3 to ~/Library/Audio/Plug-Ins/VST3/\n\
-         - Keep these two names. Versions up to 1.1.59 used PRE Kirin Hypha.vst3 and POST Kirin Hypha.vst3: quit your DAW and remove both old bundles from ~/Library/Audio/Plug-Ins/VST3/ and /Library/Audio/Plug-Ins/VST3/ first.\n\n\
-         Audio Unit:\n\
-         - Copy Audio Unit/Kirin Hypha PRE.component and Audio Unit/Kirin Hypha POST.component to ~/Library/Audio/Plug-Ins/Components/\n\n\
-         {aax}\n\
-         Restart or rescan your DAW after installation. If your DAW caches plug-ins, force a full plug-in rescan.\n"
+         If you can, use the PKG installer instead. It removes the old copies for you.\n\
+         This ZIP holds the plug-ins only, for installing by hand.\n\n\
+         1. Quit your DAW.\n\n\
+         2. Move every Kirin Hypha PRE and POST in these folders to the Trash.\n\
+         \x20  In Finder, choose Go > Go to Folder and paste each path.\n\
+         \x20  /Library/Audio/Plug-Ins/VST3/\n\
+         \x20  ~/Library/Audio/Plug-Ins/VST3/\n\
+         \x20  /Library/Audio/Plug-Ins/Components/\n\
+         \x20  ~/Library/Audio/Plug-Ins/Components/\n\
+         {aax_folder}\n\
+         \x20  Up to 1.1.59 the VST3 names were PRE Kirin Hypha.vst3 and POST Kirin Hypha.vst3.\n\
+         \x20  If an old copy stays, your DAW can open the old version.\n\n\
+         3. Copy the formats you use. Always copy PRE and POST together, and do not rename them.\n\n\
+         \x20  VST3\n\
+         \x20    VST3/Kirin Hypha PRE.vst3 and VST3/Kirin Hypha POST.vst3\n\
+         \x20    to ~/Library/Audio/Plug-Ins/VST3/\n\n\
+         \x20  Audio Unit\n\
+         \x20    Audio Unit/Kirin Hypha PRE.component and Audio Unit/Kirin Hypha POST.component\n\
+         \x20    to ~/Library/Audio/Plug-Ins/Components/\n\n\
+         {aax_copy}\n\
+         4. Open your DAW. If Hypha does not appear, scan the plug-ins again.\n"
     )
 }
 

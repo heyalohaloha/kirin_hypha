@@ -162,7 +162,7 @@ fn print_usage() {
         "Usage: cargo run --package xtask -- install --release [--verify-only]\n\n\
          Deploys the signed JUCE common-shell bundles to the system plugin folders:\n\
          \x20 AU  -> /Library/Audio/Plug-Ins/Components/Kirin Hypha {{PRE,POST}}.component (JUCE)\n\
-         \x20 VST3-> /Library/Audio/Plug-Ins/VST3/{{PRE,POST}} Kirin Hypha.vst3 (JUCE)\n\n\
+         \x20 VST3-> /Library/Audio/Plug-Ins/VST3/Kirin Hypha {{PRE,POST}}.vst3 (JUCE)\n\n\
          Source: juce_shell/build-universal/.../Release/{{AU,VST3}}.\n\
          VST3 preserves the original component CIDs and migrates old nih-plug state.\n\
          Each source must be Developer-ID signed ({TEAM_ID}) + notarized (B-098), else install\n\
