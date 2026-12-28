@@ -62,7 +62,7 @@ void verifyObservatoryViewContract()
     post.setDomain (observatory::Domain::level);
     post.setObservatoryFrame (activeFrame(), true);
     verifySurroundObservatoryContract();
-    verifyLevelStripScaleFits();
+    verifyLevelStripScaleFits(); verifyLevelMeterNamesZeroAtItsHeight();
     verifyLevelValuesFit();
     verifyLevelFirstViewIsOneRow();
     verifyLiveCompareFooterContract();

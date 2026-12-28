@@ -140,14 +140,14 @@ void axes (juce::Graphics& g, juce::Rectangle<float> plot, Span span, bool delta
     }
 }
 
-// 目盛の単位は図ごとに 1 か所（左上）。
+// 目盛の単位は図ごとに 1 か所。下の端に置く（上の端は、仕上げた曲の True Peak の線がいつも通る）。
 void unitLabel (juce::Graphics& g, juce::Rectangle<float> plot, const char* unit, presentation::Context context,
                 juce::Colour inkLeft = COL_TEXT_TERTIARY, const char* rightUnit = nullptr)
 {
     const auto line = lineHeight (context, typography::TextRole::axis);
     if (context.density == observatory::Density::compact || plot.getHeight() < 2.0f * line) return;
     g.setFont (monoFont (context, typography::TextRole::axis, visualization));
-    const auto room = plot.withHeight (float (line)).reduced (5.0f, 0.0f).toNearestInt();
+    const auto room = plot.withTop (plot.getBottom() - float (line)).reduced (5.0f, 0.0f).toNearestInt();
     g.setColour (inkLeft);
     text_style::drawText (g, unit, room, juce::Justification::centredLeft);
     if (rightUnit == nullptr) return;

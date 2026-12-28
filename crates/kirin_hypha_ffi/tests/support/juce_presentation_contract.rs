@@ -62,7 +62,7 @@ fn shipped_au_and_vst3_compile_the_same_editor_processor_and_control_contract() 
     assert!(juce_editor.contains("withStandardItemHeight (ui::pairMenuItemHeight)"));
     // Both ticks show the Record banner only while recording and before it is being finished.
     assert_eq!(
-        juce_editor
+        read_repo("juce_shell/src/PluginEditorMeter.cpp")
             .matches("updateFeedback (now, recording && recordPhase != KIRIN_RECORD_DISPLAY_FINALIZING && now < bannerUntil, status);")
             .count(),
         2

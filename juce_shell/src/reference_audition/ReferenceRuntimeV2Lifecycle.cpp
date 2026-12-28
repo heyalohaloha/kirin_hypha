@@ -418,6 +418,9 @@ namespace hypha::reference_audition
             if (positionSearchJustFinished()) untilPoll = 0;
             // 音源の確かめを待つ間も Library の更新は定期に見る（鳴っている役が消えたら hash を待たずに止める）。
             if (sourceCheckSlotFreed()) untilPoll = 0;
+            // 停止などで音のスレッドが止めた B・C は、定期の見直し（50 回に 1 度）を待たずに用意し直す。すぐ再生しても
+            // B が遅れて戻らない。続けて外れる時も、読み直しは 5 回に 1 度まで。
+            if (untilPoll <= workspacePolls - 5 && prepareAgain.exchange (false, std::memory_order_acq_rel)) untilPoll = 0;
             // A blocked source cannot start another hash on every worker tick.
             // Keep periodic refresh so a disappearing active source still withdraws.
             const bool selectionWaits = !sourceCheckBlocked && selectionGeneration != appliedSelectionGeneration

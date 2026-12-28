@@ -479,7 +479,7 @@ namespace hypha::reference_audition
 
     void RuntimeV2Controller::failClosedToAFromAudioThread() noexcept
     {
-        revokeAuditionPublication();
+        revokeAuditionPublication(); if (! versionComparison) prepareAgain.store (true, std::memory_order_release);
         if (blind.ongoing())
         {
             invalidateBlindFromAudioThread();

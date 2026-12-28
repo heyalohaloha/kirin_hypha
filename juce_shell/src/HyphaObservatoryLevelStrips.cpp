@@ -125,13 +125,13 @@ void paintFullChannelStrips (juce::Graphics& g,
     // overlapped in the saved 1200x630 image). Every mark's line is still drawn.
     std::vector<float> centres;
     for (int db = 0; db >= -48; db -= 6)
-        centres.push_back (static_cast<float> (juce::jlimit (area.getY(), area.getBottom() - 14,
+        centres.push_back (static_cast<float> (juce::jlimit (area.getY() - 7, area.getBottom() - 14, // 0 は L と R の字の間へ半分出て、本当の高さに置く
                                                              juce::roundToInt (mapY ((double) db)) - 7) + 7));
     const auto named = axis_labels::named (centres, axis_labels::endsFirst (centres.size()), 15.0f);
     for (int db = 0; db >= -48; db -= 6)
     {
         const auto y = juce::roundToInt (mapY ((double) db));
-        const auto labelY = juce::jlimit (area.getY(), area.getBottom() - 14, y - 7);
+        const auto labelY = juce::jlimit (area.getY() - 7, area.getBottom() - 14, y - 7);
         g.setColour (COL_MUTED.withAlpha (0.22f));
         for (const auto column : columns)
             g.drawHorizontalLine (y, (float) column.getX(), (float) column.getRight());
@@ -407,7 +407,7 @@ void View::paintChannelStrips (juce::Graphics& g, juce::Rectangle<int> area, boo
         for (const int db : { 0, -24, -48 })
             text_style::drawText (g, juce::String (db), juce::Rectangle<int> {
                                       area.getX() + columnWidth + 2,
-                                      juce::jlimit (area.getY(), area.getBottom() - 14, juce::roundToInt (mapY ((double) db)) - 7),
+                                      juce::jlimit (area.getY() - 7, area.getBottom() - 14, juce::roundToInt (mapY ((double) db)) - 7),
                                       scaleWidth, 14 }, juce::Justification::centred);
     }
 
@@ -416,7 +416,7 @@ void View::paintChannelStrips (juce::Graphics& g, juce::Rectangle<int> area, boo
         auto column = area.withX (area.getX() + channel * (columnWidth + columnGap))
                           .withWidth (columnWidth);
         g.setColour (COL_MUTED.withAlpha (0.16f));
-        for (int db = -48; db <= -6; db += 6)
+        for (int db = -48; db <= 0; db += 6)
             g.drawHorizontalLine (juce::roundToInt (mapY ((double) db)),
                                   (float) column.getX(), (float) column.getRight());
         const bool available = currentAvailable && channel < meter.channels

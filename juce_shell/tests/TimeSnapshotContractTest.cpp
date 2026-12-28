@@ -364,13 +364,14 @@ void verifyNativePaintAndCapture()
             require ((time_snapshot::currentText (view.acceptedTimePresentation().main(), Metric::plr) == "12.0"
                          && ! hasText (log, "PLR 99.0 dB")) || ! showPsr,
                      "PLR follows main POST, never independent PSR's PLR 99");
-            require (hasText (log, juce::String::fromUTF8 ("PSR Δ −3.3 dB")) == showPsr,
-                     "PSR is visible from 125 percent and absent at 100 percent");
+            require (hasText (log, juce::String::fromUTF8 ("PSR Δ −3.3 dB")) == showPsr, "PSR is visible from 125 percent and absent at 100 percent");
             const auto context = presentation::forEditor (preset.width, preset.height);
             const auto actual = view.timeHistoryBounds();
-            require (! actual.isEmpty(), "native View reports its actual painted TIME bounds");
             const auto layout = time_snapshot::geometry (actual, context, showPsr);
-            require (actual.contains (layout.mainReadout) && actual.contains (layout.mainAxis)
+            // The True Peak of a finished song runs along the top of the plot: the units stay out of its way.
+            for (int text = 0; text < log.texts().size(); ++text)
+                require ((log.texts()[text] != "LUFS" && log.texts()[text] != "dBTP") || ! layout.mainPlot.withBottom (layout.mainPlot.getCentreY()).contains (log.areas()[static_cast<std::size_t> (text)].getCentre()), "TIME names its units at the foot of the plot");
+            require (! actual.isEmpty() && actual.contains (layout.mainReadout) && actual.contains (layout.mainAxis)
                 && ! layout.mainReadout.intersects (layout.mainFacts),
                 "main readout, facts and axis fit the actual View area without overlap");
             if (showPsr)
@@ -419,8 +420,7 @@ void verifyNativePaintAndCapture()
                      "formula cannot consume the primary value row");
             if (output.isNotEmpty())
             {
-                auto dir = juce::File (output);
-                require (dir.createDirectory().wasOk(), "create isolated native image output");
+                const juce::File dir (output); require (dir.createDirectory().wasOk(), "create isolated native image output");
                 const auto name = "time-" + juce::String (preset.width) + "-"
                     + (language == i18n::Language::japanese ? "ja" : "en") + ".png";
                 auto stream = dir.getChildFile (name).createOutputStream();

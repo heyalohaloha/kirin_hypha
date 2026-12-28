@@ -493,7 +493,7 @@ namespace hypha::reference_audition
         std::atomic<std::uint64_t> normalGateReleasePendingToken { 0 };
         std::atomic<std::uint64_t> blindGateReleasePendingToken { 0 };
         std::atomic<bool> auditionReturnPending { false };
-        std::atomic<bool> revokeAfterFade { false };
+        std::atomic<bool> revokeAfterFade { false }, prepareAgain { false };  // prepareAgain：音のスレッドが止めた B・C
         std::atomic<std::uint32_t> revokeFadeStartedMs { 0 };
         DeferredControl outputRetirement;
     };

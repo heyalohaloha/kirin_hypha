@@ -46,6 +46,45 @@ inline void verifyLevelStripScaleFits()
     std::cout << "Level strip scale: 9 numbers whole at 300, 600, 900 in 2 languages\n";
 }
 
+// 0 dBTP is named at its own height: a peak just under it must not look as if it were over.
+inline void verifyLevelMeterNamesZeroAtItsHeight()
+{
+    KirinObservatoryFrame frame {};
+    frame.version = KIRIN_OBSERVATORY_FRAME_VERSION;
+    frame.signal_state = KIRIN_SIGNAL_STATE_ACTIVE;
+    frame.meter.state = KIRIN_METER_SESSION_ACTIVE;
+    frame.meter.sample_rate = 48'000;
+    frame.meter.channels = 2;
+    bool failed = false;
+    for (const auto size : { juce::Point<int> { 450, 300 }, { 600, 400 }, { 900, 600 } })
+    {
+        const auto view = std::make_unique<observatory::View> (observatory::Role::post);
+        view->setSize (size.x, size.y);
+        view->setObservatoryFrame (frame, true);
+        view->setDomain (observatory::Domain::level);
+        juce::Image image (juce::Image::ARGB, size.x, size.y, true);
+        juce::Graphics g (image);
+        text_style::ShownTextLog log;
+        view->paintEntireComponent (g, true);
+        // The numbers of one scale share a column; the counts of CLIP can also read 0.
+        const auto column = log.texts().indexOf (text_style::shownText ("-24"));
+        const auto centre = [&] (int db) -> float
+        {
+            for (int index = 0; column >= 0 && index < log.texts().size(); ++index)
+                if (log.texts()[index] == text_style::shownText (juce::String (db))
+                    && std::abs (log.areas()[static_cast<std::size_t> (index)].getX() - log.areas()[static_cast<std::size_t> (column)].getX()) < 0.5f)
+                    return log.areas()[static_cast<std::size_t> (index)].getCentreY();
+            return -1.0f;
+        };
+        const int below = centre (-36) >= 0.0f ? -36 : -48; // 150% names only 0, -24 and -48
+        const auto perDb = (centre (below) - centre (-24)) / static_cast<float> (-24 - below);
+        const auto off = centre (0) - (centre (-24) - 24.0f * perDb);
+        std::cout << "LEVEL meter at " << size.x << ": 0 is named " << off << " px from its height\n";
+        failed = failed || centre (0) < 0.0f || centre (below) < 0.0f || ! (std::abs (off) <= 1.6f);
+    }
+    if (failed) std::exit (EXIT_FAILURE);
+}
+
 // The first view a new insert opens (200%) and 300% show the same LEVEL: the eight readings side by
 // side in one row, for TRACK and 2MIX. Two short rows are kept only beside the wide multichannel strips.
 inline void verifyLevelFirstViewIsOneRow()

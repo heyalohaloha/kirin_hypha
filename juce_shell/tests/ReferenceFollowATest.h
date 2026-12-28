@@ -408,10 +408,12 @@ inline void testReferenceFollowA (const juce::File& sandbox)
     controller.setFollowA (false, -9.0, -6.0);
     require (std::abs (reference()->appliedGainDb - 11.0) < 1.0e-6 && play (50, {}) && controller.snapshot().audibleComparisonSlot == 3,
              "back in LOOP B plays its Cue at +11 dB again");
+    ref::resetReferenceTestCaptureTurns (&referenceRole);
     require (! host (false) && controller.auditionHeld(), "B stops with its LOOP gain held");
+    requireStoppedReferencePreparedAgain (referenceRole);
     controller.servicePendingAudition (serviceLoudness, servicePeak, false);
     controller.setFollowA (true);  // 止めている間：鳴っている役は無いので A の値は無い
-    position = 8 * second;
+    position = 2 * second;  // 曲の終わりまで 10 秒残す
     loudest = 0.0f;
     // A host can keep calling back while its transport stays stopped: not resumed audio, and B is not cancelled.
     const auto stoppedPosition = position;
@@ -419,8 +421,7 @@ inline void testReferenceFollowA (const juce::File& sandbox)
         require (! host (false) && rendered < 0 && position == stoppedPosition, "stopped callbacks are not resumed FOLLOW A output");
     require (play (wait, [&] { const auto now = controller.snapshot(); return now.audibleComparisonSlot == 3 && now.referenceSelection
                  && std::abs (now.referenceSelection->appliedGainDb - 5.0) < 1.0e-6 && playsAt (5.0); }) && loudest <= ceiling,
-             ("after a switch while stopped, B comes back with a new whole-song MATCH and never exceeds the ceiling: "
-                 + referenceRestartFacts (controller, loudest)).toRawUTF8());
+             ("after a switch while stopped, B comes back with a new whole-song MATCH under the ceiling: " + referenceRestartFacts (controller, loudest)).toRawUTF8());
     // 合わせられない（A の値が無い）：新しい写像は鳴らさず A へ戻し、A を測っていると言って待つ。測れれば新しい MATCH で鳴る。
     serviceLoudness = std::numeric_limits<double>::quiet_NaN();
     loudest = 0.0f;
@@ -432,8 +433,7 @@ inline void testReferenceFollowA (const juce::File& sandbox)
              }) && play (50, {}) && rendered < 0 && loudest <= ceiling,
              ("a switch that cannot be matched returns to A and waits for A's level: " + juce::String (loudest)).toRawUTF8());
     serviceLoudness = -9.0;
-    require (play (wait, [&] { return controller.snapshot().audibleComparisonSlot == 3 && rendered >= 0; }) && play (100, {})
-                 && loudest <= ceiling,
+    require (play (wait, [&] { return controller.snapshot().audibleComparisonSlot == 3 && rendered >= 0; }) && play (100, {}) && loudest <= ceiling,
              ("once A's level is known, B plays in LOOP with a new MATCH under the ceiling: " + juce::String (loudest)).toRawUTF8());
     // 曲の外で押して覚えた B は、押した時の A（-9）で合わせる。鳴り始める時の A（-14）では合わせない。
     controller.selectA();
