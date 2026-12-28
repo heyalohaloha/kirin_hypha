@@ -62,6 +62,22 @@ Only the exact browser `Preferences` entry and confirmed app config files are ex
 Hypha preference files, config backups, malformed temporary names and nested config paths stay
 guarded. A directory or symlink named config.json or like a numeric temporary is also guarded.
 
+## When cleanup reports a changed tree
+
+`STORAGE_CHANGED_DURING_TEST` means that the original baseline and the cleanup
+observation differ. It does not identify the writer or establish that the test
+or a concurrent job caused the change. Mark the attributed cause as unknown
+until there is independent evidence. Do not pass the affected run, widen the
+exclusion list, or rebaseline at cleanup. Keep the local diagnostic and use a
+fresh, coordinated verification run in a separate test account or environment
+where ordinary activity is not touching those same roots. The whole-tree
+setup and cleanup remain required for that run.
+
+For a small diagnosis, use explicit temporary fixture roots. A concurrent job
+writing outside those roots is unrelated; a changed monitored root still fails
+even if the test's own outputs live elsewhere. A fixture pass does not replace
+the actual storage run. Do not copy protected filenames or paths into CI logs.
+
 ## Snapshot boundaries and existing limitation
 
 Snapshots record size, mtime, ctime, mode, inode and device, symlink text and target metadata.

@@ -8,7 +8,7 @@ template <class Tag, typename Tag::Type Member> struct Access
 { friend typename Tag::Type member (Tag) { return Member; } };
 struct Apply
 {
-    using Type = void (KirinHyphaEditor::*) (const hypha::live_compare::MatchPlan&, hypha::live_compare::MatchChoice);
+    using Type = void (KirinHyphaEditor::*) (const hypha::live_compare::MatchPlan&, hypha::live_compare::MatchChoice, int);
     friend Type member (Apply);
 };
 template struct Access<Apply, &KirinHyphaEditor::applyLiveCompareChoice>;
@@ -44,7 +44,7 @@ template <auto Member> struct AutoMember
 template struct AutoMember<&KirinHyphaEditor::liveCompareAuto>;
 
 inline void apply (KirinHyphaEditor& e, const hypha::live_compare::MatchPlan& plan)
-{ (e.*member (Apply {})) (plan, hypha::live_compare::MatchChoice::basis); }
+{ (e.*member (Apply {})) (plan, hypha::live_compare::MatchChoice::basis, 0); }
 inline void enableAuto (KirinHyphaEditor& e) { (e.*member (FollowChoice {})) (3); }
 inline void toggle (KirinHyphaEditor& e) { (e.*member (Match {})) (); }
 inline void follow (KirinHyphaEditor& e, const hypha::live_compare::Status& status)

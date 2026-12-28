@@ -210,4 +210,5 @@ if [[ "$PINNED_TOOL" != 1 ]]; then
   echo "==> pluginval diagnostic finished; unpinned tool is NOT a formal qualification" >&2
   exit 2
 fi
+echo "PLUGINVAL_SCOPE format=VST3 roles=PRE,POST strictness=$STRICTNESS tool=$PLUGINVAL_VERSION skip_gui=$SKIP_GUI_TESTS exit=0"
 echo "==> pluginval OK: ${#BUNDLES[@]} role-first installed-layout VST3 bundles"

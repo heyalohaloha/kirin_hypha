@@ -1,9 +1,11 @@
 #include "FiniteComparison.h"
 #include "ProductTestClock.h"
+#include "FixtureAudioProgress.h"
 #include "../src/PluginProcessor.h"
 #include "ReferenceValidationStorageSandbox.h"
 #include "LiveTimingFixtureAccess.h"
 #include "LiveCompareEndMatchTest.h"
+#include "LiveRestoreSelectionOrderTest.h"
 #include "kirin_hypha_reference_ffi.h"
 #include <atomic>
 #include <chrono>
@@ -27,19 +29,8 @@ namespace
 using Processor = KirinHyphaProcessorBase;
 using namespace hypha::live_compare;
 using Steady = std::chrono::steady_clock;
-struct Clock final : juce::AudioPlayHead
-{
-    juce::Optional<PositionInfo> getPosition() const override
-    {
-        PositionInfo info;
-        info.setIsPlaying (playing);
-        info.setTimeInSamples (position);
-        info.setTimeInSeconds (static_cast<double> (position) / 48000.0);
-        return info;
-    }
-    std::int64_t position = 0;
-    bool playing = false;
-};
+using Clock = hypha::tests::LifecycleClock;
+using hypha::tests::shouldRequestSecond;
 
 // Real processors/FFI/ring with disposable storage, no DAW or hardware. Block message service
 // during restore and the first following audio callback to prove independent RT revocation.
@@ -65,7 +56,7 @@ public:
         audio = std::thread ([this] { processAudio(); });
         startTimer (20);
     }
-    ~Lifecycle() override { stopTimer(); running.store (false); audio.join(); if (editor) post->editorBeingDeleted (editor.get()); }
+    ~Lifecycle() override { stopTimer(); running.store (false); audioProgress.changed(); audio.join(); if (editor) post->editorBeingDeleted (editor.get()); }
     bool passed = false;
     bool staleChecked = false, toggled = false, lastSideChecked = false, capChecked = false, preToggled = false;
     float matchedPost = 1.0f;
@@ -75,12 +66,12 @@ private:
     template <typename Predicate> void waitWithoutMessageService (Predicate&& ready, int timeoutMs = 350)
     {
         const auto deadline = Steady::now() + std::chrono::milliseconds (timeoutMs);
-        while (! ready())
-        {
-            require (Steady::now() < deadline, "audio handoff deadline");
-            std::this_thread::sleep_for (std::chrono::milliseconds (1));
-        }
+        const auto before = blocks.load();
+        if (audioProgress.waitUntil (deadline, ready)) return;
+        std::cerr << "Fixture handoff: stage=" << stage << " advanced blocks=" << blocks.load() - before << '\n';
+        require (false, "audio handoff deadline");
     }
+    void resumeFixture() { pause.store (false); audioProgress.changed(); }
     #include "LiveCompareLifecycleHelpers.h"
     void lowerPost (double db)
     {
@@ -117,8 +108,14 @@ private:
     void timerCallback() override
     {
         if (Steady::now() - began >= std::chrono::seconds (mode == "restore-matched-listen" ? 55 : 45))
+        {
             std::cerr << "Live lifecycle timeout stage=" << stage << " blocks=" << blocks.load()
                       << " pre=" << post->liveCompareStatus().preAudible << " ready=" << post->liveCompareStatus().matchReady << '\n';
+            if (mode == "restore-invalid")
+                std::cerr << "Restore readiness: blind_stage=" << restoreReadyMark.stage << " reason="
+                          << restoreReadyMark.reason << " observation=" << restoreReadyMark.observation
+                          << " played_bits=" << restoreReadyMark.played << '\n';
+        }
         require (Steady::now() - began < std::chrono::seconds (mode == "restore-matched-listen" ? 55 : 45), "scenario timed out");
         switch (stage)
         {
@@ -266,7 +263,7 @@ private:
                     {
                         const auto first = firstPreDone.load(); checkFirstPre.store (true);
                         const auto before = blocks.load();
-                        pause.store (false); waitWithoutMessageService ([&] { return firstPreDone.load() > first; }, 1000);
+                        resumeFixture(); waitWithoutMessageService ([&] { return firstPreDone.load() > first; }, 1000);
                         require (firstPreErrors.load() == 0, "the first callback stays PRE throughout, without a POST step");
                         waitWithoutMessageService ([&] { return blocks.load() > before + 3; }, 1000);
                         require (ratio.load() > 0.0f && post->liveCompareStatus().preAudible, why);
@@ -292,6 +289,9 @@ private:
             {
                 post->serviceLiveBlind();
                 const auto status = post->liveBlindStatus();
+                if (mode == "restore-invalid")
+                    restoreReadyMark = { static_cast<int> (status.stage), static_cast<int> (status.reason),
+                                         static_cast<int> (status.observation), static_cast<int> (status.trial.played) };
                 if (mode == "restore-approval")
                 {
                     // A limited master: BLIND lowers POST at once (no approval stage) and a restore
@@ -303,8 +303,8 @@ private:
                 if (mode == "out-of-range")
                 {
                     if (status.stage != BlindStage::failed) break;
-                    require (status.waiting == MatchFailure::outOfRange && ! post->liveCompareStatus().active,
-                             "final -26.021 dB fails explicitly, never endlessly prepares");
+                    require (status.waiting == MatchFailure::outOfRange, "final -26.021 dB returns Out of Range");
+                    require (! post->liveCompareStatus().active, "the compare is inactive after that terminal refusal");
                     require (std::abs (post->liveCompareStatus().postActual - held) <= 0.0f, "failed plan preserves attenuation");
                     checkedAt = Steady::now(); stage = 6; break;
                 }
@@ -316,10 +316,17 @@ private:
                              "same-session gains reused unchanged");
                     endWithoutMessageService(); stage = 8; break;
                 }
-                if (status.trial.played == 1) require (post->selectLiveBlind (2), "second source selected");
-                if (status.trial.played != 3) break;
+                if (shouldRequestSecond (status.trial))
+                    require (post->selectLiveBlind (2), "second source selected once");
+                if (status.trial.played != 3 || status.trial.audible != status.trial.selected) break;
                 // Choose audible PRE by fixture PCM sign, never by information exposed to users.
-                if (ratio.load() < 0.0f) { require (post->selectLiveBlind (1), "select PRE before restore"); break; }
+                if (ratio.load() < 0.0f && status.trial.selected == 2 && restorePreRequestAt < 0)
+                {
+                    restorePreRequestAt = blocks.load();
+                    require (post->selectLiveBlind (1), "select PRE before restore once");
+                    break;
+                }
+                if (blocks.load() <= restorePreRequestAt || ratio.load() <= 0.0f) break;
                 restore(); stage = 6;
                 break;
             }
@@ -405,7 +412,8 @@ private:
             if (pause.load())
             {
                 paused.store (true);
-                std::this_thread::sleep_for (std::chrono::milliseconds (1));
+                audioProgress.changed();
+                audioProgress.wait ([&] { return ! pause.load() || ! running.load(); });
                 next = Steady::now(); continue;
             }
             paused.store (false);
@@ -437,8 +445,9 @@ private:
                     }
             ratio.store (buffer.getSample (0, frames - 1)
                 / signal[static_cast<std::size_t> (clock.position + frames - 1) % signal.size()]);
-            if (clock.playing) clock.position += frames;
+            if (clock.playing) clock.position += frames;  clock.engine.advance (frames);
             blocks.fetch_add (1);
+            audioProgress.changed();
             next += std::chrono::nanoseconds (static_cast<long long> (frames) * 1'000'000'000 / 48000);
             wallClock.advanceBlock (frames, 48000);
             std::this_thread::sleep_until (next);
@@ -454,6 +463,7 @@ private:
     std::unique_ptr<KirinHyphaEditor> editor;
     ProcessorState::MatchMemory keptMatch;
     std::thread audio;
+    hypha::tests::FixtureAudioProgress audioProgress;
     hypha::pair_preview::Ticket preview;
     std::atomic<bool> running { true }, playing { false }, pause { false }, paused { false }, verifyPost { false };
     std::atomic<int> blocks { 0 }, postErrors { 0 };
@@ -466,7 +476,7 @@ private:
     std::atomic<int> firstPreDone { 0 }, firstPreErrors { 0 }, rampBlocks { 0 }, rampPreErrors { 0 };
     std::atomic<float> inputScale { 1.0f };
     Steady::time_point began = Steady::now(), requestedAt, checkedAt;
-    int stage = 0;
+    int stage = 0, restorePreRequestAt = -1;
     bool demanded = false;
     float held = 1.0f, matchedGain = 1.0f, retainedCap = 1.0f;
 };
@@ -475,6 +485,7 @@ private:
 int main (int argc, char** argv)
 {
     require (argc == 3, "usage: lifecycle S-1.wav scenario");
+    if (std::string (argv[2]) == "restore-active") hypha::tests::verifyRestoreSelectionOrder (require);
     auto signal = readFixture (argv[1]);
     ReferenceValidationStorageSandbox sandbox;
     // macOS JUCE resolves the home without HOME; keep PRE display files out of the real Kirin OS.

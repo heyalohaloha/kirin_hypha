@@ -10,9 +10,16 @@ inline void ScreenComponent::layoutTrial (bool choosingRounds)
 {
     // A trial of several rounds: its question row is laid out once, for the widest progress it will show.
     const bool steady = shown.roundsShown && shown.guessShown;
-    status.setFont (labelFont (context, shown.votingComplete && getHeight() < 360 ? typography::TextRole::compactExplanation
+    const bool compactPreference = trial_layout::stableCompactPreference (
+        getWidth(), getHeight(), shown.sourcesShown, shown.approveShown,
+        shown.roundsShown, shown.votingComplete, shown.roundsValue);
+    status.setFont (labelFont (context, compactPreference || (shown.votingComplete && getHeight() < 360)
+        ? typography::TextRole::compactExplanation
         : typography::TextRole::body, typography::Composition::information));
-    question.setFont (labelFont (context, typography::TextRole::body, typography::Composition::information));
+    // A localized question is read, not only recognised: never below 12 px.
+    const auto questionFont = labelFont (context, typography::TextRole::body, typography::Composition::information);
+    question.setFont (questionFont.getHeight() >= 12.0f ? questionFont
+        : labelFont (context, typography::TextRole::compactExplanation, typography::Composition::information));
     outcome.setFont (labelFont (context, steady && getHeight() < 360 ? typography::TextRole::listenAction : typography::TextRole::body,
                                 typography::Composition::information));
     const auto guidanceRole = shown.cause == live_compare_ui::preProcessingCause
@@ -34,6 +41,11 @@ inline void ScreenComponent::layoutTrial (bool choosingRounds)
         const auto measured = text_style::shownWrappedHeight (text, label.getFont(), width, look.policyFor (label));
         return juce::roundToInt (std::ceil (measured)) + border.getTopAndBottom() + 2;
     };
+    // A short or absent early instruction may not give away space needed by the final one.
+    // Keep both localized instructions in the same band; transient/recovery text can still use its own height.
+    const int compactBand = compactPreference
+        ? juce::jmax (measure (status, "Try both sources while playing"),
+                      measure (status, "All rounds answered; reveal when ready")) : 0;
     const auto place = [] (juce::Label& label, juce::Rectangle<int> bounds)
     {
         label.setVisible (!bounds.isEmpty() && label.getText().isNotEmpty());
@@ -80,7 +92,7 @@ inline void ScreenComponent::layoutTrial (bool choosingRounds)
     {
         Stack s;
         s.statusHeight = shown.trialNotice.contains (instruction) ? 0 : measure (status, instruction);
-        s.required = shown.votingComplete ? s.statusHeight : 0;
+        s.required = trial_layout::requiredStatusBand (compactBand, s.statusHeight, shown.votingComplete);
         s.notes = notice_stack::ordered (shown.trialNotice, why, how, extraTrialNotice());
         juce::StringArray lines;
         for (const auto& item : s.notes)
@@ -90,12 +102,26 @@ inline void ScreenComponent::layoutTrial (bool choosingRounds)
         s.all = measure (notice, s.inlineText) + s.causeHeight + s.recoveryHeight;
         return s;
     };
+    // The small preference page holds its instruction band and three rows only while every notice still fits
+    // whole under them: a notice is read before the title, the instruction and a row not shown yet.
+    const auto holds = [&] (const Stack& s, int rows)
+    {
+        return compactPreference && juce::jmax (0, getHeight() - baseHeight - s.required
+            - juce::jmax (rows, trial_layout::reservedRows) * minimumAction) >= s.all;
+    };
     const auto fit = [&] (Stack& s, int rows)
     {
-        int room = juce::jmax (0, getHeight() - baseHeight - s.required - rows * minimumAction);
+        const int heldRows = juce::jmax (rows, trial_layout::reservedRows);
+        const bool held = holds (s, rows);
+        if (compactPreference && !held)
+            s.required = trial_layout::requiredStatusBand (0, s.statusHeight, shown.votingComplete);
+        int room = juce::jmax (0, getHeight() - baseHeight - s.required - (held ? heldRows : rows) * minimumAction);
         s.title = room >= s.all + titleHeight;
-        s.status = s.required > 0 || room >= s.all + (s.title ? titleHeight : 0) + s.statusHeight;
-        const int heading = (s.title ? titleHeight : 0) + (s.status ? s.statusHeight - s.required : 0);
+        const bool statusFitsReserved = held ? s.required >= s.statusHeight : s.required > 0;
+        s.status = statusFitsReserved || room >= s.all + (s.title ? titleHeight : 0)
+            + juce::jmax (0, s.statusHeight - s.required);
+        const int heading = (s.title ? titleHeight : 0)
+            + (s.status ? juce::jmax (0, s.statusHeight - s.required) : 0);
         room -= heading;
         if (s.all > room && !s.notes.empty())
         {
@@ -121,8 +147,16 @@ inline void ScreenComponent::layoutTrial (bool choosingRounds)
     auto other = !canStop ? now
         : isStopped ? describe (sameInstruction ? status.getText() : shown.unguidedInstruction, {}, {})
         : describe (sameInstruction ? status.getText() : juce::String(), shown.reservedCause, shown.reservedRecovery);
+    // ROUNDS keeps the row it has with one listen when the count changes. On the small preference page the title
+    // folds first, and a state gives up its instruction band where its notices need it (as fit does), so 1×, 5×
+    // and 10× stay under the pointer.
+    const auto needs = [&] (const Stack& s)
+    {
+        const bool band = ! compactPreference || holds (s, actions + 1);
+        return (band ? s.required : trial_layout::requiredStatusBand (0, s.statusHeight, shown.votingComplete)) + s.all;
+    };
     const bool combineRounds = choosingRounds && baseHeight + (actions + 1) * minimumAction
-        + juce::jmax (now.required + now.all, other.required + other.all) + titleHeight > getHeight();
+        + juce::jmax (needs (now), needs (other)) + (compactPreference ? 0 : titleHeight) > getHeight();
     const int rows = actions + static_cast<int> (choosingRounds && !combineRounds);
     fit (now, rows);
     fit (other, rows);
@@ -169,7 +203,7 @@ inline void ScreenComponent::layoutTrial (bool choosingRounds)
     const int leftOver = spare - (slots - rows) * actionHeight - gaps * spacing.gap - spacing.top - spacing.bottom
         - spacing.title - spacing.source - spacing.lead;
     // The last instruction is set in another text role; SOURCE under it does not follow that line's height.
-    const int statusRoom = now.status && severalRounds
+    const int statusRoom = !compactPreference && now.status && severalRounds
         ? juce::jlimit (0, juce::jmax (0, leftOver), juce::jmax (statusLine (typography::TextRole::body),
               statusLine (typography::TextRole::compactExplanation)) - now.statusHeight) : 0;
 
@@ -178,7 +212,8 @@ inline void ScreenComponent::layoutTrial (bool choosingRounds)
     area.removeFromTop (spacing.top);
     area.removeFromBottom (spacing.bottom);
     place (title, area.removeFromTop (now.title ? titleHeight + spacing.title : 0));
-    place (status, area.removeFromTop (now.status ? now.statusHeight + statusRoom : 0));
+    auto statusBand = area.removeFromTop (juce::jmax (now.required, now.status ? now.statusHeight + statusRoom : 0));
+    place (status, now.status ? statusBand : juce::Rectangle<int>());
     area.removeFromTop (spacing.gap + spacing.lead);
     auto sourceRow = area.removeFromTop (sourceHeight > 0 ? sourceHeight + spacing.source : 0);
     approve.setBounds (area.removeFromTop (approvalHeight));

@@ -6,6 +6,7 @@
 #include <typeinfo>
 #include "../src/HyphaReferenceAccessPanel.h"
 #include "../src/HyphaTextStyle.h"
+#include "../src/HyphaMaximumPeakDisplay.h"
 #include "ReferenceValidationStorageSandbox.h"
 #include "LiveTimingFixtureAccess.h"
 #include "../src/update/UpdateBuildTrust.h"
@@ -13,13 +14,15 @@
 #include "EditorEntryReachability.h"
 #include "EditorHiddenAutoCheck.h"
 #include "SpaceLiveProductCheck.h"
-#include "EditorResizeGripCheck.h"
+#include "EditorOrdinaryLayoutPartition.h"
 #include "ObservatoryHelpLineCheck.h"
 #include "ReferenceStatusPlacementCheck.h"
-#include "TestProcessorStorage.h"
+#include "StoppedFamilyTableCheck.h"
 #include "SpectrumLowScopeContract.h"
 #include "HeaderReferenceExitTest.h"
 #include "LuProcessorEditorTest.h"
+#include "WatchTransientEditorProbe.h"
+#include "WatchTransientLinkedProbe.h"
 #include <thread>
 #include <chrono>
 #include <cstdlib>
@@ -29,8 +32,7 @@
 #if JUCE_MAC
 void initialiseBlindProductHostApplication();
 #endif
-namespace {
-using Processor = KirinHyphaProcessorBase;
+namespace { using Processor = KirinHyphaProcessorBase;
 static_assert (std::is_same_v<decltype (&Processor::selectReferenceB), bool (Processor::*)()>);
 static_assert (std::is_same_v<decltype (&Processor::selectReferenceC), bool (Processor::*)()>);
 using Domain = hypha::observatory::Domain;
@@ -114,7 +116,8 @@ void verifySavedReferenceChoices()
     settings.write (xml);
     juce::MemoryBlock bytes;
     juce::AudioProcessor::copyXmlToBinary (xml, bytes);
-    Processor restored (Processor::Role::Post);
+    auto restoredOwner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& restored = *restoredOwner;
     restored.setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
     juce::MemoryBlock saved;
     restored.getStateInformation (saved);
@@ -131,7 +134,8 @@ void verifySavedReferenceChoices()
 void verifyPairHeaderAtEverySize (const juce::File& previews)
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-    Processor processor (Processor::Role::Post);
+    auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& processor = *processorOwner;
     hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
     auto editor = std::unique_ptr<KirinHyphaEditor> (
         dynamic_cast<KirinHyphaEditor*> (processor.createEditorIfNeeded()));
@@ -142,7 +146,6 @@ void verifyPairHeaderAtEverySize (const juce::File& previews)
              "shipping pair label and menu target both exist");
     hypha::tests::editor_product::renderPairBadges (*editor, *name); require (name->getParentComponent() == dropdown->getParentComponent(),
              "pair label and menu use one coordinate space");
-
     for (const auto preset : hypha::observatory::sizePresets)
     {
         editor->setSize (preset.width, preset.height);
@@ -157,7 +160,6 @@ void verifyPairHeaderAtEverySize (const juce::File& previews)
                  "pair label never intersects the down-arrow target");
         require (name->getWidth() >= required,
                  "PAIR remains fully paintable beside the down arrow");
-
         name->setModelName ("PAIR");
         const auto pair = name->createComponentSnapshot (name->getLocalBounds());
         if (previews != juce::File())
@@ -180,11 +182,9 @@ void verifyPairHeaderAtEverySize (const juce::File& previews)
     editor.reset();
     processor.releaseResources();
 }
-
 // The five layouts and one magnified step (450% on DPI 2), whose hits cross the view's scale.
 constexpr std::array<hypha::observatory::EditorSize, 6> surfaceSizes {{
     { 300, 200 }, { 375, 250 }, { 450, 300 }, { 600, 400 }, { 900, 600 }, { 1350, 900 } }};
-
 // Exercise the shipping editor's refresh timer, sibling z-order and hit routing together.
 // Calling a detached View's onClick cannot detect another pane covering the VU exit.
 class SurfaceContract final : private juce::Timer
@@ -196,10 +196,8 @@ public:
         nextCase();
         startTimer (20);
     }
-
     ~SurfaceContract() override { stopTimer(); closeProcessor(); }
     bool passed = false;
-
 private:
     void closeEditor()
     {
@@ -207,7 +205,6 @@ private:
         editor.reset();
         view = nullptr;
     }
-
     void openEditor()
     {
         editor.reset (processor->createEditorIfNeeded());
@@ -218,14 +215,12 @@ private:
         view = component<hypha::observatory::View> (*editor);
         require (view != nullptr, "shipping Observatory exists");
     }
-
     void closeProcessor()
     {
         closeEditor();
         if (processor) processor->releaseResources();
         processor.reset();
     }
-
     void nextCase()
     {
         closeProcessor();
@@ -246,7 +241,6 @@ private:
         std::cout << "role=" << (pre ? "PRE" : "POST") << " domain=" << domainIndex
                   << " width=" << editor->getWidth() << std::endl;
     }
-
     juce::Button& vuButton()
     {
         auto* button = dynamic_cast<juce::Button*> (find (*editor, "observatory-hybrid-vu"));
@@ -259,7 +253,6 @@ private:
                  "VU control receives the actual pointer hit after the editor refresh");
         return *button;
     }
-
     void verifySurface (bool vu)
     {
         require (view->hybridVuVisible() == vu, "expected normal/VU surface");
@@ -293,7 +286,6 @@ private:
             require (editor->getComponentAt (point) == guide, "one guide action owns the actual pointer hit");
         }
     }
-
     void preview (const char* state)
     {
         if (previews == juce::File() || pre || domainIndex != 0) return;
@@ -304,7 +296,6 @@ private:
         require (output.openedOk() && output.setPosition (0) && output.truncate().wasOk(), "preview output");
         require (juce::PNGImageFormat().writeImageToStream (image, output), "preview PNG");
     }
-
     void timerCallback() override
     {
         // 48 cases, slow at 450% on the Windows software renderer and on a virtual macOS timer: a hang, not a slow case.
@@ -368,7 +359,6 @@ private:
         ++stage;
         changed = std::chrono::steady_clock::now();
     }
-
     juce::File previews;
     HostClock clock;
     juce::AudioBuffer<float> buffer { 2, 960 };
@@ -382,14 +372,14 @@ private:
     bool pre = false;
 };
 }
-
 // TIME's tab row: one rectangle per tab decides what is drawn, what a pointer hits and what
 // accessibility reports, at every size and whether or not HISTORY's range / scale controls
 // narrow the row. A press on the right part of SHARP must never land on LIVE.
 void verifyTimeTabGeometry()
 {
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-    Processor processor (Processor::Role::Post);
+    auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& processor = *processorOwner;
     processor.setObservatoryDomainPreference (hypha::observatory::stateValue (Domain::time));
     hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
     auto editor = std::unique_ptr<KirinHyphaEditor> (
@@ -458,6 +448,8 @@ void verifyTimeTabGeometry()
                      "HISTORY alone shows the range / scale controls beside the tabs");
         }
 }
+#include "Path2QuickStopProductTest.h"
+#include "EditorEntryChoiceCheck.h"
 int main (int argc, char** argv)
 {
     ReferenceValidationStorageSandbox sandbox;
@@ -468,32 +460,40 @@ int main (int argc, char** argv)
     initialiseBlindProductHostApplication();
    #endif
     juce::ScopedJuceInitialiser_GUI init;
-    // The shipping editors here run under simulated wrappers: they stay in English (INV-S40).
-    hypha::i18n::holdLanguage (true);
-    if (argc > 1 && juce::String (argv[1]) == "--keep-tail-timeout-only") { hypha::tests::editor_product::verifyWaitingRequests(); return EXIT_SUCCESS; } if (argc > 1 && juce::String (argv[1]) == "--header-reference-only") { hypha::tests::editor_product::verifyHeaderReferenceExitProduct (sandbox.directory()); return EXIT_SUCCESS; }
+    hypha::i18n::holdLanguage (true); // The simulated wrappers start in English (INV-S40).
+    if (argc == 2) if (const auto code = hypha::tests::editor_product::ordinary_layout::runPartition (argv[1])) return *code;
+    if (argc == 3 && juce::String (argv[1]) == "--first-run-screens") return hypha::tests::first_run::run (juce::File (argv[2])); if (argc == 2 && juce::String (argv[1]) == "--reference-entry-only") return hypha::tests::entry_choice::run();
+    if (argc > 1 && juce::String (argv[1]) == "--path2-full-stop-only") return path2_quick::run (true);
+    if (argc > 1 && juce::String (argv[1]) == "--path2-quick-stop-only") return path2_quick::run();
+    if (argc > 1 && juce::String (argv[1]) == "--queued-start-restore-only") { hypha::tests::editor_product::verifyWaitingRequests(); return EXIT_SUCCESS; } if (argc > 1 && juce::String (argv[1]) == "--header-reference-only") { hypha::tests::editor_product::verifyHeaderReferenceExitProduct (sandbox.directory()); return EXIT_SUCCESS; }
     if (argc > 1 && juce::String (argv[1]) == "--automatic-notice-only") return hypha::tests::editor_product::runAutomaticNoticeDelivery(); if (argc > 1 && juce::String (argv[1]) == "--reference-compact-notice-only") { hypha::tests::editor_product::verifyCompactReferenceNotices(); return EXIT_SUCCESS; }
+    if (argc > 1 && juce::String (argv[1]) == "--reference-room-size-only") { hypha::tests::editor_product::verifyReferenceRoomSize(); hypha::tests::editor_product::verifyReferenceHostShrinkNotice(); return EXIT_SUCCESS; }
     if (argc > 1 && juce::String (argv[1]) == "--shell-repairs-only")
     {
         verifyEditorShellRepairs();
         std::cout << "Editor shell repairs: PASS (PRE/POST, 3 Blind screens, host-thread restore)\n";
         return EXIT_SUCCESS;
     }
-    if (argc > 1 && juce::String (argv[1]) == "--lu-processor-only") { hypha::tests::editor_product::verifyLuProcessorEditor (sandbox.directory()); return EXIT_SUCCESS; }
-    if (std::getenv ("KIRIN_HYPHA_DISPLAY_SETTINGS_ONLY") != nullptr) { verifyDisplaySettingsProduct(); return EXIT_SUCCESS; }
+    if (argc > 1 && juce::String (argv[1]) == "--lu-processor-only") { hypha::tests::editor_product::verifyLuProcessorEditor (sandbox.directory()); return EXIT_SUCCESS; } if (argc > 1 && juce::String (argv[1]) == "--ordinary-text-fit-matrix-only") { hypha::tests::editor_product::reportOrdinaryTextFitMatrix(); return EXIT_SUCCESS; }
+    if (std::getenv ("KIRIN_HYPHA_DISPLAY_SETTINGS_ONLY") != nullptr) { verifyDisplaySettingsProduct(); return EXIT_SUCCESS; } if (argc > 1 && juce::String (argv[1]) == "--watch-transient-only") { hypha::tests::editor_product::verifyWatchTransientEditor (sandbox.directory()); hypha::tests::watch_linked_product::verifyIfMac(); return EXIT_SUCCESS; }
     verifyVuTapProduct(); hypha::tests::editor_product::verifySpaceLiveProduct(); verifyRecordBodyOwnership(); hypha::tests::editor_product::verifyAutomaticNoticeDelivery(); hypha::tests::editor_product::verifyCompactReferenceNotices();
     hypha::tests::editor_product::verifyHiddenAutoStops();
     hypha::tests::editor_product::verifyLiveInputThroughMusicalRests();
     hypha::tests::editor_product::verifyFoldedFeedbackStrip();
     hypha::tests::editor_product::verifyEveryControlReachable();
+    const auto report = [] (const char* stage) {
+        std::cout << "Editor surface checkpoint: " << stage << std::endl;
+    };
+    report ("reach returned; chain footer begin");
     hypha::tests::editor_product::verifyChainTimingFooterSwitch();
-    hypha::tests::editor_product::verifyMagnifiedEditor();
-    hypha::tests::editor_product::verifyResizeGrip();
-    hypha::tests::editor_product::verifyLanguageSwitch();
+    report ("chain footer returned");
+    // The magnified editor, the resize grip and the language switch run as their own
+    // kirin_editor_ordinary_* tests (EditorOrdinaryLayoutPartition.h), each with its own limit.
     verifySavedReferenceChoices(); verifyDisplayWindowsProduct(); hypha::tests::editor_product::verifyLuProcessorEditor (sandbox.directory());
     verifyEditorShellRepairs(); verifyTimeTabGeometry(); hypha::tests::editor_product::verifyHeaderSelectorsProduct(); hypha::tests::editor_product::verifyHeaderReferenceExitProduct (sandbox.directory());
     const auto previews = juce::File (argc > 1 ? juce::String (argv[1]) : juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_UI_REFINEMENT_DIR", {}));
     verifyPairHeaderAtEverySize (previews);
-    hypha::tests::editor_product::verifyObservatoryHelpLine (previews);
+    hypha::tests::editor_product::verifyObservatoryHelpLine (previews); hypha::tests::editor_product::verifyActionRefusal (previews); hypha::tests::editor_product::verifyStoppedFamilyTable();
     auto contract = std::make_unique<SurfaceContract> (previews);
     juce::MessageManager::getInstance()->runDispatchLoop();
     return contract && contract->passed ? EXIT_SUCCESS : EXIT_FAILURE;

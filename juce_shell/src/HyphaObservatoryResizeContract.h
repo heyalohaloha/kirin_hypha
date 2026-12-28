@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 namespace hypha::observatory
 {
@@ -100,12 +101,12 @@ constexpr DisplayViewport displayViewport (SizePreset preset) noexcept
 
 constexpr bool validEditorSize (int width, int height) noexcept
 {
+    if (width < 300 || width > magnifiedMaximumWidth || height < 200 || height > magnifiedMaximumHeight)
+        return false;
     const int aspectError = width * 2 - height * 3;
-    return width >= 300 && width <= magnifiedMaximumWidth
-        && height >= 200 && height <= magnifiedMaximumHeight
-        // A host may round one axis to the nearest whole pixel while enforcing 3:2. Accept all
-        // three possible results so a freely dragged size such as 500 x 333 survives state restore.
-        && aspectError >= -1 && aspectError <= 1;
+    // A host may round one axis to the nearest whole pixel while enforcing 3:2. Accept all
+    // three possible results so a freely dragged size such as 500 x 333 survives state restore.
+    return aspectError >= -1 && aspectError <= 1;
 }
 
 // The magnified sizes keep the Inspection View on whole device pixels: 900 x 600 times s, where s
@@ -174,13 +175,22 @@ constexpr EditorSize defaultEditorSize() noexcept
     return { sizePresets[defaultSizePresetIndex].width, sizePresets[defaultSizePresetIndex].height };
 }
 
+// The old and current writers emit one digit. Missing or malformed is not a saved 100%.
+constexpr uint8_t savedSizePreset (std::string_view text) noexcept
+{
+    if (text.size() != 1 || text.front() < '0'
+        || static_cast<std::size_t> (text.front() - '0') >= sizePresets.size())
+        return defaultSizePresetIndex;
+    return static_cast<uint8_t> (text.front() - '0');
+}
+
 constexpr EditorSize editorSizeFromState (int stateVersion,
                                            uint8_t presetIndex,
                                            int storedWidth,
                                            int storedHeight) noexcept
 {
     const auto boundedIndex = presetIndex < sizePresets.size()
-        ? static_cast<size_t> (presetIndex) : size_t { 0 };
+        ? static_cast<size_t> (presetIndex) : static_cast<size_t> (defaultSizePresetIndex);
     const auto preset = sizePresets[boundedIndex];
     return stateVersion >= 3 && validEditorSize (storedWidth, storedHeight)
         ? EditorSize { storedWidth, storedHeight }

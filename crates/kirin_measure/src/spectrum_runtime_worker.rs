@@ -81,6 +81,7 @@ impl SpectrumRuntime {
             return;
         };
         let mut applied_stream_generation = 0;
+        let mut idle_reset_due = true;
         while !self.shutdown.load(Ordering::Acquire) {
             if !self.enabled.load(Ordering::Acquire) {
                 #[cfg(not(any(test, feature = "test-support")))]
@@ -97,11 +98,15 @@ impl SpectrumRuntime {
                     }
                     self.test_receipt.complete(completed);
                 }
-                reset_assemblers(
-                    &mut assemblers.spectrum,
-                    assemblers.perceptual.as_mut(),
-                    assemblers.absolute.as_mut(),
-                );
+                // Drop the previous analysis once; keep draining late older input without
+                // resetting already empty analysis state on every parked wake.
+                if std::mem::take(&mut idle_reset_due) {
+                    reset_assemblers(
+                        &mut assemblers.spectrum,
+                        assemblers.perceptual.as_mut(),
+                        assemblers.absolute.as_mut(),
+                    );
+                }
                 let guard = match self.wake.0.lock() {
                     Ok(guard) => guard,
                     Err(_) => return,
@@ -143,7 +148,9 @@ impl SpectrumRuntime {
                 );
                 continue;
             };
-            if applied_stream_generation != block.stream_generation {
+            idle_reset_due = true;
+            let changed_stream = applied_stream_generation != block.stream_generation;
+            if changed_stream {
                 reset_assemblers(
                     &mut assemblers.spectrum,
                     assemblers.perceptual.as_mut(),
@@ -171,9 +178,13 @@ impl SpectrumRuntime {
             self.applied_selection
                 .store(block.selection, Ordering::Release);
             let began = match mode {
-                AnalysisViewMode::Spectrum => {
-                    spectrum.begin_block(block.presentation_start_samples, generation)
-                }
+                AnalysisViewMode::Spectrum => self.begin_spectrum_ingress(
+                    spectrum,
+                    block.presentation_start_samples,
+                    generation,
+                    block.stream_generation,
+                    selection.scope,
+                ),
                 AnalysisViewMode::Perceptual => perceptual.as_mut().is_some_and(|analyzer| {
                     analyzer.begin_block(
                         block.presentation_start_samples,
@@ -182,17 +193,28 @@ impl SpectrumRuntime {
                     )
                 }),
                 AnalysisViewMode::Absolute => absolute.as_mut().is_some_and(|analyzer| {
-                    analyzer.begin_block(block.presentation_start_samples, generation)
+                    self.begin_absolute_pcm(
+                        analyzer,
+                        block.presentation_start_samples,
+                        generation,
+                        block.stream_generation,
+                    )
                 }),
                 AnalysisViewMode::Attack => false,
             };
             if mode == AnalysisViewMode::Absolute
-                && absolute
+                && (absolute
                     .as_mut()
                     .is_some_and(|analyzer| analyzer.take_history_reset_required())
+                    || changed_stream)
             {
                 if let Ok(mut history) = self.absolute_history.lock() {
-                    history.clear_to(crate::AbsoluteTimeline::default());
+                    let identity = self.current_snapshot_identity();
+                    if (identity.stream_generation, identity.selection)
+                        == (block.stream_generation, block.selection)
+                    {
+                        history.start_absolute_run(identity);
+                    }
                 }
             }
             if !began {
@@ -202,6 +224,9 @@ impl SpectrumRuntime {
                 );
                 self.observe_rearm(mode, perceptual.as_mut());
                 continue;
+            }
+            if mode == AnalysisViewMode::Spectrum {
+                self.note_heard(spectrum, &block, || consumers.samples.slots());
             }
             let complete = self.consume_block(
                 consumers,
@@ -216,9 +241,15 @@ impl SpectrumRuntime {
                 if mode == AnalysisViewMode::Perceptual {
                     self.require_perceptual_rearm();
                 }
+            } else if mode == AnalysisViewMode::Perceptual
+                && block.selection == self.selection.load(Ordering::Acquire)
+                && block.stream_generation == self.stream_generation.load(Ordering::Acquire)
+            {
+                // push_frame can reject an already-passed epoch or unusable PCM even
+                // when every descriptor is consumed. A later begin_block can clear it.
+                self.observe_rearm(mode, perceptual.as_mut());
             }
-            self.spectrum_window_short
-                .store(spectrum.window_is_short(), Ordering::Release);
+            self.finish_spectrum_ingress(spectrum, selection.scope);
         }
     }
 
@@ -238,12 +269,22 @@ impl SpectrumRuntime {
         // 1 フレーム分をまとめて読む。**入力チャンネル数ぶん必ず読む**ので、選んだ役割が
         // 先頭でなくても残りが ring に居残らない。B-963 はここで 1 本しか読まず詰まらせた。
         let mut frame = [0.0f32; MAX_ABI_CHANNELS];
-        for _ in 0..block.frames {
+        for frame_index in 0..block.frames {
             for slot in frame.iter_mut().take(frame_selection.input) {
                 let Ok(sample) = consumers.samples.pop() else {
                     return false;
                 };
                 *slot = sample;
+            }
+            if frame[..frame_selection.input]
+                .iter()
+                .any(|v| !v.is_finite())
+            {
+                self.invalidate_pcm_gap_and_discard(
+                    &mut consumers.samples,
+                    (block.frames - frame_index - 1) as usize * frame_selection.input,
+                );
+                return false;
             }
             let left = frame[frame_selection.left];
             let right = frame_selection.right.map(|index| frame[index]);
@@ -258,7 +299,12 @@ impl SpectrumRuntime {
                         // ここだけで、view が変わると組立器は generation でリセットされるので、
                         // この窓はまるごとこの view のものである。
                         frame.view = frame_selection.view_code;
-                        self.publish_spectrum(frame, block.stream_generation, block.selection);
+                        self.publish_spectrum(
+                            frame,
+                            block.stream_generation,
+                            block.selection,
+                            spectrum,
+                        );
                     }
                 }
                 AnalysisViewMode::Perceptual => {
@@ -291,27 +337,6 @@ impl SpectrumRuntime {
         true
     }
 
-    fn publish_spectrum(&self, frame: SpectrumFrame, stream_generation: u64, selection: u64) {
-        if !self.frame_is_current(&frame, stream_generation) {
-            return;
-        }
-        self.analyzed_frames.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut history) = self.history.lock() {
-            if self.frame_is_current(&frame, stream_generation) {
-                let identity = super::state::SnapshotIdentity {
-                    stream_generation,
-                    selection,
-                    clock_definition: self.clock_definition.load(Ordering::Acquire),
-                };
-                if history.identity != identity {
-                    history.value = super::SpectrumHistory::with_capacity();
-                }
-                history.value.push(frame);
-                history.identity = identity;
-            }
-        }
-    }
-
     fn publish_mid_side(
         &self,
         frame: MidSideSpectrumFrame,
@@ -326,6 +351,7 @@ impl SpectrumRuntime {
         if let Ok(mut latest) = self.latest_mid_side.lock() {
             if self.mid_side_frame_is_current(&frame, stream_generation) {
                 latest.value = Some(frame);
+                latest.spectrum_written_at = Some(std::time::Instant::now());
                 latest.identity = super::state::SnapshotIdentity {
                     stream_generation,
                     selection,
@@ -365,16 +391,17 @@ impl SpectrumRuntime {
             .fetch_add(1, Ordering::Relaxed);
         if let Ok(mut history) = self.absolute_history.lock() {
             if self.absolute_frame_is_current(&frame, stream_generation) {
-                let identity = super::state::SnapshotIdentity {
-                    stream_generation,
-                    selection,
-                    clock_definition: self.clock_definition.load(Ordering::Acquire),
-                };
-                if history.identity != identity {
-                    history.value.clear();
+                let identity = self.current_snapshot_identity();
+                if (identity.stream_generation, identity.selection)
+                    != (stream_generation, selection)
+                {
+                    return;
+                }
+                // A cut already owns a serial, even before its first complete aperture.
+                if history.identity != identity || history.value.run_id() == 0 {
+                    history.start_absolute_run(identity);
                 }
                 history.value.push(frame);
-                history.identity = identity;
             }
         }
     }
@@ -419,32 +446,6 @@ impl SpectrumRuntime {
             && frame.mid.scope == selection.scope
             && frame.mid.sample_rate == self.sample_rate
             && frame.mid.channels as usize == selection.analysis_channels(self.layout)
-    }
-
-    fn perceptual_frame_is_current(&self, frame: &PerceptualFrame, stream_generation: u64) -> bool {
-        let selection = self.selection();
-        let command = self.analysis_commands.for_generation(selection.generation);
-        self.enabled.load(Ordering::Acquire)
-            && stream_generation != 0
-            && stream_generation == self.stream_generation.load(Ordering::Acquire)
-            && selection.mode == AnalysisViewMode::Perceptual
-            && frame.generation == selection.generation
-            && command.is_some_and(|command| {
-                Some(frame.state_epoch_samples) == command.perceptual_state_epoch
-            })
-            && frame.channel_mode == selection.channel_mode()
-            && frame.channels as usize == selection.analysis_channels(self.layout)
-    }
-
-    fn absolute_frame_is_current(&self, frame: &AbsoluteFrame, stream_generation: u64) -> bool {
-        let selection = self.selection();
-        self.enabled.load(Ordering::Acquire)
-            && stream_generation != 0
-            && stream_generation == self.stream_generation.load(Ordering::Acquire)
-            && selection.mode == AnalysisViewMode::Absolute
-            && frame.generation == selection.generation
-            && frame.channels as usize == selection.analysis_channels(self.layout)
-            && frame.is_valid()
     }
 
     fn observe_rearm(&self, mode: AnalysisViewMode, perceptual: Option<&mut PerceptualAssembler>) {

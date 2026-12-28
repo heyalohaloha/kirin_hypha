@@ -1,6 +1,9 @@
 #include "ReaperFixture.h"
+#include "W5LinearPdcGenerationTest.h"
 #include "../ProductTestClock.h"
 #include "../../src/live_compare/ReaperChainReader.h"
+#include "../../src/live_compare/ReaperAutomaticPairTrack.h"
+#include "../../src/live_compare/ReaperTransportWitness.h"
 #include <string>
 #include <thread>
 using namespace reaper_fixture;
@@ -124,7 +127,8 @@ void reader()
     std::swap (fake.guid[0], fake.guid[1]); require (!read().same (original), "GUID order changes proof"); fake = {};
     fake.delay = 0; require (read().valid && !read().same (original), "valid zero and changed delay"); fake = {};
     fake.fill = 3840;
-    require (read().same (original) && read().delay == 4096, "a live fill below the report is the same proof"); fake = {};
+    require (read().same (original) && read().delay == 4096, "a live fill below the report is the same legacy proof");
+    require (!read().sameStrict (original), "equal legacy bound cannot hide a change in the raw W5 PDC read"); fake = {};
     fake.fill = 0; fake.report = 0;
     require (read().refilling (original) && read().delay == 0 && read().reported == 0, "a rebuilding chain reads zero"); fake = {};
     fake.fill = 8192; require (!read().refilling (original) && read().delay == 8192, "a rise is a new bound"); fake = {};
@@ -244,8 +248,104 @@ void atomicSnapshot()
     writer.join();
 }
 }
+// A fake REAPER: which project the FX sits in, and whether that project runs.
+namespace fake_reaper
+{
+inline void* parent = nullptr;
+inline int playA = 0, playB = 0, projectA = 0, projectB = 0;
+inline hypha::live_compare::ReaperTransportSource source()
+{
+    return { &parent, [] (void*) { return parent; },
+             [] (void* project) { return project == &projectA ? playA : playB; } };
+}
+}
+
+static int reaperReadCases()
+{
+    using namespace hypha;
+    using namespace hypha::live_compare;
+    using Transport = ReaperTransport;
+    using fake_reaper::parent; using fake_reaper::playA; using fake_reaper::playB;
+    ReaperTransportWitness witness;
+    void* const a = &fake_reaper::projectA;
+    void* const b = &fake_reaper::projectB;
+    parent = a; playA = 0; playB = 0;
+    if (witness.read() != Transport::unknown) return 1; // not bound yet
+    witness.bind (fake_reaper::source(), a, witness.generation());
+    const void* seen = nullptr;
+    if (witness.read (&seen) != Transport::stopped || seen != a) return 2;
+    // Playback or recording is seen by the very next read, with no service in between.
+    // GetPlayStateEx: &1 playing, &2 paused, &4 recording. Paused is neither of the two.
+    for (const int state : { 1, 2, 3, 5, 6 })
+    {
+        playA = state;
+        if (witness.read() != ((state & 2) != 0 ? Transport::paused : Transport::running)) return 3;
+        playA = 0;
+    }
+    // Another project playing is not this FX's transport; another parent is not this value.
+    playB = 1;
+    if (witness.read() != Transport::stopped) return 4;
+    parent = b;
+    if (witness.read() != Transport::unknown) return 5;
+    witness.bind (fake_reaper::source(), b, witness.generation());
+    if (witness.read() != Transport::running) return 6;
+    // A reprepare or bypass retires the binding, also one that began reading before it.
+    const auto before = witness.generation();
+    parent = a;
+    witness.invalidate();
+    witness.bind (fake_reaper::source(), a, before);
+    if (witness.read() != Transport::unknown) return 7;
+    witness.bind (fake_reaper::source(), a, witness.generation());
+    if (witness.read() != Transport::stopped) return 8;
+    witness.unbind();
+    if (witness.read() != Transport::unknown) return 9;
+    // A context that still says stopped loses to REAPER's playback, in product and U07Q alike.
+    static_assert (signalTransport (1, false, false, Transport::running) == 2);
+    static_assert (signalTransport (1, false, false, Transport::paused) == 3);
+    static_assert (signalTransport (2, true, false, Transport::paused) == 3);
+    static_assert (signalTransport (1, false, false, Transport::unknown) == 1);
+    static_assert (signalTransport (1, false, false, Transport::stopped) == 1);
+    // The context is one block behind REAPER's stop: no start yet, and no playing time.
+    static_assert (signalTransport (2, true, false, Transport::stopped) == 3);
+    static_assert (signalTransport (0, false, false, Transport::stopped) == 1);
+    static_assert (signalTransport (0, false, true, Transport::stopped) == 0);
+    static_assert (signalTransport (0, false, false, Transport::unknown) == 0);
+    return 0;
+}
+
 int main()
 {
+    require (reaperReadCases() == 0, "REAPER play state is read in the block, for the bound project only");
     reader(); mailbox(); atomicSnapshot();
+    w5_linear_pdc_test::w5_reaper_linear_pdc_generation();
+    using hypha::live_compare::AutomaticPairTrack;
+    using hypha::live_compare::automaticPairTrack;
+    using hypha::live_compare::deferAutomaticPair;
+    require (automaticPairTrack (1, 0, true, true) == AutomaticPairTrack::same, "exact ID on same track pairs normally");
+    require (deferAutomaticPair (automaticPairTrack (0, 1, true, true)), "same-named remote exact ID does not pair automatically");
+    require (deferAutomaticPair (automaticPairTrack (0, 0, true, true)), "complete current-project scan without this PRE must not auto-pair");
+    require (! deferAutomaticPair (automaticPairTrack (0, 0, true, false)), "incomplete scan remains unknown");
+    AutomaticPairTrackHistory<std::string> absent;
+    require (absent.defer ("other-project", automaticPairTrack (0, 0, true, true))
+        && absent.defer ("other-project", AutomaticPairTrack::unknown)
+        && ! absent.defer ("other-project", AutomaticPairTrack::same),
+        "only a positive same-track observation releases the complete-project exclusion");
+    require (deferAutomaticPair (automaticPairTrack (0, 1, false, true)), "a changing track scan leaves manual choice");
+    require (! deferAutomaticPair (automaticPairTrack (0, 1, true, false)), "incomplete scans cannot claim another track");
+    require (! deferAutomaticPair (automaticPairTrack (1, 1, true, true)), "ambiguous cloned identity stays unknown");
+    require (! deferAutomaticPair (AutomaticPairTrack::unknown), "unsupported host keeps ordinary automatic behavior");
+
+    AutomaticPairTrackHistory<std::string> history;
+    require (history.defer ("pre-1", AutomaticPairTrack::different)
+             && history.defer ("pre-2", AutomaticPairTrack::different),
+             "each distinct remote PRE requires a manual choice");
+    require (history.defer ("pre-1", automaticPairTrack (0, 0, true, false))
+             && history.defer ("pre-2", AutomaticPairTrack::moving)
+             && ! history.defer ("pre-3", AutomaticPairTrack::unknown),
+             "a second PRE and a partial rescan cannot erase an earlier track observation");
+    require (! history.defer ("pre-1", AutomaticPairTrack::same)
+             && ! history.defer ("pre-1", AutomaticPairTrack::unknown)
+             && history.defer ("pre-2", AutomaticPairTrack::unknown),
+             "moving one PRE to the POST track releases only its own restriction");
     std::puts ("REAPER API negatives, chain identity, callback mailbox, expiry and atomic coherence PASS");
 }

@@ -1,3 +1,5 @@
+#include "../HyphaJsonText.h"
+#include "ReferenceBlockLimit.h"
 #include "ReferenceRuntimeACapture.h"
 #include "ReferenceTestCommitObserver.h"
 #include "../AtomicFile.h"
@@ -43,7 +45,7 @@ namespace hypha::reference_audition
             if (target == juce::File() || ! parent.createDirectory()
                 || parent.isSymbolicLink() || target.isSymbolicLink())
                 return false;
-            const auto contents = juce::JSON::toString (value, true) + "\n";
+            const auto contents = hypha::json_text::toString (value, true) + "\n";
             if (contents.getNumBytesAsUTF8() > 8'192)
                 return false;
             juce::TemporaryFile temporary (target, hypha::storage::temporarySibling (target));
@@ -106,17 +108,22 @@ namespace hypha::reference_audition
                                    std::int64_t startSample,
                                    bool positionValid,
                                    bool playing,
-                                   bool aSelected) noexcept
+                                   bool aSelected, chain_trace::VersionTraceProbe* trace) noexcept
     {
         const auto frames = input.getNumSamples();
         const auto channels = input.getNumChannels();
+        // With no PCM there is no sample interval to add or retire. The next
+        // real block still has to join the last observed sample exactly.
+        if (frames == 0 && positionValid && playing && aSelected && (channels == 1 || channels == 2)
+            && captureEnabled.load (std::memory_order_acquire)) return;
         const bool active = captureEnabled.load (std::memory_order_acquire)
                          && positionValid && playing && aSelected && startSample >= 0
-                         && frames > 0 && frames <= maximumBlockFrames
+                         && frames > 0 && frames <= referenceBlockFrames
                          && (channels == 1 || channels == 2)
                          && startSample <= maximumSafeInteger - frames;
         if (! active)
         {
+            if (trace) trace->observe (1);
             if (producerActive)
                 markDiscontinuity();
             producerActive = false;
@@ -124,9 +131,12 @@ namespace hypha::reference_audition
         }
 
         const auto currentWrite = writeSlot.load (std::memory_order_relaxed);
-        const auto nextWrite = (currentWrite + 1u) % queueSlotCount;
-        if (nextWrite == readSlot.load (std::memory_order_acquire))
+        // Reserve the entire host block before publishing any of its slots.
+        const auto slots = static_cast<unsigned> ((frames + maximumBlockFrames - 1) / maximumBlockFrames);
+        const auto freeSlots = (readSlot.load (std::memory_order_acquire) + queueSlotCount - currentWrite - 1u) % queueSlotCount;
+        if (slots > freeSlots)
         {
+            if (trace) trace->observe (3);
             markDiscontinuity();
             producerActive = false;
             return;
@@ -140,18 +150,21 @@ namespace hypha::reference_audition
                 markDiscontinuity();
         }
         producerActive = true;
-        auto& block = blocks[currentWrite];
-        block.startSample = startSample;
-        block.frames = frames;
-        block.channels = channels;
-        block.continuityGeneration = continuityGeneration.load (std::memory_order_acquire);
-        auto* destination = queueSamples.data()
-            + static_cast<size_t> (currentWrite * maximumBlockFrames * 2);
-        for (int frame = 0; frame < frames; ++frame)
-            for (int channel = 0; channel < channels; ++channel)
-                destination[static_cast<size_t> (frame * channels + channel)]
-                    = input.getReadPointer (channel)[frame];
+        const auto generation = continuityGeneration.load (std::memory_order_acquire);
+        auto nextWrite = currentWrite;
+        for (int offset = 0; offset < frames; offset += maximumBlockFrames)
+        {
+            const auto count = juce::jmin (maximumBlockFrames, frames - offset);
+            blocks[nextWrite] = { startSample + offset, count, channels, generation };
+            auto* destination = queueSamples.data() + static_cast<size_t> (nextWrite * maximumBlockFrames * 2);
+            for (int frame = 0; frame < count; ++frame)
+                for (int channel = 0; channel < channels; ++channel)
+                    destination[static_cast<size_t> (frame * channels + channel)]
+                        = input.getReadPointer (channel)[offset + frame];
+            nextWrite = (nextWrite + 1u) % queueSlotCount;
+        }
         writeSlot.store (nextWrite, std::memory_order_release);
+        if (trace) trace->observe (2);
     }
 
     void RuntimeACapture::discardQueued() noexcept
@@ -432,6 +445,7 @@ namespace hypha::reference_audition
         if (generation != consumedGeneration)
         {
             KIRIN_REFERENCE_CAPTURE_RESET_FOR_TEST (this, "continuity_changed", nowMs);
+            if (!local) removeReceiptFile();
             resetAccumulator();
             discardQueued();
             consumedGeneration = generation;
@@ -440,10 +454,14 @@ namespace hypha::reference_audition
             maximumCaptureFrames, activeSampleRateHz * captureSeconds);
         captureEnabled.store (true, std::memory_order_release);
         observationArmed.store (local && gridEnabled, std::memory_order_release);
+        const bool hadFileReceipt = !local && receipt.has_value();
+        // Drain only this published batch. A continuing producer cannot occupy
+        // the control worker indefinitely by adding audio while it is reading.
+        const auto drainUntil = writeSlot.load (std::memory_order_acquire);
         for (;;)
         {
             const auto currentRead = readSlot.load (std::memory_order_relaxed);
-            if (currentRead == writeSlot.load (std::memory_order_acquire))
+            if (currentRead == drainUntil)
                 break;
             const auto block = blocks[currentRead];
             const auto* samples = queueSamples.data()
@@ -453,12 +471,26 @@ namespace hypha::reference_audition
                             std::memory_order_release);
             KIRIN_REFERENCE_COMMIT_FOR_TEST();
         }
+        // A discontinuity can arrive while a completed block is being hashed.
+        // Do not refresh the old file's lease or keep it after its PCM is retired.
+        if (continuityGeneration.load (std::memory_order_acquire) != consumedGeneration)
+        {
+            if (!local) removeReceiptFile();
+            resetAccumulator();
+            return;
+        }
+        if (hadFileReceipt && !receipt) removeReceiptFile();
         if (receipt && nowMs > receipt->capturedAtMs + maximumReceiptAgeMs)
         {
             KIRIN_REFERENCE_CAPTURE_RESET_FOR_TEST (this, "capture_expired", nowMs);
             removeReceiptFile();
             resetAccumulator();
         }
-        if (!local) publishReceipt (*binding, nowMs);
+        if (!local)
+        {
+            publishReceipt (*binding, nowMs);
+            if (continuityGeneration.load (std::memory_order_acquire) != consumedGeneration)
+                removeReceiptFile();
+        }
     }
 }

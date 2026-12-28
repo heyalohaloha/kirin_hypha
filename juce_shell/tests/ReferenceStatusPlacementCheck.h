@@ -62,17 +62,32 @@ inline void verifyReferenceStatusPlacement (KirinHyphaEditor& editor, observator
     view.setFeedback ({});
     panel.setState (plain);
     place();
-    require (strip.inFooter() == footerExists && panel.statusInFooter() == footerExists
-                 && (strip.getParentComponent() == &panel) == ! footerExists,
-             "with nothing else in the footer, the REF status sits there where the footer exists");
-    if (footerExists)
+    // [B-12285]: a footer too narrow for the whole status keeps it inside REF. At 300% it must fit.
+    const bool inFooter = footerExists && ! panel.footerWouldCutStatus (footer);
+    require (! footerExists || editor.getWidth() < 900 || inFooter, "at 300% the footer holds the REF status");
+    require (strip.inFooter() == inFooter && panel.statusInFooter() == inFooter
+                 && (strip.getParentComponent() == &panel) == ! inFooter,
+             "with nothing else in the footer, the REF status sits there where the footer can show it whole");
+    if (inFooter)
         require (strip.isVisible() && editor.getLocalArea (strip.getParentComponent(), strip.getBounds())
                                           == editor.getLocalArea (&view, footer),
                  "the REF status takes the footer's session place");
+    if (inFooter)
+    {
+        // The APP comparison takes the whole REF body (layoutReferenceBody leaves REF no room): B's reason
+        // under APP's own rows read as APP's trouble (12-26). It comes back with the page.
+        const auto body = panel.getBounds();
+        panel.setBounds ({}); place();
+        require (! strip.isVisible(), "a covered REF says nothing in the footer of the APP comparison");
+        panel.setBounds (body); place();
+        require (strip.isVisible(), "the REF status returns with its page");
+    }
+    // APP's entry lays REF out for this state on the next body layout; settle it before measuring.
+    view.setFeedback ("Saved"); view.setFeedback ({}); place();
     const auto panelHeight = panel.getHeight();
     view.setFeedback ("Saved");
     place();
-    require (! footerExists || (strip.inFooter() && ! strip.isVisible() && panel.getHeight() == panelHeight),
+    require (! inFooter || (strip.inFooter() && ! strip.isVisible() && panel.getHeight() == panelHeight),
              "a notice hides the footer status without changing REF's charts");
     auto offered = plain;
     offered.actionText = "RETRY PREPARATION";

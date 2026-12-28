@@ -1,3 +1,5 @@
+#include "HyphaJsonText.h"
+#include "HyphaThreadName.h"
 #include "CaptureWorkAttachment.h"
 #include "KirinTestStorage.h"
 #include "AtomicFile.h"
@@ -33,10 +35,34 @@ bool supportedTarget (const juce::String& value)
     return value == "absolute" || value == "delta";
 }
 
+// Work and binding IDs use the receiver's UUID grammar. Only the
+// short-lived runtime ID uses the more permissive Guide identifier.
+bool attachmentUuid (const juce::String& id)
+{
+    if (id.length() != 36 || id[14] < '1' || id[14] > '5'
+        || ! juce::String ("89abAB").containsChar (id[19])) return false;
+    const juce::String digits ("0123456789abcdefABCDEF");
+    for (int i = 0; i < 36; ++i)
+    {
+        const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? id[i] != '-' : ! digits.containsChar (id[i])) return false;
+    }
+    return true;
+}
+
+constexpr bool captureTimeAccepted (std::int64_t captured, std::int64_t requested) noexcept
+{
+    return captured > 0 && requested > 0
+        && captured - requested <= 10'000 && requested - captured <= 300'000;
+}
+
+static_assert (captureTimeAccepted (1, 300'001) && ! captureTimeAccepted (1, 300'002));
+static_assert (captureTimeAccepted (10'001, 1) && ! captureTimeAccepted (10'002, 1));
+
 bool validReference (const pre_display::WorkReference& value)
 {
     return value.valid() && value.targetRole == pre_display::GuideTargetRole::post
-        && pre_display::safeId (value.workId) && pre_display::safeId (value.bindingId)
+        && attachmentUuid (value.workId) && attachmentUuid (value.bindingId)
         && pre_display::safeId (value.runtimeInstanceId);
 }
 
@@ -83,7 +109,7 @@ bool writeMemoryAtomically (const juce::File& target, const juce::MemoryBlock& b
 
 bool writeJsonAtomically (const juce::File& target, const juce::var& value)
 {
-    const auto json = juce::JSON::toString (value, true) + "\n";
+    const auto json = hypha::json_text::toString (value, true) + "\n";
     const juce::MemoryBlock bytes (json.toRawUTF8(), static_cast<std::size_t> (json.getNumBytesAsUTF8()));
     return writeMemoryAtomically (target, bytes);
 }
@@ -148,7 +174,8 @@ WorkAttachmentSubmit WorkAttachmentController::submit (
         return WorkAttachmentSubmit::invalidReference;
     if (! descriptor.v1MeaningPreserved)
         return WorkAttachmentSubmit::unsupportedPresentation;
-    if (! descriptor.valid() || pngBytes.getSize() < 32
+    if (! descriptor.valid() || ! captureTimeAccepted (descriptor.capturedAtMs, juce::Time::currentTimeMillis())
+        || pngBytes.getSize() < 32
         || pngBytes.getSize() > maximumCaptureBytes || root.getFullPathName().isEmpty())
         return WorkAttachmentSubmit::invalidCapture;
     {
@@ -163,8 +190,13 @@ WorkAttachmentSubmit WorkAttachmentController::submit (
         completion = {};
         inFlight = true;
     }
-    if (! isThreadRunning())
-        startThread (juce::Thread::Priority::low);
+    if (! isThreadRunning() && ! startThread (juce::Thread::Priority::low))
+    {
+        const juce::ScopedLock lock (stateLock);
+        pending.reset();
+        inFlight = false;
+        return WorkAttachmentSubmit::invalidCapture;
+    }
     notify();
     return WorkAttachmentSubmit::accepted;
 }
@@ -182,6 +214,9 @@ bool WorkAttachmentController::publish (Job& job)
     // Kirin OS accepts only the canonical dashed UUID, in the request and in its file names.
     job.requestId = juce::Uuid().toDashedString();
     job.requestedAtMs = juce::Time::currentTimeMillis();
+    // A suspended worker can wake after the receiver's five-minute limit.
+    // Fail locally instead of leaving a request that can never get a receipt.
+    if (! captureTimeAccepted (job.descriptor.capturedAtMs, job.requestedAtMs)) return false;
     job.expiresAtMs = job.requestedAtMs + requestLeaseMs;
     const auto artifactFile = job.requestId + ".png";
     const auto artifact = root.getChildFile ("artifacts").getChildFile (artifactFile);
@@ -273,7 +308,7 @@ void WorkAttachmentController::cleanup (const Job& job, bool removeReceipt) cons
 }
 
 void WorkAttachmentController::run()
-{
+{ ::hypha::nameThisThread ("hypha-capture");
     std::unique_ptr<Job> active;
     while (! threadShouldExit())
     {
@@ -284,7 +319,7 @@ void WorkAttachmentController::run()
         }
         if (active == nullptr)
         {
-            wait (500);
+            wait (-1); // submit が起こす
             continue;
         }
         if (! active->published)

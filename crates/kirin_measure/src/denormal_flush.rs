@@ -1,14 +1,17 @@
 //! Subnormal floats on the measurement threads.
 //!
-//! A Keep measures admitted silence: once the Audio Thread admitted a buffer, silence is factual
+//! A Record measures admitted silence: once the Audio Thread admitted a buffer, silence is factual
 //! audio and passes through every Record engine. After a signal stops, the IIR states of Phase D
 //! (the 28-band ISO 532-1 filter bank and its smoothing) decay into the subnormal range, where
-//! x86 SSE arithmetic takes a microcode assist on every operation. On an Intel/AMD host a Keep
+//! x86 SSE arithmetic takes a microcode assist on every operation. On an Intel/AMD host a Record
 //! that plays on past the material then measures far below realtime and the Stop tail drains for
 //! as long. ebur128 already flushes inside its own filter; this applies the same rule to the whole
 //! measurement thread. A flushed value is below `f64::MIN_POSITIVE` (2.2e-308) and never reaches a
 //! displayed or saved figure. The DAW audio path never runs on these threads (R-12).
 use std::thread::{self, JoinHandle};
+
+#[path = "host_first.rs"]
+pub(crate) mod host_first;
 
 /// Set flush-to-zero and denormals-are-zero for the calling thread (x86_64 SSE). Other targets
 /// keep their default floating-point environment.
@@ -43,6 +46,7 @@ where
         .name(name.to_string())
         .spawn(move || {
             flush_denormals_on_this_thread();
+            host_first::let_the_host_run_first();
             body()
         })
 }
@@ -55,6 +59,7 @@ where
 {
     thread::spawn(move || {
         flush_denormals_on_this_thread();
+        host_first::let_the_host_run_first();
         body()
     })
 }
@@ -92,9 +97,9 @@ mod tests {
         slot_at(48_000, level, offset)
     }
 
-    /// Every figure a Keep displays or saves (LUFS-M/S, TP, Max TP, CREST, PSR, Phase D N, S, N'
+    /// Every figure a Record displays or saves (LUFS-M/S, TP, Max TP, CREST, PSR, Phase D N, S, N'
     /// and PSB, then I, LRA and Max TP of the summary) for 3 s of signal and 3 s of silence at
-    /// `rate`. As in a Keep, the native audio feeds the EBU engine and its 48 kHz resampling
+    /// `rate`. As in a Record, the native audio feeds the EBU engine and its 48 kHz resampling
     /// feeds Phase D.
     fn measured_figures(rate: u32) -> Vec<f64> {
         let mut engine = MeasureEngine::new(rate, ChannelLayout::stereo()).unwrap();

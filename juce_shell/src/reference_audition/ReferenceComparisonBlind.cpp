@@ -10,12 +10,16 @@ void ReferenceComparisonController::refreshObservation()
     const bool observing = presented && ! localBlindOwned;
     version.setContentObservationEnabled (observing);  // V の位置合わせ
     visual.setPresented (observing);
+    // REFERENCE の面が出ている間は、3 つの役とも元の間隔で見回る。
+    version.setPresentedDemand (presented);
+    check.setPresentedDemand (presented);
+    reference.setPresentedDemand (presented);
     // A を観測スレッドへ渡すのは、見せていて VERSION BLIND の外のときだけ。VERSION BLIND は始めてから終了を押すまで
     // （aInputPaused）。Blind の状態（trialActive）は見ない：終了の直後はまだ A へ戻す途中で、後から見直す呼び出しが無い。
     aFeed.store (observing && ! aInputPaused);
 }
 
-// VERSION BLIND を始める：表で調べて（A を下げている・live 比較・ほかの Blind・Keep／Record なら断る）、gateLock の中で
+// VERSION BLIND を始める：表で調べて（A を下げている・live 比較・ほかの Blind・Record なら断る）、gateLock の中で
 // Blind の枠と barrier を押さえる。通らなければ何も変えずに断る。通ったら B・C の試聴と待ちを譲らせる（呼ぶ側）。
 bool ReferenceComparisonController::beginBlindGuard()
 {
@@ -44,11 +48,11 @@ bool ReferenceComparisonController::beginBlindGuard()
 // VERSION BLIND の終わり（END でも、ほかの終わり方でも）。試験は終わりなので A はすぐ観測へ戻す（V の画面・B と C の
 // A の値・AUTO）。ほかの Blind との排他は、V がまだ出力を持っていれば（A へ戻す途中）返し終えたとき（admit）に解く：
 // その前に解くと、V が鳴っているあいだにほかの Blind が始まる。何度呼んでも同じ。
-void ReferenceComparisonController::finishVersionBlindSession()
+void ReferenceComparisonController::finishVersionBlindSession (bool failedStartWithNormalV)
 {
     const juce::ScopedLock lock (gateLock);
     aInputPaused = false;
-    if ((gateOwners & 2) == 0) releaseVersionBlindGuard();
+    if ((gateOwners & 2) == 0 || failedStartWithNormalV) releaseVersionBlindGuard();
     blindSessionOpen.store (blindGuardOwned, std::memory_order_release);
     refreshObservation();
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include "LevelSplitContract.h"
 #include "NameSelectAllContract.h"
 #include "FooterShortNoticeBoundaryContract.h"
 #include "ReadabilityFixesContract.h"
@@ -36,10 +37,12 @@
 #include "HyphaInformationContractTest.h"
 #include "ChainTimingTextContract.h"
 #include "HybridVuContractTest.h"
+#include "MeterMaterialPreferenceContract.h"
 #include "LocalBlindUiContractTest.h"
 #include "LocalBlindNamedUiContractTest.h"
 #include "LiveBlindUiContractTest.h"
 #include "VersionBlindScreenContractTest.h"
+#include "MeasureBackupDialogContract.h"
 #include "NoteDialogContract.h"
 #include "ReferenceReachabilityContract.h"
 #include "BlindLightContract.h"
@@ -61,11 +64,26 @@
 #include "StoppedHistoryContract.h"
 #include "ShellRepairUiContract.h"
 #include "SpectrumLowScopeContract.h"
+#include "DeltaWeakBandsContract.h"
+#include "SoundHeadlineContract.h"
+#include "StoppedTailContract.h"
+#include "ClipCountLayoutContract.h"
+#include "LevelStoppedStateContract.h"
 
 namespace hypha::tests
 {
 inline bool verifyUiFeatureContracts (int argc, char** argv)
 {
+    checkClipCountLayout (visual_readability::require);
+    checkLevelStoppedStates (visual_readability::require);
+    if (argc == 2 && std::string_view (argv[1]) == "--feedback-link-only")
+    {
+        verifyFeedbackLinkContract ([] (bool ok, const char* message)
+        {
+            if (! ok) { std::cerr << "Feedback Link: " << message << '\n'; std::exit (1); }
+        });
+        return true;
+    }
     if (argc == 2 && std::string_view (argv[1]) == "--footer-short-notice-only")
     { verifyFooterShortNoticeBoundary(); return true; }
     if (argc == 2 && std::string_view (argv[1]) == "--name-select-all-only")
@@ -124,6 +142,13 @@ inline bool verifyUiFeatureContracts (int argc, char** argv)
     }
     const bool repairsOnly = argc == 2 && std::string_view (argv[1]) == "--shell-repairs-only";
     if (repairsOnly) { shell_repairs::verify(); return true; }
+    for (int bpm : { 0, 120, 123 })
+        if (argc == 2 && std::string (argv[1]) == "--warming-laps-" + std::to_string (bpm))
+        { replay_after_stop::verifyWarmingLaps (bpm); return true; }
+    if (argc == 2 && std::string_view (argv[1]) == "--stopped-history-only") { verifyStoppedHistoryContract(); return true; }
+    if (argc == 2 && std::string_view (argv[1]) == "--stopped-tail-only") { stopped_tail::verify(); return true; }
+    if (argc == 2 && std::string_view (argv[1]) == "--sound-headline-only") { sound_headline::verify(); return true; }
+    if (argc == 2 && std::string_view (argv[1]) == "--delta-weak-bands-only") { delta_weak_bands::verify(); return true; }
     const bool entryOnly = argc == 2 && std::string_view (argv[1]) == "--product-entry-only";
     const bool updatesOnly = argc == 2 && std::string_view (argv[1]) == "--observation-update-only";
     const bool focusOnly = argc == 2 && std::string_view (argv[1]) == "--spectrum-focus-only";
@@ -188,6 +213,7 @@ inline bool verifyUiFeatureContracts (int argc, char** argv)
     if (hybridVuOnly)
     {
         verifyHybridVuContract();
+        verifyMeterMaterialPreferenceContract();
         return true;
     }
     if (focusOnly)
@@ -221,6 +247,7 @@ inline bool verifyUiFeatureContracts (int argc, char** argv)
     verifyNameSelectAll();
     verifyFooterShortNoticeBoundary();
     verifyNoteDialog();
+    verifyMeasureBackupDialog();
     verifyReferenceReachability();
     verifyObservationPageContract();
     verifyObservatoryCompositeContract();
@@ -232,9 +259,13 @@ inline bool verifyUiFeatureContracts (int argc, char** argv)
     verifyAbsoluteTimelineContract();
     verifyMaterialCacheContract();
     verifyStoppedHistoryContract();
+    delta_weak_bands::verify();
+    sound_headline::verify();
+    stopped_tail::verify();
     verifyAbsoluteSpectrumContract();
     verifyPerceptualRenderingContract();
     verifyHybridVuContract();
+    verifyMeterMaterialPreferenceContract();
     verifyLuNeedleContract();
     verifyObservatoryViewContract();
     verifyCaptureHistoryContract();

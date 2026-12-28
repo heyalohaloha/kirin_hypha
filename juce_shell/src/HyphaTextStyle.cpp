@@ -1,6 +1,7 @@
 #include "HyphaTextStyle.h"
 
 #include "HyphaLanguage.h"
+#include "HyphaPaintMemo.h"
 
 #include <optional>
 
@@ -10,12 +11,19 @@ namespace
 {
 thread_local ShownTextLog* activeLog = nullptr;
 
-// Every drawing call reports the text it drew here (nothing happens unless a test keeps a log).
-const juce::String& drawn (const juce::String& text, juce::Rectangle<float> area)
+const juce::String& drawn (const juce::String& text, juce::Rectangle<float> area, juce::Graphics* g = nullptr, const juce::String& requested = {})
 {
-    if (activeLog != nullptr && text.isNotEmpty()) activeLog->add (text, area);
+    if (activeLog != nullptr && text.isNotEmpty())
+    { activeLog->add (text, area); if (g != nullptr) activeLog->captureNativeMetric (*g, text, area, requested); }
     return text;
 }
+}
+void noteOverwideTabularText (const juce::String& t) { if (activeLog != nullptr) activeLog->noteOverwideLine (t); }
+void observePaintedTabularText (juce::Graphics& graphics, const juce::String& text, juce::Rectangle<float> ink)
+{
+    // Graphics clip extraction is paid only during an active local test log.
+    if (activeLog != nullptr && ! ink.isEmpty() && graphics.getClipBounds().toFloat().contains (ink))
+        (void) drawn (text, ink, &graphics);
 }
 
 ShownTextLog::ShownTextLog() noexcept : outer (activeLog)
@@ -100,7 +108,7 @@ namespace
 bool opensNoLine (juce::juce_wchar character) noexcept
 {
     static const auto marks = juce::String::fromUTF8 (
-        u8"、。，．・：；？！ー」』）】〕〉》…‥ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ");
+        u8"、。，．・：；？！ー」』）】〕〉》…‥ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ\u3099\u309A");
     return marks.containsChar (character) || juce::String (",.)]!?:;").containsChar (character);
 }
 
@@ -125,19 +133,17 @@ juce::StringArray breakUnits (const juce::String& paragraph)
         juce::String::fromUTF8 (u8"Reference の曲"), juce::String::fromUTF8 (u8"CHECK セット"),
         "Kirin OS", "Check Preset", "Blind Compare", "Version Blind", "Meter Session",
         "True Peak", "Sample Peak", "Peak Hold", "Momentary Loudness", "Short-term Loudness",
-        "Loudness Range", "Buffer size", juce::String::fromUTF8 (u8"Stereo と位相"),
-        "SOURCE 1", "SOURCE 2", "PRE / POST", "PRE/POST",
-        juce::String::fromUTF8 (u8"選び直"), juce::String::fromUTF8 (u8"押し直"),
-        juce::String::fromUTF8 (u8"やり直"), juce::String::fromUTF8 (u8"準備し直"),
-        juce::String::fromUTF8 (u8"保存し直"), juce::String::fromUTF8 (u8"作り直"),
-        juce::String::fromUTF8 (u8"読み込"), juce::String::fromUTF8 (u8"読み取"),
-        juce::String::fromUTF8 (u8"取り込"), juce::String::fromUTF8 (u8"取り消"),
-        juce::String::fromUTF8 (u8"書き込"), juce::String::fromUTF8 (u8"書き出"),
-        juce::String::fromUTF8 (u8"書き直"), juce::String::fromUTF8 (u8"呼び出"),
-        juce::String::fromUTF8 (u8"切り替"), juce::String::fromUTF8 (u8"置き換"),
-        juce::String::fromUTF8 (u8"繰り返"), juce::String::fromUTF8 (u8"立ち上"),
-        juce::String::fromUTF8 (u8"聴き比"), juce::String::fromUTF8 (u8"聴き取"),
-        juce::String::fromUTF8 (u8"聞き取"), juce::String::fromUTF8 (u8"差し引")
+        "Loudness Range", "Buffer size", juce::String::fromUTF8 (u8"Stereo と位相"), "SOURCE 1", "SOURCE 2", "PRE / POST", "PRE/POST",
+        juce::String::fromUTF8 (u8"開始が有効になるまで"),
+        juce::String::fromUTF8 (u8"選び直します"), juce::String::fromUTF8 (u8"一覧を開き直します"), juce::String::fromUTF8 (u8"開き直"),
+        juce::String::fromUTF8 (u8"選び直"), juce::String::fromUTF8 (u8"押し直"), juce::String::fromUTF8 (u8"やり直"), juce::String::fromUTF8 (u8"準備し直"),
+        juce::String::fromUTF8 (u8"保存し直"), juce::String::fromUTF8 (u8"作り直"), juce::String::fromUTF8 (u8"読み込"), juce::String::fromUTF8 (u8"読み取"),
+        juce::String::fromUTF8 (u8"取り込"), juce::String::fromUTF8 (u8"取り消"), juce::String::fromUTF8 (u8"書き込"), juce::String::fromUTF8 (u8"書き出"),
+        juce::String::fromUTF8 (u8"書き直"), juce::String::fromUTF8 (u8"呼び出"), juce::String::fromUTF8 (u8"切り替"), juce::String::fromUTF8 (u8"置き換"),
+        juce::String::fromUTF8 (u8"繰り返"), juce::String::fromUTF8 (u8"立ち上"), juce::String::fromUTF8 (u8"聴き比"), juce::String::fromUTF8 (u8"聴き取"),
+        juce::String::fromUTF8 (u8"聞き取"), juce::String::fromUTF8 (u8"差し引"),
+        // Keep the full action, not just its polite suffix, when space permits.
+        juce::String::fromUTF8 (u8"表示します"), juce::String::fromUTF8 (u8"します"), juce::String::fromUTF8 (u8"できません"), juce::String::fromUTF8 (u8"でした")
     };
     const auto script = [] (juce::juce_wchar c) {
         if (c >= 0x3040 && c <= 0x309f) return 1;
@@ -156,7 +162,8 @@ juce::StringArray breakUnits (const juce::String& paragraph)
         });
         if (term != terms.end())
         {
-            if (unit.isNotEmpty() && ! closesNoLine (previous))
+            const auto suffix = *term == juce::String::fromUTF8 (u8"します") || *term == juce::String::fromUTF8 (u8"できません");
+            if (unit.isNotEmpty() && ! closesNoLine (previous) && ! (suffix && script (previous) == 3)) // 「確認します」は 1 語
             { units.add (unit); unit.clear(); }
             unit += *term;
             index += term->length() - 1;
@@ -164,21 +171,18 @@ juce::StringArray breakUnits (const juce::String& paragraph)
             continue;
         }
         const auto character = paragraph[index];
-        const auto kind = script (character);
-        const auto previousKind = script (previous);
+        const auto kind = script (character), previousKind = script (previous);
         const auto followsStem = previousKind != 0 || juce::CharacterFunctions::isLetterOrDigit (previous)
-            || previous == ')' || previous == 0xff09 || previous == 0x300d;
+            || previous == ')' || previous == '%' || previous == 0xff09 || previous == 0x300d;
         const auto joins = unit.isNotEmpty()
             && (opensNoLine (character) || closesNoLine (previous)
                 || (latinWord (character) && latinWord (previous))
                 || (kind != 0 && kind == previousKind)
                 || (kind == 1 && followsStem)
-                || (kind == 3 && juce::CharacterFunctions::isDigit (previous)));
+                || (kind == 3 && juce::CharacterFunctions::isDigit (previous))
+                || (previous == 0x7d04 && juce::CharacterFunctions::isDigit (character))); // 約75%
         if (! joins && unit.isNotEmpty())
-        {
-            units.add (unit);
-            unit.clear();
-        }
+        { units.add (unit); unit.clear(); }
         unit += juce::String::charToString (character);
         if (character == ' ')
         {
@@ -194,7 +198,7 @@ juce::StringArray breakUnits (const juce::String& paragraph)
 
 }
 
-juce::StringArray japaneseLines (const juce::String& text, const juce::Font& font, float width)
+static juce::StringArray computeJapaneseLines (const juce::String& text, const juce::Font& font, float width)
 {
     juce::StringArray lines;
     juce::StringArray paragraphs;
@@ -207,21 +211,38 @@ juce::StringArray japaneseLines (const juce::String& text, const juce::Font& fon
         juce::String line;
         for (const auto& unit : breakUnits (paragraph))
         {
-            if (line.isNotEmpty() && ! fits (line + unit))
+            const auto clean = line.trimEnd();
+            const auto next = unit.trimStart();
+            if (clean.isNotEmpty() && next.isNotEmpty() && ! fits (line + unit)
+                && ! opensNoLine (next[0]) && ! closesNoLine (clean.getLastCharacter()))
             {
-                lines.add (line.trimEnd());
+                lines.add (clean);
                 line.clear();
             }
             line += unit;
-            // A piece wider than the whole line (a long Latin word) breaks where it overflows.
+            // Emergency split for a single over-wide phrase. If no fitting legal break exists,
+            // keep the smallest legal run intact (a base glyph with closing marks/brackets),
+            // rather than orphan punctuation on the next line. Normal widths never hang it.
             while (! fits (line) && line.length() > 1)
             {
+                line = line.trimStart();
+                const auto legal = [&line] (int split) {
+                    const auto left = line.substring (0, split).trimEnd();
+                    const auto right = line.substring (split).trimStart();
+                    return left.isNotEmpty() && right.isNotEmpty()
+                        && ! opensNoLine (right[0]) && ! closesNoLine (left.getLastCharacter());
+                };
                 auto length = line.length() - 1;
-                while (length > 1 && (! fits (line.substring (0, length))
-                                      || opensNoLine (line[length]) || closesNoLine (line[length - 1])))
+                while (length > 0 && (! fits (line.substring (0, length)) || ! legal (length)))
                     --length;
-                lines.add (line.substring (0, length));
-                line = line.substring (length);
+                if (length == 0)
+                {
+                    length = 1;
+                    while (length < line.length() && ! legal (length)) ++length;
+                    if (length >= line.length()) break;
+                }
+                lines.add (line.substring (0, length).trimEnd());
+                line = line.substring (length).trimStart();
             }
         }
         lines.add (line.trimEnd());
@@ -232,11 +253,13 @@ juce::StringArray japaneseLines (const juce::String& text, const juce::Font& fon
         {
             const auto& previous = lines.getReference (last - 1);
             static const auto clauseEnds = juce::String::fromUTF8 (u8"。、！？");
+            const auto end = paragraph.trimEnd(); // the break took its space: the joined line gets it back
+            const auto gap = juce::CharacterFunctions::isWhitespace (end[end.length() - lines[last].length() - 1]) ? " " : "";
             for (auto split = previous.length() - 1; split > 0; --split)
             {
                 if (! clauseEnds.containsChar (previous[split - 1]))
                     continue;
-                const auto moved = previous.substring (split).trimStart() + lines[last];
+                const auto moved = previous.substring (split).trimStart() + gap + lines[last];
                 if (! fits (moved))
                     break;
                 lines.set (last, moved);
@@ -248,6 +271,13 @@ juce::StringArray japaneseLines (const juce::String& text, const juce::Font& fon
     return lines;
 }
 
+juce::StringArray japaneseLines (const juce::String& text, const juce::Font& font, float width)
+{
+    const auto lines = kept_art::memo<PaintMemo<std::tuple<juce::String, juce::Font, float>, juce::StringArray, 24>> (kept_art::Item::japaneseLines);
+    return lines->get ({ text, font, width }, text.length() <= 512,
+                      [&] { return computeJapaneseLines (text, font, width); });
+}
+
 namespace
 {
 float lineLeading (const juce::Font& font)
@@ -256,7 +286,7 @@ float lineLeading (const juce::Font& font)
 }
 }
 
-float wrappedHeight (const juce::String& shown, const juce::Font& font, int width)
+static float computeWrappedHeight (const juce::String& shown, const juce::Font& font, int width)
 {
     // Japanese is broken into lines here, by the rules above, and drawn line by line: the height
     // is those lines with a fifth of a line between them.
@@ -274,13 +304,30 @@ float wrappedHeight (const juce::String& shown, const juce::Font& font, int widt
     return layout.getHeight();
 }
 
+float wrappedHeight (const juce::String& shown, const juce::Font& font, int width)
+{
+    const auto heights = kept_art::memo<PaintMemo<std::tuple<juce::String, juce::Font, int>, float, 32>> (kept_art::Item::wrappedHeights);
+    return heights->get ({ shown, font, width }, shown.length() <= 512,
+                        [&] { return computeWrappedHeight (shown, font, width); });
+}
+
 float shownWrappedHeight (const juce::String& text, const juce::Font& font, int width, LabelPolicy policy)
 {
     const auto shown = shownText (text, policy);
     return wrappedHeight (shown, requiresJapaneseGlyphs (shown) ? nativeTextFontLike (font) : font,
                           width);
 }
-
+int shownWrappedLineCount (const juce::String& text, const juce::Font& font, int width, LabelPolicy policy)
+{
+    const auto shown = shownText (text, policy);
+    if (shown.isEmpty()) return 0; if (requiresJapaneseGlyphs (shown))
+        return japaneseLines (shown, nativeTextFontLike (font), float (juce::jmax (1, width))).size();
+    juce::AttributedString attributed;
+    attributed.append (shown, font, juce::Colours::white);
+    juce::TextLayout layout;
+    layout.createLayout (attributed, float (juce::jmax (1, width)));
+    return layout.getNumLines();
+}
 namespace
 {
 // Japanese text needs the native font; the caller's font and everything else it set come back
@@ -294,7 +341,7 @@ public:
             return;
         saved.emplace (graphics);
         if (boldNative)
-            graphics.setFont (nativeTextFontLike (graphics.getCurrentFont()).boldened());
+            graphics.setFont (ivorySongFontLike (graphics.getCurrentFont()));
         else
             graphics.setFont (nativeTextFontLike (graphics.getCurrentFont()));
     }
@@ -323,7 +370,7 @@ void drawWrapped (juce::Graphics& graphics, const juce::String& text,
         {
             const juce::Rectangle<float> lineArea (static_cast<float> (area.getX()), top,
                                                    static_cast<float> (area.getWidth()), font.getHeight());
-            graphics.drawText (drawn (line, lineArea), lineArea,
+            graphics.drawText (drawn (line, lineArea, &graphics), lineArea,
                                justification.getOnlyHorizontalFlags()
                                    | juce::Justification::verticallyCentred,
                                false);
@@ -335,7 +382,19 @@ void drawWrapped (juce::Graphics& graphics, const juce::String& text,
     // left edge whatever the justification. Starting it at the centre put a centred status half
     // outside the area, where the clip cut "INACTIVE" to "INAC".
     const auto baseline = area.getY() + juce::roundToInt (offset + font.getAscent());
-    graphics.drawMultiLineText (drawn (text, area.toFloat()), area.getX(), baseline, area.getWidth(), justification);
+    graphics.drawMultiLineText (drawn (text, area.toFloat(), &graphics), area.getX(), baseline, area.getWidth(), justification);
+}
+
+template <typename Area>
+void drawMeasuredText (juce::Graphics& graphics, const juce::String& text, Area area,
+                       const juce::Font& measured, juce::Justification justification)
+{
+    // The measured font already has this height. Do not choose another face or shape it again.
+    graphics.setFont (minimumLabelFont (measured, measured.getHeight()));
+    if (activeLog != nullptr && graphics.getCurrentFont().getStringWidthFloat (text) > float (area.getWidth()))
+        activeLog->noteOverwideLine (text);
+    graphics.drawText (drawn (text, area.toFloat()), area, justification, false);
+    if (activeLog != nullptr) activeLog->captureNativeMetric (graphics, text, area.toFloat(), {});
 }
 
 template <typename Area>
@@ -345,7 +404,11 @@ void drawShown (juce::Graphics& graphics, const juce::String& text, Area area,
 {
     const auto shown = shownText (text, policy);
     const ShownFont font (graphics, shown, policy == LabelPolicy::fixedNativeBold);
-    graphics.drawText (drawn (shown, area.toFloat()), area, justification, useEllipsesIfTooLong);
+    // Test-only measurement in the actual selected face and current language.
+    // Do not substitute our idea of ellipsis for JUCE's actual drawing.
+    if (activeLog != nullptr && graphics.getCurrentFont().getStringWidthFloat (shown) > float (area.getWidth()))
+        activeLog->noteOverwideLine (shown);
+    graphics.drawText (drawn (shown, area.toFloat(), &graphics), area, justification, useEllipsesIfTooLong);
 }
 }
 
@@ -367,7 +430,7 @@ void draw (juce::Graphics& graphics, const juce::String& text,
     const auto displayed = overflow == typography::Overflow::ellipsize
         ? ellipsizedText (shown, graphics.getCurrentFont(), static_cast<float> (area.getWidth()))
         : shown;
-    graphics.drawText (drawn (displayed, area.toFloat()), area, justification, false);
+    graphics.drawText (drawn (displayed, area.toFloat(), &graphics, shown), area, justification, false);
 }
 
 void drawEllipsized (juce::Graphics& graphics, const juce::String& text,
@@ -377,18 +440,18 @@ void drawEllipsized (juce::Graphics& graphics, const juce::String& text,
     const auto shown = shownText (text);
     const ShownFont font (graphics, shown);
     graphics.drawText (drawn (ellipsizedText (shown, graphics.getCurrentFont(),
-                                              static_cast<float> (area.getWidth())), area.toFloat()),
+                                              static_cast<float> (area.getWidth())), area.toFloat(), &graphics, shown),
                        area, justification, false);
 }
 
 void drawEllipsizedKeepingVersion (juce::Graphics& graphics, const juce::String& text,
-                                   juce::Rectangle<int> area, juce::Justification justification)
+                                   juce::Rectangle<int> area, juce::Justification justification, LabelPolicy policy)
 {
     if (area.isEmpty() || text.isEmpty()) return;
-    const auto shown = shownText (text);
+    const auto shown = shownText (text, policy);
     const ShownFont font (graphics, shown);
     graphics.drawText (drawn (ellipsizedKeepingVersion (shown, graphics.getCurrentFont(),
-                                                        static_cast<float> (area.getWidth())), area.toFloat()),
+                                                        static_cast<float> (area.getWidth())), area.toFloat(), &graphics, shown),
                        area, justification, false);
 }
 
@@ -401,7 +464,7 @@ void drawLines (juce::Graphics& graphics, const juce::String& text, juce::Rectan
     if (maximumLines > 1)
         drawWrapped (graphics, shown, area, justification);
     else
-        graphics.drawText (drawn (shown, area.toFloat()), area, justification, true);
+        graphics.drawText (drawn (shown, area.toFloat(), &graphics), area, justification, true);
 }
 
 void drawText (juce::Graphics& graphics, const juce::String& text, juce::Rectangle<int> area,
@@ -422,6 +485,12 @@ void drawText (juce::Graphics& graphics, const juce::String& text, juce::Rectang
     drawShown (graphics, text, area, justification, useEllipsesIfTooLong, policy);
 }
 
+void drawMeasured (juce::Graphics& graphics, const juce::String& text, juce::Rectangle<int> area,
+                   const juce::Font& font, juce::Justification justification)
+{ drawMeasuredText (graphics, text, area, font, justification); }
+void drawMeasured (juce::Graphics& graphics, const juce::String& text, juce::Rectangle<float> area,
+                   const juce::Font& font, juce::Justification justification)
+{ drawMeasuredText (graphics, text, area, font, justification); }
 void drawText (juce::Graphics& graphics, const juce::String& text, int x, int y, int width,
                int height, juce::Justification justification, bool useEllipsesIfTooLong)
 {

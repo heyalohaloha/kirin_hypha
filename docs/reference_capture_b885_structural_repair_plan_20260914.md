@@ -101,7 +101,7 @@ GUIの表示窓数は制限しない。
 | Reference B/C試聴と観測の併用 | 合計1枠 | 試聴のprocess/project排他と既存権限を別に確認する |
 | もう1つのPOSTが解析 | 全体で2枠 | 3つ目は取得不可。先行POSTを止めない |
 
-観測需要だけで `audition.active`、Keep禁止、Δ抑止、音声切替を発生させない。
+観測需要だけで `audition.active`、収録の禁止、Δ抑止、音声切替を発生させない。
 Captureの共有barrier、Version BlindとPRE/POST Blindの排他barrier、試聴のprocess/project leaseは用途別に維持する。
 解析1枠を共有していることを、同時試聴やBlind開始の許可へ格上げしない。
 
@@ -233,7 +233,7 @@ UIだけ先に完了扱いせず、次の試験まで含めて一つの修正と
 | 復元と保存 | 開始待ち/取得中/終了中のRestore、直後のsave、破損/旧schema、processor再作成 | 最新の受理payloadを返す。旧結果の混入0件。失敗時は以前の有効Aを保持 |
 | LIVEと変更検知 | 保存Aあり/なし、LIVE/CAPTURED切替、Bなし/選択後、入力のgain/EQ変更 | 既存8秒fixtureの対応80区間をLIVEで取得。差の検知も同じsample区間で進む |
 | 解析枠 | 1/2/3 POST、保存Aの有無、B/C切替末尾、Capture、Hide/Show | 1 POSTのReferenceは最大1枠、2 POSTが同時利用、3つ目は拒否。終了時の残留0枠 |
-| 用途の排他 | Keep、PRE/POST Blind、Version Blind、通常復帰待ち、権限なし | 解析の借用で既存の禁止操作が通らない。観測だけではKeep/Δ/音声へ副作用0件 |
+| 用途の排他 | Record、PRE/POST Blind、Version Blind、通常復帰待ち、権限なし | 解析の借用で既存の禁止操作が通らない。観測だけではRecord/Δ/音声へ副作用0件 |
 | 遅いB読込 | Visual workerの読込を停止、LIVE用queue満杯、Source削除/変更 | RTと入力照合が継続。明示Captureのframe欠落なし。LIVEだけ欠落を表示し再開 |
 | 入口の欠落 | RT側queue満杯、seek、loop、clock/PDC/rate/channel変更 | 未確認区間を捏造せず、取得失敗と再訪の未確認を用途別に処理 |
 | UIの組合せ | 差＋失敗、差＋PARTIAL、LAST CHECK、新Capture、Blind秘匿 | 主表示の変化を画素と文字領域で確認。titleのみの成功で通さない |

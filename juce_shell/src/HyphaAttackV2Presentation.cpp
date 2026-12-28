@@ -31,8 +31,33 @@ void State::apply (Presentation next)
             && (cohort->has_representative_pre || cohort->has_representative_post))
         {
             const auto& key = cohort->events[cohort->cohort_count - 1];
-            if (livePresentation && livePresentation->representative
-                && sameEvent (key, livePresentation->representative->key))
+            const auto* prior = livePresentation && livePresentation->representative
+                ? livePresentation->representative.get() : nullptr;
+            const auto sameSide = [] (auto before, auto after, const auto& oldSide, const auto& newSide)
+            {
+                if (before != after) return false;
+                if (after == 0) return true;
+                if (oldSide.generation != newSide.generation || oldSide.event_sample != newSide.event_sample
+                    || oldSide.complete != newSide.complete) return false;
+                // A measured, completed side is immutable within its event. Only a side
+                // still acquiring can refine its drawn result without changing finish.
+                if (newSide.complete != 0) return true;
+                return oldSide.sample_rate == newSide.sample_rate && oldSide.bin_frames == newSide.bin_frames
+                    && oldSide.shape_start_sample == newSide.shape_start_sample
+                    && oldSide.shape_end_sample == newSide.shape_end_sample
+                    && oldSide.body_end_sample == newSide.body_end_sample
+                    && oldSide.transient_available == newSide.transient_available
+                    && oldSide.attack_rms_dbfs == newSide.attack_rms_dbfs
+                    && oldSide.sample_peak_dbfs == newSide.sample_peak_dbfs
+                    && oldSide.shape_count == newSide.shape_count
+                    && newSide.shape_count <= KIRIN_ATTACK_SHAPE_CAPACITY
+                    && std::equal (newSide.shape, newSide.shape + newSide.shape_count, oldSide.shape);
+            };
+            if (prior != nullptr && sameEvent (key, prior->key)
+                && sameSide (prior->packet->has_representative_pre, cohort->has_representative_pre,
+                            prior->packet->representative_pre, cohort->representative_pre)
+                && sameSide (prior->packet->has_representative_post, cohort->has_representative_post,
+                            prior->packet->representative_post, cohort->representative_post))
                 next.representative = livePresentation->representative;
             else
             {
@@ -94,7 +119,8 @@ bool State::navigate (const KirinSnapshotHeader& h, const std::vector<KirinSnaps
                        const KirinAttackWaveformBatch& wave, const KirinAttackWaveformBatch& pre,
                        double now, bool realtime)
 {
-    if (! validHeader (h) || h.kind != 4 || h.band != 0 || h.struct_size != sizeof (KirinAttackNavigationV2)
+    if (! validHeader (h) || h.kind != 4 || h.band != 0 || h.target > KIRIN_TARGET_DELTA
+        || h.struct_size != sizeof (KirinAttackNavigationV2)
         || next.size() > KIRIN_ATTACK_PAIR_EVENT_BATCH_CAPACITY
         || ! std::isfinite (now) || wave.count > KIRIN_ATTACK_WAVEFORM_BATCH_CAPACITY
         || pre.count > KIRIN_ATTACK_WAVEFORM_BATCH_CAPACITY) return false;

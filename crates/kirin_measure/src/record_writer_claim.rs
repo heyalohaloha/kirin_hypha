@@ -19,7 +19,7 @@ pub(crate) const WRITER_CLAIM_SUBDIR: &str = "record_writer_claim";
 pub(crate) const WRITER_CLAIM_SCHEMA: &str = "record_writer_claim.v1";
 pub(crate) const WRITER_CLAIM_STALE_MS: i64 = 15 * 60 * 1_000;
 /// A Record writer renews on every 30-second flush. Generation replacement accepts at most four
-/// missed renewals as execution evidence; a live DAW PID by itself cannot strand `Another Keep`.
+/// missed renewals as execution evidence; a live DAW PID by itself cannot strand `another recording`.
 pub(crate) const WRITER_EXECUTION_LEASE_STALE_MS: i64 = 2 * 60 * 1_000;
 
 #[cfg(test)]
@@ -262,6 +262,7 @@ pub(crate) fn writer_claim_closed(
     Ok(existing.closed_at_ms.is_some())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn writer_claim_active(
     base_dir: &Path,
     project_hash: &str,

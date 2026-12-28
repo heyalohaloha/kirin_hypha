@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "hypha_version": "1.1.60",
+  "os": "macos",
+  "wrapper": "au",
+  "measured_at_unix_ms": 1797000000000,
+  "daw": "Logic Pro",
+  "sample_rate_hz": 48000,
+  "buffer_frames": 256,
+  "project_hash": "project",
+  "pre_instance_id": "pre",
+  "post_instance_id": "post",
+  "pair_name": "",
+  "source": { "mode": "sound", "start_sample": -9600, "end_sample_exclusive": 9600 },
+  "condition_name": "Project",
+  "plan": {
+    "id": "sound-lufs-m",
+    "signal": null,
+    "seed": null,
+    "levels_dbfs": [],
+    "frequencies_hz": [],
+    "duration_samples": 19200,
+    "repeats": 1,
+    "delay_samples": null,
+    "calibration_id": null
+  },
+  "results": [
+    { "id": "pre_lufs_m", "unit": "LUFS", "value": -20.0, "basis": { "kind": "raw" }, "spread": null, "state": "measured", "curve": [] },
+    { "id": "post_lufs_m", "unit": "LUFS", "value": -16.0, "basis": { "kind": "raw" }, "spread": null, "state": "measured", "curve": [] },
+    { "id": "delta_lu", "unit": "LU", "value": 4.0, "basis": { "kind": "raw" }, "spread": null, "state": "measured", "curve": [] }
+  ],
+  "judgment": null
+}

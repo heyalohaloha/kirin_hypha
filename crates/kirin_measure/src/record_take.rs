@@ -1,9 +1,8 @@
 //! Record take duration tracker.
 //!
-//! Audio Thread owns the writes through atomics only. IO Thread reads a snapshot
-//! when Record closes and uses it as the clean bounce take duration. The tracker
-//! deliberately measures the WAV/native clock span when the host exposes one,
-//! and keeps the raw render span as a lower-trust fallback.
+//! Audio Thread owns the writes through atomics only. IO Thread reads a snapshot when Record
+//! closes and uses it as the clean bounce take duration. The tracker deliberately measures the
+//! WAV/native clock span when the host exposes one, else the raw render span (lower trust).
 
 pub use crate::capture_clock::{
     AuxiliaryClockSamples, AuxiliaryClockSource, CaptureClockPoint, CaptureClockSource,
@@ -68,6 +67,7 @@ pub struct RecordTakeTracker {
     output_presentation_samples: AtomicU64,
     capture_clock_slots: Box<[CaptureClockSlot]>,
     staged_host_loop_wrap: AtomicBool,
+    staged_missing_audio: AtomicBool,
     mark_version: AtomicU64,
     mark_capture_armed: AtomicBool,
     mark_generation: AtomicU64,
@@ -112,7 +112,7 @@ pub struct RecordTakeTracker {
     previous_start_position: AtomicI64,
     previous_end_position: AtomicI64,
     /// Measure/IO Threads only; the Audio Thread never takes this lock.
-    keep_passes: keep_passes::KeepPassJournal,
+    record_passes: record_passes::RecordPassJournal,
     take_promotion: promotion::TakePromotionRequest,
 }
 
@@ -131,8 +131,6 @@ pub use audio_edge_journal::{
 };
 #[path = "record_take_clock_capture.rs"]
 mod clock_capture;
-#[path = "keep_pass_journal.rs"]
-mod keep_passes;
 #[path = "record_take_mapping.rs"]
 mod mapping;
 #[path = "record_take_meter_activity.rs"]
@@ -141,12 +139,14 @@ mod meter_activity;
 mod priority;
 #[path = "record_take_promotion.rs"]
 mod promotion;
+#[path = "record_pass_journal.rs"]
+mod record_passes;
 #[path = "record_take_render.rs"]
 mod render;
 #[path = "record_take_transport_start.rs"]
 mod transport_start;
-pub use keep_passes::*;
 use priority::TakeEpochPriority;
+pub use record_passes::*;
 impl RecordTakeTracker {
     /// Audio-thread capture clock note. Call immediately before the corresponding ring push,
     /// so Measure Thread can map its consumed native frame count back to the host transport
@@ -262,7 +262,7 @@ impl RecordTakeTracker {
     }
 
     /// Audio Thread が実際に観測した1本の連続content-clock spanが、指定したWAV範囲を
-    /// 丸ごと含むか。Drop commitを別projectのKeepへbroadcastしないためのproducer側scope
+    /// 丸ごと含むか。Drop commitを別projectの収録へbroadcastしないためのproducer側scope
     /// proofとしてIO Threadだけが読む。Atomic readのみでAudio Threadを止めない。
     pub fn observed_content_range(&self, start_samples: i64, end_samples: i64) -> bool {
         if end_samples <= start_samples {
@@ -317,7 +317,7 @@ impl RecordTakeTracker {
     }
 
     /// Resolve one raw host boundary onto the immutable producer presentation clock. The newest
-    /// containing epoch wins, which is exactly the callback pass that owns the current Keep edge.
+    /// containing epoch wins, which is exactly the callback pass that owns the current Record edge.
     /// This performs no latency selection: the epoch already stores the value used at production.
     pub fn clock_point_for_raw_host_position(
         &self,
@@ -1112,7 +1112,7 @@ mod tests {
     }
 
     #[test]
-    fn realtime_playback_before_keep_does_not_pollute_record_take() {
+    fn realtime_playback_before_record_does_not_pollute_record_take() {
         let tracker = RecordTakeTracker::new();
         tracker.note_block(RecordTakeBlock {
             recording: false,
@@ -1272,7 +1272,7 @@ mod tests {
             output: Some(100),
         };
 
-        // The host begins the exported offline pass before the Keep acknowledgement reaches the
+        // The host begins the exported offline pass before the Record acknowledgement reaches the
         // producer. These callbacks are raw pre-roll for this exact pass, not normal Watch history.
         tracker.note_block(RecordTakeBlock {
             recording: false,
@@ -1674,7 +1674,7 @@ mod tests {
         assert_eq!(
             tracker.selected_capture_epoch(21),
             Some(first_capture_epoch),
-            "immutable selection survives IO close racing the next Keep generation"
+            "immutable selection survives IO close racing the next Record generation"
         );
         assert_eq!(tracker.snapshot(22).unwrap().duration_samples, 1_024);
     }

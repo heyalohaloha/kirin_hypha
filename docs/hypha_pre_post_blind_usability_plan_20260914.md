@@ -91,7 +91,7 @@ B-887の未実施項目を解決済みの根拠にせず、関連する実DAW共
 
 接続済みの通常POSTでは、既存の直接入口から開始前画面を開く。
 主面には比較相手、2MIXまたはTRACK/STEM、4秒取得、現在必要な次の操作を残す。
-未接続の場合だけPRE選択を案内し、復帰待ちやKeep所有中の場合は当該操作へ戻す。
+未接続の場合だけPRE選択を案内し、復帰待ちやRecord所有中の場合は当該操作へ戻す。
 自動接続、自動Capture、他の作業の自動終了は行わない。
 
 開始前の短い説明は「取得した4秒を、固定した音量補正で比較する」という事実を伝える。
@@ -239,7 +239,7 @@ Gain factsと診断は同じcapture generationへ結び、古い失敗が新し�
 | --- | --- |
 | PRE未選択 | 同じ開始前画面からPREを選択 |
 | 再生前 | DAWで再生を始めてCapture |
-| Keepまたは別比較の所有中 | 対象の操作へ戻る。勝手に停止しない |
+| Recordまたは別比較の所有中 | 対象の操作へ戻る。勝手に停止しない |
 | 2MIXの対応区間不足 | 音が続く区間を取得。短音用途ならTRACK/STEMを本人が選択 |
 | TRACK/STEMの対応区間不足 | 両側で比較可能な音を含む区間を取り直す。成功は約束しない |
 | Gain deltaが許容範囲外 | 補正なしで続行せず、入力条件の確認と通常復帰を示す。取り直しだけで解決すると約束しない |
@@ -311,7 +311,7 @@ Audio Threadのalloc、lock、blocking I/O、探索、文字列生成は追加�
 | BL-V08 | 秘匿 | Source名、数値、色、背後のmeter、tooltip、keyboard、accessibility、保存操作で割当が漏れない。実画素と操作で確認 |
 | BL-V09 | UndoとAutomation | 可聴A/B/CとBlind Source切替はparameter gestureと周期dirty通知0。Version、Preset、Check、Candidate、Cueは値が変わった確定snapshotごとに必要な通知1回、同値再選択は0回。Captureとworkflowの正当な保存通知を分け、隣接pluginの編集をUndoできることを実DAWで確認 |
 | BL-V10 | 再起動と欠損 | Editor close/reopenでは、同じprocessorとexact pairの比較用Contextだけを保持し、進行中trialを再開しない。project save/reopen、processor再生成、state restoreではContextと再生許可を失効。PRE遅延読込、artifact欠損/破損でも自動試聴なし。必要な通常復帰を保持 |
-| BL-V11 | 共存と負荷 | 1/2/3 POST、Reference保持A、別Blind、Keepと共存。共有枠の二重取得、資源漏れ、新規RT割当0。CPU、RSS、callback p95/p99、準備時間を基準版と比較 |
+| BL-V11 | 共存と負荷 | 1/2/3 POST、Reference保持A、別Blind、Recordと共存。共有枠の二重取得、資源漏れ、新規RT割当0。CPU、RSS、callback p95/p99、準備時間を基準版と比較 |
 | BL-V12 | UI一巡 | 全5サイズの入口と復帰先、900×600の全状態、長い名前、失敗からの再試行、mouse/keyboard/accessibilityを確認。通常面への行追加と文字縮小なし |
 
 同一PCM試験で意味のあるfade境界は、既存の対称5 msの期待出力と比較する。

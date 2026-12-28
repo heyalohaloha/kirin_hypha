@@ -9,6 +9,12 @@ import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const modulePath = path.join(repositoryRoot, 'juce_shell', 'cmake', 'KirinHyphaAax.cmake');
+// Source gate only; a real Pro Tools load/menu check is still independent.
+const productCmake = fs.readFileSync(path.join(repositoryRoot, 'juce_shell', 'CMakeLists.txt'), 'utf8');
+assert.match(productCmake, /if\(KIRIN_HYPHA_AAX_ENABLED\)[\s\S]*?target_compile_definitions\(\$\{TARGET\}_AAX PRIVATE JucePlugin_AAXDisableAudioSuite=1\)/);
+assert.doesNotMatch(productCmake, /JucePlugin_AAXDisableAudioSuite\s*=\s*0/);
+const macStamp = fs.readFileSync(path.join(repositoryRoot, 'scripts', 'stamp_aax_bundle_identity.sh'), 'utf8');
+assert.match(macStamp, /Add :KirinHyphaAudioSuiteEnabled bool false/);
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'hypha-aax-cmake-'));
 const sdkRoot = path.join(fixtureRoot, 'External AAX SDK');
 const repositorySdkRoot = fs.mkdtempSync(path.join(repositoryRoot, '.aax-sdk-gate-fixture-'));

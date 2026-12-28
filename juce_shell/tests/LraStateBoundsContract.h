@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaLanguage.h"
 #include <iostream>
@@ -12,12 +13,13 @@ inline void verify (KirinObservatoryFrame frame)
     {
         const i18n::ScopedLanguage scoped (language);
         const auto expected = language == i18n::Language::japanese
-            ? juce::String::fromUTF8 (u8"準備中 4 秒") : juce::String ("Preparing 4 s");
-        if (i18n::tr ("Preparing 4 s") != expected) std::exit (1);
+            ? juce::String::fromUTF8 (u8"あと 4 秒") : juce::String ("4 s left");
+        if (i18n::tr ("4 s left") != expected) std::exit (1);
         for (const auto role : { observatory::Role::pre, observatory::Role::post })
             for (const auto size : observatory::sizePresets)
             {
-                observatory::View view (role);
+                const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+                auto& view = *viewHeap;
                 view.setSize (size.width, size.height);
                 frame.lra_state = KIRIN_LRA_WARMING;
                 frame.lra_elapsed_seconds = 0;
@@ -36,7 +38,7 @@ inline void verify (KirinObservatoryFrame frame)
                 while (bottom + 1 < size.height && isLra (point.x, bottom + 1)) ++bottom;
                 const juce::Rectangle<int> card (left * 2, top * 2,
                     (right - left + 1) * 2, (bottom - top + 1) * 2);
-                for (const double seconds : { 5.0, 34.0, 999.0 })
+                for (const double seconds : { 5.0, 16.0, 34.0, 999.0 })
                 {
                     frame.lra_elapsed_seconds = seconds;
                     view.setObservatoryFrame (frame, true);

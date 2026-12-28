@@ -296,7 +296,10 @@ void Component::resized()
     area.removeFromTop (compact ? 3 : medium ? 6 : 10);
     auto actions = area.removeFromTop (actionHeight);
     // End/Stop stays in the same right-hand slot when answers become available.
-    const auto stopArea = actions.removeFromRight (compact ? 66 : medium ? 100 : 140);
+    // Never narrower than its own word (the text is not shrunk).
+    const auto stopWidth = juce::roundToInt (std::ceil (text_style::shownWidth (
+        monoFont (presentationContext, typography::TextRole::action), stopButton.getButtonText()))) + 12;
+    const auto stopArea = actions.removeFromRight (juce::jmax (compact ? 66 : medium ? 100 : 140, stopWidth));
     if (stopButton.isVisible()) stopButton.setBounds (stopArea);
     actions.removeFromRight (gap);
     // The named A/B (INV-LC17) starts beside START BLIND wherever both labels fit whole.
@@ -313,7 +316,8 @@ void Component::layoutPreflight()
     auto area = getLocalBounds().reduced (margin);
     auto header = area.removeFromTop (compact ? 22 : 34);
     const auto font = contextLookAndFeel.getComboBoxFont (contextChoice);
-    const int choiceWidth = juce::roundToInt (std::ceil (font.getStringWidthFloat ("TRACK"))) + 38;
+    // The box keeps 30 px for its arrow and the value label 10 px of border: less than 44 px drew "TRA..".
+    const int choiceWidth = juce::roundToInt (std::ceil (font.getStringWidthFloat ("TRACK"))) + 44;
     if (compact)
     {
         titleLabel.setJustificationType (juce::Justification::centred);

@@ -2,10 +2,11 @@
 //! This state belongs to the exchange (not its replaceable IO worker) and never touches RT.
 
 use super::*;
+use crate::watch_snapshot_lease::watch_bus::peer::{Kind, Relay};
 use std::time::SystemTime;
 
 #[derive(Debug, PartialEq, Eq)]
-struct FileStamp {
+pub(super) struct FileStamp {
     len: u64,
     modified: SystemTime,
     #[cfg(unix)]
@@ -15,7 +16,7 @@ struct FileStamp {
 }
 
 impl FileStamp {
-    fn from_metadata(metadata: &fs::Metadata) -> Option<Self> {
+    pub(super) fn from_metadata(metadata: &fs::Metadata) -> Option<Self> {
         if !metadata.is_file() {
             return None;
         }
@@ -35,6 +36,17 @@ impl FileStamp {
         // A symlink or missing/replaced file must not inherit the previous publication cache.
         Self::from_metadata(&fs::symlink_metadata(path).ok()?)
     }
+
+    pub(super) fn confirmed_write(written: &fs::Metadata, path: &Path) -> Option<Self> {
+        // Windows last-write time may settle on close; confirm the identity and final size.
+        let written = Self::from_metadata(written)?;
+        let current = Self::read(path)?;
+        #[cfg(unix)]
+        let same = written == current;
+        #[cfg(not(unix))]
+        let same = written.identity == current.identity && written.len == current.len;
+        same.then_some(current)
+    }
 }
 
 struct Published {
@@ -43,13 +55,22 @@ struct Published {
     daw_session_id: String,
     watch_owner_id: String,
     path: PathBuf,
-    stamp: FileStamp,
+    /// Absent: the POST has it from the open slot, and the file follows once a second.
+    stamp: Option<FileStamp>,
     publication: Publication,
+}
+
+impl Published {
+    fn still_there(&self) -> bool {
+        self.stamp.is_none() || FileStamp::read(&self.path) == self.stamp
+    }
 }
 
 #[derive(Default)]
 pub(super) struct HistoryPublisher {
     published: Option<Published>,
+    relay: Relay,
+    w5: w5_exchange::Writer,
     #[cfg(test)]
     snapshots_built: usize,
     #[cfg(test)]
@@ -65,12 +86,17 @@ impl HistoryPublisher {
         watch_owner_id: &str,
         instance_dir: &Path,
     ) -> Result<(), String> {
+        let now = std::time::Instant::now();
+        self.relay.settle(now);
         // Serialize competing IO publishers before taking the session lock. A delayed older
         // snapshot cannot overtake a newer one; the audio thread never acquires this mutex.
         let session = exchange
             .meter_session
             .try_lock()
             .map_err(|_| "meter session busy".to_string())?;
+        let w5 = self
+            .w5
+            .stage(&session, pre_instance_id, daw_session_id, watch_owner_id);
         let revision = session.history_publication_revision();
         let span = session.time_source_span();
         let time_key = span.valid().then(|| (span, session.time_latest_observed()));
@@ -91,7 +117,8 @@ impl HistoryPublisher {
         if let Some(last) = unchanged {
             // Do not hold the measurement mutex across any filesystem operation.
             drop(session);
-            if FileStamp::read(&last.path).as_ref() == Some(&last.stamp) {
+            if last.still_there() {
+                self.w5.write(instance_dir, w5);
                 return Ok(());
             }
             // Reacquire and capture the current revision after disappearance/replacement.
@@ -123,10 +150,11 @@ impl HistoryPublisher {
         } else {
             None
         };
+        let passes = session.recent_passes();
         let points = session
             .recent_history(MeterHistoryResolution::Hz10, METER_HISTORY_EXCHANGE_POINTS)
             .into_iter()
-            .filter_map(WirePoint::from_history)
+            .filter_map(|entry| WirePoint::from_history(entry, &passes))
             .collect();
         let content_windows = session
             .recent_content_windows(METER_HISTORY_EXCHANGE_POINTS)
@@ -141,6 +169,7 @@ impl HistoryPublisher {
             })
             .collect();
         drop(session);
+        self.w5.write(instance_dir, w5);
         #[cfg(test)]
         {
             self.snapshots_built += 1;
@@ -156,6 +185,7 @@ impl HistoryPublisher {
             points,
             content_windows,
             time,
+            psr_window_ms: Some(3000),
         };
         let path = instance_dir.join(METER_HISTORY_EXCHANGE_FILE);
         // Legacy unsupported clocks can leave the exact wire tail unchanged. Qualified TIME
@@ -164,7 +194,7 @@ impl HistoryPublisher {
             if last.path == path
                 && (last.revision.0, last.revision.1) == (revision.0, revision.1)
                 && last.publication == publication
-                && FileStamp::read(&path).as_ref() == Some(&last.stamp)
+                && last.still_there()
             {
                 last.revision = revision;
                 return Ok(());
@@ -178,31 +208,26 @@ impl HistoryPublisher {
         if bytes.len() as u64 > MAX_EXCHANGE_BYTES {
             return Err("meter history exchange exceeds byte limit".into());
         }
-        let written = crate::atomic_file::write_bytes_atomic_metadata(&path, &bytes)
-            .map_err(|error| error.to_string())?;
-        // Commit only after success, and only for our own file. On Windows last-write time
-        // may settle on close, so capture the final stamp after confirming file identity.
-        self.published = FileStamp::from_metadata(&written)
-            .zip(FileStamp::read(&path))
-            .filter(|(written, current)| {
-                #[cfg(unix)]
-                {
-                    written == current
-                }
-                #[cfg(not(unix))]
-                {
-                    written.identity == current.identity && written.len == current.len
-                }
-            })
-            .map(|(_, stamp)| Published {
-                revision,
-                pre_instance_id: pre_instance_id.into(),
-                daw_session_id: daw_session_id.into(),
-                watch_owner_id: watch_owner_id.into(),
-                path,
-                stamp,
-                publication,
-            });
+        let stamp = match self.relay.send(&path, Kind::History, bytes, now) {
+            Ok(()) => Some(None),
+            Err(bytes) => {
+                let written = crate::atomic_file::write_bytes_atomic_metadata(&path, &bytes)
+                    .map_err(|error| error.to_string())?;
+                // Commit only after success, and only for our own file. On Windows last-write
+                // time may settle on close, so capture the final stamp after confirming file
+                // identity.
+                FileStamp::confirmed_write(&written, &path).map(Some)
+            }
+        };
+        self.published = stamp.map(|stamp| Published {
+            revision,
+            pre_instance_id: pre_instance_id.into(),
+            daw_session_id: daw_session_id.into(),
+            watch_owner_id: watch_owner_id.into(),
+            path,
+            stamp,
+            publication,
+        });
         Ok(())
     }
 }

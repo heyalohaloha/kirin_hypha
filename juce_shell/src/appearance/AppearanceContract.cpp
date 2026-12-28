@@ -1,3 +1,4 @@
+#include "../HyphaJsonText.h"
 #include "AppearanceContract.h"
 
 #include <array>
@@ -196,7 +197,7 @@ juce::String encodePreference (const Preference& preference)
                                                    : juce::var());
     object->setProperty ("choice", choiceName (preference.choice));
     object->setProperty ("notice_acknowledged", preference.noticeAcknowledged);
-    return juce::JSON::toString (juce::var (object.release()), true) + "\n";
+    return hypha::json_text::toString (juce::var (object.release()), true) + "\n";
 }
 
 Preference defaultPreference()

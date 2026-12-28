@@ -135,19 +135,15 @@ pub(crate) fn measure_band(
         BandSound::Rises { arrival, release }
     };
 
-    let head_span = frames_for_micros(sample_rate, ATTACK_BAND_HEAD_SPAN_MICROS);
-    let tail_span = frames_for_micros(sample_rate, ATTACK_BAND_TAIL_MICROS);
     let mut shape = BandEnvelope::default();
     for (index, point) in shape.head.iter_mut().enumerate() {
-        let frame = search_start
-            + (head_span * (2 * index as i64 + 1)) / (2 * ATTACK_BAND_HEAD_POINTS as i64);
+        let frame = envelope_sample(sample_rate, onset, true, index);
         if frame < span_end {
             *point = centi_db(dbfs(envelope(frame)));
         }
     }
     for (index, point) in shape.tail.iter_mut().enumerate() {
-        let frame =
-            onset + (tail_span * (2 * index as i64 + 1)) / (2 * ATTACK_BAND_TAIL_POINTS as i64);
+        let frame = envelope_sample(sample_rate, onset, false, index);
         if frame < span_end {
             *point = centi_db(dbfs(envelope(frame)));
         }

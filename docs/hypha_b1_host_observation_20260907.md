@@ -255,7 +255,7 @@ B-757のWindows証拠とB-765のmacOS画面、比較値、候補binary、要求a
    B-765のDebug VST3はmacOS Studio Pro 8、96 kHzで同一4秒範囲のbit一致と残差0 sampleを実証した。
    B-773候補のmacOS AUも同条件でbit一致、残差0 sampleを実証した。
    三形式の実証が揃ったため、製品開始gateを開く。
-3. Blind、Reference、Keep / All Keep、Recordの競合はHypha自身の共有leaseで調停する。
+3. Blind、Reference、Recordの競合はHypha自身の共有leaseで調停する。
    DAWのtrack名、PID、host固有IDからroutingや未知の参加者を推測しない。
 4. Windows VST3、macOS VST3、macOS AUの確認済み条件をB1の正本とし、後続の製品UI操作一巡と性能検証で保持する。
 5. B1成立後にB2の開始排他と取得barrierを接続する。

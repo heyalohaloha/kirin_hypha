@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn the_record_names_its_selected_take_epoch_and_preserves_legacy_json() {
-    let loaded = close_tracked_keep(None, "selected-take-epoch");
+    let loaded = close_tracked_record(None, "selected-take-epoch");
     let epoch = loaded
         .trace_selected_capture_epoch
         .expect("the writer names its selected take");

@@ -3,17 +3,21 @@
 
 namespace hypha::observatory
 {
+void View::setFoldedLevelNoticeHeight (int height)
+{
+    if (foldedLevelNoticeHeight == height) return;
+    foldedLevelNoticeHeight = height;
+    if (selectedDomain == Domain::level && ! recordDisplayShowing()) repaint (bodyArea);
+}
+juce::Rectangle<int> View::levelMeterBounds() const noexcept
+{
+    return captureFrame ? bodyArea
+        : bodyArea.withTrimmedBottom (juce::jlimit (0, bodyArea.getHeight(), foldedLevelNoticeHeight));
+}
 void View::configureHeaderSelectors()
 {
     trackButton.setComponentID ("observatory-meter-context-track");
     twoMixButton.setComponentID ("observatory-meter-context-2mix");
-    trackButton.setTitle ("Measure an individual track");
-    twoMixButton.setTitle ("Measure a mix or master bus");
-    for (auto* button : { &trackButton, &twoMixButton })
-    {
-        button->setDescription (button->getTitle());
-        button->setTooltip (button->getDescription());
-    }
     trackButton.onClick = [this] { chooseMeterContext (meter_context::MeterContext::trackStem); };
     twoMixButton.onClick = [this] { chooseMeterContext (meter_context::MeterContext::twoMix); };
     referenceButton.onClick = [this]
@@ -51,7 +55,7 @@ void View::setAnalysisPage (analysis_navigation::Page page)
     retireTimePresentation (true);
     invalidateSessionPresentation();
     analysisPage = page;
-    history.clear(); runSummary = {};
+    history.clear(); clearRunSummary();
     updateControls(); resized(); repaint();
 }
 
@@ -78,11 +82,34 @@ void View::setFeedback (juce::String text)
     if (feedbackText == text) return;
     const auto previousBody = bodyArea;
     feedbackText = std::move (text);
-    setTooltip (feedbackText);
-    setDescription (feedbackText);
+    refreshFeedbackLanguage();
     updateControls();
     resized();
     if (hybridVuVisible() || bodyArea != previousBody) repaint(); else repaint (sessionArea);
+}
+
+void View::refreshFeedbackLanguage()
+{
+    const auto vuHelp = i18n::tr ("Show or hide VU. Needles: left and right, or one in mono. Bars: True Peak. Numbers update about twice per second.");
+    if (hybridVuButton.getDescription() != vuHelp)
+    { hybridVuButton.setDescription (vuHelp); hybridVuButton.setTooltip (i18n::tr ("Show or hide VU. Needles: L/R. Bars: True Peak.")); }
+    const auto visibleText = i18n::tr (feedbackText);
+    setTooltip (visibleText);
+    setDescription (visibleText);
+    statusButton.setTooltip (visibleText);
+    statusButton.setTitle (visibleText);
+    // Native hover help must follow the current language, just as the status label does.
+    levelButton.setTooltip (i18n::tr ("Show loudness and peaks"));
+    timeButton.setTooltip (i18n::tr ("Show changes over time"));
+    frequencyButton.setTooltip (i18n::tr ("Show frequencies"));
+    spaceButton.setTooltip (i18n::tr ("Show stereo balance and width"));
+    measureButton.setTooltip (i18n::tr ("Open measurement views"));
+    domainCycleButton.setTooltip (i18n::tr ("Choose a meter page"));
+    timeRangeButton.setTooltip (i18n::tr ("Cycle history time range"));
+    previousPeakButton.setTooltip (i18n::tr (juce::String::fromUTF8 (u8"Hold the previous true-peak event above −1 dBTP; measurement continues")));
+    nextPeakButton.setTooltip (i18n::tr (juce::String::fromUTF8 (u8"Hold the next true-peak event above −1 dBTP; measurement continues")));
+    historyLiveButton.setTooltip (i18n::tr ("Resume scrolling history; measurement and maximum values stay unchanged"));
+    historyCopyButton.setTooltip (i18n::tr ("Copy the end time of the measured interval (host clock, not always project time)"));
 }
 
 bool View::setHostRecording (bool recording)
@@ -94,7 +121,7 @@ bool View::setHostRecording (bool recording)
     updateControls();
     resized();
     repaint();
-    // The view changed by itself: say why (MENU > Show Hybrid VU while recording turns it off), and
+    // The view changed by itself: say why (MENU > Hybrid VU during DAW recording turns it off), and
     // withdraw it when recording ends.
     if (onAutomaticNotice) onAutomaticNotice ("DAW recording: showing Hybrid VU", recordingHybridVuRequested());
     return true;
@@ -138,6 +165,7 @@ void View::setSurroundMeasurementOnly (bool enabled)
 {
     if (measurementOnlySurround == enabled)
         return;
+    levelSplit.finishDrag();
     measurementOnlySurround = enabled;
     if (enabled)
     {
@@ -204,7 +232,16 @@ void View::setRunSummaryMode (bool active)
     if (showRunSummary == active)
         return;
     showRunSummary = active;
+    runHistoryRevision.reset(); // One fresh typed read on return; keep the last accepted display.
     repaint (bodyArea);
+}
+
+void View::adoptRunHistory (std::uint64_t revision, const std::vector<KirinTimeHistoryEntryV2>& rows)
+{
+    if (runHistoryRevision == revision) return;
+    runSummary = target() == ObservationTarget::absolute ? run_summary::summarizeTyped (rows) : run_summary::Result {};
+    runHistoryRevision = revision;
+    if (showRunSummary) repaint (bodyArea);
 }
 
 juce::Rectangle<int> View::analysisBodyBounds() const noexcept
@@ -213,10 +250,12 @@ juce::Rectangle<int> View::analysisBodyBounds() const noexcept
     if (selectedDomain == Domain::time)
         area.removeFromTop (timeControlsHeight());
     // Reference keeps its bottom actions clear; FREQ keeps its bottom axis labels clear.
-    // Both pages end where the folded status strip begins.
+    // Both pages end where the folded status strip begins; the FREQ graph keeps its size, so a passing
+    // two-line notice lies over its lower edge instead of moving it.
     if (statusStripOverBody && (selectedDomain == Domain::reference || selectedDomain == Domain::frequency)
         && ! (compactReferenceNotices && feedbackText.isEmpty()))
-        area.setBottom (statusStrip.getY());
+        area.setBottom (selectedDomain == Domain::reference ? statusStrip.getY()
+                                                            : statusStrip.getBottom() - statusStripHeight (false));
     return area;
 }
 

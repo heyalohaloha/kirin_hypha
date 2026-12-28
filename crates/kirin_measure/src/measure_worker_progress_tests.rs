@@ -1,4 +1,4 @@
-//! Real worker coverage for cursor publication, pass cutovers and a parked Keep lane.
+//! Real worker coverage for cursor publication, pass cutovers and a parked Record lane.
 use super::*;
 use crate::record_take::RecordTakeBlock;
 use crate::watch_playback_pass::{
@@ -66,8 +66,8 @@ impl Worker {
         if !publish_cursor {
             fixture.cursor.store(0, Ordering::Release);
         }
-        let signal = Arc::new(AtomicU8::new(0));
-        store_signal_state(&signal, SignalState::Active);
+        let signal = Arc::new(crate::SignalStateWord::new(crate::SignalState::Active));
+        crate::store_signal_state(&signal, SignalState::Active);
         // Freshness is independent of scheduler pauses in this protocol fixture.
         let evaluator = Arc::new(LivenessEvaluator::new(
             Arc::new(AtomicU32::new(1)),
@@ -187,7 +187,7 @@ impl Worker {
         );
     }
 
-    fn keep(&self) {
+    fn start_record(&self) {
         assert!(self.ingress.prepare_for_generation(1));
         self.sm.try_enter_record(crate::License::Os).unwrap();
         assert_eq!(self.sm.generation(), 1);
@@ -252,7 +252,7 @@ fn a_real_worker_waits_for_cursor_publication_then_consumes_the_existing_tail() 
 }
 
 #[test]
-fn pass_cutovers_and_keep_restore_each_watch_sample_and_capture_endpoint_once() {
+fn pass_cutovers_and_record_restore_each_watch_sample_and_capture_endpoint_once() {
     let mut worker = Worker::new(true);
     assert_eq!(worker.first().consumed, 0);
     worker.feed((1_000, 1_004), 0.125);
@@ -279,7 +279,7 @@ fn pass_cutovers_and_keep_restore_each_watch_sample_and_capture_endpoint_once() 
 
     // Entry must drain this admitted Watch tail before parking its non-zero consumer cursor.
     worker.watch(3_004, 0.5);
-    worker.keep();
+    worker.start_record();
     worker.feed((3_004, 3_008), 0.5);
     worker.feed((4_000, 4_004), 0.625);
     worker.idle(true);

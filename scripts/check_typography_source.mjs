@@ -13,8 +13,11 @@ const fontFactories = new Map([
   ['displayTextFont', 3],
   // The native twin of a font the contract already chose, for Japanese text (INV-S40).
   ['nativeTextFontLike', 1],
+  ['minimumLabelFont', 2],
+  ['symbolFontLike', 1],
+  ['ivorySongFontLike', 1],
 ]);
-const factoryPattern = 'labelFont|monoFont|nativeTextFont|displayTextFont|nativeTextFontLike';
+const factoryPattern = [...fontFactories.keys()].join('|');
 // Screen text is drawn only here, where it is translated and given a font with its glyphs.
 const textBoundaryFiles = new Set([
   'juce_shell/src/HyphaTextStyle.cpp',

@@ -373,6 +373,32 @@ void verifyProductTypography()
         KIRIN_TYPOGRAPHY_REQUIRE (fits (tooltipFont, text, tooltipMaximumWidth));
 }
 
+void verifyBilingualMeasureActions()
+{
+    using i18n::Language;
+    for (const auto locale : { Language::english, Language::japanese })
+    {
+        const i18n::ScopedLanguage scoped (locale);
+        const auto start = i18n::tr ("AUTO MEASURE");
+        const auto repeat = i18n::tr ("REMEASURE");
+        KIRIN_TYPOGRAPHY_REQUIRE (start != repeat);
+        if (locale == Language::japanese)
+        {
+            KIRIN_TYPOGRAPHY_REQUIRE (start == juce::String::fromUTF8 (u8"自動測定"));
+            KIRIN_TYPOGRAPHY_REQUIRE (repeat == juce::String::fromUTF8 (u8"再測定"));
+            KIRIN_TYPOGRAPHY_REQUIRE (i18n::tr ("Choose another app") == juce::String::fromUTF8 (u8"別のアプリを選択"));
+        }
+        for (const auto size : observatory::sizePresets)
+        {
+            const auto c = presentation::forEditor (size.width, size.height);
+            const auto f = nativeTextFontLike (labelFont (c, typography::TextRole::action));
+            // Stable face-button budget; popup/status line widths are not scored here.
+            KIRIN_TYPOGRAPHY_REQUIRE (fits (f, start, size.width / 3));
+            KIRIN_TYPOGRAPHY_REQUIRE (fits (f, repeat, size.width / 3));
+        }
+    }
+}
+
 void verifyTooltipBounds()
 {
     const juce::StringArray texts {
@@ -435,6 +461,7 @@ void verifyTypographyContract()
     verifyPreservedSurfaceText();
     verifySurfaceInventory();
     verifyProductTypography();
+    verifyBilingualMeasureActions();
     verifyTooltipBounds();
     std::cout << "Typography contract: PASS (17 roles, 5 compositions, 5 anchors, 14 surfaces)\n";
 }

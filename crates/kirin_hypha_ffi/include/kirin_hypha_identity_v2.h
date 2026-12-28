@@ -33,6 +33,16 @@ typedef struct {
 } KirinPostPairClaimV2;
 size_t kirin_hypha_enumerate_pre_candidates_v2(KirinHypha*, KirinPreCandidateV2*, size_t cap);
 size_t kirin_hypha_enumerate_post_pair_claims_v2(KirinHypha*, KirinPostPairClaimV2*, size_t cap);
+/* DAW track names that visible PREs publish. PRE list wording only: never identity, pairing or
+ * selection evidence, never saved or logged. PREs without a name (older ones too) are omitted.
+ * A non-RT getter. track_name is UTF-8, at most 80 characters. */
+typedef struct {
+  char instance_id[65];
+  char track_name[321];
+} KirinPreTrackName;
+size_t kirin_hypha_enumerate_pre_track_names(KirinHypha*, KirinPreTrackName*, size_t cap);
+/* Local heading only; no new reads, and false leaves the destination unchanged. */
+bool kirin_hypha_get_pair_heading_name(KirinHypha*, char* out, size_t out_len);
 
 #ifdef __cplusplus
 }

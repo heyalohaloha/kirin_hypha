@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaLiveCompareRecoveryText.h"
 #include "../src/HyphaLiveBlindComponent.h"
 #include "../src/HyphaMatchChoicePopup.h"
@@ -80,7 +81,8 @@ template <class Require> void verifyRecoveryGuidance (Require require)
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
-        observatory::View view (observatory::Role::post);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap;
         view.setVisible (true);
         for (const int width : { 300, 375, 450, 600, 750, 900 })
         {
@@ -112,6 +114,15 @@ template <class Require> void verifyRecoveryGuidance (Require require)
     require (juce::String (startFailure (StartResult::comparisonBusy))
                  == "Press END to finish the current comparison, then try again",
              "a busy comparison gives a concrete next action");
+    {
+        LiveBlindStatus failedMatch;
+        failedMatch.stage = BlindStage::failed;
+        failedMatch.waiting = MatchFailure::invalidPlan;
+        const auto screen = live_blind_ui::screenFor (failedMatch, true, 1);
+        require (screen.instruction == "MATCH failed; END, then start again" && screen.endEnabled
+                     && ! screen.approveShown && ! screen.revealShown,
+                 "a failed BLIND match names only what this screen can press");
+    }
     for (auto reason : { RecoveryReason::reaperFirstCycle, RecoveryReason::reaperDelayUnverified,
                         RecoveryReason::loopWaiting, RecoveryReason::loopTooShort })
     for (auto restriction : { ReaperChainRestriction::none, ReaperChainRestriction::unavailable })

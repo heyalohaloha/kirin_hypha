@@ -1,5 +1,6 @@
 #pragma once
 #include "ChainTraceJson.h"
+#include "../HyphaThreadName.h"
 #include "../live_compare/LiveCompareChainTiming.h"
 #include <cstdlib>
 #include <filesystem>
@@ -51,6 +52,7 @@ public:
         r.entryNanos = live_compare::callbackWallNanos();
         r.selectionCommand = r.selectionReadNanos = r.selectionAcceptedNanos = 0;
         r.selectionSeen = r.selectionAccepted = false;
+        r.referenceV = {};
         r.blockSeen = r.timingSeen = r.renderSeen = r.feed = r.outputTaken = r.wallGap = false;
         r.block = {}; r.peer = {}; r.timing = {}; r.decision = {}; r.render = {};
         for (int c = 0; c < channels; ++c)
@@ -92,7 +94,7 @@ private:
         worker = std::thread ([this] { drain(); });
     }
     void drain() noexcept
-    {
+    { ::hypha::nameThisThread ("hypha-trace");
         try
         {
             std::uint64_t offset = 0, written = 0;

@@ -11,7 +11,7 @@
 // section headers. One drawing for all menus, so the PAIR, MENU and REF lists cannot drift apart.
 namespace hypha::select_menu
 {
-inline const juce::Colour window    { 0xf70a0806 }; // rgba(10, 8, 6, 0.97)
+inline const juce::Colour window    { 0xff0a0806 }; // 地は透かさない：後ろの計器の数と明るい棒が字に重なる
 inline const juce::Colour edge      { 0x33968c80 }; // rgba(150, 140, 128, 0.2)
 inline const juce::Colour topLight  { 0x38f0e4cc }; // rgba(240, 228, 204, 0.22)
 inline const juce::Colour lowCopper { 0x29d0835a }; // rgba(208, 131, 90, 0.16)
@@ -26,6 +26,7 @@ constexpr float rowRadius = 6.0f;
 constexpr int border = 6;       // the window's padding around the rows
 constexpr int rowHeight = 34;   // Kirin Select's row; the 16 px menu font sits in it with air
 constexpr int textInset = 11;   // after the 2 px bar
+constexpr int appIconSlot = 24;
 constexpr int trailing = 26;    // the check or submenu arrow
 constexpr int separatorHeight = 9;
 
@@ -84,10 +85,11 @@ struct Row
     bool separator = false, active = true, pointed = false, chosen = false, submenu = false;
     juce::String text, shortcut;
     const juce::Colour* colour = nullptr;
+    const juce::Drawable* icon = nullptr;
 };
 
 inline void paintRow (juce::Graphics& g, juce::Rectangle<int> area, const Row& row,
-                      const juce::Font& font)
+                      const juce::Font& font, text_style::LabelPolicy policy = text_style::LabelPolicy::localized)
 {
     const auto bounds = area.toFloat();
     if (row.separator)
@@ -108,6 +110,11 @@ inline void paintRow (juce::Graphics& g, juce::Rectangle<int> area, const Row& r
         g.fillRoundedRectangle (bounds.withWidth (2.0f).reduced (0.0f, 7.0f), 1.0f);
     }
     auto text = area.withTrimmedLeft (textInset).withTrimmedRight (trailing);
+    if (row.icon != nullptr)
+    {
+        const auto box = text.removeFromLeft (appIconSlot).withSizeKeepingCentre (18, 18);
+        row.icon->drawWithin (g, box.toFloat(), juce::RectanglePlacement::centred, row.active ? 1.0f : 0.45f);
+    }
     const auto colour = row.colour != nullptr ? *row.colour
                       : row.pointed || row.chosen ? ivory : ink;
     g.setFont (nativeTextFontLike (font));
@@ -120,17 +127,26 @@ inline void paintRow (juce::Graphics& g, juce::Rectangle<int> area, const Row& r
                               juce::Justification::centredRight);
     }
     g.setColour (colour.withMultipliedAlpha (row.active ? 1.0f : 0.4f));
-    text_style::drawText (g, row.text, text, juce::Justification::centredLeft);
+    if (policy == text_style::LabelPolicy::localized)
+        text_style::drawText (g, row.text, text, juce::Justification::centredLeft);
+    else
+        text_style::drawText (g, row.text, text.toFloat(), juce::Justification::centredLeft, true, policy);
     const auto end = bounds.withLeft (bounds.getRight() - (float) trailing);
     if (row.submenu) paintArrow (g, end);
     else if (row.chosen) paintCheck (g, end);
 }
 
-// Small gold capitals in the measurement face, like Kirin Select's group labels.
-inline void paintHeader (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text)
+// Gold capitals in the measurement face, like Kirin Select's group labels. The list of PREs says here what to do,
+// so a heading stays close to the size of the rows it heads (JUCE gives it one and a half rows and a quarter more width).
+inline juce::Font headerFont (const juce::Font& rows)
 {
-    g.setFont (monoFont (presentation::forOutput (300, 200, presentation::OutputTarget::editor),
-                         typography::TextRole::axis).withExtraKerningFactor (0.12f));
+    const auto face = monoFont (presentation::forOutput (300, 200, presentation::OutputTarget::editor), typography::TextRole::status);
+    return labelFont (face, juce::jmax (face.getHeight(), rows.getHeight() * 0.86f)).withExtraKerningFactor (0.06f);
+}
+inline void paintHeader (juce::Graphics& g, juce::Rectangle<int> area, const juce::String& text, const juce::Font& rows)
+{
+    const auto face = headerFont (rows);
+    g.setFont (labelFont (face, face.getHeight()));
     g.setColour (goldLabel);
     text_style::drawText (g, text.toUpperCase(), area.withTrimmedLeft (textInset).withTrimmedRight (textInset)
                               .withTrimmedTop (area.getHeight() / 3),

@@ -43,6 +43,9 @@ export function inventory(build, config, include, exclude = '', index = null, co
   if (exclude) args.push('-E', exclude);
   if (index !== null) args.push('-I', `${index},,${count}`);
   const result = spawnSync('ctest', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+  if (result.error?.code === 'ENOENT') {
+    throw new Error('ctest is missing from PATH for native shard inventory. Make CTest available in this invocation and retry.');
+  }
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`ctest -N failed: ${result.stderr}`);
   const data = JSON.parse(result.stdout);

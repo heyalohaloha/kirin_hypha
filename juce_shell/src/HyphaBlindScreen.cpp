@@ -7,6 +7,7 @@
 #include "HyphaUnavailableReason.h"
 
 #include <array>
+#include <cmath>
 #include <tuple>
 
 namespace hypha::blind_ui
@@ -17,10 +18,10 @@ bool Screen::operator== (const Screen& other) const noexcept
     {
         return std::tie (screen.title, screen.instruction, screen.detail, screen.endExplanation, screen.trialNotice, screen.guidanceShown, screen.cause, screen.recovery, screen.reservedCause, screen.reservedRecovery, screen.unguidedInstruction,
                          screen.sourcesShown, screen.sourceOneEnabled, screen.sourceTwoEnabled, screen.audible,
-                         screen.sourceOne, screen.sourceTwo, screen.sourceReason, screen.revealShown, screen.revealEnabled, screen.revealTitle, screen.alignOffShown,
+                         screen.sourceOne, screen.sourceTwo, screen.sourceReason, screen.revealReason, screen.revealShown, screen.revealEnabled, screen.revealTitle, screen.alignOffShown,
                          screen.approveShown, screen.approveText, screen.approveTitle, screen.approveDescription,
                          screen.endEnabled, screen.endTitle, screen.guessShown, screen.guessOpen, screen.guessRight, screen.votingComplete,
-                         screen.guessAnswer, screen.guessQuestion, screen.guessOutcome, screen.saveImageShown, screen.matchedGainText, screen.preferenceResultText, screen.preferenceResultNote, screen.roundsShown, screen.roundsEnabled, screen.roundsValue, screen.roundsProgress, screen.guessQuestionFixed);
+                         screen.guessAnswer, screen.guessQuestion, screen.guessOutcome, screen.saveImageShown, screen.matchedGainText, screen.preferenceResultText, screen.preferenceResultNote, screen.resultCaption, screen.resultRetention, screen.roundsShown, screen.roundsEnabled, screen.roundsValue, screen.roundsProgress, screen.guessQuestionFixed);
     };
     return key (*this) == key (other);
 }
@@ -93,6 +94,14 @@ ScreenComponent::ScreenComponent (const juce::String& idPrefix, NoteLanguage not
         button->onClick = [this, value] { if (shown.roundsShown && shown.roundsEnabled && onRounds) onRounds (value); };
         addChildComponent (button);
     }
+    // Skipping hidden controls should leave the same navigation order in both languages.
+    int keyboardOrder = 1;
+    for (auto* button : { &roundsOne, &roundsFive, &roundsTen, &one, &two, &approve, &alignOff,
+                          &guessOne, &guessTwo, &reveal, &saveImage, &end })
+    {
+        button->setWantsKeyboardFocus (true);
+        button->setExplicitFocusOrder (keyboardOrder++);
+    }
     matchedGainBody.setComponentID(idPrefix + "-matched-gain");
     matchedGainBody.setMultiLine(true); matchedGainBody.setReadOnly(true);
     matchedGainBody.setJustification(juce::Justification::centredTop);
@@ -131,6 +140,7 @@ namespace
 bool resultRows (const Screen& screen)
 {
     return screen.preferenceResultText.isNotEmpty() || screen.matchedGainText.isNotEmpty()
+        || (screen.resultCaption.isNotEmpty() && !screen.guessShown)
         || (screen.preferenceResultNote.isNotEmpty() && screen.endExplanation.isNotEmpty() && ! screen.guessShown);
 }
 }
@@ -138,7 +148,7 @@ bool resultRows (const Screen& screen)
 void ScreenComponent::setActionNotice (const juce::String& text)
 {
     actionNotice = text;
-    startTimer (3000);
+    startTimer (fault::fromNotice (text) == fault::Id::none ? 3000 : 30000);
     apply();
     resized();
 }
@@ -178,16 +188,36 @@ void ScreenComponent::setScreen (const Screen& next)
 {
     const bool languageChanged = languageRevision != i18n::revision();
     if (! languageChanged && next == shown) return;
+    const bool revealHadFocus = reveal.hasKeyboardFocus (false);
     languageRevision = i18n::revision();
     shown = next;
     apply();
     resized(); // Guidance rows depend on the current localized sentence lengths.
+    if (revealHadFocus && ! reveal.isShowing() && shown.saveImageShown)
+        focusResultSaveOrEnd();
+}
+
+bool ScreenComponent::focusResultSaveOrEnd()
+{
+    // No focus steal from the DAW or another plug-in window.
+    auto* peer = getPeer();
+    if (covered || ! isShowing() || ! peer || ! peer->isFocused()) return false;
+    for (auto* button : { &saveImage, &end })
+        if (button->isShowing() && button->isEnabled())
+        {
+            button->grabKeyboardFocus();
+            if (button->hasKeyboardFocus (true)) return true;
+            if (juce::Component::getCurrentlyFocusedComponent() != nullptr) return false;
+        }
+    return false;
 }
 
 void ScreenComponent::apply()
 {
     title.setText (shown.title, juce::dontSendNotification);
-    const auto& instruction = actionNotice.isNotEmpty() && !shown.votingComplete ? actionNotice : shown.instruction;
+    const bool showAction = showBlindActionNotice (actionNotice.isNotEmpty(), actionNotice == revealRetryNotice,
+                                                   shown.votingComplete, shown.revealShown, shown.guidanceShown);
+    const auto& instruction = showAction ? actionNotice : shown.instruction;
     status.setText (instruction, juce::dontSendNotification);
     status.setVisible (instruction.isNotEmpty());
     detail.setText (shown.detail, juce::dontSendNotification);
@@ -209,12 +239,13 @@ void ScreenComponent::apply()
     }
     reveal.setVisible (shown.revealShown && !shown.alignOffShown);
     unavailable::set (reveal, shown.revealShown && shown.revealEnabled,
-                      shown.guessOpen && shown.guessAnswer == 0 ? "Choose an answer first" : "Hear both sources first");
+                      shown.revealReason.isNotEmpty() ? shown.revealReason
+                          : juce::String (shown.guessOpen && shown.guessAnswer == 0 ? "Choose an answer first" : "Hear both sources first"));
     reveal.setTitle (shown.revealTitle);
     reveal.setDescription (shown.revealTitle);
     reveal.setTooltip (shown.revealTitle);
     alignOff.setVisible (shown.alignOffShown);
-    alignOff.setTitle ("Turn automatic alignment OFF");
+    alignOff.setTitle (i18n::tr ("Turn automatic alignment OFF"));
     alignOff.setDescription (alignOff.getTitle());
     alignOff.setTooltip (alignOff.getTitle());
     approve.setVisible (shown.approveShown);
@@ -232,7 +263,7 @@ void ScreenComponent::apply()
         button->setVisible (shown.guessShown);
         button->setToggleState (shown.guessShown && shown.guessAnswer == answer, juce::dontSendNotification);
         unavailable::set (*button, shown.guessShown && shown.guessOpen, "The answer was fixed at REVEAL");
-        button->setTitle (answer == 1 ? "Answer SOURCE 1" : "Answer SOURCE 2");
+        button->setTitle (i18n::tr (answer == 1 ? "Answer SOURCE 1" : "Answer SOURCE 2"));
         button->setDescription (button->getTitle());
         button->setTooltip (button->getTitle());
     }
@@ -243,6 +274,10 @@ void ScreenComponent::apply()
     if (preferenceResult && shown.endExplanation.isNotEmpty())
         noteText = result_layout::liveNotes (shown.guidanceShown ? shown.preferenceResultNote : shown.instruction,
                                              shown.endExplanation, shown.trialNotice);
+    if (preferenceResult && shown.resultCaption.isNotEmpty())
+        noteText = shown.resultCaption + (noteText.trim().isNotEmpty() ? juce::String ("\n") + noteText : juce::String());
+    if (preferenceResult && shown.saveImageShown && shown.resultRetention.isNotEmpty())
+        noteText += "\n" + text_style::shownText (shown.resultRetention);
     if (preferenceResult && shown.guidanceShown)
     {
         // A guidance label can still be valid after REVEAL. Give its text a measured row
@@ -254,16 +289,18 @@ void ScreenComponent::apply()
     }
     preferenceNoteBody.setVisible (preferenceResult && noteText.trim().isNotEmpty());
     if (preferenceNoteBody.getText() != noteText) preferenceNoteBody.setText(noteText,false);
-    if (preferenceResultBody.getText() != resultText) preferenceResultBody.setText (resultText, false);
+    result_layout::setResult (preferenceResultBody, resultText);
     matchedGainBody.setVisible(shown.matchedGainText.isNotEmpty());
     if (matchedGainBody.getText()!=shown.matchedGainText) matchedGainBody.setText(shown.matchedGainText,false);
     saveImage.setVisible (shown.saveImageShown);
-    saveImage.setTitle ("Save the result as an image");
-    saveImage.setDescription (saveImage.getTitle());
-    saveImage.setTooltip (saveImage.getTitle());
+    saveImage.setTitle (i18n::tr ("Save the result as an image"));
+    const auto retention = shown.saveImageShown ? text_style::shownText (shown.resultRetention) : juce::String();
+    saveImage.setDescription (retention.isNotEmpty() ? retention : saveImage.getTitle());
+    saveImage.setTooltip (saveImage.getDescription());
     unavailable::set (end, shown.endEnabled, "Returning to normal level");
     end.setTitle (shown.endTitle);
-    end.setDescription (shown.endTitle + " / " + (shown.endExplanation.isNotEmpty() ? shown.endExplanation : shown.detail));
+    end.setDescription (shown.endTitle + " / " + (shown.endExplanation.isNotEmpty() ? shown.endExplanation : shown.detail)
+                        + (retention.isNotEmpty() ? " / " + retention : juce::String()));
     end.setTooltip (end.getDescription());
     for (auto* always : std::initializer_list<juce::Component*> { &title, &detail, &end }) always->setVisible (true);
     if (preferenceResult)
@@ -286,12 +323,26 @@ void ScreenComponent::setCovered (bool next)
 void ScreenComponent::resized()
 {
     look.wrappedContext = context = presentation::forEditor (getWidth(), getHeight());
-    const bool result = resultRows (shown);
+    placeTrialFault();
+    // A single, unmatched RESULT can still have an outcome from its SAVE IMAGE sheet.
+    const bool resultActionNotice = ! covered && shown.saveImageShown && actionNotice.isNotEmpty();
+    const bool result = resultRows (shown) || resultActionNotice;
     const bool choosingRounds = !covered && !result && shown.roundsShown && shown.roundsEnabled;
     roundsLabel.setVisible (choosingRounds);
     roundsLabel.setText ("ROUNDS", juce::dontSendNotification);
     outcome.setVisible (!covered && shown.guessShown && shown.guessOutcome.isNotEmpty());
-    notice.setVisible (false);
+    look.noticeFault = resultActionNotice ? fault::fromNotice (actionNotice) : fault::Id::none;
+    look.faultDetail = look.noticeFault == fault::Id::settings ? actionNotice : juce::String();
+    notice.setVisible (resultActionNotice);
+    if (resultActionNotice)
+    {
+        for (auto* label : { &status, &detail, &cause, &recovery }) label->setVisible (false);
+        auto words = fault::copy (look.noticeFault);
+        if (look.faultDetail.isNotEmpty()) words.first = i18n::tr (look.faultDetail);
+        notice.setText (look.noticeFault == fault::Id::none ? actionNotice : words.full(), juce::dontSendNotification);
+        notice.setTitle (text_style::shownText (notice.getText()));
+        notice.setFont (labelFont (context, typography::TextRole::compactExplanation, typography::Composition::information));
+    }
     if (covered || result) moreNotices.setNotices ({});
     roundsLabel.setFont (labelFont (context, typography::TextRole::listenAction, typography::Composition::information));
     int roundIndex = 0;
@@ -301,7 +352,7 @@ void ScreenComponent::resized()
         button->setPresentationContext (context);
         button->setButtonText (juce::String (value) + juce::String::fromUTF8 (u8"×"));
         button->setVisible (choosingRounds);
-        unavailable::set (*button, shown.roundsEnabled, "Rounds cannot change after the first answer");
+        unavailable::set (*button, shown.roundsEnabled, "Rounds are fixed after the first answer. Set them before answering.");
         button->setToggleState (shown.roundsValue == value, juce::dontSendNotification);
     }
 
@@ -328,7 +379,9 @@ void ScreenComponent::resized()
         // Try the normal two-row actions first, using the actual wrapped text
         // at its final width. A narrow width alone does not select dense mode.
         auto normal = getLocalBounds().reduced (24);
-        normal.removeFromTop (40); normal.removeFromBottom (80 + rowGap);
+        // The whole notice as it is drawn: wrapped at its own width, never cut.
+        const int noticeSpace = resultActionNotice ? look.noticeHeight (notice, normal.getWidth()) : 0;
+        normal.removeFromTop (40 + noticeSpace); normal.removeFromBottom (80 + rowGap);
         const std::array<juce::TextEditor*, 3> bodies { &preferenceResultBody, &matchedGainBody, &preferenceNoteBody };
         std::array<int, 3> heights {};
         auto measure = [&] (juce::Rectangle<int> bounds, float scale, int padding)
@@ -342,19 +395,31 @@ void ScreenComponent::resized()
         auto panel = getLocalBounds().reduced (denseResult ? denseInset : 24);
         if (denseResult) panel.removeFromTop (24 - denseInset); // same 24px top inset as normal
         title.setBounds (panel.removeFromTop (denseResult ? 18 : 40));
-        saveImage.setVisible (! covered && shown.saveImageShown && ! (denseResult && shown.alignOffShown));
+        if (resultActionNotice) notice.setBounds (panel.removeFromTop (noticeSpace));
+        saveImage.setVisible (! covered && shown.saveImageShown);
         auto actions = panel.removeFromBottom (denseResult ? 24 : 40);
         if (denseResult)
         {
-            // Keep all four actions available without spending two rows on them. While ALIGN OFF is offered it
-            // takes SAVE IMAGE's place: five names do not fit one row here. SAVE IMAGE returns when the wait ends.
-            const int cell = actions.getWidth() / 4;
-            one.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
-            two.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
-            const auto third = actions.removeFromLeft (cell).reduced (2, 0);
-            alignOff.setBounds (third);
-            saveImage.setBounds (third);
-            end.setBounds (actions.reduced (2, 0));
+            if (shown.alignOffShown && shown.saveImageShown)
+            {
+                const int cell = actions.getWidth() / 3;
+                alignOff.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
+                saveImage.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
+                end.setBounds (actions.reduced (2, 0));
+                auto sources = panel.removeFromBottom (24);
+                one.setBounds (sources.removeFromLeft (sources.getWidth() / 2).reduced (2, 0));
+                two.setBounds (sources.reduced (2, 0));
+            }
+            else
+            {
+                const int cell = actions.getWidth() / 4;
+                one.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
+                two.setBounds (actions.removeFromLeft (cell).reduced (2, 0));
+                const auto third = actions.removeFromLeft (cell).reduced (2, 0);
+                alignOff.setBounds (third);
+                saveImage.setBounds (third);
+                end.setBounds (actions.reduced (2, 0));
+            }
         }
         else
         {
@@ -378,8 +443,14 @@ void ScreenComponent::resized()
         for (const auto scale : { 0.95f, 0.90f, 0.85f, 0.80f, 0.70f, 0.60f })
         {
             if (fits()) break;
-            measured = measure (panel, scale, 3);
+            // The final TextEditors still require four pixels of vertical
+            // breathing room. Reserve it at the real wrapped width before
+            // declaring that the density variant fits (including AB Japanese).
+            measured = measure (panel, scale, 4);
         }
+        // A pixel or two short (N1761): take it from the heading row, so no note is cut.
+        if (const int over = measured.first - panel.getHeight(); denseResult && ! resultActionNotice && over > 0 && over <= 2)
+            title.setBounds (title.getBounds().withTrimmedBottom (over)), panel.setTop (panel.getY() - over);
         if (! fits())
         {
             // A very long name or note can exhaust even a dense panel. Keep every body
@@ -424,6 +495,6 @@ void ScreenComponent::resized()
 
 void ScreenComponent::paint (juce::Graphics& g)
 {
-    comparison_surface::paintScreen (g, *this);
+    comparison_surface::paintScreen (g, *this, frameArea());
 }
 }

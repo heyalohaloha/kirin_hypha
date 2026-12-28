@@ -1,10 +1,12 @@
 #pragma once
+#include <memory>
 #include <iostream>
 #include "ListenTextCases.h"
 #include "ListenTextPaintChecks.h"
 #include "ShownLabelHeight.h"
 #include "ListenLayoutShard.h"
 #include "../src/AtomicFile.h"
+#include "../src/HyphaCaptureHistoryGeometry.h"
 namespace hypha::tests
 {
 inline juce::String withoutWhitespace (juce::String text)
@@ -21,11 +23,17 @@ void verifyAllListenText (Require require, ListenLayoutShard shard = {})
     const auto previewDir = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_COMPOSITE_PREVIEW_DIR", {});
     const auto previewTag = shard.count > 1 ? "-s" + juce::String (static_cast<int> (shard.index)) : juce::String();
     std::size_t widthCase = 0;
-    observatory::View named (observatory::Role::post); named.setVisible (true);
+    const std::unique_ptr<observatory::View> namedHeap (new observatory::View(observatory::Role::post));
+    auto& named = *namedHeap; named.setVisible (true);
     live_blind_ui::Component blind;
     for (auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
+        const auto* blindRestart = "Press END, then start BLIND again.";
+        require (i18n::tr (blindRestart) == (language == i18n::Language::japanese
+                     ? juce::String::fromUTF8 (u8"ENDの後、BLINDをもう一度開始します。")
+                     : juce::String (blindRestart)),
+                 "BLIND restart is an explicit instruction, not an automatic restart");
         for (const auto& notice : listen_text::matchSpanNotices)
             require (i18n::tr (notice.english) == (language == i18n::Language::japanese
                          ? juce::String::fromUTF8 (notice.japanese) : juce::String (notice.english)),
@@ -34,10 +42,10 @@ void verifyAllListenText (Require require, ListenLayoutShard shard = {})
                      ? juce::String::fromUTF8 (listen_text::formatChangedStart.japanese)
                      : juce::String (listen_text::formatChangedStart.english)),
                  "a format change during the LISTEN press asks for the same press again in each language");
-        require (text_style::shownText ("Rendering offline: press again after it finishes")
+        require (text_style::shownText ("Offline export: wait for POST to return, then press again")
                      == (language == i18n::Language::japanese
-                         ? juce::String::fromUTF8 (u8"書き出し中です。終わってから押してください")
-                         : juce::String ("Rendering offline: press again after it finishes")),
+                         ? juce::String::fromUTF8 (u8"書き出し中です。POSTの復帰後に押し直します")
+                         : juce::String ("Offline export: wait for POST to return, then press again")),
                  "offline return notice has the intended wording in each language");
         if (language == i18n::Language::japanese)
             require (i18n::tr ("Cannot write to folder. Check access.") != "Cannot write to folder. Check access.",
@@ -69,11 +77,10 @@ void verifyAllListenText (Require require, ListenLayoutShard shard = {})
             for (int session : { 0, 1, 2 }) // listening, entry refusal / END, held POST attenuation
             for (const auto& item : notices)
             {
-                if (width > 450 && ! listen_text::isMatchSpanNotice (item.text)
-                    && item.text != "Rendering offline: press again after it finishes"
+                if (session != 0 && width > 450 && ! listen_text::isMatchSpanNotice (item.text)
+                    && ! item.text.endsWith (" QUEUED / REMOVE A TARGET TO CONTINUE")
+                    && item.text != "Offline export: wait for POST to return, then press again"
                     && item.text != live_compare_ui::bypassHoldsReturnNotice
-                    && item.text != live_compare_ui::keepBypassWaitNotice && item.text != live_compare_ui::keepOfflineWaitNotice
-                    && item.text != live_compare_ui::keepOtherTailNotice
                     && item.text != live_compare_ui::tailBypassNotice && item.text != live_compare_ui::tailOfflineNotice
                     && item.text != "Cannot write to folder. Check access."
                     && item.text != "2MIX has no DRUM; showing TIME / HISTORY"
@@ -88,12 +95,25 @@ void verifyAllListenText (Require require, ListenLayoutShard shard = {})
                 observatory::LiveCompareFooter footer;
                 footer.entryEnabled = true;
                 footer.active = session == 0;
+                if (footer.active) footer.heard = observatory::HeardSide::post;
                 footer.postHeldTenthsDb = session == 2 ? -240 : 0;
                 footer.preSelected = footer.preWaiting = true;
                 footer.recoveryHelp = item.text.toRawUTF8();
                 named.setLiveCompareFooter (footer);
                 const auto originalBody = named.analysisBodyBounds();
+                const auto originalStrip = named.statusStripBounds();
+                const auto originalNow = named.liveNowBounds();
                 named.setFeedback (item.text);
+                if (session == 0 && (named.analysisBodyBounds() != originalBody || named.liveNowBounds() != originalNow))
+                    std::cerr << "LISTEN moved: body " << originalBody.toString() << " -> " << named.analysisBodyBounds().toString()
+                              << " now " << originalNow.toString() << " -> " << named.liveNowBounds().toString()
+                              << " folded=" << named.statusStripFolded() << '\n';
+                if (session == 0)
+                    require (! originalBody.isEmpty() && named.analysisBodyBounds() == originalBody
+                             && named.liveNowBounds() == originalNow
+                             && (named.statusStripFolded() || (named.statusStripBounds() == originalStrip
+                                 && ! originalStrip.intersects (originalBody) && ! originalStrip.intersects (originalNow))),
+                             "LISTEN keeps the graph, hearing label and notice fixed and separate");
                 FeedbackStrip strip;
                 strip.setBounds (named.statusStripBounds());
                 strip.setPresentationContext (named.presentationContext()); strip.setFeedback (item.text);
@@ -104,6 +124,9 @@ void verifyAllListenText (Require require, ListenLayoutShard shard = {})
                 const auto room = painted.getLocalBounds().reduced (named.statusStripFolded() ? 6 : 3,
                                                                     named.statusStripFolded() ? 0 : 1);
                 const auto font = footer_notice_font::fontForText (named.presentationContext(), item.text, room.getWidth());
+                if (session == 0 && &item == &notices.front())
+                    std::cout << "LISTEN width=" << width << " language=" << static_cast<int> (language)
+                              << " chain=" << chain << " text=" << room.toString() << '\n';
                 if (item.text == "Cannot write to folder. Check access." || item.text == "2MIX has no DRUM; showing TIME / HISTORY"
                     || item.text == "Measurements saved; waiting for Kirin OS audio (auto link)"
                     || item.text == "No new PRE processing; DAW may pause it (POST)"
@@ -196,7 +219,8 @@ void verifyFooterSurfaceRestoration (Require require)
     for (const auto preset : observatory::sizePresets)
     {
         const i18n::ScopedLanguage scoped (language);
-        observatory::View view (role);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+        auto& view = *viewHeap;
         view.setSize (preset.width, preset.height); view.setDomain (domain);
         const auto original = view.analysisBodyBounds();
         view.setFeedback ("This DAW has no verified audio clock; PRE is unavailable (POST)");
@@ -216,6 +240,115 @@ void verifyFooterSurfaceRestoration (Require require)
         }
         view.setFeedback ({});
         require (view.analysisBodyBounds() == original, "every domain restores its body after notice");
+        if (domain == observatory::Domain::level && preset.width >= 600)
+        {
+            // A passing notice or LISTEN leaves the numbers and the handle where they were.
+            for (const int position : level_split::presets)
+            {
+                const auto face = [&] {
+                    view.createComponentSnapshot (view.getLocalBounds());
+                    return juce::String (static_cast<int> (view.levelSplit.form())) + "/"
+                        + juce::String (view.levelSplit.numbers()) + "/" + juce::String (view.levelSplit.getY());
+                };
+                view.levelSplit.setPosition (position);
+                const auto quiet = face();
+                const auto same = [&] (const char* stage) {
+                    const auto now = face();
+                    if (now != quiet)
+                        std::cerr << "level split: width=" << preset.width << " position=" << position << " " << stage
+                                  << " form/numbers/y " << quiet << " -> " << now << '\n';
+                    require (now == quiet, "a notice does not reshape the LEVEL numbers");
+                };
+                view.setFeedback ("This DAW has no verified audio clock; PRE is unavailable (POST)");
+                same ("notice");
+                view.setFeedback ({});
+                same ("cleared");
+                if (role == observatory::Role::post)
+                {
+                    observatory::LiveCompareFooter listening; listening.active = true;
+                    view.setLiveCompareFooter (listening);
+                    same ("listen");
+                    view.setFeedback ("This DAW has no verified audio clock; PRE is unavailable (POST)");
+                    same ("listen notice");
+                    view.setFeedback ({});
+                    view.setLiveCompareFooter ({});
+                    same ("end");
+                }
+            }
+            view.levelSplit.setPosition (level_split::defaultPosition);
+        }
+        if (role == observatory::Role::post)
+        {
+            observatory::LiveCompareFooter live;
+            const bool historyShown = domain == observatory::Domain::level && preset.width >= 600;
+            if (historyShown) view.levelSplit.choose (500);
+            const auto preview = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_COMPOSITE_PREVIEW_DIR", {});
+            const auto checkHistory = [&] (const char* stage) -> juce::Rectangle<int> {
+                if (! historyShown) return {};
+                const auto image = view.createComponentSnapshot (view.getLocalBounds());
+                if (preview.isNotEmpty() && stage != nullptr)
+                {
+                    const auto file = juce::String ("listen-") + (language == i18n::Language::japanese ? "ja-" : "en-")
+                        + juce::String (preset.width) + "-" + stage + ".png";
+                    const juce::File directory (preview);
+                    require (directory.createDirectory().wasOk(), "LISTEN transition directory");
+                    auto out = directory.getChildFile (file).createOutputStream();
+                    require (out && out->setPosition (0) && out->truncate().wasOk()
+                             && juce::PNGImageFormat().writeImageToStream (image, *out), "LISTEN transition image");
+                }
+                const auto graph = view.levelHistoryBoundsForTest();
+                const auto heading = capture_history::headerFor (graph, view.levelSplit.headerExtra()).controls;
+                auto* previous = view.findChildWithID ("history-previous-tp");
+                const bool together = ! graph.isEmpty() && previous && previous->isVisible()
+                                   && heading.contains (previous->getBounds());
+                if (! together) // name the face that failed; the message below alone does not
+                    std::cerr << "history controls: width=" << preset.width << " language=" << static_cast<int> (language)
+                              << " stage=" << (stage != nullptr ? stage : "-") << " graph=" << graph.toString()
+                              << " heading=" << heading.toString()
+                              << " previous=" << (previous ? previous->getBounds().toString() : juce::String ("none"))
+                              << " visible=" << (previous && previous->isVisible()) << '\n';
+                require (together,
+                         "LEVEL history controls use the same final body as the painted header");
+                return graph;
+            };
+            const auto beforeListen = checkHistory ("before");
+            live.active = true;
+            live.heard = observatory::HeardSide::pre;
+            view.setLiveCompareFooter (live);
+            const auto activeGraph = checkHistory (nullptr);
+            const auto listening = view.analysisBodyBounds(), now = view.liveNowBounds(), strip = view.statusStripBounds();
+            for (auto heard : { observatory::HeardSide::none, observatory::HeardSide::post, observatory::HeardSide::pre })
+            {
+                live.heard = heard;
+                view.setLiveCompareFooter (live);
+                require (! now.isEmpty() && view.analysisBodyBounds() == listening && view.liveNowBounds() == now
+                         && (view.statusStripFolded() || view.statusStripBounds() == strip), "a pending source keeps its place during LISTEN");
+            }
+            struct Notice { const char* text; const char* stage; };
+            for (const auto& notice : { Notice { "MATCH on", "short" },
+                                        Notice { "No MATCH: the window changed.\nPlay the passage again.", "long" },
+                                        Notice { "A\nB\nC", nullptr }, Notice { "", nullptr } })
+            {
+                view.setFeedback (notice.text);
+                require (checkHistory (notice.stage) == activeGraph, "painted history stays fixed between LISTEN notices");
+                // 100% and 125% lay the strip over the page as before LISTEN; FREQ ends where that strip begins.
+                require (! listening.isEmpty() && view.liveNowBounds() == now
+                         && (view.statusStripFolded() || view.analysisBodyBounds() == listening),
+                         "stable LISTEN geometry on every page");
+                require (view.statusStripFolded() || (! listening.intersects (strip) && ! now.intersects (strip)
+                         && view.statusStripBounds() == strip), "the held notice rows stay apart from the graph");
+                if (preset.width >= 600)
+                {
+                    if (original.getHeight() - listening.getHeight() > 40)
+                        std::cerr << "LISTEN takes " << original.getHeight() - listening.getHeight() << " px at " << preset.width
+                                  << " language=" << static_cast<int> (language) << '\n';
+                    require (original.getHeight() - listening.getHeight() <= 40, "LISTEN takes at most 40 px at 200% and 300%");
+                }
+            }
+            view.setLiveCompareFooter ({});
+            require (checkHistory ("end") == beforeListen, "END restores the painted history");
+            require (view.analysisBodyBounds() == original, "END restores the page");
+        }
         ++cases;
     }
     std::cout << "Footer surface restoration: " << cases << " cases\n";

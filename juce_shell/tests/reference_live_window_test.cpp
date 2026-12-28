@@ -67,7 +67,15 @@ void testReferenceLiveWindow()
         latest.audibleComparisonSlot = 2; latest.selectionGeneration = 7; latest.checkSelection = check;
         const auto pressed = hypha::reference_ui::rematchTarget (latest); latest.selectionGeneration = 8;
         require (hypha::reference_ui::rematchTarget (latest) == pressed, "showing another page while C sounds keeps the waiting MATCH");
-        check->selectionGeneration = 4; require (hypha::reference_ui::rematchTarget (latest) != pressed, "another C selection drops the waiting MATCH"); }
+        check->selectionGeneration = 4; require (hypha::reference_ui::rematchTarget (latest) != pressed, "another C selection drops the waiting MATCH");
+        // C pressed again while it sounds: nothing starts anew, so the MATCH that waits for A goes on. Anything else drops it.
+        using hypha::reference_ui::rematchAfterPress;
+        const auto now = hypha::reference_ui::rematchTarget (latest);
+        require (juce::exactlyEqual (rematchAfterPress (12.0, now, now), 12.0), "the same C pressed again keeps the waiting MATCH");
+        require (juce::exactlyEqual (rematchAfterPress (12.0, pressed, now), 0.0) && juce::exactlyEqual (rematchAfterPress (0.0, now, now), 0.0),
+                 "another C, or no waiting MATCH, leaves nothing waiting");
+        latest.audibleComparisonSlot = 3;
+        require (juce::exactlyEqual (rematchAfterPress (12.0, {}, hypha::reference_ui::rematchTarget (latest)), 0.0), "without C in the output nothing waits"); }
     std::cout << "Reference live window loudness: " << window.lufs << " LUFS (ffmpeg " << ffmpegIntegrated << ") PASS\n";
     testReferenceASong();
 }

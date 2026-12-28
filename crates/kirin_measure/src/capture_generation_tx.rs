@@ -29,6 +29,13 @@ use ready::{acknowledged_member_count, wait_for_producers};
 #[path = "capture_generation_diagnostics.rs"]
 mod diagnostics;
 
+#[path = "capture_generation_publication.rs"]
+mod publication;
+pub use publication::{
+    capture_publication_still_pending, try_activate_capture_publication,
+    wait_for_capture_publication, CaptureActivation, CapturePublication,
+};
+
 const PUBLISH_LOCK_FILENAME: &str = ".publish.lock";
 
 /// Holds the installation-wide generation lock from roster staging through
@@ -117,7 +124,7 @@ impl CaptureGenerationTransaction {
                 || {
                     io::Error::new(
                         io::ErrorKind::WouldBlock,
-                        "A/B tail not cleared: run A/B once, then Keep",
+                        "A/B audio is still in the chain.",
                     )
                 },
             )?;
@@ -170,9 +177,10 @@ impl CaptureGenerationTransaction {
             )));
         }
         let total = self.generation.members.len() * 2;
+        let mut progress = ready::ProducerProgress::default();
         let report = wait_for_producers_report(
             timeout,
-            || ready::producer_readiness_observation(&self.base_dir, &self.generation),
+            || progress.observe(&self.base_dir, &self.generation),
             total,
             now,
             pause,
@@ -182,7 +190,7 @@ impl CaptureGenerationTransaction {
         }
         let diagnostic =
             diagnostics::producer_readiness_diagnostic(&self.base_dir, &self.generation, &report);
-        log::warn!("Keep producer readiness exhausted before rollback: {diagnostic}");
+        log::warn!("Record producer readiness exhausted before rollback: {diagnostic}");
         Err(CaptureGenerationError::Io(io::Error::new(
             io::ErrorKind::TimedOut,
             diagnostics::failure_reason(&diagnostic),
@@ -191,7 +199,7 @@ impl CaptureGenerationTransaction {
 
     /// Move producer readiness waiting off the host message thread.
     ///
-    /// Keep itself only stages immutable intent. This short-lived control worker owns the
+    /// Record itself only stages immutable intent. This short-lived control worker owns the
     /// transaction until every exact writer has reached the barrier or the bounded timeout
     /// aborts it. It never touches the Audio Thread or audio buffers.
     pub fn commit_when_ready_async(
@@ -200,7 +208,7 @@ impl CaptureGenerationTransaction {
         completed: impl FnOnce(Result<(), CaptureGenerationError>) + Send + 'static,
     ) -> Result<(), CaptureGenerationError> {
         thread::Builder::new()
-            .name("hypha-keep-barrier".to_string())
+            .name("hypha-record-barrier".to_string())
             .spawn(move || {
                 let result = self.commit_when_ready(timeout);
                 completed(result);
@@ -215,7 +223,7 @@ impl CaptureGenerationTransaction {
         if self.tail_leases.len() != self.generation.members.len() {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
-                "A/B tail not cleared: run A/B once, then Keep",
+                "A/B audio is still in the chain.",
             )
             .into());
         }
@@ -269,7 +277,7 @@ impl CaptureGenerationTransaction {
                 }
                 let json = serde_json::to_vec(&self.generation)?;
                 // Persist the exact 1–12 member roster before advancing its discovery pointer.
-                // Later Keeps may overwrite `active/current.json`; Drop follows this immutable
+                // Later recordings may overwrite `active/current.json`; Drop follows this immutable
                 // generation address and therefore never loses an earlier legitimate WAV.
                 crate::capture_generation::archive_generation(&self.base_dir, &self.generation)?;
                 // `preparing` is the Stop authority until the consumer barrier points at this
@@ -335,7 +343,7 @@ fn abort_uncommitted_generation(base_dir: &Path, generation: &CaptureGeneration)
                 &signal,
                 crate::record_signal::ReleaseReason::ManualStop,
             );
-            // INV-R3: give back the pair this Keep reserved; only that exact owner is removed.
+            // INV-R3: give back the pair this Record reserved; only that exact owner is removed.
             crate::reservation::release_pairing(
                 base_dir,
                 &member.project_hash,

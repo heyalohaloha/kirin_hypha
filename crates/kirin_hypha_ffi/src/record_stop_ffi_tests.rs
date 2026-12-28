@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn stopping_during_arm_releases_the_lane_for_the_next_keep() {
+fn stopping_during_arm_releases_the_lane_for_the_next_record() {
     for (role, reselection) in [
         (Some(PluginDataRole::Post), false),
         (Some(PluginDataRole::Pre), false),
@@ -26,7 +26,7 @@ fn stopping_during_arm_releases_the_lane_for_the_next_keep() {
         engine.set_license(LICENSE_OS);
         assert!(
             engine.enter_record(),
-            "Stop during arm must permit the next Keep: {role:?}, reselection {reselection}"
+            "Stop during arm must permit the next Record: {role:?}, reselection {reselection}"
         );
         assert_eq!(engine.record_sm.generation(), generation + 1);
         engine.exit_record();

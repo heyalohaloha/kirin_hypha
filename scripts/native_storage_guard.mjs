@@ -99,6 +99,25 @@ export function capture(roots) {
   return roots.map(root => ({ root, entries: snapshot(root) }));
 }
 
+// Only setup may restart a racy read, before any guarded test can run.
+// Retry the entire set, retaining no partial root and never rebasing cleanup.
+const setupCaptureAttempts = 3;
+export function captureSetupBaseline(roots, read = capture) {
+  let race;
+  for (let attempt = 0; attempt < setupCaptureAttempts; attempt++) {
+    try {
+      const observed = read(roots);
+      const confirmed = read(roots);
+      if (JSON.stringify(observed) === JSON.stringify(confirmed)) return confirmed;
+      race = new Error('protected entry changed while reading');
+    } catch (error) {
+      if (diagnosticKind(error) !== 'SNAPSHOT_CHANGED_DURING_READ') throw error;
+      race = error;
+    }
+  }
+  throw race;
+}
+
 export function verify(before, roots) {
   if (!Array.isArray(before) || before.length !== roots.length
       || before.some((item, index) => item.root !== roots[index]))
@@ -109,6 +128,26 @@ export function verify(before, roots) {
   if (changed) {
     // Even relative filenames may contain private titles. Keep the baseline local.
     throw new Error(`protected Kirin OS storage changed (${changed} roots); inspect the local baseline`);
+  }
+}
+
+// Fixed reason classes; do not disclose a protected filename or the account's local path.
+export function diagnosticKind(error) {
+  if (error instanceof SyntaxError) return 'BASELINE_MALFORMED';
+  if (error?.message?.startsWith('protected Kirin OS storage changed (')) return 'STORAGE_CHANGED_DURING_TEST';
+  switch (error?.message) {
+    case 'protected entry disappeared while reading':
+    case 'protected entry changed while reading': return 'SNAPSHOT_CHANGED_DURING_READ';
+    case 'unsupported protected entry type': return 'SNAPSHOT_UNSUPPORTED_ENTRY';
+    case 'missing or incompatible storage baseline':
+    case 'missing or incompatible storage baseline exclusions': return 'BASELINE_INCOMPATIBLE';
+    case 'baseline must be outside protected storage':
+    case 'baseline must not be a symbolic link': return 'BASELINE_LOCATION_REJECTED';
+    default: {
+      const safeCodes = ['EACCES','EPERM','ENOENT','ENOSPC','ELOOP','ENOTDIR','STORAGE_EXCLUSION_OWNERSHIP',
+        'STORAGE_EXCLUSION_SYNTAX','STORAGE_EXCLUSION_SOURCE_LINK'];
+      return safeCodes.includes(error?.code) ? error.code : 'UNCLASSIFIED';
+    }
   }
 }
 
@@ -131,7 +170,7 @@ export function run(mode, state, roots = protectedRoots()) {
   if (fs.lstatSync(destination, { throwIfNoEntry: false })?.isSymbolicLink())
     throw new Error('baseline must not be a symbolic link');
   if (mode === 'setup') {
-    const before = capture(roots);
+    const before = captureSetupBaseline(roots);
     fs.writeFileSync(destination, JSON.stringify({ schema: 'hypha-storage-guard-v4', exclusions: exclusionRules, before }), { mode: 0o600 });
     return before.filter(item => item.entries !== null).length;
   }
@@ -150,7 +189,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.log(`Kirin OS storage guard ${process.argv[2]}: PASS (${count} existing roots, read-only)`);
   } catch (error) {
     // Avoid exposing private filenames, song titles or local account paths in CI output.
-    console.error(`Kirin OS storage guard: FAIL (${error.code || 'snapshot mismatch or invalid baseline'})`);
+    const phase = ['setup', 'cleanup'].includes(process.argv[2]) ? process.argv[2] : 'argument';
+    console.error(`Kirin OS storage guard: FAIL (${phase}/${diagnosticKind(error)})`);
     process.exitCode = 1;
   }
 }

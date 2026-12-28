@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { requireCleanReleaseSource, readReleaseSourceIdentity } from './release_source_identity.mjs';
+import { readHyphaPackageVersion } from './hypha_package_version.mjs';
 import { assertPackageUpdateBinding, validatePublicKey } from '../updates/update_key_binding.mjs';
 
 const THIS_FILE = fileURLToPath(import.meta.url);
@@ -19,7 +20,7 @@ Builds the release artifact set:
   1. Windows readiness/preflight gates
   2. Verified signed Windows installer from a windows-latest artifact
   3. macOS signed/notarized installer pkg
-  4. macOS HP zip
+  4. macOS recovery ZIP for GitHub Release (the PKG is the normal HP download)
 
 Options:
   --windows-installer-dir <dir>         Downloaded kirin-hypha-windows-installer artifact.
@@ -27,7 +28,7 @@ Options:
   --with-aax                            Require AAX in all three release channels.
   --skip-windows-package                Only for diagnostics; release output is not complete.
   --skip-macos-pkg                      Only for diagnostics; release output is not complete.
-  --skip-hp-zip                         Only for diagnostics; release output is not complete.
+  --skip-hp-zip                         Skip the recovery ZIP for diagnostics only; release output is incomplete.
   --help                                Show this help.
 `;
 }
@@ -88,9 +89,7 @@ function sha256(filePath) {
 }
 
 export function currentReleaseIdentity({ root = ROOT } = {}) {
-  const versionSource = fs.readFileSync(path.join(root, 'crates', 'hypha_pre', 'Cargo.toml'), 'utf8');
-  const version = versionSource.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-  if (!version) throw new Error('Hypha release version is missing');
+  const version = readHyphaPackageVersion(root);
   return { version, ...readReleaseSourceIdentity({ root }) };
 }
 
@@ -375,7 +374,7 @@ function runMain() {
   }
 
   if (opts.skipMacosPkg) {
-    log('SKIP macOS LS pkg; release set is incomplete.');
+    log('SKIP macOS PKG; release set is incomplete.');
   } else {
     run('node', [
       'scripts/ls_release/build_kirin_hypha_pkg.mjs',
@@ -384,7 +383,7 @@ function runMain() {
   }
 
   if (opts.skipHpZip) {
-    log('SKIP macOS HP zip; release set is incomplete.');
+    log('SKIP macOS recovery ZIP; release set is incomplete.');
   } else {
     run('cargo', [
       'run', '--package', 'xtask', '--', 'release-package',

@@ -16,7 +16,7 @@ test('update storage and HTTP never use Kirin OS entitlement, Reference or Recor
   assert.ok(updateSources.length >= 2, 'owned update sources must exist');
   for (const [name, source] of updateSources) {
     assert.doesNotMatch(source,
-      /identity\.json|plugin_data|reference\/v2|ReferenceAuditionLease|ReferenceRuntime|StoragePaths|work\.json|kirin_hypha_(?:load_license|set_license|keep|set_identity)/,
+      /identity\.json|plugin_data|reference\/v2|ReferenceAuditionLease|ReferenceRuntime|StoragePaths|work\.json|kirin_hypha_(?:load_license|set_license|is_recording|set_identity)/,
       `update domain imports or accesses a protected domain in ${name}`);
   }
   const checker = read(`${updateFolder}/UpdateChecker.cpp`);

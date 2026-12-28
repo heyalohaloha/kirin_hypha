@@ -38,6 +38,10 @@ Language languageForSystem (const juce::String& displayLanguage) noexcept;
 // values put back, each " / " part translated on its own, or `english` itself when the catalog
 // has none of these (a label, a unit, a value, a name).
 juce::String tr (const juce::String& english);
+// A literal is UTF-8. juce::String (const char*) reads it as ASCII, so a phrase with a quote mark or a dash
+// missed its entry and reached the screen in English with broken letters (12-26, "Reference remains “…”.").
+inline juce::String tr (const char* english) { return tr (juce::String::fromUTF8 (english)); }
+inline juce::String tr (juce::CharPointer_UTF8 english) { return tr (juce::String (english)); }
 juce::String translate (const juce::String& english, Language);
 
 // True when the catalog holds `english` itself or a pattern that matches it whole.

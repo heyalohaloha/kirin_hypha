@@ -1,6 +1,6 @@
 //! Pure policy decisions used by the POST IO coordinator.
 //!
-//! This module owns stop/keep ordering, Record idle expiry, Drop evidence matching,
+//! This module owns Stop ordering, Record idle expiry, Drop evidence matching,
 //! and the repeated-observation gate for releasing a conflicting self-check claim.
 
 use std::path::Path;
@@ -110,26 +110,6 @@ pub(super) fn drop_commit_matches_observed_capture(
                     .and_then(|(start, end)| end.checked_sub(start))
                     == i64::try_from(expected.expected_duration_samples).ok()
         })
-}
-
-/// A newer/equal All Stop is a filesystem-level barrier for an older All Keep.
-#[inline]
-pub(super) fn keep_broadcast_blocked_by_stop(
-    keep_started_at: &str,
-    latest_stop_started_at: Option<&str>,
-) -> bool {
-    latest_stop_started_at.is_some_and(|stop_started_at| keep_started_at <= stop_started_at)
-}
-
-#[inline]
-pub(super) fn remember_latest_started_at(latest: &mut Option<String>, candidate: &str) {
-    if latest
-        .as_deref()
-        .map(|existing| candidate > existing)
-        .unwrap_or(true)
-    {
-        *latest = Some(candidate.to_string());
-    }
 }
 
 pub(super) fn generation_stop_authorizes_post(

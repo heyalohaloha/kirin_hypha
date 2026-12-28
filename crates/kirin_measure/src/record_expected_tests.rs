@@ -200,7 +200,7 @@ fn claim_expected_metadata_snapshots_current_without_consuming_it() {
     assert_eq!(claimed_sessions, vec!["session-claim", "session-peer"]);
 }
 
-/// 2026-07-10 (stopし忘れ検出): claim (Keep) と consume (Close) で `claimed_at_ms` /
+/// 2026-07-10 (stopし忘れ検出): claim (Record) と consume (Close) で `claimed_at_ms` /
 /// `closed_at_ms` が正しく分離されることの回帰。Close は開始時刻を上書きしてはならず、
 /// 終了時刻だけを新規に刻む。
 #[test]
@@ -215,7 +215,7 @@ fn closed_at_ms_lifecycle_separates_claim_time_from_close_time() {
         .unwrap();
     assert_eq!(
         claimed_marker.closed_at_ms, None,
-        "claim (Keep) must leave closed_at_ms unset — session is still open"
+        "claim (Record) must leave closed_at_ms unset — session is still open"
     );
     let claimed_at_ms = claimed_marker.claimed_at_ms;
 
@@ -288,9 +288,9 @@ fn mark_consumed_preserves_existing_closed_at_ms_on_retry() {
     );
 }
 
-/// 2026-07-10 (バグ修正): Keep と Close の間に `current.json` が同じ bounce_id のまま
+/// 2026-07-10 (バグ修正): Record と Close の間に `current.json` が同じ bounce_id のまま
 /// 新しい世代（別の created_at_ms / wav_hash）へロールオーバーしても、Close の書き込みは
-/// Keep 時に claim した世代のスナップショットを使わなければならない — モジュール冒頭の
+/// Record 時に claim した世代のスナップショットを使わなければならない — モジュール冒頭の
 /// 設計原則（"close-time recovery cannot be pulled onto a later bounce"）そのものの回帰。
 #[test]
 fn mark_consumed_uses_originally_claimed_generation_not_live_current_json() {
@@ -437,7 +437,7 @@ fn empty_session_lifecycle_does_not_snapshot_previous_current() {
 fn empty_session_lifecycle_binds_only_drop_selected_at_finalize() {
     let base = isolated_dir();
     begin_expected_session(&base, "ph", "new-record-session").unwrap();
-    let selected = metadata_fixture("selected-after-keep");
+    let selected = metadata_fixture("selected-after-record");
     write_expected_metadata(&base, "ph", &selected).unwrap();
 
     assert!(mark_expected_metadata_consumed(

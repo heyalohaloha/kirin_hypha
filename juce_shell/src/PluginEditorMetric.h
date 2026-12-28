@@ -8,12 +8,25 @@
 
 namespace hypha::metric_editor
 {
+// The render thread may cross a seek, pause or input loss while the UI tries
+// to read the native frame. That is not a BUSY tick eligible to hold old needles.
+inline metric_needle::ReadStatus readLiveMetrics (KirinHyphaProcessorBase& processor,
+    KirinReferenceLiveMetricFrame& live, metric_needle::FrameContext& context)
+{
+    const auto status = processor.pollReferenceLiveMetrics (live, context.pairRevision);
+    return processor.liveComparePlaybackRun() == context.playbackRun
+        && processor.isPlaying() && processor.hasLiveInput()
+        ? status : metric_needle::ReadStatus::missing;
+}
 inline metric_needle::Frame preFacts (KirinHyphaProcessorBase& processor, metric_needle::Face face, bool readable)
 {
     metric_needle::Frame result;
     result.face = face; result.ownIsPre = true;
     const auto zero = processor.sharedMetricZero (face, readable);
     result.context.playing = processor.isPlaying();
+    result.context.playbackRun = processor.liveComparePlaybackRun();
+    result.context.sampleRate = zero.rate;
+    result.context.channels = zero.channels;
     // The PRE record exposes a publisher and monotonic publication revision, not a separate
     // selection epoch. Conservatively repaint on each new record, including same-name selections.
     result.context.referenceIdentity = zero.publisher.toStdString();
@@ -25,7 +38,10 @@ inline metric_needle::Frame preFacts (KirinHyphaProcessorBase& processor, metric
         && (face == metric_needle::Face::psr || face == metric_needle::Face::crest))
     {
         KirinReferenceLiveMetricFrame live {};
-        if (processor.pollReferenceLiveMetrics (live) && live.sample_rate == zero.rate && live.channels == zero.channels)
+        const auto state = readLiveMetrics (processor, live, result.context);
+        result.liveMetricBusy = state == metric_needle::ReadStatus::busy;
+        if (state == metric_needle::ReadStatus::ready
+            && live.sample_rate == zero.rate && live.channels == zero.channels)
         {
             const bool psr = face == metric_needle::Face::psr;
             if (live.valid_mask & (psr ? 2u : 1u)) result.own = psr ? live.own_psr_db : live.own_crest_db;
@@ -41,13 +57,14 @@ inline metric_needle::Frame preFacts (KirinHyphaProcessorBase& processor, metric
     return result;
 }
 inline metric_needle::Frame facts (KirinHyphaProcessorBase& processor,
-    const reference_audition::Snapshot& runtime, metric_needle::Face face)
+    const reference_audition::Snapshot& runtime, metric_needle::Face face, int observedPairState)
 {
     using namespace reference_audition;
     metric_needle::Frame result;
     result.face = face;
     result.context.playing = processor.isPlaying();
     result.context.playbackRun = processor.liveComparePlaybackRun();
+    result.context.pairState = observedPairState;
     const auto* role = lu_needle::zeroRole (runtime);
     if (!metric_needle::metric (face) || !role) return result;
     result.context.referenceRevision = role->selectionGeneration;
@@ -78,16 +95,20 @@ inline metric_needle::Frame facts (KirinHyphaProcessorBase& processor,
     {
         if (face == metric_needle::Face::sharp)
         {
-            if (processor.pairStatus() != KIRIN_PAIR_STATUS_PAIRED)
+            // Use the refresh's observed pair once. An unknown read is not an
+            // unpaired input and must not select a different measurement source.
+            if (observedPairState >= 0 && observedPairState != KIRIN_PAIR_STATUS_PAIRED)
             {
                 KirinAbsoluteBatch batch {};
-                if (processor.pollAbsoluteBatch (batch) && batch.latest.has_data
+                if (processor.pollAbsoluteBatch (batch) && batch.latest.status == KIRIN_SPECTRUM_ACTIVE
+                    && batch.latest.has_data
                     && batch.latest.sample_rate == series.rate && batch.latest.channels == series.channels
                     && batch.latest.aperture_samples == series.rate / 10)
                     result.own = batch.latest.sharpness;
             }
             KirinPerceptualView view {};
-            if (processor.pairStatus() == KIRIN_PAIR_STATUS_PAIRED && processor.pollPerceptual (view) && view.has_data && view.channel_mode == KIRIN_SPECTRUM_CHANNEL_LR
+            if (observedPairState == KIRIN_PAIR_STATUS_PAIRED && processor.pollPerceptual (view)
+                && view.status == KIRIN_SPECTRUM_ACTIVE && view.has_data && view.channel_mode == KIRIN_SPECTRUM_CHANNEL_LR
                 && view.sample_rate == series.rate && view.channels == series.channels
                 && view.aperture_samples == series.rate / 10)
             { result.own = view.post_sharpness; result.pre = view.pre_sharpness; }
@@ -95,20 +116,25 @@ inline metric_needle::Frame facts (KirinHyphaProcessorBase& processor,
         else
         {
             KirinReferenceLiveMetricFrame live {};
-            if (processor.pollReferenceLiveMetrics (live) && live.sample_rate == series.rate && live.channels == series.channels)
+            result.context.sampleRate = series.rate;
+            result.context.channels = series.channels;
+            const auto state = readLiveMetrics (processor, live, result.context);
+            result.liveMetricBusy = state == metric_needle::ReadStatus::busy;
+            if (state == metric_needle::ReadStatus::ready
+                && live.sample_rate == series.rate && live.channels == series.channels)
             {
                 const bool psr = face == metric_needle::Face::psr;
                 if (live.valid_mask & (psr ? 2u : 1u)) result.own = psr ? live.own_psr_db : live.own_crest_db;
                 if (live.valid_mask & (psr ? 8u : 4u)) result.pre = psr ? live.pre_psr_db : live.pre_crest_db;
+                result.liveWindowPending = psr && live.comparison_reason == KIRIN_REFERENCE_COMPARISON_WINDOW_PENDING;
             }
         }
     }
     if (runtime.followA && role->followA && role->transportPositionValid
-        && runtime.blindPhase == BlindPhase::inactive && role->blindPhase == BlindPhase::inactive
-        && std::isfinite (role->followPositionSeconds) && role->followPositionSeconds >= 0)
+        && runtime.blindPhase == BlindPhase::inactive && role->blindPhase == BlindPhase::inactive)
     {
-        const auto sample = role->followPositionSeconds * static_cast<double> (series.rate);
-        if (sample < static_cast<double> (series.sourceFrames))
+        const auto sample = lu_needle::followSourceSample (*role, series.rate);
+        if (sample >= 0 && static_cast<std::uint64_t> (sample) < series.sourceFrames)
             result.reference = metrics::atPosition (series.frames, static_cast<metrics::Metric> (index),
                 static_cast<std::uint64_t> (sample), series.sourceFrames, series.rate / 10);
     }

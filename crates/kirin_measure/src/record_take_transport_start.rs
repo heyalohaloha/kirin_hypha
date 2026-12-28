@@ -41,7 +41,7 @@ impl RecordTakeTracker {
         self.transport_start_journal.invalidate();
         self.active_edge_journal.invalidate();
         self.capture_frames_total.store(0, Ordering::Release);
-        // Epoch IDs remain monotonic across SPSC replacement. A previous Keep may still be closing
+        // Epoch IDs remain monotonic across SPSC replacement. A previous Record may still be closing
         // on IO Thread and holds its selected epoch; reusing sequence 1 would silently redirect it
         // to the replacement ring. Current-frame lookups are isolated by the floor while direct
         // selected-epoch lookups can still finish the previous generation from immutable slots.

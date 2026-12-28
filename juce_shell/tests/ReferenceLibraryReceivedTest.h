@@ -183,6 +183,9 @@ void testLibraryReceivedCleanup (const juce::File& sandbox)
     require (folder.createDirectory(), "disposable receipt cleanup folder");
     // Some file timestamp APIs retain whole seconds only; keep the exact boundary representable.
     const auto now = juce::Time::currentTimeMillis() / 1000 * 1000;
+
+    require (ref::LibraryReceivedWriter::lifetimeMs == 30LL * 24 * 60 * 60 * 1000,
+             "receipt retention is exactly thirty days");
     const auto stale = juce::Time (now - ref::LibraryReceivedWriter::lifetimeMs - 1000);
     const auto expired = folder.getChildFile ("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.json");
     const auto boundary = folder.getChildFile ("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.json");

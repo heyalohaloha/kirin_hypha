@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaLiveBlindComponent.h"
 #include "../src/HyphaLiveCompareRecoveryText.h"
 #include "../src/HyphaPerceptualComponent.h"
@@ -14,20 +15,28 @@ inline void verifyAuCycleGuidanceUi()
 {
     using namespace live_compare;
     const auto require = [] (bool ok, const char* why) { if (! ok) throw std::runtime_error (why); };
-    const juce::String status = "Turn Cycle off to compare", listen = "Turn Cycle off to compare (POST)";
+    // A range under a quarter second says so; playing again cannot help there.
+    for (const bool shortRange : { false, true })
+    {
+    const auto block = shortRange ? LoopPairingBlock::auCycleShort : LoopPairingBlock::auCycle;
+    const juce::String status = shortRange ? "Cycle under 0.25 s: use a longer range to compare"
+                                           : "Restart playback once to compare";
+    const juce::String listen = status + " (POST)";
     const juce::String cause = "PRE/POST timing is unverified during Cycle.";
-    const juce::String restart = "Turn Cycle off. Press END, then start BLIND again.";
+    const juce::String restart = "Restart playback once. Press END, then start BLIND again.";
     const std::pair<juce::String, const char*> translations[] {
-        { status, u8"サイクルをオフにすると比べられます" },
-        { listen, u8"サイクルをオフにすると比べられます（今はPOST）" },
-        { cause, u8"サイクル中はPREとPOSTのタイミングを確かめられません。" },
-        { restart, u8"サイクルをオフにし、ENDの後にBLINDを始め直してください。" }
+        { status, shortRange ? u8"0.25秒未満のサイクルでは比較できません。範囲を長くすると比較できます"
+                             : u8"再生を1回停止して再生し直すと比較できます" },
+        { listen, shortRange ? u8"0.25秒未満のサイクルでは比較できません。範囲を長くすると比較できます（今はPOST）"
+                             : u8"再生を1回停止して再生し直すと比較できます（今はPOST）" },
+        { cause, u8"サイクル中はPREとPOSTのタイミングを確認できません。" },
+        { restart, u8"再生を1回停止して再生し直し、ENDの後にBLINDをもう一度開始します。" }
     };
     for (const auto& entry : translations)
         require (i18n::translate (entry.first, i18n::Language::japanese) == juce::String::fromUTF8 (entry.second),
                  "Cycle translations match the public instruction exactly");
     require (i18n::translate ("LISTEN: " + cause, i18n::Language::japanese)
-        == juce::String::fromUTF8 (u8"LISTEN：サイクル中はPREとPOSTのタイミングを確かめられません。"),
+        == juce::String::fromUTF8 (u8"LISTEN：サイクル中はPREとPOSTのタイミングを確認できません。"),
         "LISTEN details translate the composed cause including its punctuation");
     int surfaces = 0;
     for (auto language : { i18n::Language::english, i18n::Language::japanese })
@@ -52,7 +61,8 @@ inline void verifyAuCycleGuidanceUi()
                 composite.drawImageAt (pixels, (panel % 2) * width, (panel / 2) * height);
                 ++panel; ++surfaces;
             };
-            observatory::View shell (observatory::Role::post); shell.setVisible (true);
+            const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+            auto& shell = *shellHeap; shell.setVisible (true);
             shell.setSize (width, height);
             const auto context = shell.presentationContext();
             const auto body = shell.bodyBounds();
@@ -60,18 +70,18 @@ inline void verifyAuCycleGuidanceUi()
             freq.setSize (body.getWidth(), body.getHeight()); freq.setPresentationContext (context);
             freq.setAbsoluteObservation (false); freq.setSignalActive (true);
             KirinSpectrumView frame {}; frame.status = KIRIN_SPECTRUM_WARMING_UP;
-            freq.setSnapshot (frame); freq.setPairingLoopBlock (LoopPairingBlock::auCycle);
+            freq.setSnapshot (frame); freq.setPairingLoopBlock (block);
             capture (freq, status);
             PerceptualComponent sharp;
             sharp.setSize (body.getWidth(), body.getHeight()); sharp.setPresentationContext (context);
             KirinPerceptualView perceptual {}; perceptual.status = KIRIN_SPECTRUM_WARMING_UP;
             sharp.setSnapshot (perceptual); sharp.setSignalActive (true);
-            sharp.setPairingLoopBlock (LoopPairingBlock::auCycle);
+            sharp.setPairingLoopBlock (block);
             capture (sharp, status);
             SpectrumComponent psb;
             psb.setSize (450, 300); psb.setPresentationContext (presentation::forEditor (450, 300));
             psb.setAbsoluteObservation (false); psb.setSignalActive (true);
-            psb.setPairingLoopBlock (LoopPairingBlock::auCycle);
+            psb.setPairingLoopBlock (block);
             const auto bounds = psb.getLocalBounds().toFloat();
             const auto point = spectrum_geometry::subviewBoundsFor (spectrum_geometry::plotBoundsFor (bounds),
                 spectrum_geometry::visualScaleFor (bounds)).getCentre();
@@ -84,7 +94,7 @@ inline void verifyAuCycleGuidanceUi()
             capture (psb, status);
             Status named;
             named.active = named.preSelected = named.preWaiting = true;
-            named.loopBlock = LoopPairingBlock::auCycle;
+            named.loopBlock = block;
             named.observation = RecoveryReason::loopClockUnavailable; named.timingUnavailable = true;
             require (*live_compare_ui::currentNamedPresentation (named).instruction == 0,
                      "short unproven Cycle stays quiet");
@@ -106,7 +116,7 @@ inline void verifyAuCycleGuidanceUi()
             {
                 LiveBlindStatus state;
                 state.stage = interrupted ? BlindStage::invalidated : BlindStage::preparing;
-                state.loopBlock = interrupted ? LoopPairingBlock::none : LoopPairingBlock::auCycle;
+                state.loopBlock = interrupted ? LoopPairingBlock::none : block;
                 state.reason = interrupted ? RecoveryReason::cycleUnverified : RecoveryReason::none;
                 state.observation = interrupted ? RecoveryReason::none : RecoveryReason::loopClockUnavailable;
                 state.timingUnavailable = ! interrupted;
@@ -139,7 +149,7 @@ inline void verifyAuCycleGuidanceUi()
             // Cycle off returns to ordinary preparation. Other conditions retain their own text.
             psb.setPairingLoopBlock (LoopPairingBlock::none);
             require (psb.psbStatusText() == "PSB WARMING", "Cycle off restores ordinary preparation");
-            psb.setPairingLoopBlock (LoopPairingBlock::auCycle); psb.setAbsoluteObservation (true);
+            psb.setPairingLoopBlock (block); psb.setAbsoluteObservation (true);
             require (psb.psbStatusText() == "PSB WARMING", "absolute PSB is independent of pairing");
             named.loopBlock = LoopPairingBlock::none; named.timingUnavailable = false;
             named.observation = RecoveryReason::calibrating;
@@ -151,7 +161,7 @@ inline void verifyAuCycleGuidanceUi()
             const auto directory = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_COMPOSITE_PREVIEW_DIR", {});
             if (directory.isNotEmpty())
             {
-                auto out = juce::File (directory).getChildFile ("cycle-" + juce::String (width)
+                auto out = juce::File (directory).getChildFile (juce::String (shortRange ? "cycle-short-" : "cycle-") + juce::String (width)
                     + (language == i18n::Language::english ? "-en.png" : "-ja.png")).createOutputStream();
                 require (out && out->setPosition (0) && out->truncate().wasOk()
                     && juce::PNGImageFormat().writeImageToStream (review, *out), "save disposable Cycle UI review");
@@ -159,5 +169,6 @@ inline void verifyAuCycleGuidanceUi()
         }
     }
     std::cout << "AU Cycle UI: " << surfaces << " language/size/surface cases PASS\n";
+    }
 }
 }

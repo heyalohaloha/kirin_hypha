@@ -103,3 +103,15 @@ test('retained upstream notices require exact reviewed bytes; edited or unregist
   assert.equal(isRetainedUpstreamNotice(root, 'THIRD_PARTY_LICENSES/cargo/unregistered.md'), false);
   assert.equal(isRetainedUpstreamNotice(root, '../secret'), false);
 });
+
+
+test('CPU documentation does not turn an unavailable reading into zero or a fault', () => {
+  const root = new URL('../', import.meta.url);
+  const notes = fs.readFileSync(new URL('docs/release/1.1.60-notes-draft.md', root), 'utf8');
+  const manual = fs.readFileSync(new URL('docs/manual/screen_and_keys.md', root), 'utf8');
+  const english = 'If the processing time cannot be confirmed, the result has no processing-time value; this does not mean zero processing time or identify a device fault.';
+  assert.ok(notes.includes(english));
+  assert.ok(manual.includes(english));
+  assert.ok(notes.includes('処理時間が0であることや機器の故障を示すものではありません。'));
+  assert.deepEqual(findRecords(english, PATTERNS), []);
+});

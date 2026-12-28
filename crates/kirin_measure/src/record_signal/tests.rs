@@ -606,7 +606,7 @@ fn sweep_stale_pending_removes_only_dead_pending() {
     // (a) stale Pending（書込 POST 消失相当）: t を STALE_PENDING_SECS+10 古く。
     write_pending(&base, "ph", "post-stale", "pre-x".into(), "daw".into()).unwrap();
     backdate_signal_t(&base, "ph", "post-stale", now, STALE_PENDING_SECS + 10);
-    // (b) fresh Pending（進行中 Keep）: t=now。
+    // (b) fresh Pending（進行中 Record）: t=now。
     write_pending(&base, "ph", "post-fresh", "pre-x".into(), "daw".into()).unwrap();
     // (c) Acknowledged（古くても対象外＝生記録扱い）。
     write_pending(&base, "ph", "post-ack", "pre-y".into(), "daw".into()).unwrap();

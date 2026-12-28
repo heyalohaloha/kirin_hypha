@@ -1,14 +1,17 @@
 #!/usr/bin/env node
+import { hasInstallerAaxRolePair } from './installer_aax_manifest_roles.mjs';
 import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readHyphaPackageVersion } from '../ls_release/hypha_package_version.mjs';
 import { fileURLToPath } from 'node:url';
 
 import { createSigningAttempt, finishSigningAttempt } from './signing_recovery.mjs';
 import { batchSign, signingEnvironment } from './sign-codesigntool.mjs';
 import {
+  assertNoQualificationDll,
   loadWindowsAaxBundleManifest,
   recordAtBundle,
   verifyWindowsAaxCopy,
@@ -17,7 +20,7 @@ import { loadWindowsAaxSignedProvenance } from './windows-aax-provenance.mjs';
 import { requireCleanReleaseSource, readReleaseSourceIdentity } from '../ls_release/release_source_identity.mjs';
 import { updateBinding, validatePublicKey, inspectUpdateBinary } from '../updates/update_key_binding.mjs';
 import { stageLegalDelivery, verifyLegalDelivery } from '../provenance/legal_delivery.mjs';
-import { verifyUnsignedWindowsHandoff } from './unsigned_vst3_provenance.mjs';
+import { parseJuceModuleInfo, verifyUnsignedWindowsHandoff } from './unsigned_vst3_provenance.mjs';
 import { bindWindowsSourceIdentity } from './windows_source_identity.mjs';
 import { qualifiedWindowsVst3Files } from './windows_vst3_bundle.mjs';
 
@@ -53,23 +56,24 @@ export function parseArgs(argv) {
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    const folderValue = () => {
+      const value = argv[index + 1];
+      if (typeof value !== 'string' || !value.trim() || value.startsWith('--'))
+        throw new Error(`${arg} requires a value`);
+      index++;
+      return value;
+    };
     if (arg === '--help' || arg === '-h') opts.help = true;
-    else if (arg === '--artifact-dir') opts.artifactDir = argv[++index] || '';
-    else if (arg === '--aax-artifact-dir') {
-      opts.aaxArtifactDir = argv[++index] || '';
-      if (!opts.aaxArtifactDir) throw new Error('--aax-artifact-dir requires a value');
-    }
-    else if (arg === '--output-dir') opts.outputDir = argv[++index] || '';
+    else if (arg === '--artifact-dir') opts.artifactDir = folderValue();
+    else if (arg === '--aax-artifact-dir') opts.aaxArtifactDir = folderValue();
+    else if (arg === '--output-dir') opts.outputDir = folderValue();
     else if (arg === '--signing') opts.signing = argv[++index] || '';
     else if (arg === '--external-validation') opts.externalValidation = argv[++index] || '';
     else if (arg === '--b-number') opts.bNumber = argv[++index] || '';
     else if (arg === '--commit') opts.commit = argv[++index] || '';
     else if (arg === '--run-url') opts.runUrl = argv[++index] || '';
     else if (arg === '--update-public-key') opts.updatePublicKey = argv[++index] || '';
-    else if (arg === '--legal-dir') {
-      opts.legalDir = argv[++index] || '';
-      if (!opts.legalDir) throw new Error('--legal-dir requires a value');
-    }
+    else if (arg === '--legal-dir') opts.legalDir = folderValue();
     else throw new Error(`unknown option: ${arg}`);
   }
   if (!['unsigned', 'signed'].includes(opts.signing)) {
@@ -153,7 +157,7 @@ export function bundleRecord(root, role) {
     throw new Error(`${role} moduleinfo.json is missing: ${moduleInfo}`);
   }
   const metadata = fs.readFileSync(moduleInfo, 'utf8');
-  if (!metadata.includes(`"Version": "${VERSION}"`)) {
+  if (parseJuceModuleInfo(metadata)?.Version !== VERSION) {
     throw new Error(`${role} moduleinfo.json does not declare version ${VERSION}`);
   }
   return { role, name, bundle, binary, moduleInfo };
@@ -229,7 +233,7 @@ export function bindAaxSourceIdentity(opts, currentSource, aaxProvenance) {
 }
 
 export function manifestFor({ opts, installer, payloadRecords, aaxPayloadRecords, aaxProvenance }) {
-  const aaxIncluded = aaxPayloadRecords.length === 2;
+  const aaxIncluded = hasInstallerAaxRolePair(aaxPayloadRecords, aaxProvenance, opts);
   return {
     schema: 'kirin-hypha-windows-installer-v1',
     schema_version: 1,
@@ -325,6 +329,7 @@ export function manifestFor({ opts, installer, payloadRecords, aaxPayloadRecords
 export async function buildInstaller(opts) {
   validatePublicKey(opts.updatePublicKey || '');
   if (process.platform !== 'win32') throw new Error('Windows installer builds must run on Windows');
+  if (readHyphaPackageVersion(ROOT) !== VERSION) throw new Error('Hypha packaging version changed; restart the build');
   if (opts.signing === 'signed') {
     run('pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'scripts/windows/installer_environment.ps1']);
     signingEnvironment();
@@ -402,6 +407,7 @@ export async function buildInstaller(opts) {
   };
   try {
     if (opts.signing === 'signed') await signPayload(payloadRecords, tempRoot, buildEnv);
+    for (const record of aaxPayloadRecords) assertNoQualificationDll(record);
     run(resolveIscc(buildEnv), innoCompilerArgs({
       outputDir,
       payloadDir,

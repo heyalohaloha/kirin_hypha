@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { rejectPersonalMetadata } from '../ls_release/pkg_forbidden_diagnostics.mjs';
 
 export function qualifiedWindowsVst3Files(bundle, role) {
   if (!['PRE', 'POST'].includes(role) || path.basename(bundle) !== `Kirin Hypha ${role}.vst3`) {
@@ -21,6 +22,7 @@ export function qualifiedWindowsVst3Files(bundle, role) {
         if (!entry.isFile() || !allowed.has(relative)) throw new Error(`Unexpected VST3 shipping file: ${relative}`);
         const bytes = fs.readFileSync(full);
         if (!bytes.length) throw new Error(`Empty VST3 shipping file: ${relative}`);
+        if (relative === 'Contents/Resources/moduleinfo.json' || relative === 'desktop.ini') rejectPersonalMetadata(bytes);
         files.push({ path: relative, sha256: createHash('sha256').update(bytes).digest('hex') });
       }
     }

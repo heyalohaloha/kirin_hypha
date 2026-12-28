@@ -46,12 +46,11 @@ impl UpsamplingScanner {
     fn new(rate: u32, channels: u32) -> Option<Self> {
         enum Factor {
             Four,
+            #[allow(dead_code)] // Retained upstream implementation for provenance.
             Two,
         }
-        let interp_factor = if rate < 96_000 {
+        let interp_factor = if rate <= 192_000 {
             Factor::Four
-        } else if rate < 192_000 {
-            Factor::Two
         } else {
             return None;
         };

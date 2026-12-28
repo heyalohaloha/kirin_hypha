@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/PluginEditor.h"
 #include "../src/HyphaSpectrumComponent.h"
 #include "../src/HyphaSpectrumGeometry.h"
@@ -7,7 +8,7 @@ namespace content_analysis_product
 {
 struct MidSideRefresh
 {
-    using Type = bool (KirinHyphaEditor::*) (bool, int, bool, bool, bool, bool, int);
+    using Type = bool (KirinHyphaEditor::*) (bool, int, bool, bool, bool, int);
     friend Type midSideRefresh (MidSideRefresh);
 };
 template <class Tag, typename Tag::Type Member> struct MidSideAccess
@@ -49,7 +50,7 @@ inline void verifyMidSideContinuityProduct (Fixture& fixture)
         const auto refresh = [&]
         {
             require ((shipping.*midSideRefresh (MidSideRefresh {})) (true, KIRIN_SIGNAL_STATE_ACTIVE,
-                false, false, false, false, processor.pairStatus()), "shipping analysis entry refreshes M/S");
+                false, false, false, processor.pairStatus()), "shipping analysis entry refreshes M/S");
         };
         KirinMidSideSpectrumView source {}; uint64_t continuity = 0;
         fixture.until ([&] { return processor.pollMidSideSpectrum (source, &continuity)
@@ -95,6 +96,50 @@ inline void verifyMidSideContinuityProduct (Fixture& fixture)
     }
     std::cout << "M/S product: FULL/LOW skipped GUI polls, AVG/FOCUS and discontinuity recovery PASS\n";
 }
+// The two ends a re-prepare must not be confused with: another pair and another sample rate.
+// Ends the fixture's pair and format: call it last.
+inline void verifySpectrumHistoryEndsProduct (Fixture& fixture)
+{
+    auto& processor = *fixture.post;
+    fixture.until ([&] { return processor.setPairCandidate (fixture.pre->instanceId(), {}); },
+                   "select PRE before the pair change that ends the average");
+    processor.setObservatoryDomainPreference (hypha::observatory::stateValue (hypha::observatory::Domain::frequency));
+    processor.setObservatoryTargetPreference (0);
+    processor.setSpectrumLowScope (false);
+    require (processor.setSpectrumDisplaySelection (KIRIN_SPECTRUM_CHANNEL_LR, true), "select LR");
+    processor.setSpectrumAveragePreference (hypha::spectrum_average::Choice::seconds10);
+    AnalysisEditor editor (processor.createEditorIfNeeded(), { processor });
+    auto& shipping = *static_cast<KirinHyphaEditor*> (editor.get());
+    editor->setSize (600, 400); editor->addToDesktop (0); editor->setVisible (true);
+    auto* view = midSideComponent (*editor);
+    require (view != nullptr, "shipping editor has a spectrum");
+    const auto refresh = [&] { require ((shipping.*midSideRefresh (MidSideRefresh {})) (true,
+        KIRIN_SIGNAL_STATE_ACTIVE, false, false, false, processor.pairStatus()), "refresh actual spectrum entry"); };
+    auto sourceHeap = std::make_unique<KirinSpectrumBatch>();
+    auto& source = *sourceHeap; uint64_t post = 0, delta = 0;
+    const auto poll = [&] { return processor.pollSpectrumBatch (source, &post, &delta) && source.latest.post_has_data; };
+    fixture.until (poll, "the absolute spectrum publishes before the pair changes");
+    refresh();
+    constexpr size_t band = 76;
+    const auto displayed = view->displayedPostForTest (band);
+    const auto endpoint = source.latest.presentation_end_samples;
+    fixture.inputGain = 0.25f;
+    fixture.until ([&] { return poll() && source.latest.presentation_end_samples - endpoint > 16000; },
+                   "the level changes while the GUI is away");
+    processor.clearPairCandidate();
+    refresh();
+    hypha::spectrum_display::Bins bins;
+    std::copy (std::begin (source.latest.post_dbfs), std::end (source.latest.post_dbfs), bins.begin());
+    const auto target = hypha::spectrum_display::spatial (bins, source.latest.min_hz, source.latest.max_hz,
+        view->displaySettingsForTest()[hypha::display_settings::smooth])[band];
+    require (std::abs (target - displayed) > 3 && std::abs (view->displayedPostForTest (band) - target) < 0.002,
+             "another pair ends the average: the curve starts from the measured value");
+    processor.prepareToPlay (fixture.rate * 2, fixture.frames);
+    refresh();
+    require (view->absoluteHistorySizeForTest() == 0 && view->displayedPostForTest (band) == 0.0f,
+             "another sample rate ends the curve and its history");
+}
+
 inline void verifySpectrumContinuityProduct (Fixture& fixture)
 {
     auto& processor = *fixture.post;
@@ -114,8 +159,9 @@ inline void verifySpectrumContinuityProduct (Fixture& fixture)
             auto* view = midSideComponent (*editor);
             require (view != nullptr, "shipping editor has a spectrum");
             const auto refresh = [&] { require ((shipping.*midSideRefresh (MidSideRefresh {})) (true,
-                KIRIN_SIGNAL_STATE_ACTIVE, false, false, false, false, processor.pairStatus()), "refresh actual spectrum entry"); };
-            KirinSpectrumBatch source {}; uint64_t post = 0, delta = 0;
+                KIRIN_SIGNAL_STATE_ACTIVE, false, false, false, processor.pairStatus()), "refresh actual spectrum entry"); };
+            auto sourceHeap = std::make_unique<KirinSpectrumBatch>();
+            auto& source = *sourceHeap; uint64_t post = 0, delta = 0;
             const auto poll = [&] { return processor.pollSpectrumBatch (source, &post, &delta)
                 && source.latest.post_has_data && (absolute || source.latest.has_data); };
             std::cerr << "Spectrum entry: showing=" << editor->isShowing() << " view=" << view->isShowing()
@@ -135,6 +181,12 @@ inline void verifySpectrumContinuityProduct (Fixture& fixture)
             fixture.until ([&] { return poll() && source.latest.presentation_end_samples - endpoint > 16000; },
                            "GUI acquisition omits more than eight publications");
             require ((absolute ? post : delta) == identity, "only the GUI skipped frames");
+            {   // A host may re-prepare the same format during playback (another block size).
+                const auto stamp = processor.watchViewEngineGeneration();
+                fixture.reprepare (processor, fixture.frames * 2);
+                require (stamp != 0 && processor.watchViewEngineGeneration() != stamp,
+                         "a re-prepare still retires the previous Watch request");
+            }
             refresh();
             hypha::spectrum_display::Bins bins;
             const auto* raw = absolute ? source.latest.post_dbfs : source.latest.display_db;
@@ -144,8 +196,12 @@ inline void verifySpectrumContinuityProduct (Fixture& fixture)
             require (std::abs (target - displayed) > 3, "actual audio made the reset bug observable");
             const auto expected = displayed + (target - displayed)
                 * -std::expm1 (-(view->curveUpdateTimeForTest() - updated) / 10000.0);
-            require (std::abs ((absolute ? view->displayedPostForTest (band) : view->displayedDeltaForTest (band)) - expected) < 0.002,
-                     "delayed GUI acquisition preserves AVG through the FFI and editor");
+            const auto actual = absolute ? view->displayedPostForTest (band) : view->displayedDeltaForTest (band);
+            if (! (std::abs (actual - expected) < 0.002))
+                std::cout << "AVG delayed refresh: absolute=" << absolute << " band=" << band << " before=" << displayed
+                          << " target=" << target << " actual=" << actual << " expected=" << expected
+                          << " update previous=" << updated << " current=" << view->curveUpdateTimeForTest() << '\n';
+            require (std::abs (actual - expected) < 0.002, "delayed GUI acquisition preserves AVG through the FFI and editor");
             fixture.preClock.content += 96000; fixture.postClock.content += 96000;
             fixture.until ([&] { return poll() && (absolute ? post : delta) != identity; },
                            "real audio gap reaches the recovered batch without a warming GUI poll");

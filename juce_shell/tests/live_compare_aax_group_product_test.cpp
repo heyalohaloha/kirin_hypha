@@ -1,4 +1,6 @@
+#include "FixtureEngineClock.h"
 #include "ProductTestClock.h"
+#include "FixtureAudioProgress.h"
 #include "../src/PluginProcessor.h"
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaObservatoryView.h"
@@ -57,10 +59,12 @@ struct Clock final : juce::AudioPlayHead
             info.setTimeInSamples (position);
             info.setTimeInSeconds (static_cast<double> (position) / 48000.0);
         }
+        engine.name (info);
         return info;
     }
     std::int64_t position = 0;
     bool playing = false;
+    hypha::tests::FixtureEngineClock engine { 3 };
 };
 
 float noise (std::int64_t index)
@@ -94,6 +98,7 @@ public:
     {
         stopTimer();
         running.store (false);
+        audioProgress.changed();
         if (audio.joinable()) audio.join();
         if (editor != nullptr) post->editorBeingDeleted (editor.get());
         editor.reset();
@@ -215,6 +220,7 @@ private:
                 if (post->liveCompareStatus().finishing) break;
                 verifyReturn.store (true); // the first block after the quiet is exact POST
                 suspendAudio.store (false);
+                audioProgress.changed();
                 stage = 4;
                 break;
             case 4:
@@ -251,6 +257,18 @@ private:
             case 6:
                 require (post->aaxMultiMonoMember() && ! post->liveCompareSupported(), "a multi-mono POST offers nothing");
                 if (visible ("observatory-live-compare")) break;
+                // Model the normal host close of the second channel. The
+                // old trial stays ended; a single mono track offer is
+                // evaluated from current membership, not a prior result.
+                postRight->releaseResources();
+                postRight.reset();
+                stage = 12;
+                break;
+            case 12:
+                require (! post->aaxMultiMonoMember() && post->liveCompareSupported(),
+                         "closing the second POST re-evaluates the mono-track offer");
+                require (! post->liveCompareStatus().active,
+                         "closing another instance never restarts the old LISTEN");
                 std::cout << "Live AAX group product: PASS (mono track plays PRE, multi-mono PRE refused with the "
                              "reason, multi-mono POST offers no LISTEN)\n";
                 passed = true;
@@ -273,7 +291,7 @@ private:
             if (suspendAudio.load())
             {
                 suspended.store (true);
-                std::this_thread::sleep_for (std::chrono::milliseconds (5));
+                audioProgress.wait ([this] { return ! suspendAudio.load() || ! running.load(); });
                 next = std::chrono::steady_clock::now();
                 continue;
             }
@@ -298,6 +316,7 @@ private:
                 returnBlocks.fetch_add (1);
             }
             if (clock.playing) clock.position += blockFrames;
+            clock.engine.advance (blockFrames);
             next += std::chrono::nanoseconds (static_cast<long long> (blockFrames) * 1'000'000'000 / 48000);
             wallClock.advanceBlock (blockFrames, 48000);
             std::this_thread::sleep_until (next);
@@ -310,6 +329,7 @@ private:
     std::unique_ptr<Processor> preTrack, preLeft, preRight, post, postRight;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     std::thread audio;
+    hypha::tests::FixtureAudioProgress audioProgress;
     std::atomic<bool> running { true }, play { false };
     std::atomic<bool> suspendAudio { false }, suspended { false }, verifyReturn { false };
     std::atomic<unsigned> returnBlocks { 0 }, returnErrors { 0 };

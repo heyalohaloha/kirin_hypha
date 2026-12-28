@@ -1,6 +1,5 @@
 //! Identity storage — 2 箇所保存 + deterministic 3 段階復旧。
 //!
-//!
 //! # 保存先
 //! | 種別 | パス | 管理者 |
 //! |------|------|--------|
@@ -20,7 +19,6 @@
 //!                失敗 → 3 へ
 //! 3. 新規生成    → 一次・二次両方書込
 //! ```
-//!
 //! 過去の plugin_data 全履歴から identity を推測しない。一次・二次という所有された固定パス
 //! だけを読み、両方失われた場合は新規 identity を作る。
 
@@ -32,6 +30,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "storage_cleanup.rs"]
 mod cleanup;
+#[path = "shared_temp_dir.rs"]
+mod shared_temp;
 pub use cleanup::{cleanup_legacy_v1, CleanupReport, CLEANUP_V1_DONE_FILENAME};
 
 /// 起動時の identity 取得結果。
@@ -136,27 +136,14 @@ impl StoragePaths {
     }
 }
 
-/// Test runs place every Kirin OS folder under this root instead of the real ones, laid out as on the
-/// platform: its home at `home` (macOS `Library/Application Support/Kirin OS`, Windows
-/// `AppData/Roaming` and `AppData/Local`) and its temporary folder at `tmp`. The workspace's
-/// `.cargo/config.toml` sets it for cargo's runs and `juce_shell/CMakeLists.txt` for the native
-/// tests, so a test never writes into the user's Kirin OS folders or a running plug-in's
-/// `/tmp/kirin`. xtask clears it; a host never has it.
-pub const TEST_STORAGE_ROOT_ENV: &str = "KIRIN_HYPHA_TEST_STORAGE_ROOT";
-
-fn test_storage_root() -> Option<PathBuf> {
-    std::env::var_os(TEST_STORAGE_ROOT_ENV)
-        .filter(|root| !root.is_empty())
-        .map(PathBuf::from)
-}
-
+pub use test_root::TEST_STORAGE_ROOT_ENV;
+#[path = "test_storage_root.rs"]
+mod test_root;
+use test_root::test_storage_root;
 impl PlatformPaths {
     pub fn current_kirin_tmp_root() -> PathBuf {
-        test_storage_root()
-            .map_or_else(std::env::temp_dir, |root| root.join("tmp"))
-            .join("kirin")
+        test_root::current_kirin_tmp_root()
     }
-
     fn under_test_root(root: &Path) -> Self {
         let home = root.join("home");
         if cfg!(target_os = "windows") {
@@ -202,7 +189,7 @@ impl PlatformPaths {
 
     pub fn default_macos() -> Result<Self, StorageError> {
         let home = std::env::var("HOME").map_err(|_| StorageError::NoHome)?;
-        Ok(Self::for_macos(home, std::env::temp_dir()))
+        Ok(Self::for_macos(home, shared_temp::shared_temp_dir()))
     }
 
     pub fn default_windows() -> Result<Self, StorageError> {
@@ -217,8 +204,10 @@ impl PlatformPaths {
     }
 
     pub fn default_current() -> Result<Self, StorageError> {
-        if let Some(root) = test_storage_root() {
-            return Ok(Self::under_test_root(&root));
+        if let Some(root) = test_storage_root()? {
+            let paths = Self::under_test_root(&root);
+            test_root::checked_platform_paths(&root, &paths)?;
+            return Ok(paths);
         }
         #[cfg(target_os = "windows")]
         {
@@ -242,6 +231,8 @@ pub enum StorageError {
     NoHome,
     /// Platform-specific environment variable is missing.
     MissingEnv(&'static str),
+    /// Test storage was configured outside a usable absolute root.
+    InvalidTestRoot,
     /// ディレクトリ作成失敗（権限等）。
     CreateDir(std::io::Error),
     /// 書き込み失敗。
@@ -259,6 +250,11 @@ impl std::fmt::Display for StorageError {
         match self {
             Self::NoHome => write!(f, "HOME environment variable not set"),
             Self::MissingEnv(name) => write!(f, "{} environment variable not set", name),
+            Self::InvalidTestRoot => write!(
+                f,
+                "{} must specify an isolated absolute root",
+                TEST_STORAGE_ROOT_ENV
+            ),
             Self::CreateDir(e) => write!(f, "create dir: {}", e),
             Self::Write(e) => write!(f, "write: {}", e),
             Self::Read(e) => write!(f, "read: {}", e),
@@ -498,3 +494,7 @@ mod tests;
 #[cfg(test)]
 #[path = "storage_identity_fallback_tests.rs"]
 mod identity_fallback_tests;
+
+#[cfg(test)]
+#[path = "storage_root_guard_tests.rs"]
+mod storage_root_guard_tests;

@@ -12,11 +12,11 @@ It does not expand the public channel count or role-view surface.
 | FREQ | `SpectrumRuntime` → spectrum history → `kirin_hypha_poll_spectrum_batch` | `PluginProcessorAnalysis.cpp::pollSpectrumBatch` → `PluginEditorAnalysis.cpp::refreshAnalysisViews` → `SpectrumComponent::setBatch` | Engine spectrum history and the component batch | Analysis-demand contract and spectrum product tests |
 | TIME / SHARP | Perceptual Delta or POST absolute history selected by the typed analysis demand | `pollPerceptualBatch` or `pollAbsoluteBatch` → `refreshAnalysisViews` | Perceptual or absolute batch in the corresponding component | Analysis-demand contract and perceptual presentation tests |
 | TIME / LIVE | Absolute analyzer history → `kirin_hypha_poll_absolute_batch` | `pollAbsoluteBatch` → `refreshAnalysisViews` → absolute component | Absolute batch in the component | Analysis-demand contract and absolute presentation tests |
-| Keep / completed Record | Record state and `KirinRecordDisplay`; POST control state is refreshed by `updatePost` | `PluginEditorMeter.cpp::refreshRecordPhase` → `HyphaObservatoryView::setRecordDisplay` → `paintRecordDisplay`; Keep state is a separate Observatory control fact | `cachedRecordDisplay`, Keep phase, and completed session summary | Record display ABI, Observatory render/capture, and Keep workflow tests |
+| Active / completed Record | Record state and `KirinRecordDisplay`; POST control state is refreshed by `updatePost` | `PluginEditorMeter.cpp::refreshRecordPhase` → `HyphaObservatoryView::setRecordDisplay` → `paintRecordDisplay`; Record state is a separate Observatory control fact | `cachedRecordDisplay` and completed session summary | Record display ABI, Observatory render/capture, and Record workflow tests |
 | Capture image | The explicit menu action calls the editor's one synchronous read boundary | `beginObservatoryCapture` → `freezeObservatoryCapture`; LEVEL re-polls the selected history, copies the completed Record snapshot, and snapshots analysis surfaces before the asynchronous chooser | Owned immutable `capture::Snapshot` image | Capture product and storage/error contracts |
 
 The former hidden metric-cell and `PostControls` compatibility path was deleted in B-982. Live
-Watch, completed Record, Keep state, and Capture now have separate typed paths into the visible
+Watch, completed Record state, and Capture now have separate typed paths into the visible
 Observatory; no off-screen widget is accepted as product evidence.
 
 ## Confirmed baseline failures

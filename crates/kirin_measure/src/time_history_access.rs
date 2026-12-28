@@ -12,28 +12,44 @@ impl MeterHistory {
         if capacity == 0 || lower > cutoff {
             return Ok(Vec::new());
         }
-        let candidates = self.recent(
-            resolution,
-            match resolution {
-                MeterHistoryResolution::Hz10 => self.exact_capacity,
-                MeterHistoryResolution::Hz1 => self.one_second.capacity + 1,
-                MeterHistoryResolution::Hz0_1 => self.ten_seconds.capacity + 1,
-            },
-        );
+        // Inspect the existing rings by reference; the normal UI window
+        // excludes most historical entries. Copy only overlaps without
+        // first allocating a complete duplicate of the retained tier.
         let mut selected = Vec::new();
-        for point in candidates {
+        let mut take = |point: &MeterHistoryEntry| -> Result<(), TimeHistoryCountOverflow> {
             if point.last_observed_frames < lower || point.first_observed_frames > cutoff {
-                continue;
+                return Ok(());
             }
             if point.segment_id == 0 {
-                selected.extend(self.refine_mixed_bucket(point, lower, cutoff, resolution)?);
+                selected.extend(self.refine_mixed_bucket(*point, lower, cutoff, resolution)?);
             } else if point.first_observed_frames >= lower && point.last_observed_frames <= cutoff {
-                selected.push(point);
+                selected.push(*point);
             } else {
-                selected.extend(self.refine_partial_bucket(point, lower, cutoff, resolution)?);
+                selected.extend(self.refine_partial_bucket(*point, lower, cutoff, resolution)?);
+            }
+            Ok(())
+        };
+        match resolution {
+            MeterHistoryResolution::Hz10 => {
+                for point in &self.exact {
+                    take(point)?;
+                }
+            }
+            MeterHistoryResolution::Hz1 | MeterHistoryResolution::Hz0_1 => {
+                let tier = if resolution == MeterHistoryResolution::Hz1 {
+                    &self.one_second
+                } else {
+                    &self.ten_seconds
+                };
+                for point in &tier.entries {
+                    take(point)?;
+                }
+                if let Some(pending) = tier.pending {
+                    take(&pending.finish(resolution))?;
+                }
             }
         }
-        reduce_time_history(&selected, capacity, resolution)
+        reduce_time_history_mode(&selected, capacity, resolution, self.mode)
     }
 
     fn exact_rows_for(
@@ -99,7 +115,13 @@ impl MeterHistory {
                 .filter(|p| p[0].segment_id != p[1].segment_id)
                 .count();
         let count = clipped.len();
-        checked_decimate_history(clipped.into_iter(), count, segment_count, resolution)
+        checked_decimate_history_mode(
+            clipped.into_iter(),
+            count,
+            segment_count,
+            resolution,
+            self.mode,
+        )
     }
 
     fn refine_partial_bucket(
@@ -145,7 +167,13 @@ impl MeterHistory {
         {
             return Ok(Vec::new());
         }
-        checked_decimate_history(exact.into_iter(), expected as usize, 1, resolution)
+        checked_decimate_history_mode(
+            exact.into_iter(),
+            expected as usize,
+            1,
+            resolution,
+            self.mode,
+        )
     }
 }
 
@@ -161,16 +189,25 @@ pub fn reduce_time_history(
     capacity: usize,
     resolution: MeterHistoryResolution,
 ) -> Result<Vec<MeterHistoryEntry>, TimeHistoryCountOverflow> {
+    reduce_time_history_mode(entries, capacity, resolution, MetricMode::Delta)
+}
+fn reduce_time_history_mode(
+    entries: &[MeterHistoryEntry],
+    capacity: usize,
+    resolution: MeterHistoryResolution,
+    mode: MetricMode,
+) -> Result<Vec<MeterHistoryEntry>, TimeHistoryCountOverflow> {
     // This adapter has no exact-retention owner. Reject an unknown mixed input rather than
     // dropping it and then connecting its surviving neighbours across an unknown gap.
     if entries.iter().any(|entry| entry.segment_id == 0) {
         return Ok(Vec::new());
     }
-    let mut output = checked_decimate_history(
+    let mut output = checked_decimate_history_mode(
         entries.iter().copied(),
         entries.len(),
         capacity.min(1200),
         resolution,
+        mode,
     )?;
     let mut previous = None;
     for point in &mut output {

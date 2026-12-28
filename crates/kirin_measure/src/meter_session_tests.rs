@@ -111,9 +111,7 @@ fn publication_exposes_only_complete_replacements_and_never_waits_for_writer() {
     assert_eq!(active.state, MeterSessionState::Active);
     assert_eq!(active.observed_frames, SR as u64 / 10);
 
-    let writer = publication.latest.write().unwrap();
-    assert!(publication.try_snapshot().is_none());
-    drop(writer);
+    publication.while_busy_for_test(|| assert!(publication.try_snapshot().is_none()));
     assert_eq!(
         publication.try_snapshot().unwrap().observed_frames,
         SR as u64 / 10
@@ -145,12 +143,12 @@ fn an_active_meter_that_stops_advancing_is_stalled_not_live() {
     session.pause();
     publication.publish_at(session.snapshot(), later);
     assert!(!publication.stalled_at(later + METER_STALL_AFTER * 10));
-    let writer = publication.latest.write().unwrap();
-    assert!(
-        !publication.stalled_at(later + METER_STALL_AFTER * 10),
-        "busy is no evidence"
-    );
-    drop(writer);
+    publication.while_busy_for_test(|| {
+        assert!(
+            !publication.stalled_at(later + METER_STALL_AFTER * 10),
+            "busy is no evidence"
+        );
+    });
 }
 
 #[test]
@@ -403,7 +401,8 @@ fn history_retains_exact_and_multi_resolution_facts_while_editor_is_absent() {
     assert_eq!(one_second.len(), 4);
     assert_eq!(one_second[0].observation_count, 10);
     assert_eq!(one_second[3].observation_count, 2);
-    assert!(one_second[0].psr.mean.is_some());
+    assert!(one_second[0].psr.mean.is_none());
+    assert!(one_second[3].psr.mean.is_some());
     let ten_seconds = session.recent_history(MeterHistoryResolution::Hz0_1, 100);
     assert_eq!(ten_seconds.len(), 1);
     assert_eq!(ten_seconds[0].observation_count, 32);
@@ -438,3 +437,8 @@ fn history_never_joins_one_observation_across_a_transport_jump() {
     assert_eq!(history[0].run_id, 2);
     assert_eq!(history[0].last_timeline_endpoint_samples, Some(57_600));
 }
+#[path = "meter_session_gap_tests.rs"]
+mod gap_tests;
+
+#[path = "meter_session_n1880_tests.rs"]
+mod n1880_tests;

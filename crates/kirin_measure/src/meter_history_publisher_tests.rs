@@ -87,6 +87,10 @@ fn full_legacy_and_content_tails_fit_the_existing_exchange_limit() {
         assert!(session.lock().unwrap().push_active_at(
             &audio,
             MeterClockStart {
+                heard: Some(crate::pass_facts::HeardAt {
+                    ns: 9_876_543_210_123_456_789 + index as u64,
+                    rate: 48_000,
+                }),
                 playback_start: None,
                 position_samples: Some(at),
                 epoch: Some(1),
@@ -114,6 +118,23 @@ fn full_legacy_and_content_tails_fit_the_existing_exchange_limit() {
     assert_eq!(time.span.epoch, 19);
     assert_eq!(time.points.len(), METER_HISTORY_EXCHANGE_POINTS);
     assert!(time.valid());
+    assert!(time.points.iter().all(|point| point.auxiliary.is_some()));
+    assert!(time.points.iter().all(|point| point.pass.is_some()));
+    assert!(publication.points.iter().all(|point| point.pass.is_some()));
+    let mut legacy = serde_json::to_value(time.points[0]).unwrap();
+    legacy.as_object_mut().unwrap().remove("auxiliary");
+    let old: crate::meter_session::TimeWirePoint = serde_json::from_value(legacy).unwrap();
+    assert!(old.auxiliary.is_none());
+    assert!(serde_json::to_value(old)
+        .unwrap()
+        .get("auxiliary")
+        .is_none());
+    for source in [0, 255] {
+        let mut unknown = serde_json::to_value(time.points[0]).unwrap();
+        unknown["auxiliary"]["source"] = source.into();
+        let unknown: crate::meter_session::TimeWirePoint = serde_json::from_value(unknown).unwrap();
+        assert!(unknown.auxiliary.is_none());
+    }
     let bytes = fs::metadata(dir.path().join(METER_HISTORY_EXCHANGE_FILE))
         .unwrap()
         .len();
@@ -411,4 +432,66 @@ fn delayed_io_releases_measurement_lock_and_cannot_skip_a_later_reset() {
     publish(&exchange, dir.path()).unwrap();
     assert!(read_publication(dir.path()).unwrap().points.is_empty());
     assert_eq!(counts(&exchange), (2, 2));
+}
+
+#[test]
+fn n1825_legacy_psr_is_preserved_in_original_but_excluded_from_comparison_projection() {
+    let (dir, session, exchange) = fixture_in_epoch(19);
+    // TIME の列は、計測の番号と遅れの申告がある時だけ出るので、両方つけて入れる。
+    let audio: Vec<_> = (0..4_800)
+        .flat_map(|i| {
+            let value = 0.2 * (i as f64 * std::f64::consts::TAU * 1_000.0 / 48_000.0).sin();
+            [value, value]
+        })
+        .collect();
+    for i in 0..35_i64 {
+        assert!(session.lock().unwrap().push_active_at(
+            &audio,
+            MeterClockStart {
+                position_samples: Some(i * 4800),
+                epoch: Some(1),
+                source: CaptureClockSource::ProjectTimeline,
+                presentation_latency: crate::PresentationLatencySamples {
+                    source: crate::PresentationLatencySource::Vst3,
+                    input: Some(0),
+                    output: Some(0),
+                },
+                ..MeterClockStart::default()
+            }
+        ));
+    }
+    publish(&exchange, dir.path()).unwrap();
+    let path = dir.path().join(METER_HISTORY_EXCHANGE_FILE);
+    let bytes = fs::read(&path).unwrap();
+    let fresh = read_publication(dir.path()).unwrap();
+    assert_eq!(fresh.psr_window_ms, Some(3000));
+    assert!(fresh.points.iter().any(|p| p.psr.is_some()));
+    assert!(fresh
+        .time
+        .as_ref()
+        .unwrap()
+        .points
+        .iter()
+        .any(|p| p.values[3].is_some()));
+    let mut old = fresh.clone();
+    old.psr_window_ms = None;
+    let raw_old = serde_json::to_vec(&old).unwrap();
+    fs::write(&path, &raw_old).unwrap();
+    let mut projection = read_publication(dir.path()).unwrap();
+    assert!(projection.points.iter().any(|p| p.psr.is_some()));
+    projection.suppress_mixed_psr();
+    assert!(projection.points.iter().all(|p| p.psr.is_none()));
+    assert!(projection
+        .time
+        .as_ref()
+        .unwrap()
+        .points
+        .iter()
+        .all(|p| p.values[3].is_none()));
+    assert!(projection.points.iter().any(|p| p.lufs_s.is_some()));
+    assert_eq!(fs::read(&path).unwrap(), raw_old);
+    fs::write(&path, &bytes).unwrap();
+    let mut new = read_publication(dir.path()).unwrap();
+    new.suppress_mixed_psr();
+    assert!(new.points.iter().any(|p| p.psr.is_some()));
 }

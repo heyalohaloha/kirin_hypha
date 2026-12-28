@@ -443,3 +443,35 @@ fn latch_frozen_during_record() {
         "Record 中は名前変更でもラッチ凍結"
     );
 }
+
+#[test]
+fn deleted_snapshot_keeps_selected_pre_id() {
+    let root = isolated_dir("deleted_snapshot");
+    let file = write_pre_latch(&root, "puid-1", "iid-A", "snare", "active", &latch_now());
+    let owner = attach_pre_owner(&file);
+    let latched = std::sync::Mutex::new(None);
+    let layout = crate::channel_layout::ChannelLayout::stereo();
+    let layout = crate::plugin_data::MeasurementLayout::new(layout);
+    let tick = || {
+        let (display, _, _) = compute_latched_display(
+            &root,
+            "snare",
+            &latch_post(),
+            &layout,
+            Some("snare"),
+            false,
+            &latched,
+        )
+        .unwrap();
+        let pair = latched.lock().unwrap();
+        assert_eq!(pair.as_ref().map(|p| p.instance_id.as_str()), Some("iid-A"));
+        display.mode
+    };
+    assert_eq!(tick(), DeltaMode::Active);
+    drop(owner);
+    fs::remove_file(file).unwrap();
+    assert_eq!(tick(), DeltaMode::Stale);
+    let fresh = write_pre_latch(&root, "puid-1", "iid-B", "snare", "active", &latch_now());
+    let _owner = attach_pre_owner(&fresh);
+    assert_eq!(tick(), DeltaMode::Stale);
+}

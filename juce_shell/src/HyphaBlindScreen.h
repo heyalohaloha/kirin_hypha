@@ -1,10 +1,13 @@
 #pragma once
+#include "HyphaFeedbackStrip.h"
+#include "HyphaFaultTriggers.h"
 
 #include <functional>
 
 #include "HyphaTextButton.h"
 #include "HyphaTextLookAndFeel.h"
 #include "HyphaBlindNoticeStack.h"
+#include "HyphaComparisonSurfaceMaterial.h"
 
 // PRE/POST の LIVE BLIND と REF の VERSION BLIND が同じ画面で出す（2026-10-04。形式と見た目を
 // そろえて、覚えることを減らす）。窓全体に、上から題・指示・大きな SOURCE 1｜SOURCE 2・開示｜終了・説明。
@@ -24,6 +27,7 @@ struct Screen
     bool sourcesShown = false, sourceOneEnabled = false, sourceTwoEnabled = false;
     int audible = 0;  // 1・2：鳴っているソース（そのボタンを点ける）
     juce::String sourceOne { "SOURCE 1" }, sourceTwo { "SOURCE 2" };
+    juce::String revealReason; // optional override for a temporarily unavailable REVEAL
     juce::String sourceReason;  // why a SOURCE cannot be chosen now (a click on it says so)
     bool revealShown = false, revealEnabled = false;
     bool alignOffShown = false;
@@ -40,12 +44,26 @@ struct Screen
     bool roundsShown = false, roundsEnabled = false, guessQuestionFixed = false;
     int roundsValue = 1;
     juce::String roundsProgress;
-    juce::String matchedGainText, preferenceResultText, preferenceResultNote;
+    juce::String matchedGainText, preferenceResultText, preferenceResultNote, resultCaption;
     bool saveImageShown = false;  // SAVE IMAGE on the RESULT, where REVEAL stood
+    juce::String resultRetention; // Live RESULT only; never expose before REVEAL.
 
     bool operator== (const Screen&) const noexcept;
     bool operator!= (const Screen& other) const noexcept { return ! (*this == other); }
 };
+
+inline constexpr auto revealRetryNotice = "Hear the current sources again, then press REVEAL.";
+inline constexpr bool showBlindActionNotice (bool hasNotice, bool isRevealRetry,
+                                             bool votingComplete, bool revealShown, bool guidanceShown) noexcept
+{
+    return isRevealRetry ? revealShown && ! guidanceShown : hasNotice && ! votingComplete;
+}
+
+template <class ScreenLike>
+constexpr bool showRevealRetry (bool sameTrial, bool accepted, const ScreenLike& screen) noexcept
+{
+    return sameTrial && ! accepted && screen.revealShown && ! screen.guidanceShown;
+}
 
 // Every BLIND that compares its sources keeps the rows of the stopped guidance free through this one
 // rule, so the same state has SOURCE, REVEAL and END at the same coordinates on each of them.
@@ -83,9 +101,39 @@ public:
     const Screen& screen() const noexcept { return shown; }
     void paint (juce::Graphics&) override;
     void resized() override;
+    // Where the window has no room left under the actions, the frame opens downwards past them:
+    // its foot line must not cross REVEAL or END (BLIND at 300 and 375 px).
+    juce::Rectangle<float> frameArea() const
+    {
+        auto frame = comparison_surface::frameFor (*this);
+        for (const auto* action : { &end, &reveal, &saveImage, &alignOff })
+            if (action->isVisible() && (float) action->getBottom() >= frame.getBottom())
+                frame.setBottom ((float) getHeight() + 16.0f);
+        return frame;
+    }
     void visibilityChanged() override { if (!isVisible()) moreNotices.dismiss(); }
 
+protected:
+    bool focusResultSaveOrEnd();
+
 private:
+    FeedbackStrip trialFault;
+    void placeTrialFault()
+    {
+        const auto id = ! covered && ! shown.saveImageShown ? fault::fromNotice (actionNotice) : fault::Id::none;
+        trialFault.setVisible (id != fault::Id::none);
+        if (id == fault::Id::none) return;
+        if (trialFault.getParentComponent() != this)
+        {
+            trialFault.onDismiss = [this] (fault::Id) { timerCallback(); };
+            addAndMakeVisible (trialFault);
+        }
+        trialFault.setPresentationContext (context);
+        trialFault.presentFault (id);
+        trialFault.setFeedback (fault::copy (id).full());
+        trialFault.setBounds (trialFault.boundsFor (getLocalBounds()).withY (0));
+        trialFault.toFront (false);
+    }
     void timerCallback() override;
     void apply();
     void layoutTrial (bool choosingRounds);
@@ -101,7 +149,18 @@ private:
     struct ScreenLook : TextLookAndFeel
     {
         presentation::Context wrappedContext = presentation::defaultContext();
+        fault::Id noticeFault = fault::Id::none;
+        juce::String faultDetail;
         const juce::Label* fixedQuestion = nullptr;
+        int noticeHeight (const juce::Label& label, int width) const
+        {
+            const auto border = label.getBorderSize();
+            const auto inner = juce::jmax (1, width - border.getLeftAndRight());
+            const int text = noticeFault == fault::Id::none
+                ? juce::roundToInt (std::ceil (text_style::shownWrappedHeight (label.getText(), label.getFont(), inner)))
+                : fault::Layout (noticeFault, wrappedContext, inner, faultDetail).height();
+            return juce::jmax (18, border.getTopAndBottom() + 2 + text);
+        }
         const juce::Label *wrappedDetail = nullptr, *wrappedNotice = nullptr, *fixedStatus = nullptr;
         typography::TextRole detailRole = typography::TextRole::compactExplanation;
         text_style::LabelPolicy policyFor (const juce::Label& label) const noexcept
@@ -111,8 +170,13 @@ private:
         }
         void drawLabel (juce::Graphics& g, juce::Label& label) override
         {
-            if (&label == fixedQuestion) juce::LookAndFeel_V4::drawLabel (g, label);
+            if (&label == fixedQuestion) drawLabelWithPolicy (g, label, text_style::LabelPolicy::fixed);
             else if (&label == fixedStatus) drawLabelWithPolicy (g, label, policyFor (label));
+            else if (&label == wrappedNotice && noticeFault != fault::Id::none)
+            {
+                const auto room = label.getBorderSize().subtractedFrom (label.getLocalBounds());
+                fault::Layout (noticeFault, wrappedContext, room.getWidth(), faultDetail).draw (g, room);
+            }
             else if (&label == wrappedDetail || &label == wrappedNotice)
             {
                 g.setColour (label.findColour (juce::Label::textColourId));

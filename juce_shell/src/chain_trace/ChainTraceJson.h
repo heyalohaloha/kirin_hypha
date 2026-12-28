@@ -45,6 +45,7 @@ inline void rowJson (std::ostream& out, const Row& r, std::uint64_t offset)
     out << ",\"selectionSeen\":" << r.selectionSeen << ",\"selectionAccepted\":" << r.selectionAccepted
         << ",\"selectionCommand\":\"" << r.selectionCommand << "\",\"selectionReadNanos\":\"" << r.selectionReadNanos
         << "\",\"selectionAcceptedNanos\":\"" << r.selectionAcceptedNanos << '"';
+    writeVersionTrace (out, r.referenceV);
     out << ",\"host\":{\"project\":" << r.host.positionSamples
         << ",\"projectValid\":" << r.host.hasPosition << ",\"clockSource\":" << int (r.host.clockSource)
         << ",\"auxiliary\":" << r.host.auxiliary.samples << ",\"auxiliaryValid\":" << r.host.auxiliary.valid

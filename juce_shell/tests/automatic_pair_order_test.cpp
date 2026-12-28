@@ -3,6 +3,7 @@
 #include "EditorProductChecks.h"
 #include "TestProcessorStorage.h"
 #include "AutomaticPairOffscreenEditor.h"
+#include "PreTrackNameProductCheck.h"
 #include <chrono>
 #include <iostream>
 #include <memory>
@@ -28,7 +29,6 @@ public:
         post->releaseResources();
     }
     bool passed = false;
-private:
     static std::unique_ptr<Processor> make (Processor::Role role)
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
@@ -36,6 +36,7 @@ private:
         hypha::tests::prepareFixtureProcessor (*processor, 48000, 512);
         return processor;
     }
+private:
     void open()
     {
         editor.reset (makeAutomaticPairEditor (*post));
@@ -86,7 +87,7 @@ private:
 }
 int main (int argc, char** argv)
 {
-    if (argc != 2) return 2;
+    if (argc < 2 || argc > 3) return 2;
     ReferenceValidationStorageSandbox sandbox;
     hypha::pre_display::Controller::placeUnderForTest (sandbox.directory());
    #if JUCE_MAC
@@ -94,6 +95,13 @@ int main (int argc, char** argv)
    #endif
     juce::ScopedJuceInitialiser_GUI init;
     hypha::tests::editor_product::ScopedChainTimingStorage chainTimingStorage (sandbox.directory());
+    if (std::string (argv[1]) == "names")
+    {
+        hypha::tests::PreTrackNameCheck names (OrderTest::make,
+            argc == 3 ? juce::File (juce::String::fromUTF8 (argv[2])) : juce::File());
+        juce::MessageManager::getInstance()->runDispatchLoop();
+        return names.passed ? 0 : 1;
+    }
     OrderTest test (std::string (argv[1]) == "visible");
     juce::MessageManager::getInstance()->runDispatchLoop();
     return test.passed ? 0 : 1;

@@ -1,0 +1,27 @@
+diff --git a/modules/juce_audio_formats/codecs/juce_CoreAudioFormat.cpp b/modules/juce_audio_formats/codecs/juce_CoreAudioFormat.cpp
+--- a/modules/juce_audio_formats/codecs/juce_CoreAudioFormat.cpp
++++ b/modules/juce_audio_formats/codecs/juce_CoreAudioFormat.cpp
+@@ -543,7 +543,11 @@
+                 return false;
+ 
+             if (numFramesToRead == 0)
++            {
++                // EOF after real decoded frames, excluding any estimated tail.
++                lengthInSamples = jmin (lengthInSamples, lastReadPosition);
+                 break;
++            }
+ 
+             if ((int) numFramesToRead < numThisTime)
+             {
+diff --git a/modules/juce_audio_formats/codecs/juce_WindowsMediaAudioFormat.cpp b/modules/juce_audio_formats/codecs/juce_WindowsMediaAudioFormat.cpp
+--- a/modules/juce_audio_formats/codecs/juce_WindowsMediaAudioFormat.cpp
++++ b/modules/juce_audio_formats/codecs/juce_WindowsMediaAudioFormat.cpp
+@@ -214,6 +214,8 @@
+                 }
+                 else if (hr == NS_E_NO_MORE_SAMPLES)
+                 {
++                    // Preserve the existing silence buffer but not its estimated length.
++                    lengthInSamples = jmin (lengthInSamples, startSampleInFile);
+                     bufferedRange.setStart (startSampleInFile);
+                     bufferedRange.setLength (256);
+                     buffer.ensureSize (256 * (size_t) stride);

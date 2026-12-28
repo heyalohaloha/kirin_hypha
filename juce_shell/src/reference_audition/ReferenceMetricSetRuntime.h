@@ -220,14 +220,19 @@ private:
         result.key = source.sourceFileSha256 + "\n" + source.absolutePath + "\n" + source.sourceIdentityKey
             + "\n" + rev.deviceId + ":" + rev.fileId + ":" + rev.sizeBytes + ":" + rev.modifiedTimeNs + ":" + rev.changedTimeNs
             + ":" + juce::String (rate) + ":" + juce::String (channels) + ":native-metrics-v1:gain1";
+        // The pages end at the decoded length, so the Cues must too.
+        auto description = std::make_shared<RuntimeSource> (source);
+        if (const auto snapshot = revision_detail::snapshotCache().prepared (source))
+            if (const auto frames = snapshot->actualDecodedFrames())
+            { description->decodedSampleFrames = *frames; description->decodedForSha256 = source.sourceFileSha256; }
         std::vector<Cue> cues;
         for (const auto& cue : candidate.cues)
         {
             if (cue.sampleRateHz <= 0 || cue.startSample < 0 || cue.endSample <= cue.startSample)
                 return fail ("reference_metric_cue_invalid");
             const auto map = [rate, &cue] (std::int64_t sample) { return static_cast<long double> (sample) * rate / cue.sampleRateHz; };
-            const auto start = map (cue.startSample), end = map (cue.endSample);
-            const auto duration = static_cast<long double> (source.audio.totalSampleFrames) * rate / source.audio.sampleRateHz;
+            const auto start = map (cue.startSample), end = map (description->effectiveCueEnd (cue.endSample, cue.sampleRateHz));
+            const auto duration = static_cast<long double> (description->effectiveSampleFrames()) * rate / source.audio.sampleRateHz;
             if (!(source.audio.sampleRateHz > 0) || end > duration || end > static_cast<long double> (INT64_MAX))
                 return fail ("reference_metric_cue_outside_source");
             const Cue region {static_cast<std::uint64_t> (std::llround (start)), static_cast<std::uint64_t> (std::llround (end))};
@@ -235,7 +240,6 @@ private:
             cues.push_back (region);
             result.key += "\n" + juce::String (region.start) + ":" + juce::String (region.end);
         }
-        auto description = std::make_shared<RuntimeSource> (source);
         description->preparedAudio = std::make_shared<revision_detail::PreparedSourceAudio>();
         result.authority = std::move (description);
         const auto hit = std::find_if (cached.begin(), cached.end(), [&result] (const auto& item) { return item.key == result.key; });

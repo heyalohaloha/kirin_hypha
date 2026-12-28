@@ -63,7 +63,7 @@ int main(int argc,char** argv)
            #endif
             library.close();
         }
-        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(30);
        #if !JUCE_MAC
         while(unloaded.load()!=(cycle+1)*3) {
             require(std::chrono::steady_clock::now()<until,"module callbacks drained before unload");

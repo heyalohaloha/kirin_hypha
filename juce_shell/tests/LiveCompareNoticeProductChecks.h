@@ -297,6 +297,24 @@ inline void verifyNoticeLifecycle (const juce::File& sandbox)
     r.view().onReset();
     auto& resetDialog = r.editor.get()->*shortcutMember (ShortcutResetDialog {});
     require (resetDialog != nullptr, "RESET confirmation opens before BLIND");
+    // Simulate the first press after the processor became ready, before the next editor tick.
+    r.view().setLocalBlindEntryEnabled (false);
+    require (r.post->localBlindProductSupported() && ! r.view().localBlindEntryAvailable(),
+             "POST is ready while the last painted entry is stale");
+    for (const bool recording : { false, true })
+    {
+        juce::PopupMenu menu;
+        (r.editor.get()->*privateMember (NoticeAddMenu {})) (menu, recording);
+        int entries = 0;
+        for (juce::PopupMenu::MenuItemIterator item (menu); item.next();)
+            if (item.getItem().itemID == 23)
+            {
+                ++entries;
+                require (item.getItem().isEnabled == ! recording,
+                         "a ready POST enables Blind before the editor tick, except during Record");
+            }
+        require (entries == 1, "the current POST format offers exactly one Blind entry");
+    }
     (r.editor.get()->*shortcutMember (ShortcutBlindStart {}))();
     require (r.post->liveBlindStatus().stage != live_compare::BlindStage::idle,
              "shared BLIND start begins the real processor trial");
@@ -357,17 +375,23 @@ inline void verifyNoticeLifecycle (const juce::File& sandbox)
     r.clock.playing = true; r.advance (0.2); r.silentOrdinary();
     r.close(); r.open(); r.advance (0.1); r.silentOrdinary();
     // Explicit failures are visible once; measurement ticks and old reasons must not replay them.
-    for (const auto* text : { "Capture saved", "Capture could not be attached", "Another Keep is active",
+    for (const auto* text : { "Capture saved", "Not attached to Work. Save it from MENU instead.",
                             "Auto-stopped after 10 min idle. Take saved." })
     {
         (r.editor.get()->*privateMember (ShowToast {})) (text);
-        require (r.view().feedback() == text, "operation result is immediately visible");
+        // A fault stands on its card over the footer, or in the strip where the footer folds away.
+        const auto id = fault::fromNotice (text);
+        auto* strip = dynamic_cast<FeedbackStrip*> (find (*r.editor.get(), "feedback-strip"));
+        require (id == fault::Id::none ? r.view().feedback() == text
+                                       : strip != nullptr && strip->isVisible() && strip->faultShown() == id,
+                 "operation result is immediately visible");
         const auto future = juce::Time::getMillisecondCounterHiRes() * 0.001 + 10.0;
         (r.editor.get()->*privateMember (NoticeFeedback {})) (future, false, {});
         r.advance (0.1); r.silentOrdinary();
     }
+    // A card stands for 30 seconds; the producer's own error shows in the footer once it is gone.
     (r.editor.get()->*privateMember (NoticeFeedback {})) (
-        juce::Time::getMillisecondCounterHiRes() * 0.001 + 10.0, false, "Failed to start record");
+        juce::Time::getMillisecondCounterHiRes() * 0.001 + 45.0, false, "Failed to start record");
     require (r.view().feedback() == "Failed to start record", "a real persistent fault is not expired as completion");
     r.advance (0.1); r.silentOrdinary();
     r.selectPair();
@@ -395,7 +419,7 @@ inline void verifyNoticeLifecycle (const juce::File& sandbox)
                  && r.editor->isVisible() && ! r.editor->isShowing() && r.post->liveCompareStatus().active,
              "ancestor hide retains actual LISTEN and rests AUTO without a stop notice");
     host.setVisible (true); r.advance (0.03);
-    require (hiddenAutoOn (*r.editor, {}) && r.view().feedback() != "AUTO stopped: editor hidden",
+    require (hiddenAutoOn (*r.editor, {}) && r.view().feedback() != "AUTO stopped while hidden. Retry",
              "shown again, AUTO continues");
     hiddenAutoPeak (*r.editor, {}) = 12.0;  // louder than the fixture, so no window replaces it
     host.removeChildComponent (r.editor.get());
@@ -442,3 +466,5 @@ inline void verifyNoticeLifecycle (const juce::File& sandbox)
     require (r.pre->getLatencySamples() == 0 && r.post->getLatencySamples() == 0, "normal zero latency retained");
 }
 }
+
+#include "MatchStaleProductChecks.h"

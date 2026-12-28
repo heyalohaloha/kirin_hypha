@@ -154,6 +154,42 @@ pub unsafe extern "C" fn kirin_hypha_poll_mid_side_spectrum_continuous(
     .unwrap_or(false)
 }
 
+/// Typed UI read: 0 ready, 1 busy, 2 missing, 3 wrong shape. Output only on ready.
+///
+/// # Safety
+/// `handle` is a live engine; `out` and `continuity` are writable.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_poll_mid_side_spectrum_continuous_typed(
+    handle: *mut KirinHyphaEngine,
+    out_size: u32,
+    out: *mut KirinMidSideSpectrumView,
+    continuity: *mut u64,
+) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out.is_null()
+            || continuity.is_null()
+            || out_size as usize != std::mem::size_of::<KirinMidSideSpectrumView>()
+        {
+            return 3;
+        }
+        if handle.is_null() {
+            return 2;
+        }
+        let Some(snapshot) = (unsafe { &*handle }).poll_mid_side_spectrum() else {
+            return 1;
+        };
+        let identity = snapshot
+            .frame
+            .as_ref()
+            .filter(|frame| frame.has_valid_layout())
+            .map_or(0, |frame| frame.continuity);
+        unsafe { *out = to_c_view(snapshot) };
+        unsafe { *continuity = identity };
+        0
+    }))
+    .unwrap_or(2)
+}
+
 /// Select FULL (0) or LOW (1) for one POST Spectrum. The edge performs no filesystem access and
 /// invalidates prior presentation frames, as a channel edge does.
 ///

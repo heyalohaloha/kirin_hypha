@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaTheme.h"
@@ -87,7 +88,8 @@ inline void verifyMenuArrowContract()
         int width = 0;
         for (const auto role : { observatory::Role::pre, observatory::Role::post })
         {
-            observatory::View view (role);
+            const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+            auto& view = *viewHeap;
             view.setSize (preset.width, preset.height);
             view.setDomain (observatory::Domain::time);
             auto* menu = dynamic_cast<observatory::Button*> (&view.timeRangeMenuAnchor());

@@ -15,8 +15,12 @@ test('unnumbered merge uses only an identical-tree numbered commit and retains t
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   git(['init']); git(['config', 'user.name', 'Fixture']); git(['config', 'user.email', 'fixture@example.invalid']);
-  fs.mkdirSync(path.join(root, 'crates/hypha_pre'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'crates/hypha_pre/Cargo.toml'), 'version = "1.1.51"\n');
+  for (const role of ['hypha_pre', 'hypha_post']) {
+    fs.mkdirSync(path.join(root, 'crates', role), { recursive: true });
+    fs.writeFileSync(path.join(root, 'crates', role, 'Cargo.toml'), `[package]\nname = "${role}"\nversion = "1.1.51"\n`);
+  }
+  fs.writeFileSync(path.join(root, 'Cargo.lock'), 'version = 4\n' +
+    ['hypha_pre', 'hypha_post'].map(role => `\n[[package]]\nname = "${role}"\nversion = "1.1.51"\n`).join(''));
   fs.writeFileSync(path.join(root, 'source'), 'first'); git(['add', '.']); git(['commit', '-m', '[B-100] fixture']);
   const numbered = git(['rev-parse', 'HEAD']); git(['commit', '--allow-empty', '-m', 'merge candidate']);
   const merge = git(['rev-parse', 'HEAD']);

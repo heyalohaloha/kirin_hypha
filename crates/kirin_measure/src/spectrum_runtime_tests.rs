@@ -15,8 +15,16 @@ fn feed_with_delay(
     delay_ms: u64,
 ) {
     let mut position = 0_i64;
+    let mut unread = 0;
     while position < frames as i64 {
         let count = block.min(frames - position as usize);
+        // The ring holds two apertures. Let the worker read before half of one is waiting: an
+        // unoptimized worker on a busy host starts later than any fixed sleep allows for.
+        if unread + count > 2_048 {
+            assert!(runtime.wait_for_input_for_test(Duration::from_secs(10)));
+            unread = 0;
+        }
+        unread += count;
         let mut samples = Vec::with_capacity(count * 2);
         for index in 0..count {
             let phase = std::f32::consts::TAU * 1_000.0 * (position as usize + index) as f32
@@ -31,7 +39,7 @@ fn feed_with_delay(
 }
 
 fn wait_for_frame_at_or_after(runtime: &SpectrumRuntime, expected_end: i64) -> SpectrumFrame {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(frame) = runtime
             .try_history()
@@ -49,7 +57,7 @@ fn wait_for_perceptual_frame_at_or_after(
     runtime: &SpectrumRuntime,
     expected_end: i64,
 ) -> PerceptualFrame {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(frame) = runtime
             .try_perceptual_history()
@@ -67,7 +75,7 @@ fn wait_for_absolute_frame_at_or_after(
     runtime: &SpectrumRuntime,
     expected_end: i64,
 ) -> crate::AbsoluteFrame {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(frame) = runtime
             .try_absolute_history()
@@ -85,7 +93,7 @@ fn wait_for_mid_side_frame_at_or_after(
     runtime: &SpectrumRuntime,
     expected_end: i64,
 ) -> crate::MidSideSpectrumFrame {
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         if let Some(frame) = runtime
             .try_mid_side_frame()
@@ -271,15 +279,9 @@ fn absolute_mode_retains_short_forward_gap_but_clears_backwards_and_mode_change(
 
     let backwards = vec![0.125_f32; 4_800 * 2];
     assert!(runtime.push_block_from_audio(&backwards, 2, Some(0)));
-    let backwards_deadline = Instant::now() + Duration::from_secs(3);
-    while Instant::now() < backwards_deadline
-        && runtime.try_absolute_history().is_none_or(|history| {
-            history.frames().len() != 1
-                || history.newest().map(|frame| frame.presentation_end_samples) != Some(4_800)
-        })
-    {
-        thread::sleep(Duration::from_millis(2));
-    }
+    // The worker acknowledges this audio after handling its timeline. The
+    // acknowledgement does not prove the restarted history fields checked below.
+    assert!(runtime.wait_for_input_for_test(Duration::from_secs(3)));
     let restarted = runtime.try_absolute_history().unwrap();
     assert_eq!(restarted.frames().len(), 1);
     assert_eq!(restarted.newest().unwrap().presentation_end_samples, 4_800);

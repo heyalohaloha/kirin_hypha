@@ -10,7 +10,7 @@ fn post_forward_seek_does_not_join_pre_windows_published_before_the_seek() {
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     assert_eq!(
@@ -29,7 +29,7 @@ fn post_forward_seek_does_not_join_pre_windows_published_before_the_seek() {
     for block in 24..29_i64 {
         let at = block * 4_800;
         advance_exact(&post_session, at, at, 0, 0.5);
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -47,7 +47,7 @@ fn a_one_sided_forward_seek_does_not_recover_merely_when_pre_catches_up() {
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     for block in 16..32_i64 {
         let at = block * 4_800;
@@ -58,7 +58,7 @@ fn a_one_sided_forward_seek_does_not_recover_merely_when_pre_catches_up() {
     for block in 24..29_i64 {
         let at = block * 4_800;
         advance_exact(&post_session, at, at, 0, 0.5);
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     // PRE's unbroken run later reaches equal coordinates, but it never participated in
     // POST's seek. Fresh publication alone cannot certify the same playback occurrence.
@@ -69,7 +69,7 @@ fn a_one_sided_forward_seek_does_not_recover_merely_when_pre_catches_up() {
             .unwrap();
         let post_at = (block - 3) * 4_800;
         advance_exact(&post_session, post_at, post_at, 0, 0.5);
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -91,7 +91,7 @@ fn post_only_pause_recovers_after_pre_has_advanced_into_the_new_run() {
         }
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -117,7 +117,7 @@ fn initial_pair_does_not_adopt_a_static_pre_tail_from_an_earlier_occurrence() {
     for block in 24..30_i64 {
         let at = block * 4_800;
         advance_exact(&post_session, at, at, 0, 0.5);
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -135,7 +135,7 @@ fn both_sides_seek_to_a_new_run_and_resume_only_with_fresh_windows() {
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     for block in 24..40_i64 {
         let at = block * 4_800;
@@ -143,7 +143,7 @@ fn both_sides_seek_to_a_new_run_and_resume_only_with_fresh_windows() {
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -165,7 +165,7 @@ fn post_pause_then_forward_seek_cannot_join_a_continuing_pre_run() {
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     post_session.lock().unwrap().pause();
     // PRE carries on while POST has no callbacks. The latter resumes at an overlapping
@@ -184,7 +184,7 @@ fn post_pause_then_forward_seek_cannot_join_a_continuing_pre_run() {
             pre.service_pre_endpoint("pre", "song", "owner", directory.path())
                 .unwrap();
         }
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -202,13 +202,13 @@ fn pre_pause_then_forward_seek_cannot_join_a_continuing_post_run() {
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     pre_session.lock().unwrap().pause();
     for block in 16..32_i64 {
         let at = block * 4_800;
         advance_exact(&post_session, at, at, 0, 0.5);
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     for block in 24..48_i64 {
         let at = block * 4_800;
@@ -218,7 +218,7 @@ fn pre_pause_then_forward_seek_cannot_join_a_continuing_post_run() {
         }
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();
@@ -236,13 +236,13 @@ fn paused_post_seek_cannot_join_when_pre_catches_up_to_its_first_window() {
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     post_session.lock().unwrap().pause();
     for block in 32..36_i64 {
         let at = block * 4_800;
         advance_exact(&post_session, at, at, 0, 0.5);
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     for block in 16..36_i64 {
         let at = block * 4_800;
@@ -250,14 +250,14 @@ fn paused_post_seek_cannot_join_when_pre_catches_up_to_its_first_window() {
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
     }
-    post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+    post.service_post_endpoint(bound_target(&identity));
     for block in 36..48_i64 {
         let at = block * 4_800;
         advance_exact(&pre_session, at, at, 0, 0.25);
         advance_exact(&post_session, at, at, 0, 0.5);
         pre.service_pre_endpoint("pre", "song", "owner", directory.path())
             .unwrap();
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &identity));
+        post.service_post_endpoint(bound_target(&identity));
     }
     let meter = post_session.lock().unwrap().snapshot();
     let chain = post.chain_snapshot(0, &meter).unwrap();

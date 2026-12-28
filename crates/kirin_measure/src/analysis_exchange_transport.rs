@@ -7,6 +7,10 @@
 use std::io;
 use std::path::Path;
 
+// One codec/transport contract for both platforms; changing it also requires a new
+// Windows mapping layout name. The writer and decoder never have independent limits.
+pub(crate) const ATTACK_SNAPSHOT_MAX_BYTES: u64 = 262_144;
+
 #[derive(Clone, Copy, Debug)]
 pub(super) enum AnalysisSlot {
     Request,
@@ -24,6 +28,12 @@ pub(super) fn write(
     slot: AnalysisSlot,
     bytes: &[u8],
 ) -> io::Result<()> {
+    if matches!(slot, AnalysisSlot::Attack) && bytes.len() as u64 > ATTACK_SNAPSHOT_MAX_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "ATTACK analysis snapshot exceeds transport capacity",
+        ));
+    }
     #[cfg(windows)]
     {
         let _ = fallback_path;

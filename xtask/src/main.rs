@@ -1,3 +1,6 @@
+#[macro_use]
+mod source_fixture;
+
 mod aax_distribution;
 mod ci_usage_guard;
 mod diagnose_watch;

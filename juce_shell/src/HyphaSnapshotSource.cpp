@@ -43,6 +43,43 @@ uint8_t Source::single (uint64_t token, KirinAttackSingleSnapshotV2& out) const
     return ! lock.isLocked() || processor.hyphaHandle == nullptr ? KIRIN_SNAPSHOT_BUSY
         : kirin_hypha_poll_attack_single_v2 (processor.hyphaHandle, token, sizeof (out), &out);
 }
+namespace
+{
+Source::ReadOutcome presentationOutcome (uint8_t wire) noexcept
+{
+    using Status = hypha::analysis_presentation::Status;
+    switch (wire)
+    {
+        case KIRIN_SNAPSHOT_SUCCESS: return {Status::ready, wire};
+        case KIRIN_SNAPSHOT_BUSY: return {Status::busy, wire};
+        case KIRIN_SNAPSHOT_RETIRED: return {Status::missing, wire};
+        default: return {Status::wrongShape, wire};
+    }
+}
+}
+Source::ReadOutcome Source::navigationPresentation (uint8_t target, KirinAttackNavigationV2& out) const
+{
+    const KirinAttackNavigationRequestV2 request { 2, sizeof (request), target, {} };
+    const juce::ScopedTryLock lock (processor.handleLock);
+    if (!lock.isLocked()) return presentationOutcome (KIRIN_SNAPSHOT_BUSY);
+    if (processor.hyphaHandle == nullptr || processor.measurementFormatHeld()) return presentationOutcome (KIRIN_SNAPSHOT_RETIRED);
+    return presentationOutcome (kirin_hypha_poll_attack_navigation_v2 (processor.hyphaHandle, sizeof (request), &request, sizeof (out), &out));
+}
+Source::ReadOutcome Source::summaryPresentation (uint8_t target, uint8_t band, KirinAttackBandSummaryV2& out) const
+{
+    const KirinAttackBandSummaryV2Request request { 2, sizeof (request), target, band, {} };
+    const juce::ScopedTryLock lock (processor.handleLock);
+    if (!lock.isLocked()) return presentationOutcome (KIRIN_SNAPSHOT_BUSY);
+    if (processor.hyphaHandle == nullptr || processor.measurementFormatHeld()) return presentationOutcome (KIRIN_SNAPSHOT_RETIRED);
+    return presentationOutcome (kirin_hypha_poll_attack_band_summary_v2 (processor.hyphaHandle, sizeof (request), &request, sizeof (out), &out));
+}
+Source::ReadOutcome Source::singlePresentation (uint64_t token, KirinAttackSingleSnapshotV2& out) const
+{
+    const juce::ScopedTryLock lock (processor.handleLock);
+    if (!lock.isLocked()) return presentationOutcome (KIRIN_SNAPSHOT_BUSY);
+    if (processor.hyphaHandle == nullptr || processor.measurementFormatHeld()) return presentationOutcome (KIRIN_SNAPSHOT_RETIRED);
+    return presentationOutcome (kirin_hypha_poll_attack_single_v2 (processor.hyphaHandle, token, sizeof (out), &out));
+}
 uint8_t Source::requestSingle (const KirinAttackSingleV2Request& request, uint64_t& token) const
 {
     const juce::ScopedTryLock lock (processor.handleLock);

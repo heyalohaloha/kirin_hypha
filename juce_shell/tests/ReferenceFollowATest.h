@@ -3,8 +3,8 @@
 // DAW の位置＋手のずらしで曲全体を鳴らし、seek・停止と再開でも A と同じ位置にいる。曲の外（頭より前・終わりの後）は
 // A のまま理由を出し、曲の中へ戻れば押し直さずに戻る。ずらしは曲・役が替わると 0。流し方は state に残り、復元だけでは
 // 鳴らし始めない（R-12）。
+#include "ReferenceRestartFacts.h"
 #include "reference_runtime_v2_analysis_test_support.h"
-#include "../src/reference_audition/ReferenceComparisonController.h"
 #include "reference_library_manifest_fixture.h"
 #include "reference_rt_probe.h"
 #include "ReferenceControllerTestAccess.h"
@@ -163,7 +163,6 @@ inline void testReferenceFollowA (const juce::File& sandbox)
     require (writeJson (root.getChildFile ("library/sets.json"), followSets (hash, pcm, source, loudHash, loudPcm, loudSource))
                  && writeJson (root.getChildFile ("library/manifest.json"), libraryManifest (root, preset, 1)),
              "a library with one B song whose Cue loops, and a C");
-
     ref::ReferenceComparisonController controller (root, [] (bool) { return true; });
     controller.configure ({ "follow-a", {}, 44, true }, 48'000, 2);
     controller.setPresented (true);
@@ -205,13 +204,11 @@ inline void testReferenceFollowA (const juce::File& sandbox)
     { return rendered >= 0 && std::abs (last() - rampAt (rendered + 479 + offset)) < 1.0e-4f; };
     const auto reference = [&] { return controller.snapshot().referenceSelection; };
     const auto deadline = [] { return std::chrono::steady_clock::now() + std::chrono::minutes (5); };
-
     host (true);
     require (control::waitUntil (deadline(), [&] { return controller.snapshot().referenceReady; }),
              "the B song prepares before the worker watchdog");
     require (! controller.followA() && ! controller.savedSettings().followA && ! reference()->followA,
              "LOOP is the default for B and C");
-
     // LOOP（今まで通り）：B は Cue（2〜4 秒）の中だけを繰り返す。A の位置は追わない。
     require (play (wait, [&] { return reference()->auditionBuffered; }), "the looped Cue is buffered");
     require (controller.requestAudition (3, -14.0, -6.0), "B is pressed in LOOP");
@@ -243,7 +240,6 @@ inline void testReferenceFollowA (const juce::File& sandbox)
         followWriteProbe = nullptr; followProbeRole = nullptr;
         return probed && sounded;
     };
-
     // FOLLOW A に替える：鳴ったまま、A の位置の曲の音へ移る（ページを読む間だけ A）。合わせ方は新しい流し方で先に決め、
     // 写像と一緒に渡す（曲全体と A の ALL の窓、固定）。書いている途中の block は前の写像（LOOP）を鳴らす。
     require (midWrite ([&] { controller.setFollowA (true, -14.0, -6.0); }), "a block during the mode write plays the previous path");
@@ -351,7 +347,7 @@ inline void testReferenceFollowA (const juce::File& sandbox)
     position = 5 * second;
     staysA ("after leaving REF, moving into the song never starts B");
 
-    // 曲が替わると 0：選んだ曲が鳴らせなくても、戻した曲のずらしは 0 から。
+    // 曲が替わると 0：選んだ曲が鳴らせなくても、戻した曲のオフセットは 0 から。
     require (controller.nudgeFollowOffset (3, 0.3), "B has an offset before the song changes");
     const auto songs = controller.snapshot().songSets[0].songs;
     require (songs.size() == 3 && controller.selectSong (songs[1].id) && std::abs (reference()->followOffsetSeconds) < 1.0e-12,
@@ -412,15 +408,20 @@ inline void testReferenceFollowA (const juce::File& sandbox)
     controller.setFollowA (false, -9.0, -6.0);
     require (std::abs (reference()->appliedGainDb - 11.0) < 1.0e-6 && play (50, {}) && controller.snapshot().audibleComparisonSlot == 3,
              "back in LOOP B plays its Cue at +11 dB again");
+    ref::resetReferenceTestCaptureTurns (&referenceRole);
     require (! host (false) && controller.auditionHeld(), "B stops with its LOOP gain held");
+    requireStoppedReferencePreparedAgain (referenceRole);
     controller.servicePendingAudition (serviceLoudness, servicePeak, false);
     controller.setFollowA (true);  // 止めている間：鳴っている役は無いので A の値は無い
-    position = 8 * second;
+    position = 2 * second;  // 曲の終わりまで 10 秒残す
     loudest = 0.0f;
-    require (play (wait, [&] { return controller.snapshot().audibleComparisonSlot == 3 && playsAt (5.0); })
-                 && std::abs (reference()->appliedGainDb - 5.0) < 1.0e-6 && loudest <= ceiling,
-             ("after a switch while stopped, B comes back with a new whole-song MATCH and never exceeds the ceiling: "
-                 + juce::String (loudest)).toRawUTF8());
+    // A host can keep calling back while its transport stays stopped: not resumed audio, and B is not cancelled.
+    const auto stoppedPosition = position;
+    for (int index = 0; index < 4; ++index, controller.servicePendingAudition (serviceLoudness, servicePeak, true))
+        require (! host (false) && rendered < 0 && position == stoppedPosition, "stopped callbacks are not resumed FOLLOW A output");
+    require (play (wait, [&] { const auto now = controller.snapshot(); return now.audibleComparisonSlot == 3 && now.referenceSelection
+                 && std::abs (now.referenceSelection->appliedGainDb - 5.0) < 1.0e-6 && playsAt (5.0); }) && loudest <= ceiling,
+             ("after a switch while stopped, B comes back with a new whole-song MATCH under the ceiling: " + referenceRestartFacts (controller, loudest)).toRawUTF8());
     // 合わせられない（A の値が無い）：新しい写像は鳴らさず A へ戻し、A を測っていると言って待つ。測れれば新しい MATCH で鳴る。
     serviceLoudness = std::numeric_limits<double>::quiet_NaN();
     loudest = 0.0f;
@@ -432,8 +433,7 @@ inline void testReferenceFollowA (const juce::File& sandbox)
              }) && play (50, {}) && rendered < 0 && loudest <= ceiling,
              ("a switch that cannot be matched returns to A and waits for A's level: " + juce::String (loudest)).toRawUTF8());
     serviceLoudness = -9.0;
-    require (play (wait, [&] { return controller.snapshot().audibleComparisonSlot == 3 && rendered >= 0; }) && play (100, {})
-                 && loudest <= ceiling,
+    require (play (wait, [&] { return controller.snapshot().audibleComparisonSlot == 3 && rendered >= 0; }) && play (100, {}) && loudest <= ceiling,
              ("once A's level is known, B plays in LOOP with a new MATCH under the ceiling: " + juce::String (loudest)).toRawUTF8());
     // 曲の外で押して覚えた B は、押した時の A（-9）で合わせる。鳴り始める時の A（-14）では合わせない。
     controller.selectA();

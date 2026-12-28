@@ -8,8 +8,157 @@ const PRESENTATION_HOLD: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub(super) struct MidSidePresentation {
-    endpoint: Option<i64>,
+    stamp: Option<(u64, u64, i64)>,
     advanced_at: Option<Instant>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MidSideSpectrumViewSnapshot {
+    pub status: SpectrumViewStatus,
+    pub channels: u8,
+    pub frame: Option<MidSideSpectrumFrame>,
+    pub analysis_owner_names: [String; crate::ANALYSIS_SLOT_COUNT],
+}
+
+impl SpectrumCoordinator {
+    pub fn try_mid_side_view(&self) -> Option<MidSideSpectrumViewSnapshot> {
+        match self.mid_side_view.try_lock() {
+            Ok(view) => Some(view.clone()),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner().clone()),
+        }
+    }
+
+    pub(super) fn store_mid_side_view(
+        &self,
+        status: SpectrumViewStatus,
+        frame: Option<MidSideSpectrumFrame>,
+    ) {
+        if frame.is_none() {
+            *self
+                .mid_side_presentation
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = MidSidePresentation::default();
+        }
+        let mut view = self.mid_side_view.lock().unwrap_or_else(|p| p.into_inner());
+        *view = MidSideSpectrumViewSnapshot {
+            status,
+            channels: self.runtime.num_channels() as u8,
+            frame,
+            analysis_owner_names: Default::default(),
+        };
+    }
+
+    fn store_mid_side_runtime_frame(&self, frame: Option<MidSideSpectrumFrame>, now: Instant) {
+        let mut presentation = self
+            .mid_side_presentation
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        // New routing or a loop can complete a different aperture at the
+        // same sample coordinate. Repeated polls of one aperture still
+        // cannot renew its presentation lease.
+        let stamp = frame
+            .as_ref()
+            .map(|f| (f.generation(), f.continuity, f.presentation_end_samples()));
+        // A missed read can hide the frame but cannot erase its watermark.
+        // Explicit scope retirement still clears the whole presentation.
+        if let Some(stamp) = stamp.filter(|&stamp| Some(stamp) != presentation.stamp) {
+            presentation.stamp = Some(stamp);
+            presentation.advanced_at = Some(now);
+        }
+        let fresh = frame.is_some()
+            && presentation.advanced_at.is_some_and(|advanced_at| {
+                now.saturating_duration_since(advanced_at) < PRESENTATION_HOLD
+            });
+        drop(presentation);
+        let mut view = self.mid_side_view.lock().unwrap_or_else(|p| p.into_inner());
+        // Inside the view lock, as for the local Spectrum: see `store_view_with_post_spectrum`.
+        let edge = self.runtime.spectrum_scope_edge();
+        let frame = frame.filter(|frame| frame.generation() >= edge);
+        let fresh = fresh && frame.is_some();
+        *view = MidSideSpectrumViewSnapshot {
+            status: if fresh {
+                SpectrumViewStatus::Active
+            } else {
+                SpectrumViewStatus::WarmingUp
+            },
+            channels: self.runtime.num_channels() as u8,
+            frame: if fresh { frame } else { None },
+            analysis_owner_names: Default::default(),
+        };
+    }
+
+    fn expire_mid_side_on_busy(&self, now: Instant) {
+        let expired = self
+            .mid_side_presentation
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .advanced_at
+            .is_some_and(|at| now.saturating_duration_since(at) >= PRESENTATION_HOLD);
+        if expired {
+            let mut view = self.mid_side_view.lock().unwrap_or_else(|p| p.into_inner());
+            if view.status == SpectrumViewStatus::Active {
+                view.status = SpectrumViewStatus::WarmingUp;
+                view.frame = None;
+            }
+        }
+    }
+
+    pub(super) fn store_mid_side_in_use(
+        &self,
+        analysis_owner_names: [String; crate::ANALYSIS_SLOT_COUNT],
+    ) {
+        let mut view = self.mid_side_view.lock().unwrap_or_else(|p| p.into_inner());
+        *view = MidSideSpectrumViewSnapshot {
+            status: SpectrumViewStatus::InUse,
+            channels: self.runtime.num_channels() as u8,
+            frame: None,
+            analysis_owner_names,
+        };
+    }
+
+    pub(super) fn post_mid_side_tick(&self, generation: u64) -> bool {
+        let Some((enabled, retired)) = self.with_visible_post_session(generation, |slot| {
+            if !self.runtime.mid_side_enabled() {
+                return (false, None);
+            }
+            let retired = slot
+                .take()
+                .map(|session| (session.target, session.request_id));
+            let enabled = self.set_active_runtime_enabled(crate::AnalysisViewMode::Spectrum, true);
+            if !enabled {
+                self.store_mid_side_view(SpectrumViewStatus::Unavailable, None);
+            }
+            (enabled, retired)
+        }) else {
+            return false;
+        };
+        if let Some((target, request_id)) = retired {
+            cleanup_owned_request(target.as_ref(), request_id);
+        }
+        if !enabled {
+            return false;
+        }
+        self.with_visible_post_session(generation, |_| {
+            if !self.runtime.mid_side_enabled() {
+                return false;
+            }
+            // The dedicated worker and its fallback may both reach this path.
+            // Read under the same nonwaiting POST guard that orders publication:
+            // a frame cloned earlier must not replace a newer frame or renew its lease.
+            let frame = self.runtime.try_mid_side_frame();
+            let now = self.clock_now();
+            if let Some(frame) = frame {
+                self.store_mid_side_runtime_frame(frame, now);
+            } else {
+                // Contention is not missing audio, but it is not a lease
+                // renewal either. Keep only the still-fresh cached fact.
+                self.expire_mid_side_on_busy(now);
+            }
+            true
+        })
+        .unwrap_or(false)
+    }
 }
 
 #[cfg(test)]
@@ -59,118 +208,5 @@ mod tests {
         );
         coordinator.shutdown();
         runtime.shutdown_and_join();
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct MidSideSpectrumViewSnapshot {
-    pub status: SpectrumViewStatus,
-    pub channels: u8,
-    pub frame: Option<MidSideSpectrumFrame>,
-    pub analysis_owner_names: [String; crate::ANALYSIS_SLOT_COUNT],
-}
-
-impl SpectrumCoordinator {
-    pub fn try_mid_side_view(&self) -> Option<MidSideSpectrumViewSnapshot> {
-        match self.mid_side_view.try_lock() {
-            Ok(view) => Some(view.clone()),
-            Err(TryLockError::WouldBlock) => None,
-            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner().clone()),
-        }
-    }
-
-    pub(super) fn store_mid_side_view(
-        &self,
-        status: SpectrumViewStatus,
-        frame: Option<MidSideSpectrumFrame>,
-    ) {
-        if frame.is_none() {
-            *self
-                .mid_side_presentation
-                .lock()
-                .unwrap_or_else(|p| p.into_inner()) = MidSidePresentation::default();
-        }
-        let mut view = self.mid_side_view.lock().unwrap_or_else(|p| p.into_inner());
-        *view = MidSideSpectrumViewSnapshot {
-            status,
-            channels: self.runtime.num_channels() as u8,
-            frame,
-            analysis_owner_names: Default::default(),
-        };
-    }
-
-    fn store_mid_side_runtime_frame(&self, frame: Option<MidSideSpectrumFrame>, now: Instant) {
-        let mut presentation = self
-            .mid_side_presentation
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let advanced = frame
-            .as_ref()
-            .map(MidSideSpectrumFrame::presentation_end_samples)
-            != presentation.endpoint;
-        if advanced {
-            presentation.endpoint = frame
-                .as_ref()
-                .map(MidSideSpectrumFrame::presentation_end_samples);
-            presentation.advanced_at = frame.as_ref().map(|_| now);
-        }
-        let fresh = frame.is_some()
-            && presentation.advanced_at.is_some_and(|advanced_at| {
-                now.saturating_duration_since(advanced_at) < PRESENTATION_HOLD
-            });
-        drop(presentation);
-        let mut view = self.mid_side_view.lock().unwrap_or_else(|p| p.into_inner());
-        // Inside the view lock, as for the local Spectrum: see `store_view_with_post_spectrum`.
-        let edge = self.runtime.spectrum_scope_edge();
-        let frame = frame.filter(|frame| frame.generation() >= edge);
-        let fresh = fresh && frame.is_some();
-        *view = MidSideSpectrumViewSnapshot {
-            status: if fresh {
-                SpectrumViewStatus::Active
-            } else {
-                SpectrumViewStatus::WarmingUp
-            },
-            channels: self.runtime.num_channels() as u8,
-            frame: if fresh { frame } else { None },
-            analysis_owner_names: Default::default(),
-        };
-    }
-
-    pub(super) fn store_mid_side_in_use(
-        &self,
-        analysis_owner_names: [String; crate::ANALYSIS_SLOT_COUNT],
-    ) {
-        let mut view = self.mid_side_view.lock().unwrap_or_else(|p| p.into_inner());
-        *view = MidSideSpectrumViewSnapshot {
-            status: SpectrumViewStatus::InUse,
-            channels: self.runtime.num_channels() as u8,
-            frame: None,
-            analysis_owner_names,
-        };
-    }
-
-    pub(super) fn post_mid_side_tick(&self) -> bool {
-        let retired = match self.post_session.try_lock() {
-            Ok(mut slot) => slot
-                .take()
-                .map(|session| (session.target, session.request_id)),
-            Err(TryLockError::WouldBlock) => return false,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned
-                .into_inner()
-                .take()
-                .map(|session| (session.target, session.request_id)),
-        };
-        if let Some((target, request_id)) = retired {
-            cleanup_owned_request(target.as_ref(), request_id);
-        }
-        if !self.set_active_runtime_enabled(crate::AnalysisViewMode::Spectrum, true) {
-            self.store_mid_side_view(SpectrumViewStatus::Unavailable, None);
-            return false;
-        }
-        let Some(frame) = self.runtime.try_mid_side_frame() else {
-            return true;
-        };
-        self.store_mid_side_runtime_frame(frame, self.clock_now());
-        true
     }
 }

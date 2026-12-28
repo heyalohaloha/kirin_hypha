@@ -1,16 +1,18 @@
 //! PRE candidate scanning and legacy distance selection.
 //!
 //! This module owns `/tmp/kirin/{project_uuid}/{pre_instance_id}/pre.json` scanning. It does not
-//! read or write `record_signal` files and should stay usable from both pairing display and keep
-//! paths.
+//! read or write `record_signal` files. The display and the selector share the same candidates.
 
 use serde::Deserialize;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[path = "pair_preview.rs"]
 pub mod pair_preview;
+
+#[path = "pre_track_name.rs"]
+mod track_name;
+pub use track_name::published_pre_track_name;
 
 const RECORD_SIGNAL_RESERVED_DIR: &str = "record_signal";
 
@@ -59,6 +61,8 @@ struct PreTmpJson {
     daw_session_id: String,
     #[serde(default)]
     watch_owner_id: String,
+    #[serde(default)]
+    t: serde_json::Value,
 }
 
 /// `/tmp/kirin/{project_hash}/{instance_id}/pre.json` を全 instance_id 横断で走査。
@@ -76,7 +80,7 @@ pub fn scan_pre_candidates(tmp_base: &Path, project_hash: &str) -> Vec<PreCandid
 
 /// 指定された `{project_uuid}/` dir 配下の `pre.json` を走査する。
 ///
-/// `scan_pre_candidates` 内部実装かつ B-021 Phase 1A の Keep ハンドラ修正用 API。
+/// `scan_pre_candidates` 内部実装かつ B-021 Phase 1A の Record ハンドラ修正用 API。
 /// `project_dir` は `pre_discovery::discover_active_pre_dir` の戻り値（または
 /// 同等 path）を渡す。`record_signal/` 予約名 dir は除外する。
 pub fn scan_pre_candidates_in(project_dir: &Path) -> Vec<PreCandidate> {
@@ -90,14 +94,14 @@ fn scan_pre_pair_choices_in(project_dir: &Path) -> Vec<PreCandidate> {
 }
 
 fn scan_pre_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> Vec<PreCandidate> {
-    let entries = match fs::read_dir(project_dir) {
+    let entries = match crate::pair_commit_budget::read_dir(project_dir) {
         Ok(e) => e,
         Err(_) => return Vec::new(),
     };
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_dir() {
+        if !crate::pair_commit_budget::entry_is_dir(&entry) {
             continue;
         }
         // record_signal/ ディレクトリは除外
@@ -105,7 +109,12 @@ fn scan_pre_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> Ve
             continue;
         }
         let pre_file = path.join("pre.json");
-        let Ok(bytes) = fs::read(&pre_file) else {
+        let body = if include_bypassed {
+            crate::pair_commit_budget::read_candidate_with_modified(&pre_file)
+        } else {
+            crate::pair_commit_budget::read_candidate(&pre_file).map(|bytes| (None, bytes))
+        };
+        let Ok((modified, bytes)) = body else {
             continue;
         };
         // B-077: serde 失敗（破損 / 旧形式 pre.json）を無言 skip せずログに残す（沈黙をやめる）。
@@ -121,7 +130,17 @@ fn scan_pre_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> Ve
                 continue;
             }
         };
-        if !crate::watch_snapshot_lease::snapshot_owner_is_live(&path, &parsed.watch_owner_id) {
+        let owner_is_live = if include_bypassed {
+            crate::watch_snapshot_lease::snapshot_parsed_owner_is_live_pair_choice(
+                &path,
+                &parsed.watch_owner_id,
+                modified,
+                Duration::from_secs(crate::pre_discovery::DISCOVERY_STALE_SECS),
+            )
+        } else {
+            crate::watch_snapshot_lease::snapshot_owner_is_live(&path, &parsed.watch_owner_id)
+        };
+        if !owner_is_live {
             continue;
         }
         // B-027: Bypassed の PRE のみ pair 候補から除外。
@@ -131,30 +150,42 @@ fn scan_pre_candidates_in_mode(project_dir: &Path, include_bypassed: bool) -> Ve
         if !include_bypassed && parsed.signal_state.as_deref() == Some("bypassed") {
             continue;
         }
-        let host_process_id = if parsed.host_process_id == 0 {
-            None
-        } else {
-            Some(parsed.host_process_id)
-        };
-        let daw_session_id = if parsed.daw_session_id.is_empty() {
-            None
-        } else {
-            Some(parsed.daw_session_id)
-        };
-        out.push(PreCandidate {
-            instance_id: parsed.instance_id,
-            lufs_m: parsed.lufs_m,
-            true_peak: parsed.true_peak,
-            crest: parsed.crest,
-            path: pre_file,
-            name: parsed.name,
-            host_process_id,
-            daw_session_id,
-        });
+        out.push(pre_candidate_from_parsed(parsed, pre_file));
     }
-    out.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
+    out.sort_by(|a, b| {
+        a.instance_id
+            .cmp(&b.instance_id)
+            .then_with(|| a.path.cmp(&b.path))
+    });
     out
 }
+
+fn pre_candidate_from_parsed(parsed: PreTmpJson, pre_file: PathBuf) -> PreCandidate {
+    let host_process_id = if parsed.host_process_id == 0 {
+        None
+    } else {
+        Some(parsed.host_process_id)
+    };
+    let daw_session_id = if parsed.daw_session_id.is_empty() {
+        None
+    } else {
+        Some(parsed.daw_session_id)
+    };
+    PreCandidate {
+        instance_id: parsed.instance_id,
+        lufs_m: parsed.lufs_m,
+        true_peak: parsed.true_peak,
+        crest: parsed.crest,
+        path: pre_file,
+        name: parsed.name,
+        host_process_id,
+        daw_session_id,
+    }
+}
+
+#[path = "pre_pair_inventory.rs"]
+mod pair_inventory;
+pub(crate) use pair_inventory::{enumerate_pre_pair_inventory, PrePairInventory};
 
 /// B-027 段階 2: POST 側 `pair_pre_name` で候補を filter する。
 ///
@@ -196,7 +227,7 @@ pub fn filter_candidates_by_name(
 /// 本関数は project_hash 引数を取らず、全 fresh dir を flatten する。POST 利用者は
 /// Name 識別 (B-027 段階 2 の `pair_pre_name` filter) で目的 PRE を選ぶ運用となる。
 ///
-/// `trigger_keep` の Keep 経路 (B-027 段階 2 fix) も同じ flatten 経路で一貫する。
+/// `ペア選択` の Record 経路 (B-027 段階 2 fix) も同じ flatten 経路で一貫する。
 ///
 /// # 戻り順
 /// `discover_active_pre_dirs` の mtime 降順 dir 順 → 各 dir 内
@@ -219,28 +250,23 @@ pub fn enumerate_active_pre_pair_candidates(kirin_root: &Path) -> Vec<PreCandida
 /// listed while their unique writer lease exists. Legacy snapshots, which have no lease, remain
 /// bounded by the historical freshness interval.
 pub fn enumerate_live_pre_pair_choices(kirin_root: &Path) -> Vec<PreCandidate> {
-    let entries = match fs::read_dir(kirin_root) {
+    let entries = match crate::pair_commit_budget::read_dir(kirin_root) {
         Ok(entries) => entries,
         Err(_) => return Vec::new(),
     };
     let mut choices = Vec::new();
     for entry in entries.flatten() {
         let project_dir = entry.path();
-        if !project_dir.is_dir() {
+        if !crate::pair_commit_budget::entry_is_dir(&entry) {
             continue;
         }
-        choices.extend(
-            scan_pre_pair_choices_in(&project_dir)
-                .into_iter()
-                .filter(|candidate| {
-                    crate::watch_snapshot_lease::snapshot_file_is_live_pair_choice(
-                        &candidate.path,
-                        Duration::from_secs(crate::pre_discovery::DISCOVERY_STALE_SECS),
-                    )
-                }),
-        );
+        choices.extend(scan_pre_pair_choices_in(&project_dir));
     }
-    choices.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
+    choices.sort_by(|a, b| {
+        a.instance_id
+            .cmp(&b.instance_id)
+            .then_with(|| a.path.cmp(&b.path))
+    });
     choices
 }
 

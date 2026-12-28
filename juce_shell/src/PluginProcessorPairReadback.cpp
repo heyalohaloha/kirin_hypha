@@ -1,4 +1,14 @@
 #include "PluginProcessor.h"
+#include "kirin_hypha_identity_v2.h"
+
+juce::String KirinHyphaProcessorBase::livePairHeadingName() const
+{
+    const juce::ScopedTryLock lock (handleLock);
+    char name[64] {};
+    if (! lock.isLocked() || hyphaHandle == nullptr
+        || ! kirin_hypha_get_pair_heading_name (hyphaHandle, name, sizeof (name))) return {};
+    return juce::String::fromUTF8 (name);
+}
 
 int KirinHyphaProcessorBase::pairStatus() const
 {
@@ -31,6 +41,15 @@ bool KirinHyphaProcessorBase::pairedPreLocator (juce::String& projectHash,
     projectHash = juce::String::fromUTF8 (projectOut);
     instanceId = juce::String::fromUTF8 (instanceOut);
     return true;
+}
+
+juce::StringArray KirinHyphaProcessorBase::measurePairStamp() const
+{
+    const juce::ScopedLock pairLock (automaticPair.lock);
+    const juce::ScopedLock engineLock (handleLock);
+    juce::String project, preId;
+    pairedPreLocator (project, preId);
+    return { hostTrackName(), pairDisplayName(), preId, project, juce::String ((juce::int64) restoreOrPairTicket()) };
 }
 
 // A queued press must see the pair and engine replacement under the same ownership locks.

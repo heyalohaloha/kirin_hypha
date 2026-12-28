@@ -1,8 +1,12 @@
+#include "HyphaKeptArt.h"
 #include "HyphaTheme.h"
 #include "HyphaTextStyle.h"
 
 #if KIRIN_HYPHA_KIMERA_EMBEDDED
  #include "BinaryData.h"
+#endif
+#if JUCE_MAC
+ #include <CoreText/CoreText.h>
 #endif
 
 namespace hypha
@@ -12,10 +16,12 @@ namespace
 juce::Typeface::Ptr embeddedKimeraTypeface()
 {
 #if KIRIN_HYPHA_KIMERA_EMBEDDED
-    static const auto typeface = juce::Typeface::createSystemTypefaceFor (
-        BinaryData::KMRWaldenburgBook_otf,
-        static_cast<size_t> (BinaryData::KMRWaldenburgBook_otfSize));
-    return typeface;
+    return *kept_art::Store::get<juce::Typeface::Ptr> (kept_art::Item::embeddedTypeface, []
+    {
+        return juce::Typeface::createSystemTypefaceFor (
+            BinaryData::KMRWaldenburgBook_otf,
+            static_cast<size_t> (BinaryData::KMRWaldenburgBook_otfSize));
+    });
 #else
     return {};
 #endif
@@ -23,7 +29,7 @@ juce::Typeface::Ptr embeddedKimeraTypeface()
 
 juce::Typeface::Ptr installedKimeraTypeface()
 {
-    static const auto typeface = []
+    return *kept_art::Store::get<juce::Typeface::Ptr> (kept_art::Item::installedTypeface, []
     {
         const auto names = juce::Font::findAllTypefaceNames();
         if (! names.contains (ui_contract::kimeraFontFamily, true))
@@ -32,8 +38,7 @@ juce::Typeface::Ptr installedKimeraTypeface()
         const auto resolved = juce::Typeface::createSystemTypefaceFor (request);
         return resolved != nullptr && resolved->getName().containsIgnoreCase ("Waldenburg")
              ? resolved : juce::Typeface::Ptr {};
-    }();
-    return typeface;
+    });
 }
 
 juce::Typeface::Ptr kimeraTypeface()
@@ -84,8 +89,26 @@ juce::Font makeMonoFont (float height)
     return fallbackFont (nativeFallbackMonoFontFamily(), height);
 }
 
+#if JUCE_MAC
+bool hasReadableHiraginoWeight()
+{
+    static const auto available = juce::Font::findAllTypefaceStyles ("Hiragino Sans").contains ("W3");
+    return available;
+}
+
+juce::Font makeReadableHiraginoFont (float height)
+{
+    return juce::Font ("Hiragino Sans", "W3", juce::jmax (11.0f, height)).withExtraKerningFactor (-0.03f);
+}
+#endif
+
 juce::Font makeNativeTextFont (float height)
 {
+   #if JUCE_MAC
+    // The default native text keeps its platform face; explicit ivory notices use W3 below.
+    if (nativeTextFontFamily() == "Hiragino Sans" && hasReadableHiraginoWeight())
+        return makeReadableHiraginoFont (height);
+   #endif
     return juce::Font (nativeTextFontFamily(), juce::jmax (11.0f, height),
                        juce::Font::plain);
 }
@@ -161,6 +184,76 @@ juce::String displayableText (const juce::String& text)
     return shown;
 }
 
+bool sameFaceHasGlyph (const juce::Font& font, juce::juce_wchar character)
+{
+   #if JUCE_MAC
+    // JUCE 7's CoreText shaping can return a fallback face's glyph ID, and JUCE can then
+    // draw that ID with the original face (a seemingly valid slash). Query the cmap of
+    // the exact family/PostScript face, not a shaped/fallback glyph run.
+    const auto requested = font.getTypefacePtr()->getName();
+    const auto name = requested.toCFString();
+    const auto face = CTFontCreateWithName (name, font.getHeight(), nullptr);
+    CFRelease (name);
+    if (face == nullptr) return false;
+    const auto family = CTFontCopyFamilyName (face);
+    const auto postScript = CTFontCopyPostScriptName (face);
+    const bool same = (family != nullptr && requested.equalsIgnoreCase (juce::String::fromCFString (family)))
+        || (postScript != nullptr && requested.equalsIgnoreCase (juce::String::fromCFString (postScript)));
+    const UniChar code = static_cast<UniChar> (character);
+    CGGlyph glyph = 0;
+    const auto available = same && CTFontGetGlyphsForCharacters (face, &code, &glyph, 1) && glyph != 0;
+    if (family != nullptr) CFRelease (family);
+    if (postScript != nullptr) CFRelease (postScript);
+    CFRelease (face);
+    return available;
+   #else
+    juce::Array<int> glyphs;
+    juce::Array<float> offsets;
+    font.getGlyphPositions (juce::String::charToString (character), glyphs, offsets);
+    return glyphs.size() == 1 && glyphs[0] > 0 && glyphs[0] < 0xffff;
+   #endif
+}
+
+juce::Font symbolFontLike (const juce::Font& numberFont, juce::juce_wchar character)
+{
+    if (sameFaceHasGlyph (numberFont, character)) return numberFont;
+   #if JUCE_MAC || JUCE_WINDOWS
+    return juce::Font ("Arial", numberFont.getHeight(), numberFont.getStyleFlags());
+   #else
+    return juce::Font (juce::Font::getDefaultSansSerifFontName(),
+                       numberFont.getHeight(), numberFont.getStyleFlags());
+   #endif
+}
+
+juce::Font minimumLabelFont (const juce::Font& contracted, float height, bool fixed)
+{
+    return fixed || contracted.getHeight() < height ? contracted.withHeight (height) : contracted;
+}
+
+juce::Font minimumLabelFont (const presentation::Context& context,
+                             typography::TextRole role, typography::Composition composition)
+{
+    return minimumLabelFont (labelFont (context, role, composition), 12.0f);
+}
+
+juce::Font ivorySongFontLike (const juce::Font& contracted)
+{
+   #if JUCE_MAC
+    static const auto hasHiraginoSemibold = juce::Font::findAllTypefaceStyles ("Hiragino Sans").contains ("W6");
+    if (hasHiraginoSemibold)
+        return juce::Font ("Hiragino Sans", "W6", contracted.getHeight());
+   #endif
+    return nativeTextFontLike (contracted).boldened();
+}
+
+juce::Font ivoryNoticeFontLike (const juce::Font& contracted)
+{
+   #if JUCE_MAC
+    if (hasReadableHiraginoWeight()) return makeReadableHiraginoFont (contracted.getHeight());
+   #endif
+    return nativeTextFontLike (contracted);
+}
+
 juce::Font nativeTextFontLike (const juce::Font& contracted)
 {
     return makeNativeTextFont (contracted.getHeight());
@@ -171,6 +264,11 @@ juce::Font labelFont (const presentation::Context& context,
                       typography::Composition composition)
 {
     return makeLabelFont (typography::resolve (context, role, composition).fontHeight);
+}
+
+juce::Font labelFont (const juce::Font& contracted, float exactHeight)
+{
+    return contracted.withHeight (exactHeight);
 }
 
 juce::Font labelFont (const presentation::Context& context, typography::BlindImageText role, int nameSize)
@@ -277,6 +375,7 @@ void drawTabularText (juce::Graphics& graphics,
         digitCell = juce::jmax (digitCell,
             font.getStringWidthFloat (juce::String::charToString (digit)));
 
+    const juce::Rectangle<float> ink (x, area.getY(), width, area.getHeight());
     graphics.setFont (font);
     const juce::Justification cellJustification (
         juce::Justification::horizontallyCentred | justification.getOnlyVerticalFlags());
@@ -291,5 +390,8 @@ void drawTabularText (juce::Graphics& graphics,
                            cellJustification, false);
         x += advance;
     }
+    if (area.contains (ink))
+        text_style::observePaintedTabularText (graphics, text, ink);
+    if (width > area.getWidth() + 0.5f) text_style::noteOverwideTabularText (text);
 }
 }

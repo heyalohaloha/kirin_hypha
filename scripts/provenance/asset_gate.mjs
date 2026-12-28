@@ -32,8 +32,10 @@ export function readAssetRegistry(root) {
 export function embeddedAssets(root) {
   const cmake = fs.readFileSync(path.join(root, 'juce_shell/CMakeLists.txt'), 'utf8');
   const registry = readAssetRegistry(root);
-  if (registry.embedContractSha256 !== sha256(Buffer.from(cmake))) {
-    throw new Error('Embedded material build contract changed; provenance review required');
+  const observedContract = sha256(Buffer.from(cmake));
+  if (registry.embedContractSha256 !== observedContract) {
+    throw new Error('Embedded material build contract changed; provenance review required'
+      + ` (reviewed=${registry.embedContractSha256}; observed=${observedContract})`);
   }
   const sources = cmake.match(/set\(KIRIN_HYPHA_DATA_SOURCES\s+([\s\S]*?)\)/)?.[1];
   if (!sources) throw new Error('Embedded asset source inventory unavailable');

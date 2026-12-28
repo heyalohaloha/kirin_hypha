@@ -16,7 +16,7 @@ mod level_ffi;
 pub use level_ffi::*;
 
 impl KirinHyphaEngine {
-    /// Record/Keepから独立した常設メーターセッションの最新完了値を読む。
+    /// Recordから独立した常設メーターセッションの最新完了値を読む。
     /// Live EBU calculation lock is never touched by this UI path.
     pub fn poll_meter_session(&self) -> Option<MeterSessionSnapshot> {
         self.meter_session_publication.as_ref()?.try_snapshot()
@@ -122,7 +122,7 @@ fn meter_history_resolution_from_abi(value: u8) -> Option<MeterHistoryResolution
     }
 }
 
-/// Record/Keepから独立した常設メーターセッションを1スナップショットで取得する。
+/// Recordから独立した常設メーターセッションを1スナップショットで取得する。
 /// Empty状態も成立した事実なのでtrueを返し、未成立値はNaNになる。
 ///
 /// # Safety
@@ -297,10 +297,10 @@ fn build_observatory_frame(
             snapshot,
             signal_after,
         )),
-        keep_first_pass_only: u8::from(
+        record_first_pass_only: u8::from(
             engine
                 .record_take_tracker
-                .keep_trace_first_pass_only(engine.record_sm.generation()),
+                .record_trace_first_pass_only(engine.record_sm.generation()),
         ),
         comparison_reserved: [0; 5],
         comparison_generation: comparison.generation,
@@ -327,7 +327,7 @@ unsafe fn write_observatory_frame(
         std::ptr::addr_of_mut!((*out).lra_elapsed_seconds).write(frame.lra_elapsed_seconds);
         std::ptr::addr_of_mut!((*out).meter).write(frame.meter);
         std::ptr::addr_of_mut!((*out).meter_stalled).write(frame.meter_stalled);
-        std::ptr::addr_of_mut!((*out).keep_first_pass_only).write(frame.keep_first_pass_only);
+        std::ptr::addr_of_mut!((*out).record_first_pass_only).write(frame.record_first_pass_only);
     }
 }
 

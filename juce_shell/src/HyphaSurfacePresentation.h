@@ -10,18 +10,33 @@
 
 namespace hypha::surface_presentation
 {
-// TRACK, 2MIX and REFERENCE share the header, separate from the four measurement tabs.
+// TRACK, 2MIX and REFERENCE share the header, separate from the measurement tabs.
 constexpr std::array measurementDomains { observatory::Domain::level, observatory::Domain::time,
-                                        observatory::Domain::frequency, observatory::Domain::space };
-constexpr std::array measurementLabels { "LEVEL", "TIME", "FREQ", "SPACE" };
+                                        observatory::Domain::frequency, observatory::Domain::space, observatory::Domain::measure };
+constexpr std::array measurementLabels { "LEVEL", "TIME", "FREQ", "SPACE", "MEASURE" };
 constexpr std::array<observatory::Rect, 3> headerSelectors (observatory::Rect slot,
-    observatory::Density density, int trackWidth, int twoMixWidth, int referenceWidth) noexcept
+    observatory::Density density, int trackWidth, int twoMixWidth, int referenceWidth,
+    int shortReferenceWidth = 0) noexcept
 {
-    const int gap = density == observatory::Density::compact ? 1 : 4;
+    const int width = std::max (0, slot.width);
+    const int gap = std::min (density == observatory::Density::compact ? 1 : 4, width / 5);
+    const int available = width - 2 * gap;
+    const int shortRef = std::min (referenceWidth, shortReferenceWidth);
+    // Most headers keep exactly the previous layout. When the resolved
+    // font needs more than this strip can supply, protect the connection
+    // and title slots and keep proportional hit targets in the strip.
+    if (trackWidth + twoMixWidth + shortRef > available)
+    {
+        const int refMinimum = std::min (shortRef, available / 3);
+        const int remaining = available - refMinimum;
+        const int requested = trackWidth + twoMixWidth;
+        trackWidth = requested > 0 ? (trackWidth * remaining) / requested : 0;
+        twoMixWidth = remaining - trackWidth;
+    }
     return { observatory::Rect { slot.x, slot.y, trackWidth, slot.height },
              observatory::Rect { slot.x + trackWidth + gap, slot.y, twoMixWidth, slot.height },
              observatory::Rect { slot.x + trackWidth + twoMixWidth + 2 * gap,
-                 slot.y, std::min (referenceWidth, slot.width - trackWidth - twoMixWidth - 2 * gap), slot.height } };
+                 slot.y, std::min (referenceWidth, available - trackWidth - twoMixWidth), slot.height } };
 }
 
 enum class Id
@@ -35,6 +50,7 @@ enum class Id
     spectrum,
     psb,
     space,
+    measure,
     reference,
     referenceAccess,
     localBlind,
@@ -60,6 +76,7 @@ constexpr std::array descriptors {
     Descriptor { Id::spectrum, "FREQ", typography::Composition::visualization },
     Descriptor { Id::psb, "PSB", typography::Composition::visualization },
     Descriptor { Id::space, "SPACE", typography::Composition::visualization },
+    Descriptor { Id::measure, "MEASURE", typography::Composition::visualization },
     Descriptor { Id::reference, "REF", typography::Composition::information },
     Descriptor { Id::referenceAccess, "REFERENCE ACCESS", typography::Composition::information },
     Descriptor { Id::localBlind, "PRE / POST BLIND", typography::Composition::information },
@@ -97,6 +114,7 @@ constexpr Id forDomain (observatory::Domain domain,
         case Domain::time: return forTimePage (timePage);
         case Domain::frequency: return Id::spectrum;
         case Domain::space: return Id::space;
+        case Domain::measure: return Id::measure;
         case Domain::reference: return Id::reference;
     }
     return Id::level;

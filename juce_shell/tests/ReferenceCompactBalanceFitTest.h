@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "ReferenceOverlayTest.h"
 #include "../src/HyphaReferenceBlauertZones.h"
 #include "../src/HyphaFooterNoticeFont.h"
@@ -7,6 +8,22 @@
 
 namespace hypha::tests::reference_overlay
 {
+// At 150% the chart is titled BALANCE and ONE / ALL are actual controls, not part of the title.
+inline bool chartFirstBalanceModeVisible (reference_ui::Component& panel, bool all)
+{
+    auto* mode = panel.findChildWithID ("reference-overlay");
+    auto* one = mode == nullptr ? nullptr : dynamic_cast<juce::Button*> (mode->findChildWithID ("reference-overlay-one"));
+    auto* every = mode == nullptr ? nullptr : dynamic_cast<juce::Button*> (mode->findChildWithID ("reference-overlay-all"));
+    if (mode == nullptr || one == nullptr || every == nullptr
+        || ! mode->isVisible() || ! one->isVisible() || ! every->isVisible()
+        || one->getToggleState() != ! all || every->getToggleState() != all) return false;
+    const auto oneBounds = panel.getLocalArea (one, one->getLocalBounds());
+    const auto allBounds = panel.getLocalArea (every, every->getLocalBounds());
+    const auto frame = panel.observationWindowBounds();
+    return ! frame.isEmpty() && ! oneBounds.isEmpty() && ! allBounds.isEmpty()
+         && frame.getY() >= juce::jmax (oneBounds.getBottom(), allBounds.getBottom());
+}
+
 // Produce an actually wrapped, local-only notification in either language and at either width.
 inline juce::String twoLineNotice (presentation::Context context, int width)
 {
@@ -36,7 +53,8 @@ inline void verifyWrappedBalanceNotice()
     for (const bool all : { false, true })
     {
         const i18n::ScopedLanguage scoped (language);
-        observatory::View shell (observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize (width, width * 2 / 3); shell.setDomain (observatory::Domain::reference);
         shell.setExternalAnalysisBodyActive (true);
         const auto context = presentation::forEditor (width, width * 2 / 3);
@@ -57,10 +75,15 @@ inline void verifyWrappedBalanceNotice()
         panel.setBounds (shell.analysisBodyBounds());
         juce::Image image (juce::Image::ARGB, width, width * 2 / 3, true);
         juce::Graphics g (image); text_style::ShownTextLog log; shell.paintEntireComponent (g, true);
-        const auto caption = log.texts().indexOf (text_style::shownText (all ? "BALANCE / ALL" : "BALANCE / ONE"));
+        const bool chartFirst = width == 450;
+        const auto caption = log.texts().indexOf (text_style::shownText (chartFirst ? "BALANCE" : all ? "BALANCE / ALL" : "BALANCE / ONE"));
         const auto tag = juce::String (width) + "-wrapped-" + juce::String (count) + (all ? "-all" : "-one")
                        + (language == i18n::Language::japanese ? "-ja" : "-en");
         require (caption >= 0, "two-line notice keeps the B chart: " + tag);
+        if (chartFirst)
+            require (chartFirstBalanceModeVisible (panel, all) && panel.observationWindowBounds().getHeight() >= 96,
+                     "150% with two notice lines keeps the real ONE/ALL choice and the 96px B frame: " + tag
+                     + " (" + juce::String (panel.observationWindowBounds().getHeight()) + " px)");
         const auto title = log.areas()[static_cast<size_t> (caption)];
         const auto bottom = panel.footerStatusStrip().isVisible() ? panel.footerStatusStrip().getY() : panel.panelArea().getBottom();
         require (bottom - title.getBottom() >= 16.0f, "two-line notice keeps the B plot height: " + tag);
@@ -212,6 +235,22 @@ inline void verifyCompactBalanceBlauertReading()
                 require (areas[static_cast<size_t> (index)].getY() >= areas[static_cast<size_t> (blauert)].getBottom()
                              && chart.expanded (0.5f).contains (areas[static_cast<size_t> (index)]),
                          "hover readings are visible on their own row below Blauert");
+        // Every curve is flat: between the sentence and the frequency figures, only a band tells 350 Hz from 600 Hz.
+        const auto banded = [&]
+        {
+            juce::Image plain (juce::Image::ARGB, 300, 120, true);
+            juce::Graphics painted (plain);
+            state.chartPointer = { -1.0f, -1.0f };
+            reference_ui::paintCompactBalanceChart (painted, chart, state, context);
+            const auto at = [&] (double hz, int y) { return plain.getPixelAt (juce::roundToInt (chart.getX()
+                + static_cast<float> (std::log (hz / 20.0) / std::log (1000.0)) * chart.getWidth()), y); };
+            for (int y = juce::roundToInt (chart.getY()) + 16; y < juce::roundToInt (chart.getBottom()) - 15; ++y)
+                if (at (350.0, y) != at (600.0, y)) return true;
+            return false;
+        };
+        require (banded(), "the compared bands lie under the curves while the sentence names them");
+        std::fill (state.songFacts.front().medianDb.begin(), state.songFacts.front().medianDb.end(), -120.0f);
+        require (! banded(), "without that sentence no unexplained block is left");
     }
 }
 
@@ -273,7 +312,8 @@ inline void verifyCompactBalanceFit()
                     for (const bool all : { false, true })
                     {
                         const i18n::ScopedLanguage scoped (language);
-                        observatory::View shell (observatory::Role::post);
+                        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+                        auto& shell = *shellHeap;
                         shell.setSize (width, width * 2 / 3);
                         shell.setDomain (observatory::Domain::reference);
                         shell.setExternalAnalysisBodyActive (true);
@@ -350,8 +390,11 @@ inline void verifyCompactBalanceFit()
                                          + " detail " + (details ? panel.getLocalArea (details, details->getLocalBounds()).toString() : "missing"));
                             }
                             const auto closeText = text_style::shownText (width == 300 ? "CLOSE DETAILS FOR CHART" : "CLOSE DETAILS TO SEE BALANCE");
-                            const auto caption = text_style::shownText (all ? "BALANCE / ALL" : "BALANCE / ONE");
+                            const bool chartFirst = width == 450;
+                            const auto caption = text_style::shownText (chartFirst ? "BALANCE" : all ? "BALANCE / ALL" : "BALANCE / ONE");
                             const int captionIndex = log.texts().indexOf (caption);
+                            if (chartFirst && (! chartFirstBalanceModeVisible (panel, all) || captionIndex < 0))
+                                failures.add (tag + (opened ? " open" : " closed") + " missing B chart or active ONE/ALL");
                             if (! opened)
                             {
                                 if (captionIndex < 0 || log.texts().contains (closeText)) failures.add (tag + " missing closed chart");
@@ -362,6 +405,9 @@ inline void verifyCompactBalanceFit()
                                     const auto bottom = panel.footerStatusStrip().isVisible() ? status.getY() : panel.panelArea().getBottom();
                                     if (title.isEmpty() || bottom - title.getBottom() < 16.0f)
                                         failures.add (tag + " chart plot below minimum");
+                                    if (chartFirst && panel.observationWindowBounds().getHeight() < 96)
+                                        failures.add (tag + " B frame below 96 px: "
+                                                      + juce::String (panel.observationWindowBounds().getHeight()));
                                 }
                             }
                             else if (log.texts().contains (closeText) && captionIndex >= 0)
@@ -387,7 +433,8 @@ inline void verifyCompactBalanceFit()
                         }
                     }
     {
-        observatory::View shell (observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize (300, 200); shell.setDomain (observatory::Domain::reference);
         shell.setCompactReferenceNotices (true);
         shell.setFeedback ("Measurements saved; waiting for Kirin OS audio (auto link)");
@@ -402,7 +449,8 @@ inline void verifyCompactBalanceFit()
                  "a closed target panel never asks to close details");
     }
     {
-        observatory::View shell (observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize (300, 200); shell.setDomain (observatory::Domain::reference);
         shell.setCompactReferenceNotices (true);
         reference_ui::Component panel;
@@ -441,7 +489,7 @@ inline void verifyCompactBalanceFit()
         shell.setFeedback ({});
         require (shell.feedback().isEmpty(), "compact Reference keeps routine states such as WAITING quiet");
         shell.setMeasurementFormatHeld (true); shell.setFeedback ({});
-        require (shell.feedback() == "FORMAT HELD / STOP KEEP", "a state the user must act on stays visible at 100%");
+        require (shell.feedback() == "FORMAT HELD / STOP RECORD", "a state the user must act on stays visible at 100%");
         shell.setMeasurementFormatHeld (false); shell.setFeedback ({});
         require (shell.feedback().isEmpty(), "the held state leaves with its cause");
     }

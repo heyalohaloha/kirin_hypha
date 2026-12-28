@@ -25,6 +25,20 @@ inline void verifyListenFromKeys()
     };
     const auto shift = juce::ModifierKeys::shiftModifier;
     r.advance (0.2);
+    const auto staleEntry = [&]
+    {
+        auto footer = r.view().liveCompareFooter();
+        footer.entryEnabled = false;
+        r.view().setLiveCompareFooter (footer);
+        require (! r.view().liveCompareFooter().entryEnabled && r.post->liveCompareSupported()
+                 && r.post->liveCompareAdmission (false) == live_compare::StartResult::started,
+                 "POST is ready before the next footer update");
+    };
+    staleEntry();
+    require (press ('W') && ! r.post->candidateCompareActive()
+             && (r.editor.get()->*shortcutMember (ShortcutToastText {})) == "A/B: add PRE2 between A and B",
+             "W reaches the candidate list with only the paired PRE present");
+    staleEntry();
     require (press ('Q') && r.post->liveCompareStatus().active, "Q starts LISTEN");
     r.expectOrdinaryAudio = false;
     r.advance (0.6);
@@ -61,6 +75,18 @@ inline void verifyListenFromKeys()
     const auto ended = r.post->liveCompareStatus();
     require (! ended.active || ended.finishing, "T ends LISTEN");
     r.advance (0.3);
+    // Keep the previous paint stale through a real key event, with no modal dialog in front.
+    r.editor->grabKeyboardFocus();
+    r.view().setLocalBlindEntryEnabled (false);
+    require (r.post->localBlindProductSupported() && ! r.view().localBlindEntryAvailable()
+             && r.post->liveBlindStatus().stage == live_compare::BlindStage::idle,
+             "the paired POST is ready before the next view update");
+    require (press ('E') && r.post->liveBlindStatus().stage != live_compare::BlindStage::idle,
+             "one E delivered by the peer starts Blind despite the previous paint");
+    require (press ('T'), "T reaches the preparation screen");
+    r.advance (0.6);
+    require (r.post->liveBlindStatus().stage == live_compare::BlindStage::idle,
+             "the same window can end the trial from the keyboard");
     window.clearContentComponent();
 }
 }

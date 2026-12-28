@@ -193,10 +193,19 @@ void verifyStopDuringPreparation (const juce::File& sandbox)
     rig.playing = false;
     rig.drive ([&] { return rig.blockIs ({}); }, "stopping returns the output to A");
     audition::release (audition::holdVerification);
-    rig.drive ([&] { return rig.controller.snapshot().referenceReady || rig.bRuntime().snapshot().state == hypha::reference_audition::RuntimeState::ready; },
-               "the chosen song finishes preparing while stopped");
+    const auto wanted = rig.bRuntime().requestedGeneration();
+    rig.drive ([&] {
+        const auto selected = rig.bRuntime().snapshot();
+        require (rig.blockIs ({}), "the stopped switch keeps every sample on A");
+        return selected.selectionGeneration == wanted && selected.state == audition::RuntimeState::ready
+            && selected.presetId + "/" + selected.checkId + "/" + selected.candidateId == rig.id (1);
+    }, "the chosen song finishes preparing while stopped");
     rig.playing = true;
     rig.drive ([&] { return rig.blockIs (songLevel (1)); }, "the chosen song plays at its own MATCH after the stop");
+    const auto heard = rig.controller.snapshot();
+    require (heard.renderedComparisonSlot == 3 && heard.audibleSongId == rig.id (1)
+                 && heard.referenceSelection && std::abs (heard.referenceSelection->appliedGainDb - 2.0) < 1.0e-6,
+             "PLAYING and the displayed gain agree with the resumed stereo samples");
 }
 
 // 新しい MATCH を作れない曲は渡さない。旧曲を保ち、理由を言い、別の曲を押せば替わる。
@@ -238,6 +247,44 @@ void verifyPreloadedPress (const juce::File& sandbox)
 }
 
 // 準備の途中で A を押したら、準備が終わっても鳴らない。選択は残り、押せば新しい MATCH で鳴る。
+// The 5 ms in which one song gives way to the next, in blocks shorter than that. macOS refuses the song going out
+// and the user presses a third song: nothing of the song going out is left in the very next block.
+void verifyRefusedOutgoingSongEnds (const juce::File& sandbox)
+{
+    for (const bool refused : { false, true })
+    {
+        const auto root = sandbox.getChildFile (refused ? "b-switch-outgoing-refused" : "b-switch-outgoing");
+        reference_switch_fixture::createLibrary (root);
+        Rig rig (root, "b-switch-outgoing");
+        rig.start();
+        const auto first = rig.bRuntime().visualBinding().source;
+        require (first != nullptr, "the first song is published");
+        rig.block.setSize (2, 32);
+        // Song 0 is the same on both channels, song 1 the exact opposite: their sum is what is left of song 0.
+        const auto firstSongLeft = [&] {
+            float most = 0.0f;
+            for (int n = 0; n < rig.block.getNumSamples(); ++n)
+                most = std::max (most, std::abs (rig.block.getSample (0, n) + rig.block.getSample (1, n)));
+            return most;
+        };
+        const auto whole = static_cast<float> (songLevel (0).left + songLevel (0).right);
+        rig.drive ([&] { return rig.blockIs (songLevel (0)); }, "the first song goes on in short blocks");
+        require (rig.press (1), "the second song is pressed");
+        rig.drive ([&] { return firstSongLeft() < whole * 0.98f; }, "the first song starts to give way");
+        require (firstSongLeft() > whole * 0.5f, "and most of it is still there");
+        if (refused)
+        {
+            revision::service().watch (*first)->confirmUnavailable (ref::sourceReadBlocked);
+        }
+        require (rig.press (2), "the third song is pressed before the change is over");
+        rig.host();
+        if (refused) require (firstSongLeft() < 1.0e-4f, "nothing of the refused song is left in the next block");
+        else require (firstSongLeft() > whole * 0.1f, "positive control: without a refusal it goes on fading in that block");
+        if (refused) revision::service().watch (*first)->unavailable.store (0, std::memory_order_release);
+        rig.drive ([&] { return rig.blockIs (songLevel (2)); }, "the third song plays");
+    }
+}
+
 void verifyReturnDuringPreparation (const juce::File& sandbox)
 {
     const auto root = sandbox.getChildFile ("b-switch-return");
@@ -352,6 +399,7 @@ void runReferenceBSwitchTests (const juce::File& sandbox)
     verifyStopDuringPreparation (sandbox);
     verifyMissingLevelKeepsOldSong (sandbox);
     verifyPreloadedPress (sandbox);
+    verifyRefusedOutgoingSongEnds (sandbox);
     verifyReturnDuringPreparation (sandbox);
     verifyStalledCallbackNeverMixesSongs (sandbox);
     std::cout << "Reference B switch fixture: PASS\n";

@@ -1,4 +1,5 @@
 use super::*;
+use std::fs::File;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 fn isolated_root() -> PathBuf {
@@ -422,4 +423,39 @@ fn same_engine_can_advance_claim_while_old_and_new_markers_overlap() {
         read_pair_claim(&root, current_host_process_id(), "pre-a"),
         Some(current)
     );
+}
+
+#[test]
+fn own_v2_claim_waiting_for_a_newer_timestamp_is_not_a_rival() {
+    let root = isolated_root();
+    let pair_owner = crate::PairOwnershipLease::new();
+    let instance_dir = root.join("project-a").join("post-a");
+    let published = pair_owner
+        .commit_binding(Some(&instance_dir), Some("pre-a"), 1.0, || {
+            Some(
+                publish_pair_claim(
+                    &root,
+                    "pre-a",
+                    "project-a",
+                    "post-a",
+                    pair_owner.owner_id(),
+                    current_host_process_id(),
+                    1.0,
+                )
+                .unwrap(),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(published, PublishPairClaimOutcome::Published);
+    // Reselect moved the local timestamp to 2.0 while the published claim still says 1.0.
+    let mine = pair_owner.owner_id();
+    for (post, owner, rival) in [
+        ("post-a", mine, false),
+        ("post-a", "rival-engine", true),
+        ("post-b", mine, true),
+    ] {
+        let seen = live_claim_owned_by_other(&root, "pre-a", "project-a", post, owner, 2.0);
+        assert_eq!(seen, rival, "{post} {owner}");
+    }
 }

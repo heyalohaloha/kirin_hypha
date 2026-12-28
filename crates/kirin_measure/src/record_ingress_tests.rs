@@ -122,7 +122,7 @@ fn rearm_is_rejected_until_previous_generation_is_drained() {
 }
 
 #[test]
-fn completed_generation_releases_the_control_spool_before_the_next_keep() {
+fn completed_generation_releases_the_control_spool_before_the_next_record() {
     let ingress = RecordIngress::new(16);
     assert!(ingress.prepare_for_generation(1));
     // SAFETY: test owns the single Audio producer.
@@ -162,7 +162,7 @@ fn premature_drain_ack_keeps_the_generation_and_spool_owned() {
 }
 
 #[test]
-fn failed_generation_is_terminal_and_does_not_poison_the_next_keep() {
+fn failed_generation_is_terminal_and_does_not_poison_the_next_record() {
     let ingress = RecordIngress::new(16);
     assert!(ingress.prepare_for_generation(7));
     // SAFETY: test owns the single Audio producer.
@@ -174,7 +174,7 @@ fn failed_generation_is_terminal_and_does_not_poison_the_next_keep() {
     drop(consumer);
     assert!(
         ingress.prepare_for_generation(8),
-        "one unavailable TRACE must not disable every later explicit Keep"
+        "one unavailable TRACE must not disable every later explicit Record"
     );
 }
 
@@ -218,7 +218,7 @@ fn measure_restart_retires_only_an_exact_entered_and_closed_generation() {
     );
     assert!(
         ingress.prepare_for_generation(2),
-        "a generation already entered and closed while Measure was down must not block Keep 2"
+        "a generation already entered and closed while Measure was down must not block Record 2"
     );
 }
 
@@ -348,7 +348,7 @@ fn next_generation_clears_a_late_restart_marker_for_the_drained_generation() {
     assert_eq!(
         ingress.reconcile_after_measure_restart(record_observation(true, 8, true)),
         RecordIngressRestartOutcome::None,
-        "a proven-drained restart marker must never leak into Keep 8"
+        "a proven-drained restart marker must never leak into Record 8"
     );
 }
 
@@ -383,7 +383,7 @@ fn actual_record_state_machine_stop_after_watchdog_snapshot_retires_exact_genera
 }
 
 #[test]
-fn retired_restart_generation_cannot_leak_queued_samples_into_keep_two() {
+fn retired_restart_generation_cannot_leak_queued_samples_into_record_two() {
     let ingress = RecordIngress::new(16);
     assert!(ingress.prepare_for_generation(7));
     // SAFETY: this test is the sole Audio Thread owner.
@@ -407,7 +407,7 @@ fn retired_restart_generation_cannot_leak_queued_samples_into_keep_two() {
     assert_eq!(
         next_consumer.slots(),
         0,
-        "Keep 2 must begin on a physically fresh Record lane"
+        "Record 2 must begin on a physically fresh Record lane"
     );
 }
 

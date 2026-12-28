@@ -23,8 +23,9 @@ extern "C" {
  * 5 = B-962（KirinMeterHistoryEntry の clip_event_count 同上 + measurement_epoch）.
  * 6 = B-981（Observatory comparison state/reason/generation/identity）.
  * 7 = KirinMeterHistoryEntry の最後の range が PLR から PSR に変わった（大きさと offset は同じ）.
- * 8 = KirinMeterSession の末尾に song_psr（frame の delta 以降の offset が動く）. */
-#define KIRIN_ABI_REVISION 8u
+ * 8 = KirinMeterSession の末尾に song_psr（frame の delta 以降の offset が動く）.
+ * 9 = KirinMeterSession の末尾に停止中の端（tail_*）（frame の delta 以降の offset が動く）. */
+#define KIRIN_ABI_REVISION 9u
 
 typedef struct {
   uint32_t revision;                  /* KIRIN_ABI_REVISION */

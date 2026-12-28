@@ -20,7 +20,11 @@ pub(super) fn summary(source: &str) -> (Vec<(String, bool)>, Vec<String>) {
 fn every_shipping_c_abi_entry_runs_entirely_inside_catch_unwind() {
     let root = root();
     let cmake = std::fs::read_to_string(root.join("juce_shell/CMakeLists.txt")).expect("CMake");
-    assert!(cmake.contains("build --release -p kirin_hypha_ffi"));
+    // The shipping Rust archive build lives in cmake/RustArchive.cmake, included by CMakeLists.txt.
+    let archive = std::fs::read_to_string(root.join("juce_shell/cmake/RustArchive.cmake"))
+        .expect("Rust archive CMake");
+    assert!(cmake.contains("include(cmake/RustArchive.cmake)"));
+    assert!(archive.contains("build --release -p kirin_hypha_ffi"));
     let metadata = workspace_metadata(root);
     let crates = shipping_crates(&metadata).unwrap();
     for name in ["kirin_hypha_ffi", "kirin_measure"] {

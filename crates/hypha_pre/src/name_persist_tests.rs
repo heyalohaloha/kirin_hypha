@@ -2,6 +2,19 @@ use super::{sanitize_name, HyphaPreParams};
 use nih_plug::prelude::Params;
 
 #[test]
+fn restore_then_gui_name_survives_reactivation() {
+    let params = HyphaPreParams::default();
+    let mut fields = params.serialize_fields();
+    fields.insert("name".into(), "\"mix \"".into());
+    params.deserialize_fields(&fields);
+    params.normalize_restored_name();
+    assert_eq!(params.serialize_fields()["name"], "\"mix\"");
+    *params.name.write().unwrap() = "drums".into();
+    params.normalize_restored_name();
+    assert_eq!(params.serialize_fields()["name"], "\"drums\"");
+}
+
+#[test]
 fn name_roundtrip_empty() {
     let original = "";
     let params = HyphaPreParams::default();

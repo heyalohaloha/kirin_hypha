@@ -23,9 +23,14 @@ const offScreen = [
   /^juce_shell\/src\/HyphaUpdateContract\.h$/,
   /^juce_shell\/src\/PluginProcessorValidation\.cpp$/,
   /^juce_shell\/src\/CaptureWorkAttachment\.cpp$/,
+  /^juce_shell\/src\/HostExecutableIdentity\.(cpp|h)$/,
   /^juce_shell\/src\/appearance\//,
   /^juce_shell\/src\/update\//,
   /^juce_shell\/src\/local_blind\//,
+  // Standalone test messages go only to its test process, never a picker/UI.
+  /^juce_shell\/tools\/app_compare_mac\/HelperCaptureQueueTest\.cpp$/,
+  // U07Q: certification-only build (KIRIN_HYPHA_U07Q=ON), never distributed; evidence JSON values.
+  /^juce_shell\/src\/u07q\//,
   /^juce_shell\/src\/reference_audition\/(?!ReferenceComparisonController\.cpp|ReferenceRuntimeV2Workspace\.cpp)/,
   /^juce_shell\/src\/pre_display\/(?!PreDisplayProjection\.cpp)/,
 ];
@@ -103,20 +108,36 @@ export function literals(source) {
   return found;
 }
 
+// The entries of one catalog source, in their order.
+function catalogPairs(source, file) {
+  // A comment inside an entry's braces must not hide the entry.
+  const code = source.replace(/("(?:[^"\\\n]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (match, text) => text ?? '');
+  const joined = group => [...group.matchAll(/(?:u8)?"((?:[^"\\]|\\.)*)"/g)].map(part => literalText(part[1])).join('');
+  return [...code.matchAll(/\{\s*((?:(?:u8)?"(?:[^"\\]|\\.)*"\s*)+),\s*((?:(?:u8)?"(?:[^"\\]|\\.)*"\s*)+)\}/g)]
+    .map(match => ({ file, english: joined(match[1]), japanese: joined(match[2]) }));
+}
+
 // The catalog's English: exact entries and the fixed pieces of its patterns.
 export function catalogEnglish(root) {
   const exact = new Set();
   const pieces = [];
   const patterns = [];
   const english = [];
+  const pairs = [];
   const directory = path.join(root, 'juce_shell', 'src');
-  for (const name of fs.readdirSync(directory)) {
-    if (!/^HyphaJapanese[A-Za-z]+\.cpp$/.test(name)) continue;
+  const roots = fs.readdirSync(directory).filter(name => /^HyphaJapanese[A-Za-z]+\.cpp$/.test(name));
+  const seen = new Set();
+  for (let i = 0; i < roots.length; ++i) {
+    const name = roots[i];
+    if (seen.has(name)) continue;
+    seen.add(name);
     const source = fs.readFileSync(path.join(directory, name), 'utf8');
-    for (const match of source.matchAll(/\{\s*((?:(?:u8)?"(?:[^"\\]|\\.)*"\s*)+),\s*(?:(?:u8)?"(?:[^"\\]|\\.)*"\s*)+\}/g)) {
-      const entry = [...match[1].matchAll(/(?:u8)?"((?:[^"\\]|\\.)*)"/g)]
-        .map(part => unescape(part[1])).join('');
+    for (const m of source.matchAll(/^\s*#include\s+"(HyphaJapanese[A-Za-z]+Entries\.h)"/gm))
+      roots.push(m[1]);
+    for (const pair of catalogPairs(source, name)) {
+      const entry = pair.english;
       english.push(entry);
+      pairs.push(pair);
       if (/%[1-3]/.test(entry)) {
         patterns.push(new RegExp('^' + entry.split(/%[1-3]/)
           .map(piece => piece.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('(.+)') + '$', 's'));
@@ -127,7 +148,55 @@ export function catalogEnglish(root) {
       }
     }
   }
-  return { exact, pieces, patterns, english };
+  return { exact, pieces, patterns, english, pairs };
+}
+
+// A value the English carries (%1 to %3) is carried by the Japanese, and the other way round: a
+// missing one drops the value from the screen, an extra one is drawn as written.
+export function findPlaceholderMismatches(root) {
+  return catalogEnglish(root).pairs.filter(({ english, japanese }) =>
+    ['%1', '%2', '%3'].some(slot => english.includes(slot) !== japanese.includes(slot)));
+}
+
+// The screen takes the first pattern that fits, in the order of HyphaJapaneseCatalog.h. An entry whose
+// own English is taken by an earlier, broader one is drawn half translated ("Play the DAW and %1"
+// before "Play the DAW and the app, then press %1"). matchPattern in HyphaLanguage.cpp is the same rule.
+export function findUnreachablePatterns(root) {
+  const directory = path.join(root, 'juce_shell', 'src');
+  const read = name => fs.readFileSync(path.join(directory, name), 'utf8');
+  const order = /return \{([^}]*)\}/.exec(read('HyphaJapaneseCatalog.h'))?.[1].match(/\w+Section/g) ?? [];
+  const files = fs.readdirSync(directory).filter(name => /^HyphaJapanese[A-Za-z]+\.cpp$/.test(name))
+    .map(name => ({ name, at: order.indexOf(/\bSection (\w+Section)\s*\(/.exec(read(name))?.[1]) }));
+  if (order.length === 0 || files.some(file => file.at < 0) || files.length !== order.length)
+    throw new Error('HyphaJapaneseCatalog.h: every catalog source has one section in sections()');
+  const inlined = name => read(name).replace(/^\s*#include\s+"(HyphaJapanese[A-Za-z]+Entries\.h)"/gm,
+    (match, included) => inlined(included));
+  const patterns = files.sort((a, b) => a.at - b.at)
+    .flatMap(file => catalogPairs(inlined(file.name), file.name)).filter(pair => /%[1-3]/.test(pair.english));
+  // What an entry makes of a text, or nothing.
+  const drawn = (entry, text) => {
+    const pieces = entry.english.split(/%[1-3]/);
+    const slots = entry.english.match(/%[1-3]/g);
+    let japanese = entry.japanese;
+    const end = text.length - pieces.at(-1).length;
+    if (!text.startsWith(pieces[0]) || !text.endsWith(pieces.at(-1)) || end <= pieces[0].length) return null;
+    let position = pieces[0].length;
+    for (let index = 1; index < pieces.length; ++index) {
+      const last = index === pieces.length - 1;
+      const valueEnd = last ? end : text.indexOf(pieces[index], position + 1);
+      // A value is one fact on one line; a text of several facts goes on to the next pattern.
+      if (valueEnd <= position || valueEnd > end || /\n| [/·] /.test(text.slice(position, valueEnd))) return null;
+      japanese = japanese.replaceAll(slots[index - 1], text.slice(position, valueEnd));
+      position = last ? valueEnd : valueEnd + pieces[index].length;
+    }
+    return position === end ? japanese : null;
+  };
+  return patterns.flatMap(pair => {
+    // One value of its own per slot: an entry that takes the arguments in another order draws another text.
+    const text = pair.english.replace(/%[1-3]/g, slot => `7${slot[1]}`);
+    const taker = patterns.find(other => drawn(other, text) !== null);
+    return taker && drawn(taker, text) === drawn(pair, text) ? [] : [{ ...pair, taker: taker?.english }];
+  });
 }
 
 export function looksLikeProse(text) {
@@ -166,7 +235,7 @@ export function readKept(root) {
   return kept;
 }
 
-// The text of every string literal in the screen sources and in the Rust engine, whose Keep,
+// The text of every string literal in the screen sources and in the Rust engine, whose Record,
 // Record and Mark notices reach the screen too.
 function allLiteralText(root) {
   const texts = [];
@@ -212,10 +281,45 @@ export function findStale(root) {
   return stale;
 }
 
+// English-only prose in a known two-language presentation is covered only if
+// that exact reason still has a Japanese catalog key and the caller still splits the locale.
+function splitSignalText(root, relative, literal, exact) {
+  if (relative !== 'juce_shell/src/measure/SignalTerminalStatus.h'
+      || !literal.text.startsWith('Partial result: ')) return false;
+  const branch = /if \(key == "(PARTIAL [A-Z ]+)"\) return\s*$/.exec(literal.context);
+  if (!branch || !exact.has(branch[1])) return false;
+  const painter = path.join(root, 'juce_shell/src/measure/SignalPlanPainter.cpp');
+  if (!fs.existsSync(painter)) return false;
+  const source = fs.readFileSync(painter, 'utf8');
+  return /^\s*const auto terminalText = japanese \? terminalReason : signalTerminalEnglishText \(terminalReason\);/m.test(source)
+      && /i18n::tr \(juce::String::fromUTF8 \(terminalText\.data\(\), static_cast<int> \(terminalText\.size\(\)\)\)\)/.test(source);
+}
+function internalReaperReason(relative, literal) {
+  if (literal.text !== 'BLOCKED REAPER FAMILY') return false;
+  return (relative === 'juce_shell/src/measure/MeasureLayout.h' && /if \(code ==\s*$/.test(literal.context))
+    || (relative === 'juce_shell/src/signal/ProductBlockMessage.h'
+        && /(?:reaperAuDeviceBufferNotice|reaperVst3DisplayName)[\s\S]*\breturn\s*$/.test(literal.context));
+}
+// Fixed sink-specific diagnostics, not locale exceptions for UI.
+// The same words in any other source or presentation still require Japanese.
+function internalDiagnostic(relative, literal) {
+  return (relative === 'juce_shell/src/signal/ProductAdmissionDiag.cpp'
+      && literal.text === '\tSIGNAL_WAIT\tside=' && /(?:\brow <<|toISO8601 \(true\)\s*<<)[^;]*$/s.test(literal.context))
+    || (relative === 'juce_shell/tools/app_compare_mac/HelperProductAppReceiver.h'
+      && literal.text === 'Hypha APP comparison' && /\bbeginActivityWithOptions:[^;]*\breason\s*:\s*@\s*$/.test(literal.context))
+    || (relative === 'juce_shell/src/app_compare/PostHelperMacLaunch.cpp'
+      && literal.text === 'Hypha APP qos=%d parent snd/rcv=%d/%d child snd/rcv=%d/%d bytes\n'
+      && /\bstd::fprintf\s*\(\s*stderr\s*,\s*$/.test(literal.context));
+}
 export function findUntranslated(root) {
   const catalog = catalogEnglish(root);
   const kept = readKept(root);
   const findings = [];
+  const pickerStrings = path.join(root,'juce_shell/tools/app_compare_mac/ja.lproj/Localizable.strings');
+  const pickerJapanese = new Set(fs.existsSync(pickerStrings)
+    ? [...fs.readFileSync(pickerStrings,'utf8').matchAll(/^"([^"\n]+)"\s*=\s*"([^"\n]+)";/gm)]
+        .filter(([,en,ja]) => ja.trim() && en !== ja && /[ぁ-んァ-ン一-龠]/u.test(ja)).map(([,en]) => en)
+    : []);
   const visit = (absolute, relative) => {
     for (const entry of fs.readdirSync(absolute, { withFileTypes: true })) {
       const childAbsolute = path.join(absolute, entry.name);
@@ -227,7 +331,11 @@ export function findUntranslated(root) {
         if (/(?:static_assert|jassert|#include|Thread\s*\(|getChildFile|getEnvironmentVariable)\s*\(?\s*[^;]*$/
               .test(literal.context.split('\n').pop()))
           continue;
-        if (!looksLikeProse(literal.text) || covered(literal.text, catalog, kept)) continue;
+        if (childRelative.startsWith('juce_shell/tools/app_compare_mac/')
+            && literal.context.match(/NSLocalizedString\s*\(\s*@$/) && pickerJapanese.has(literal.text)) continue;
+        if (!looksLikeProse(literal.text) || covered(literal.text, catalog, kept)
+            || splitSignalText(root, childRelative, literal, catalog.exact)
+            || internalReaperReason(childRelative, literal) || internalDiagnostic(childRelative, literal)) continue;
         findings.push({ path: childRelative, line: literal.line, text: literal.text });
       }
     }
@@ -242,7 +350,9 @@ function main() {
   const root = process.argv[2] ? path.resolve(process.argv[2]) : path.resolve(directory, '..');
   const findings = findUntranslated(root);
   const stale = findStale(root);
-  if (findings.length === 0 && stale.length === 0) {
+  const mismatched = findPlaceholderMismatches(root);
+  const unreachable = findUnreachablePatterns(root);
+  if (findings.length === 0 && stale.length === 0 && mismatched.length === 0 && unreachable.length === 0) {
     console.log('screen text contract: PASS (every screen sentence has Japanese or a kept reason)');
     return;
   }
@@ -251,6 +361,10 @@ function main() {
     console.error(`- ${finding.path}:${finding.line}: no Japanese for ${JSON.stringify(finding.text)}`);
   for (const entry of stale)
     console.error(`- ${entry.kind} entry no longer in the source: ${JSON.stringify(entry.english)}`);
+  for (const pair of mismatched)
+    console.error(`- ${pair.file}: %1 to %3 differ: ${JSON.stringify(pair.english)} -> ${JSON.stringify(pair.japanese)}`);
+  for (const pair of unreachable)
+    console.error(`- ${pair.file}: an earlier entry takes it: ${JSON.stringify(pair.english)} <- ${JSON.stringify(pair.taker)}`);
   process.exitCode = 1;
 }
 

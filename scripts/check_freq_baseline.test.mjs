@@ -36,3 +36,12 @@ test('missing image fails', () => fixture((a, b) => {
   fs.unlinkSync(path.join(a, '900-ja.png')); assert.throws(() => check(a, b, source));
 }));
 test('short source identity fails', () => fixture((a, b) => assert.throws(() => check(a, b, 'abcdef'))));
+
+import {readFileSync} from "node:fs";
+
+
+test("FREQ restores the chosen view only within a verified channel and observation context", () => {
+    { const x=readFileSync(new URL("../juce_shell/src/PluginProcessorState.cpp",import.meta.url),"utf8"); for (const s of ["freq_display_selection", "freq_single_channel", "monoFallback", "spectrumAverage.set (restoredSpectrumAverage)"]) assert.ok(x.includes(s), s); }
+    { const x=readFileSync(new URL("../juce_shell/src/HyphaSpectrumDeltaSelection.h",import.meta.url),"utf8"); for (const s of ["view.has_data == 0 || view.status != KIRIN_SPECTRUM_ACTIVE", "view.shape_has_energy == 0"]) assert.ok(x.includes(s), s); }
+    { const x=readFileSync(new URL("../juce_shell/src/PluginProcessorFormat.cpp",import.meta.url),"utf8"); for (const s of ["preparedFormat.matches (sampleRate, roles)"]) assert.ok(x.includes(s), s); }
+});

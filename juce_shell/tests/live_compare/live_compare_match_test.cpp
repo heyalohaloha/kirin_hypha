@@ -1,3 +1,4 @@
+#include "../../src/live_compare/NamedMatchDeadline.h"
 #include "../../src/HyphaLiveCompareActionResult.h"
 #include "../../src/live_compare/LiveCompareMatch.h"
 #include "../../src/live_compare/LiveCompareOffset.h"
@@ -95,37 +96,7 @@ struct Pair
 }
 
 
-// Drive only processed audio frames: host speed and wall-clock scheduling do not set the deadline.
-static void freshMatchesAtSupportedRates()
-{
-    bool allReady = true;
-    for (const auto sampleRate : { 48000u, 96000u, 176400u, 192000u })
-        for (const int blockFrames : { 512, 768 })
-        {
-            if (blockFrames == 768 && sampleRate != 192000u) continue;
-            Pair pair (sampleRate, blockFrames);
-            MatchResult result;
-            while (pair.clock + blockFrames <= 4 * sampleRate)
-            {
-                pair.runBlocks (1, 1.0f, 0.5f);
-                // Retry every half second of audio, as preparation does, once history can qualify.
-                if (pair.clock >= 3 * sampleRate
-                    && (pair.clock / (sampleRate / 2) != (pair.clock - blockFrames) / (sampleRate / 2)))
-                {
-                    result = computeMatch (*pair.ring, pair.renderer, sampleRate);
-                    if (result.ok()) break;
-                }
-            }
-            std::printf ("fresh MATCH rate=%u block=%d audio=%.6f failure=%d (%s)\n",
-                         sampleRate, blockFrames, static_cast<double> (pair.clock) / sampleRate,
-                         static_cast<int> (result.failure), result.failure == MatchFailure::overwritten
-                             ? "overwritten" : result.ok() ? "ok" : "not ready");
-            allReady = allReady && result.ok();
-        }
-    std::fflush (stdout);
-    require (allReady, "fresh MATCH is ready within four seconds at every supported rate");
-}
-
+#include "LiveCompareRateReadinessTests.h"
 // Finer probes preserve the normal-rate readiness budget independently of half-second retries.
 static void normalRateReadinessDoesNotGrow()
 {
@@ -314,6 +285,10 @@ static void autoFollowsToTheLimitAndKeepsGoing()
     const auto step = [] (const MatchResult& r, double held, double current)
     { return followStep (r, held, -6.0, -1.0, current, -100.0); };
     require (step (measured (-6.4, -10.0, -1.0), 0.0, -6.0).action == FollowAction::keep, "0.4 dB off stays");
+
+    const auto boundary = step (measured (-6.5, -10.0, -1.0), 0.0, -6.0);
+    require (boundary.action == FollowAction::move && std::fabs (boundary.preGainDb + 6.5) < 1.0e-9,
+             "exactly half a decibel starts a move");
     const auto moved = step (measured (-6.6, -10.0, -1.0), 0.0, -6.0);
     require (moved.action == FollowAction::move && std::fabs (moved.preGainDb + 6.6) < 1.0e-9, "0.6 dB off moves PRE to the match");
     const auto held = step (measured (-6.0, -10.0, -1.0), -3.0, -6.0);
@@ -466,6 +441,12 @@ static void matchesAllProvenPlaybackWithoutChangingLastFour()
 
 #include "live_match_span_incomplete_test.h"
 #include "LiveMatchSpanAuditTest.h"
+
+static_assert (hypha::live_compare::namedMatchWindowOpen (100, 10'000'000'099ull));
+static_assert (!hypha::live_compare::namedMatchWindowOpen (100, 10'000'000'100ull));
+static_assert (!hypha::live_compare::namedMatchWindowOpen (100, 10'000'000'101ull));
+static_assert (!hypha::live_compare::namedMatchWindowOpen (100, 99));
+static_assert (!hypha::live_compare::namedMatchWindowOpen (0, 1));
 
 int main()
 {

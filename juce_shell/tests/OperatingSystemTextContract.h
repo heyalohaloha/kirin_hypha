@@ -2,6 +2,7 @@
 
 #include "../src/HyphaOperatingSystemText.h"
 
+#undef NDEBUG // the checks below must also run in a Release build
 #include <cassert>
 
 // The information menu states the reported OS, never the compatibility value as the installed

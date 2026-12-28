@@ -1,9 +1,9 @@
 #pragma once
 #include "TestProcessorStorage.h"
 // 2026-10-04：300% 以上ではどの画面も同じ説明の行を使い、項目が何で、どう使うかまで言う。
-// 300% 以上の LEVEL・TIME・FREQ・SPACE で項目を指すと、その説明を足元に一行で
+// 300% 以上の LEVEL・TIME・FREQ・SPACE で項目を指すと、その説明を足元に
 // 出す（PluginEditorHelpLine.cpp・HyphaHelpLineBar.h）。図・値・タブの説明は足元の段の全幅に、足元のボタンの説明は左の
-// 状態の所に、両言語で省略せずに収まる。200% 以下は吹き出しのまま、REF の B・C・V も同じ行（REF の説明の文の試験は
+// 状態の所に出し、足りなければ上へ広げて両言語で全部の語を出す（HelpLineWholeTextCheck.h）。200% 以下は吹き出しのまま、REF の B・C・V も同じ行（REF の説明の文の試験は
 // ReferenceHoverHelpTest.h）。
 #include "EditorProductChecks.h"
 #include "ReferenceStatusPlacementCheck.h"
@@ -14,6 +14,7 @@
 #include "../src/HyphaLevelMetricContract.h"
 #include "../src/HyphaLiveCompareRecoveryText.h"
 
+#include <cmath>
 #include <set>
 
 namespace hypha::tests::editor_product
@@ -43,14 +44,14 @@ struct HelpLineTexts
 // Points at every 6 px of the editor the way a pointer does (the component under it sees the move
 // first, so the help that follows the pointer is current) and gathers what the line would show.
 // Returns how many points had a help.
-inline int addPointedHelps (KirinHyphaEditor& editor, HelpLineTexts& texts)
+inline int addPointedHelps (KirinHyphaEditor& editor, HelpLineTexts& texts, int step = 6)
 {
     editor.createComponentSnapshot (editor.getLocalBounds()); // the value tiles note their help as they paint
     const auto source = juce::Desktop::getInstance().getMainMouseSource();
     const auto now = juce::Time::getCurrentTime();
     int pointed = 0;
-    for (int y = 0; y < editor.getHeight(); y += 6)
-        for (int x = 0; x < editor.getWidth(); x += 6)
+    for (int y = 0; y < editor.getHeight(); y += step)
+        for (int x = 0; x < editor.getWidth(); x += step)
         {
             const juce::Point<int> point { x, y };
             if (auto* under = editor.getComponentAt (point); under != nullptr && under != &editor)
@@ -96,9 +97,9 @@ inline void addHelpsBeyondPointing (HelpLineTexts& texts)
                               sharpnessDeltaTooltip(), liveOverviewTooltip(), liveMetricTooltip (0), liveMetricTooltip (1),
                               liveMetricTooltip (2) })
         texts.add (text, true);
-    for (const auto* text : { "RAW: exact POST - PRE spectral difference",
-                              "SHAPE: spectral difference after same-window energy normalization",
-                              "Return to Spectrum", "Show perceptual spectral balance",
+    for (const auto* text : { "RAW: POST - PRE in dB; weak bands are reduced on screen",
+                              "SHAPE: same-window energy is normalized; bands without enough signal are blank",
+                              "Return to Spectrum",
                               "Spectrum: frequency level and difference" })
         texts.add (text, true);
     texts.add (psbOverviewTooltip (true), true);
@@ -117,9 +118,9 @@ inline void addHelpsBeyondPointing (HelpLineTexts& texts)
                                Metric::loudnessRange, Metric::plr, Metric::truePeak, Metric::crest, Metric::psr })
         for (const auto* side : { "POST. ", "PRE. ", "POST minus PRE. " })
             texts.add (juce::String (side) + level_metrics::scopeHelp (metric), true);
-    texts.add ("POST. PSR now: peak minus short-term loudness. SONG: the whole song at its loudest part. Compare PRE and POST.", true);
-    for (const auto* text : { "No active signal.", "Measurement is unavailable.", "Keep is waiting for its pair.", "Keep ready",
-                              "Measurement is active.", "Keep is recording.", "A kept result is available." })
+    for (const auto* side : { "POST. ", "PRE. " }) texts.add (juce::String (side) + "True Peak above loudness, last 3 s", false);
+    for (const auto* text : { "No active signal.", "Measurement stopped. Reload Hypha", "Waiting for the recording pair.", "Ready to record",
+                              "Measurement is active.", "Recording is active.", "A saved result is available." })
         texts.add (text, true);
     for (const auto* text : {
              "Compensation off: enable it (POST)",
@@ -134,12 +135,12 @@ inline void addHelpsBeyondPointing (HelpLineTexts& texts)
              "MATCH is on. Press to turn it off; MATCH again and AUTO are in MENU",
              "MATCH is off: PRE and POST play at their own levels. Press to turn the same MATCH on",
              "MATCH is off: A and B play at their own levels. Press MATCH to turn the same MATCH on",
-             "Match PRE to POST loudness over the latest four seconds", "NOTE requires Kirin OS",
+             "Match PRE to POST loudness over the latest four seconds",
              "Match A to B loudness over the latest four seconds",
              "MATCH is on. Press MATCH to turn it off; MATCH again and AUTO are in MENU",
              "AUTO: A follows B loudness within 0.5 dB, up to 6 dB from your MATCH, lower if the TP ceiling needs it. Press AUTO to turn MATCH off; MATCH again and AUTO are in MENU",
              "MATCH stopped at the true-peak ceiling: A is still quieter than B. Press to turn MATCH off; MATCH again is in MENU",
-             "Finish Keep / Record before PRE / POST Blind", "Match levels and compare while the song plays" })
+             "Finish Record before PRE / POST Blind", "Match levels and compare while the song plays" })
         texts.add (text, false);
     texts.add (juce::String (live_compare_ui::unmeasuredNotice()) + " / " + live_compare_ui::chainDelayNotice(), false);
     texts.add (live_compare_ui::notRemeasuredNotice(), false);
@@ -157,15 +158,118 @@ inline std::pair<int, int> helpLineWidths (observatory::View& view)
     return { footer.getWidth() - 16, status - footer.getX() - 16 };
 }
 
+// Diagnostic only: the product has window zoom presets, not an independent font zoom.
+// Widths beyond 100% at a fixed window are hypothetical probes, never a product pass.
+inline void reportOrdinaryTextFitMatrix()
+{
+    using observatory::Domain;
+    using Page = analysis_navigation::Page;
+    struct Surface { const char* name; Domain domain; Page page; bool textViaMainHelp; };
+    constexpr Surface surfaces[] {
+        { "LEVEL", Domain::level, Page::meters, true }, { "TIME", Domain::time, Page::run, true },
+        { "FREQ", Domain::frequency, Page::spectrum, true }, { "SPACE", Domain::space, Page::meters, true },
+        { "REFERENCE-A-PANEL", Domain::reference, Page::meters, false },
+        { "MEASURE", Domain::measure, Page::meters, true },
+        { "APP-PICKER", Domain::reference, Page::meters, false },
+        { "LISTEN-PAIRED", Domain::level, Page::meters, false },
+        { "BLIND-DIALOG", Domain::level, Page::meters, false },
+        { "SETTINGS-MENU", Domain::level, Page::meters, false },
+        { "STOP-REASON", Domain::measure, Page::meters, false }
+    };
+    juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
+    auto owner = std::make_unique<Processor> (Processor::Role::Post);
+    auto& processor = *owner;
+    hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
+    std::unique_ptr<juce::AudioProcessorEditor> base (processor.createEditorIfNeeded());
+    auto* editor = dynamic_cast<KirinHyphaEditor*> (base.get());
+    auto* view = editor != nullptr ? component<observatory::View> (*editor) : nullptr;
+    require (editor != nullptr && view != nullptr, "matrix uses the normal shipping editor");
+    editor->setVisible (true);
+    auto clean = [] (juce::String value) { return value.replaceCharacters ("\t\n\r", "   ").toStdString(); };
+    std::cout << "surface\twidth\theight\tfont_probe_pct\tlanguage\taperture\tavailable\tneeded\tstatus\ttext\n";
+    for (const auto index : { 0, 2, 3, 4 })
+    {
+        const auto& preset = observatory::sizePresets[static_cast<std::size_t> (index)];
+        editor->setSize (preset.width, preset.height);
+        for (const auto& surface : surfaces)
+        {
+            view->onDomainChange (surface.domain);
+            if (surface.page != Page::meters)
+                (editor->*helpLineMember (HelpLinePage {})) (surface.page);
+            for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+            {
+                const i18n::ScopedLanguage locale (language);
+                (editor->*privateMember (SyncLanguage {})) (true);
+                HelpLineTexts observed;
+                // Below 300% the bubble has a different aperture, and is not measured by this probe.
+                if (surface.textViaMainHelp && index == 4)
+                    addPointedHelps (*editor, observed);
+                const auto [row, status] = helpLineWidths (*view);
+                const auto basic = labelFont (view->presentationContext(), typography::TextRole::unit,
+                                              typography::Composition::information);
+                for (const auto pct : { 100, 200, 300 })
+                {
+                    const auto prefix = [&] {
+                        std::cout << surface.name << '\t' << preset.width << '\t' << preset.height << '\t'
+                                  << pct << '\t' << (language == i18n::Language::japanese ? "ja" : "en") << '\t';
+                    };
+                    if (observed.row.empty() && observed.footer.empty())
+                    {
+                        prefix();
+                        std::cout << "-\t-\t-\t" << (surface.textViaMainHelp && index != 4
+                            ? "separate-bubble-unmeasured" : "separate-surface-unmeasured") << "\t-\n";
+                        continue;
+                    }
+                    const auto font = labelFont (basic, basic.getHeight() * static_cast<float> (pct) / 100.0f);
+                    for (const auto whole : { true, false })
+                        for (const auto& text : whole ? observed.row : observed.footer)
+                        {
+                            const auto available = whole ? row : status;
+                            const auto width = text_style::shownWidth (font, text);
+                            require (std::isfinite (width) && width >= 0.0f, "measured width is finite");
+                            prefix();
+                            std::cout << (whole ? "row" : "footer") << '\t' << available << '\t' << width
+                                      << '\t' << (pct != 100 ? "synthetic-font-probe"
+                                        : width > static_cast<float> (available) ? "width-over" : "width-fits")
+                                      << '\t' << clean (text_style::shownText (text)) << '\n';
+                        }
+                }
+            }
+        }
+    }
+    processor.editorBeingDeleted (editor);
+    base.reset();
+    processor.releaseResources();
+}
+
+// The first picture of a panel can round one level apart from the next ones; a letter is far more.
+inline bool sameHelpPixels (const juce::Image& a, const juce::Image& b)
+{
+    const auto alike = [] (juce::uint8 x, juce::uint8 y) { return std::abs (int (x) - int (y)) <= 2; };
+    for (int y = 0; y < a.getHeight(); ++y)
+        for (int x = 0; x < a.getWidth(); ++x)
+        {
+            const auto p = a.getPixelAt (x, y), q = b.getPixelAt (x, y);
+            if (! alike (p.getRed(), q.getRed()) || ! alike (p.getGreen(), q.getGreen()) || ! alike (p.getBlue(), q.getBlue())) return false;
+        }
+    return a.getBounds() == b.getBounds();
+}
+
+inline void verifyWholeHelpEverywhere (const juce::File& previews); // HelpLineWholeTextCheck.h, read at the end of this file
+
 inline void verifyObservatoryHelpLine (const juce::File& previews)
 {
     StatusLed readyLed;
     readyLed.setState (deriveLedState (true, 0, true, true, false));
-    require (readyLed.getTooltip() == "Keep ready", "acknowledged Keep without signal is ready");
+    require (readyLed.getTooltip() == "Ready to record", "acknowledged Record without signal is ready");
     readyLed.setState (deriveLedState (true, 0, true, false, false));
-    require (readyLed.getTooltip() == "Keep is waiting for its pair.", "unacknowledged Keep waits for its pair");
-    require (i18n::translate ("Keep ready", i18n::Language::japanese) == juce::String::fromUTF8 (u8"Keep準備済み"),
-             "ready Keep has a short Japanese label");
+    require (readyLed.getTooltip() == "Waiting for the recording pair.", "unacknowledged Record waits for its pair");
+    require (i18n::translate ("Ready to record", i18n::Language::japanese) == juce::String::fromUTF8 (u8"記録の準備完了"),
+             "ready Record has a short Japanese label");
+    readyLed.setSize (7, 7); // the header's slot: the lamp stays round in it
+    const auto lamp = readyLed.createComponentSnapshot (readyLed.getLocalBounds());
+    require (lamp.getPixelAt (3, 3).getAlpha() > 200 && lamp.getPixelAt (0, 0).getAlpha() < 80
+             && lamp.getPixelAt (6, 6).getAlpha() < 80, "the status lamp is round, not a clipped square");
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
     Processor processor (Processor::Role::Post);
     hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
@@ -195,18 +299,18 @@ inline void verifyObservatoryHelpLine (const juce::File& previews)
         require (addPointedHelps (*editor, texts) > 0, "every page has help in the line at 300%");
         addPairedFooterHelps (*view, texts);
     }
-    // Exercise the actual SPACE pointer route with the real Keep/LISTEN footer controls present.
+    // Exercise the actual SPACE pointer route with the real Record/LISTEN footer controls present.
     // Their status width is smaller than the idle full row; a fitting long-form help proves nothing here.
     for (const bool listen : { false, true })
     {
         view->onDomainChange (Domain::space);
         if (listen) { observatory::LiveCompareFooter state; state.active = true; view->setLiveCompareFooter (state); }
-        else view->setKeepActive (true);
-        require (view->footerControlsInUse(), "Keep/LISTEN reserves its actual footer controls");
+        else view->setRecordActive (true);
+        require (view->footerControlsInUse(), "Record/LISTEN reserves its actual footer controls");
         const auto line = editor->helpLineAt (editor->getLocalPoint (view, view->bodyBounds().getCentre()));
         const auto width = helpLineWidths (*view).second;
         require (! line.wholeRow && line.text == "80 ms: vertical shared, horizontal difference",
-                 "pointing at SPACE while operating Keep/LISTEN selects the short axis explanation");
+                 "pointing at SPACE while operating Record/LISTEN selects the short axis explanation");
         for (const auto language : { i18n::Language::english, i18n::Language::japanese })
         {
             const i18n::ScopedLanguage locale (language);
@@ -224,38 +328,68 @@ inline void verifyObservatoryHelpLine (const juce::File& previews)
             const auto directory = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_SPACE_TEST_DIR", {});
             if (directory.isNotEmpty())
             {
-                auto output = juce::File (directory).getChildFile (juce::String ("help-") + (listen ? "listen-" : "keep-")
+                auto output = juce::File (directory).getChildFile (juce::String ("help-") + (listen ? "listen-" : "record-")
                     + (language == i18n::Language::japanese ? "ja" : "en") + ".png").createOutputStream();
                 require (output && juce::PNGImageFormat().writeImageToStream (image, *output), "occupied SPACE footer preview");
             }
             bar->show ({}, {}, {}, context);
         }
         texts.add (line.text, false);
-        view->setKeepActive (false); view->setLiveCompareFooter ({});
+        view->setRecordActive (false); view->setLiveCompareFooter ({});
     }
     addHelpsBeyondPointing (texts);
     const auto context = presentation::forEditor (900, 600);
-    juce::String tooWide;
-    for (const auto wholeRow : { true, false })
-        for (const auto& text : wholeRow ? texts.row : texts.footer)
-        {
-            const auto width = wholeRow ? rowWidth : statusWidth;
-            juce::String widths;
-            for (const auto language : { i18n::Language::english, i18n::Language::japanese })
-            {
-                const i18n::ScopedLanguage inLanguage (language);
-                const auto font = labelFont (context, typography::TextRole::unit, typography::Composition::information);
-                if (const auto shown = text_style::shownWidth (font, text); shown > (float) width)
-                    widths << (language == i18n::Language::japanese ? " JA " : " EN ") << juce::String (shown, 0)
-                           << (language == i18n::Language::japanese ? " " + text_style::shownText (text) : juce::String());
-            }
-            if (widths.isNotEmpty())
-                tooWide << "\n  " << (wholeRow ? "ROW " : "FOOTER ") << width << " [" << text << "]" << widths;
-        }
     std::cout << "Help line: " << texts.row.size() << " helps in the footer row (" << rowWidth << " px), "
               << texts.footer.size() << " in the status (" << statusWidth << " px) at 300%" << std::endl;
-    if (tooWide.isNotEmpty()) std::cerr << "Help line too wide:" << tooWide << std::endl;
-    require (tooWide.isEmpty(), "every help fits its place in the footer at 300% in English and Japanese");
+    verifyWholeHelpEverywhere (previews);
+
+    // Exercise the actual bar, not a pre-trimmed string or a text box with different metrics.
+    auto* integratedBar = dynamic_cast<HelpLineBar*> (find (*editor, "help-line"));
+    require (integratedBar != nullptr, "shipping I help bar exists");
+    view->onDomainChange (Domain::level);
+    auto footer = view->footerBounds();
+    footer.setWidth (rowWidth + 16);
+    for (const auto* side : { "POST. ", "PRE. ", "POST minus PRE. " })
+    {
+        const auto help = juce::String (side) + level_metrics::scopeHelp (level_metrics::Metric::integrated);
+        for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+        {
+            const i18n::ScopedLanguage inLanguage (language);
+            const auto font = labelFont (context, typography::TextRole::unit, typography::Composition::information);
+            const auto shown = text_style::shownText (help);
+            const auto unwrapped = text_style::shownWidth (font, help);
+            integratedBar->show (help, footer, footer, context);
+            text_style::ShownTextLog log;
+            require (integratedBar->createComponentSnapshot (integratedBar->getLocalBounds()).isValid(),
+                     "actual I help capture");
+            const auto& painted = log.texts();
+            if (language == i18n::Language::japanese && unwrapped > float (rowWidth))
+            {
+                require (help_line::validIntegratedBreak (shown, painted)
+                         && painted[0].contains (juce::String::fromUTF8 (u8"再生した音")), "I wording survives one sentence-boundary break");
+                const auto cut = shown.indexOf (juce::String::fromUTF8 (u8"ループ")) + 1;
+                require (! help_line::validIntegratedBreak (shown,
+                    { shown.substring (0, cut), shown.substring (cut) }), "mid-word break is rejected");
+                require (log.areas().size() == 2 && ! log.areas()[0].intersects (log.areas()[1]),
+                         "two actual unoccluded I help lines");
+            }
+            else
+            {
+                require (painted.size() == 1 && painted[0] == shown && unwrapped <= float (rowWidth),
+                         "unchanged one-line I help fits without truncation");
+            }
+            std::cout << "I help " << side << (language == i18n::Language::japanese ? "JA " : "EN ")
+                      << unwrapped << " ->";
+            for (const auto& line : painted)
+            {
+                const auto px = text_style::shownWidth (font, line, text_style::LabelPolicy::fixed);
+                require (px <= float (rowWidth), "actual I line uses at most the former single-line width");
+                std::cout << " " << px;
+            }
+            std::cout << " / " << rowWidth << "px\n";
+            integratedBar->show ({}, {}, {}, context);
+        }
+    }
 
     // The line replaces the bubble only where it is shown: 300% and above, not on REF's A or below 300%.
     // A pointer move over the editor marks it so; HoverHelpTooltipWindow then shows no bubble inside.
@@ -269,19 +403,56 @@ inline void verifyObservatoryHelpLine (const juce::File& previews)
     view->onDomainChange (Domain::level);
     require (lineReplacesBubble(), "at 300% the line replaces the bubble");
     editor->createComponentSnapshot (editor->getLocalBounds());
-    const auto plr = editor->helpLineAt ({ 532, 225 });
-    require (plr.wholeRow && plr.text.contains ("Average dynamics of the song (PLR)") && plr.text.contains ("Compare PRE and POST"),
+    // The graph above the figures changes size, so a figure is found by pointing across the window.
+    const auto pointedAt = [&] (const char* words)
+    {
+        for (int y = 0; y < editor->getHeight(); y += 6)
+            for (int x = 0; x < editor->getWidth(); x += 6)
+                if (const auto line = editor->helpLineAt ({ x, y }); line.text.contains (words))
+                {
+                    std::cout << "I help: " << words << " is pointed at " << x << ", " << y << '\n';
+                    return line;
+                }
+        return editor->helpLineAt ({ 0, 0 });
+    };
+    const auto plr = pointedAt ("(PLR)");
+    require (plr.wholeRow && plr.text.contains ("Average song dynamics (PLR)") && plr.text.contains ("Compare PRE and POST"),
              "pointing at PLR says what it is and how it is used, across the footer row");
     const auto size = editor->helpLineAt (editor->getLocalArea (&view->sizeMenuAnchor(),
                                                                 view->sizeMenuAnchor().getLocalBounds()).getCentre());
     require (! size.wholeRow && size.text == "Choose an exact editor size", "a footer control speaks in the status only");
+    // A notice too long for the rail takes a row over MENU and size. While a help is shown, no end of
+    // that notice stays beside it (seen in REAPER as a lone ending over MENU, 2026-12-24).
+    {
+        auto* bar = dynamic_cast<HelpLineBar*> (find (*editor, "help-line"));
+        const auto shownWith = [&] (const char* word, bool help)
+        {
+            view->setFeedback (juce::String::repeatedString (word, 16));
+            const auto footer = view->footerBounds();
+            const auto area = footer.withRight (view->footerMenuSizeStart());
+            const auto beside = view->footerNoticeBeside (area.getRight());
+            require (! beside.isEmpty() && beside.getBottom() <= view->sizeMenuAnchor().getY(), "the notice row lies over the size control");
+            if (help) bar->show ("Choose an exact editor size", area, footer, view->presentationContext(), {}, beside);
+            const auto image = editor->createComponentSnapshot (editor->getLocalBounds());
+            bar->show ({}, {}, {}, view->presentationContext());
+            return std::pair (image.getClippedImage (footer), image.getClippedImage (view->sizeMenuAnchor().getBounds()));
+        };
+        const auto one = shownWith ("abcdef ", true), other = shownWith ("fedcba ", true), open = shownWith ("abcdef ", false);
+        require (sameHelpPixels (one.first, other.first) && ! sameHelpPixels (one.first, open.first), "a help leaves no part of the notice under it");
+        require (sameHelpPixels (one.second, open.second), "the size control stays as it was while a help is shown");
+        view->setFeedback ({});
+    }
     if (previews != juce::File())
         for (const auto language : { i18n::Language::english, i18n::Language::japanese })
         {
             const i18n::ScopedLanguage inLanguage (language);
             auto* bar = dynamic_cast<HelpLineBar*> (find (*editor, "help-line"));
             require (bar != nullptr, "the help line bar exists");
-            bar->show (plr.text, view->footerBounds(), view->footerBounds(), presentation::forEditor (900, 600));
+            (editor->*privateMember (SyncLanguage {})) (true);
+            view->onDomainChange (Domain::level);
+            const auto plr = pointedAt ("(PLR)");
+            bar->showAboveControls (plr.text, view->footerBounds(), view->footerMenuSizeStart(),
+                                    view->presentationContext(), plr.mark);
             const auto image = editor->createComponentSnapshot (editor->getLocalBounds());
             auto output = previews.getChildFile (juce::String ("help-line-")
                 + (language == i18n::Language::japanese ? "ja" : "en") + "-900.png").createOutputStream();
@@ -289,10 +460,18 @@ inline void verifyObservatoryHelpLine (const juce::File& previews)
                          && juce::PNGImageFormat().writeImageToStream (image, *output), "help line preview PNG");
             bar->show ({}, {}, {}, presentation::forEditor (900, 600));
         }
-    editor->setSize (600, 400);
-    require (editor->helpLineAt ({ 100, 150 }).text.isEmpty() && ! lineReplacesBubble(), "200% keeps the bubble, not the line");
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
+        const i18n::ScopedLanguage inLanguage (language);
+        for (int width : { 300, 375, 450, 600 })
+        {
+            editor->setSize (width, width * 2 / 3);
+            require (editor->helpLineAt ({ 100, 150 }).text.isEmpty() && ! lineReplacesBubble(),
+                     "compact sizes through 200% keep the bubble, not the line");
+        }
+    }
     editor->setSize (1350, 900);
-    require (editor->helpLineAt ({ 205, 225 }).text.contains ("Momentary loudness") && lineReplacesBubble(),
+    require (pointedAt ("Momentary loudness").text.contains ("Momentary loudness") && lineReplacesBubble(),
              "a magnified 300% shows the line too");
     editor->setSize (900, 600);
     view->onDomainChange (Domain::reference);
@@ -305,3 +484,5 @@ inline void verifyObservatoryHelpLine (const juce::File& previews)
     processor.releaseResources();
 }
 }
+
+#include "HelpLineWholeTextCheck.h"

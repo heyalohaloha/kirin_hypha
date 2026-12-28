@@ -34,7 +34,7 @@ LEVELの主値には残り高さによる制限があり、Referenceの通常比
 対象は出荷JUCE shellのPREとPOST、macOS AUとVST3、Windows VST3である。
 Reference preview rendererとCaptureは同じ描画部品を利用するため、移行対象へ含める。
 旧Rust editorの刷新、測定定義の変更、新機能の追加はこの計画に含めない。
-通常音声、Blindの秘匿と通常復帰、VUのCLEAR、RecordとKeepの契約は既存のまま維持する。
+通常音声、Blindの秘匿と通常復帰、VUのCLEAR、RecordとRecordの契約は既存のまま維持する。
 
 ## 2. 共通契約の責任分担
 
@@ -125,7 +125,7 @@ BlindのPRE/POST割当は、Reveal前に画面、Tooltip、accessibility、全�
 | Reference接続案内 | `HyphaReferenceAccessPanel.h` | 未所有、所有済み、未接続、再確認 |
 | Local PRE/POST Blind | `HyphaLocalBlindComponent.cpp`、`PluginEditorLocalBlind.cpp` | 取得、準備、減衰承認、Source、回答、Reveal、中断、通常復帰 |
 | Hybrid VU | `HyphaHybridVuPainter.cpp`、`HyphaObservatoryViewLayout.cpp` | 計器の構図、目盛り、三値、VUとCLEAR、手動とRecord |
-| 共通操作と補足 | `HyphaWidgets*`、`HyphaTextButton*`、`HyphaObservatoryView*`、`HyphaTooltipLookAndFeel.h`、`PluginEditorInformation.cpp` | ボタン、Keep／Stop、名前入力、選択menu、情報menu、Tooltip、keyboard focus |
+| 共通操作と補足 | `HyphaWidgets*`、`HyphaTextButton*`、`HyphaObservatoryView*`、`HyphaTooltipLookAndFeel.h`、`PluginEditorInformation.cpp` | ボタン、Stop、名前入力、選択menu、情報menu、Tooltip、keyboard focus |
 | 画像出力 | `HyphaObservatoryCapture.cpp`、関連Capture描画、`tools/ReferencePreviewRenderer.cpp` | 出力寸法、付帯情報、実画面との役割共有 |
 
 共通の書体入口は`HyphaTheme.h`と`HyphaTypography.cpp`を整理する。

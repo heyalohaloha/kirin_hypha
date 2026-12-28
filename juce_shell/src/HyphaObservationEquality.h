@@ -13,8 +13,8 @@ namespace hypha::observation_equality
 // Compare facts, not ABI padding. Repeated unavailable NaNs are unchanged; integer clocks
 // retain all 64 bits. Any ABI extension must explicitly extend these semantic comparisons.
 static_assert (sizeof (KirinMeasureResult) == 416 && sizeof (KirinWatchDisplay) == 832);
-static_assert (sizeof (KirinMeterSession) == 1848 && sizeof (KirinDelta) == 224);
-static_assert (sizeof (KirinObservatoryFrame) == 2112 && sizeof (KirinMeterHistoryEntry) == 248);
+static_assert (sizeof (KirinMeterSession) == 2456 && sizeof (KirinDelta) == 224);
+static_assert (sizeof (KirinObservatoryFrame) == 2720 && sizeof (KirinMeterHistoryEntry) == 248);
 static_assert (offsetof (KirinMeterHistoryEntry, measurement_epoch) == 0);
 // The moving parts of B-958's widening, asserted where a header/shell mismatch is a compile error.
 // A stale *library* slips past this, which is what kirin_hypha_abi_contract is for.
@@ -24,6 +24,17 @@ static_assert (offsetof (KirinMeterSession, sample_peak_dbfs) == 112);
 static_assert (offsetof (KirinMeterSession, channel_positions) == 1808);
 static_assert (offsetof (KirinMeterSession, measurement_epoch) == 1832);
 static_assert (offsetof (KirinMeterSession, song_psr) == 1840);
+static_assert (offsetof (KirinMeterSession, tail_clip_events) == 1848);
+static_assert (offsetof (KirinMeterSession, run_extras) == 1976);
+static_assert (sizeof (KirinMeterRunExtra) == 80);
+
+inline bool field (const KirinMeterRunExtra& a, const KirinMeterRunExtra& b) noexcept
+{
+    return a.run_id == b.run_id
+        && (std::equal_to<double> {} (a.true_peak_dbtp, b.true_peak_dbtp)
+            || (std::isnan (a.true_peak_dbtp) && std::isnan (b.true_peak_dbtp)))
+        && std::equal (std::begin (a.clip_events), std::end (a.clip_events), std::begin (b.clip_events));
+}
 
 template <typename T> bool field (const T& a, const T& b) noexcept
 {
@@ -69,7 +80,8 @@ inline auto key (const KirinMeterSession& v) noexcept
         v.field_density, v.max_lufs_m, v.channel_vu_dbfs,
         v.channel_instant_true_peak_dbtp,
         v.mono_sum_band_count, v.mono_sum_approximate_below_hz, v.mono_sum_db,
-        v.channel_positions, v.layout_id, v.measurement_epoch, v.song_psr);
+        v.channel_positions, v.layout_id, v.measurement_epoch, v.song_psr,
+        v.tail_clip_events, v.run_extras);
 }
 inline auto key (const KirinMeterHistoryRange& v) noexcept
 {
@@ -99,11 +111,11 @@ inline bool same (const KirinObservatoryFrame& a, const KirinObservatoryFrame& b
 {
     return fields (std::tie (a.version, a.signal_state, a.lra_state, a.delta_available,
                             a.comparison_state, a.lra_elapsed_seconds, a.comparison_reason,
-                            a.meter_stalled, a.keep_first_pass_only,
+                            a.meter_stalled, a.record_first_pass_only,
                             a.comparison_generation, a.comparison_identity),
                    std::tie (b.version, b.signal_state, b.lra_state, b.delta_available,
                             b.comparison_state, b.lra_elapsed_seconds, b.comparison_reason,
-                            b.meter_stalled, b.keep_first_pass_only,
+                            b.meter_stalled, b.record_first_pass_only,
                             b.comparison_generation, b.comparison_identity))
         && same (a.meter, b.meter) && same (a.delta, b.delta);
 }

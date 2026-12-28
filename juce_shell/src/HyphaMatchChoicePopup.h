@@ -50,31 +50,36 @@ public:
 
     void open (juce::Component& parent, juce::Rectangle<int> anchor,
                juce::String heading, juce::String lower, juce::String limit,
-               presentation::Context shownContext, std::function<void (int)> action)
+               presentation::Context shownContext, std::function<void (int)> action, juce::String noteText = {})
     {
         close();
         context = shownContext;
         owner = &parent;
         callback = std::move (action);
         title = std::move (heading);
+        note = std::move (noteText);
         font = labelFont (context, typography::TextRole::listenChoice, typography::Composition::information);
         first.setText (std::move (lower), context);
         second.setText (std::move (limit), context);
         const int width = juce::jmax (1, juce::jmin (520, parent.getWidth() - 12));
         const auto heightOf = [&] (const juce::String& text, int inset)
         { return static_cast<int> (std::ceil (text_style::shownWrappedHeight (text, font, juce::jmax (1, width - inset)))); };
-        const int titleHeight = heightOf (title, 16) + 8;
+        const int noteHeight = note.isEmpty() ? 0 : heightOf (note, 16) + 4;
+        const int titleHeight = noteHeight + (title.isEmpty() ? 4 : heightOf (title, 16) + 8);
         const int firstHeight = juce::jmax (30, heightOf (first.text, 28) + 8);
-        const int secondHeight = juce::jmax (30, heightOf (second.text, 28) + 8);
-        const int height = titleHeight + firstHeight + secondHeight + 12;
+        second.setVisible (second.text.isNotEmpty());
+        const int secondHeight = second.text.isEmpty() ? 0 : juce::jmax (30, heightOf (second.text, 28) + 8);
+        const int height = titleHeight + firstHeight + secondHeight + (second.text.isEmpty() ? 8 : 12);
         const int x = juce::jlimit (0, juce::jmax (0, parent.getWidth() - width), anchor.getCentreX() - width / 2);
         const int y = anchor.getY() >= height + 4 ? anchor.getY() - height - 4
             : juce::jlimit (0, juce::jmax (0, parent.getHeight() - height), anchor.getBottom() + 4);
         setBounds (x, y, width, height);
-        headingBounds = { 8, 4, width - 16, titleHeight - 8 };
+        noteBounds = { 8, 4, width - 16, noteHeight };
+        headingBounds = { 8, 4 + noteHeight, width - 16, juce::jmax (0, titleHeight - 8 - noteHeight) };
         first.setBounds (6, titleHeight, width - 12, firstHeight);
         second.setBounds (6, titleHeight + firstHeight + 4, width - 12, secondHeight);
-        setTitle (text_style::shownText (title));
+        setTitle (note.isEmpty() ? text_style::shownText (title)
+            : (text_style::shownText (note) + " " + text_style::shownText (title)).trim());
         parent.addAndMakeVisible (*this);
         parent.addMouseListener (this, true);
         parent.addComponentListener (this);
@@ -104,6 +109,7 @@ public:
         g.drawRect (getLocalBounds(), 1);
         g.setColour (COL_NORMAL);
         g.setFont (labelFont (context, typography::TextRole::listenChoice, typography::Composition::information));
+        if (note.isNotEmpty()) text_style::drawLines (g, note, noteBounds, juce::Justification::centredLeft, 3);
         text_style::drawLines (g, title, headingBounds, juce::Justification::centredLeft, 4);
     }
     bool keyPressed (const juce::KeyPress& key) override
@@ -113,6 +119,7 @@ public:
     }
     const juce::Font& bodyFont() const noexcept { return font; }
     juce::Rectangle<int> titleBounds() const noexcept { return headingBounds; }
+    const juce::String& noteText() const noexcept { return note; }
     juce::Button& option (int index) noexcept { return index == 1 ? first : second; }
 
 private:
@@ -126,10 +133,10 @@ private:
     void componentMovedOrResized (juce::Component&, bool, bool) override { close(); }
     juce::Component::SafePointer<juce::Component> owner;
     std::function<void (int)> callback;
-    juce::String title;
+    juce::String title, note;
     presentation::Context context;
     juce::Font font;
-    juce::Rectangle<int> headingBounds;
+    juce::Rectangle<int> headingBounds, noteBounds;
     ChoiceButton first, second;
 };
 }

@@ -262,20 +262,44 @@ void verifyStoppedResultKeepsNote (Require require, const juce::File& root)
     {
         const i18n::ScopedLanguage shown (language);
         const auto kept = std::make_shared<live_blind_ui::TrialMemory>();
-        auto status = trial (false);
-        live_compare::GainSnapshot gain;
-        gain.coherent = true; gain.retained = true; gain.revision = 2; gain.pre = 1.2f; gain.post = 0.8f; gain.ceiling = 0.9f;
-        gain.identity = { 1, 2, 3, 4, 48000 };
+        auto status = trial (false); status.trial.active = true;
+        live_compare::GainSnapshot gain; gain.coherent = true; gain.retained = true; gain.revision = 2;
+        gain.pre = 1.2f; gain.post = 0.8f; gain.ceiling = 0.9f; gain.identity = { 1, 2, 3, 4, 48000 };
         Window window (kept, status, file, rounds);
+        const auto caseName = juce::String (language == i18n::Language::japanese ? "JA" : "EN") + " stoodIn=" + juce::String (int (stoodIn))
+            + " rounds=" + juce::String (rounds) + " gained=" + juce::String (int (gained)) + " before width sweep: ";
         if (gained) window.view.setPreferenceApprovedGains (status.generation, gain);
-        status.trial.played = 3;
-        status.trial.usedPostFallback = status.trial.fallbackForTiming = stoodIn;
-        window.show (status);
-        if (rounds > 1) window.view.onGuess (1);
+        for (int i = 0; i < rounds; ++i) // every answered assignment is heard on both sides, not only the first
+        {
+            status.trial.played = 3; status.trial.usedPostFallback = status.trial.fallbackForTiming = stoodIn;
+            window.show (status); if (rounds > 1) window.view.onGuess (1);
+        }
+        require ((rounds == 1 || window.view.preferenceTrial().answered() == static_cast<unsigned> (rounds))
+                     && status.trial.hasCurrentRevealCredit(), caseName + "the current assignment has completed observations");
         status.trial.revealed = true; window.show (status);
         if (gained) window.view.setPreferenceApprovedGains (status.generation, gain);
         const auto playing = window.view.screen();
-        require (playing.matchedGainText.isNotEmpty() == gained, "the case has its matched level");
+        require (playing.matchedGainText.isNotEmpty() == gained, caseName + "the case has its matched level");
+        if (rounds == 5 && gained && stoodIn)
+        {
+            const auto partialKept = std::make_shared<live_blind_ui::TrialMemory>();
+            auto partial = trial (false); partial.trial.active = true;
+            Window partialWindow (partialKept, partial, file, rounds);
+            partialWindow.view.setPreferenceApprovedGains (partial.generation, gain);
+            const auto answeredEpoch = partial.trial.epoch;
+            partial.trial.played = 3; partialWindow.show (partial);
+            partialWindow.view.onGuess (1); // the next assignment starts without a vote
+            require (partial.trial.epoch != answeredEpoch && partialWindow.view.preferenceTrial().answered() == 1,
+                     caseName + "partial result leaves the current assignment unanswered");
+            partial.trial.played = 3; partialWindow.show (partial);
+            require (partial.trial.hasCurrentRevealCredit() && partialWindow.view.screen().revealEnabled,
+                     caseName + "both current sides heard permits a partial summary");
+            partial.trial.revealed = true; partialWindow.show (partial); partialWindow.view.setPreferenceApprovedGains (partial.generation, gain);
+            const auto& partialResult = partialWindow.view.screen(); const auto saved = partialWindow.view.resultFacts();
+            require (saved.preference.total() == 1 && ! saved.showAssignment && partialResult.matchedGainText.isEmpty()
+                     && partialResult.sourceOne == "SOURCE 1" && partialResult.sourceTwo == "SOURCE 2",
+                     caseName + "partial summary does not expose the unanswered assignment or matched level");
+        }
         const auto facts = window.view.resultFacts().note;
         require (facts == (stoodIn ? note : juce::String()), "the RESULT's own note");
         for (const int width : { 300, 450, 900 })
@@ -306,8 +330,8 @@ void verifyStoppedResultKeepsNote (Require require, const juce::File& root)
     require (! file.exists(), "a stopped RESULT writes no file");
 }
 
-// A long wait on the RESULT offers ALIGN OFF: every plate keeps its whole name, with SAVE IMAGE beside it where the
-// row has room and back in its place when the wait ends.
+// A long wait on the RESULT adds ALIGN OFF without hiding the already earned SAVE IMAGE.
+// Single-round, unmatched RESULT must also reserve a visible line for the name-write outcome.
 template <typename Require>
 void verifyResultAlignOff (Require require, const juce::File& root)
 {
@@ -320,20 +344,17 @@ void verifyResultAlignOff (Require require, const juce::File& root)
         status.trial.played = 3; status.trial.usedPostFallback = status.trial.fallbackForTiming = true; window.show (status);
         if (rounds > 1) window.view.onGuess (1);
         status.trial.revealed = true; window.show (status);
-        bool dense = false, wide = false;
         for (const int width : { 300, 375, 450, 600, 900 })
         {
             window.view.setSize (width, width * 2 / 3);
             const auto where = "RESULT at " + juce::String (width) + ", " + juce::String (rounds) + " rounds: ";
             const auto button = [&] (const char* id) { return dynamic_cast<HyphaTextButton*> (window.view.findChildWithID ("live-blind-" + juce::String (id))); };
             const auto plates = [&] (bool waiting) {
-                int count = 0;
                 for (const auto* id : { "source-1", "source-2", "align-off", "save-image", "end" })
                 {
                     auto* plate = button (id);
                     require (plate != nullptr, where + id);
                     if (plate == nullptr || ! plate->isVisible()) continue;
-                    ++count;
                     require (window.view.getLocalBounds().contains (plate->getBounds())
                              && text_style::shownWidth (labelFont (presentation::forEditor (width, width * 2 / 3), typography::TextRole::action),
                                                         plate->displayedText(), text_style::LabelPolicy::fixed) <= plate->getWidth() - 12,
@@ -343,19 +364,34 @@ void verifyResultAlignOff (Require require, const juce::File& root)
                             require (! next->getBounds().intersects (plate->getBounds()), where + id + " / " + other);
                 }
                 const bool off = button ("align-off")->isVisible(), save = button ("save-image")->isVisible();
-                require (off == waiting && (save || (waiting && count == 4)), where + "ALIGN OFF only while it waits, SAVE IMAGE otherwise");
+                require (off == waiting && save, where + "ALIGN OFF only while it waits, SAVE IMAGE always available");
                 return save;
             };
             require (plates (false), where + "SAVE IMAGE stands");
             auto waiting = status; waiting.prolongedWait = true;
             waiting.reason = waiting.observation = live_compare::RecoveryReason::contentAmbiguous;
             window.show (waiting);
-            const bool beside = plates (true);
-            dense = dense || ! beside; wide = wide || beside;
+            require (plates (true), where + "alignment wait never conceals SAVE IMAGE");
+            if (rounds == 1)
+            {
+                for (const auto* told : { "Names could not be remembered", "Image saved; names could not be remembered", "Image saved; folder not remembered", "Image saved; names and folder not remembered" })
+                {
+                    window.view.setActionNotice (told);
+                    // RESULT keeps its own row for this: what happened, then the effect and the next step.
+                    auto* notice = dynamic_cast<juce::Label*> (window.view.findChildWithID ("live-blind-notice"));
+                    require (fault::fromNotice (told) == fault::Id::settings && notice != nullptr && notice->isVisible()
+                             && notice->getText().startsWith (i18n::tr (told)), where + "name failure has its own visible row");
+                    const auto inside = notice->getBorderSize().subtractedFrom (notice->getLocalBounds());
+                    require (fault::Layout (fault::Id::settings, presentation::forEditor (width, width * 2 / 3), inside.getWidth(), told).height() <= inside.getHeight(),
+                             where + "the whole notice stands in its row");
+                    for (const auto* plate : { "source-1", "source-2", "align-off", "save-image", "end" })
+                        require (! button (plate)->isVisible() || ! notice->getBounds().intersects (button (plate)->getBounds()), where + "the notice covers no plate: " + plate);
+                }
+                window.view.setActionNotice ({});
+            }
             window.show (status);
             require (plates (false), where + "SAVE IMAGE returns");
         }
-        require (dense && wide, "both rows were seen");
     }
 }
 
@@ -397,7 +433,13 @@ void verify (Require require, const juce::File& root)
         const auto result = window->view.screen();
         const auto image = sheet (window->view);
         require (rounds == 1 || result.preferenceResultText.isNotEmpty(), where + "the RESULT tells the answers");
-        require (result.saveImageShown && result.matchedGainText.isNotEmpty(), where + "SAVE IMAGE and the matched level are offered");
+        require (result.saveImageShown, where + "SAVE IMAGE remains available on the RESULT");
+        if (answers > 0 && answers < rounds)
+            require (result.matchedGainText.isEmpty() && result.sourceOne == "SOURCE 1" && result.sourceTwo == "SOURCE 2"
+                     && ! window->view.resultFacts().showAssignment,
+                     where + "interim RESULT never identifies the unvoted current assignment or its gain");
+        else
+            require (result.matchedGainText.isNotEmpty(), where + "single-listen or fully answered RESULT shows matched levels");
         // The window closes on the RESULT and opens again, twice.
         for (int again = 0; again < 2; ++again)
         {

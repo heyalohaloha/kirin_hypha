@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
 
@@ -38,6 +39,11 @@ namespace hypha::spectrum_focus
                              uint32_t sampleRate,
                              const DeltaBins& displayDelta,
                              const Validity& valid) noexcept;
+        AppendResult append (int64_t presentationEndSamples,
+                             uint32_t sampleRate,
+                             const DeltaBins& displayDelta,
+                             const Validity& valid,
+                             const Validity& told) noexcept;
         void clear() noexcept;
 
         bool empty() const noexcept { return count == 0u; }
@@ -45,6 +51,8 @@ namespace hypha::spectrum_focus
         uint32_t currentSampleRate() const noexcept { return sampleRate; }
         int64_t endpointAt (size_t chronologicalIndex) const noexcept;
         float valueAt (size_t chronologicalIndex, float normalisedBand) const noexcept;
+        // What the line may show: valueAt, but NaN where the difference could not be told.
+        float shownAt (size_t chronologicalIndex, float normalisedBand) const noexcept;
         double ageSecondsAt (size_t chronologicalIndex) const noexcept;
         bool hasGapBetween (size_t earlierIndex, size_t laterIndex) const noexcept;
 
@@ -54,6 +62,7 @@ namespace hypha::spectrum_focus
             int64_t presentationEndSamples = 0;
             DeltaBins displayDelta {};
             Validity valid {};
+            std::bitset<KIRIN_SPECTRUM_BAND_COUNT> told;
         };
 
         size_t physicalIndex (size_t chronologicalIndex) const noexcept;

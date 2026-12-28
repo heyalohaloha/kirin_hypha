@@ -1,6 +1,7 @@
 #pragma once
 #include "ReaperTiming.h"
 #include <array>
+#include <limits>
 
 namespace hypha::live_compare
 {
@@ -42,8 +43,11 @@ struct ReaperPdcObservation
     std::uint32_t delay = 0;
     bool valid = false;
     std::uint64_t layoutA = 0, layoutB = 0, reported = 0; // the same chain without them; the sum of its FX reports
+    std::uint64_t rawA = 0, rawB = 0; // includes live fill per slot; never part of LISTEN history
     bool same (const ReaperPdcObservation& b) const noexcept
     { return valid && b.valid && chainA == b.chainA && chainB == b.chainB && delay == b.delay; }
+    bool sameStrict (const ReaperPdcObservation& b) const noexcept
+    { return same (b) && rawA && rawB && rawA == b.rawA && rawB == b.rawB; }
     bool sameLayout (const ReaperPdcObservation& b) const noexcept
     { return valid && b.valid && layoutA == b.layoutA && layoutB == b.layoutB; }
     // REAPER's chain values are live: every FX reads 0 just after a seek while the delay buffer is
@@ -73,6 +77,7 @@ public:
         b.runtimeChainA = b.runtimeChainB = b.runtimeRevision = 0;
         b.maximumDelaySamples = 0;
         b.runtimeExpired = false;
+        b.w5Pdc = {};
         const auto currentEpoch = epoch.load (std::memory_order_acquire);
         auto observed = b;
         observed.clockValid = observed.clockValid && usable;
@@ -82,6 +87,29 @@ public:
         ++serial;
         if (b.frames > 0) samples += static_cast<std::uint64_t> (b.frames);
         callbacks.store ({ currentEpoch, run, serial, samples, b.wallNanos, wasPlaying ? 1u : 0u });
+        // A raced/torn strict read is unverified for this callback. Do not use the legacy
+        // retained token for W5. A later read starts a new independent audio generation.
+        std::array<std::uint64_t, 9> strict {};
+        const bool validW5 = usable && b.playing && !b.loop.active && b.projectValid && b.clockValid
+            && !b.afterGap && !b.transportRestart && strictToken.load (strict)
+            && strict[0] == currentEpoch && strict[1] == run && serial > strict[2]
+            && samples >= strict[3] && b.wallNanos >= strict[4]
+            && samples - strict[3] <= rate * 2.0 && b.wallNanos - strict[4] <= lifetimeNanos
+            && strict[5] && strict[6] && strict[7] > 0 && strict[8];
+        if (!validW5)
+        {
+            if (audioStrictControl != 0) strictRevokedAt.store (serial, std::memory_order_release);
+            audioStrictControl = 0;
+        }
+        else
+        {
+            if (audioStrictControl != strict[8] && audioStrictGeneration != maxGeneration)
+                ++audioStrictGeneration;
+            audioStrictControl = strict[8];
+            if (audioStrictGeneration != maxGeneration)
+                b.w5Pdc = { strict[5], strict[6], audioStrictGeneration, currentEpoch, run, serial,
+                            static_cast<std::uint32_t> (strict[7]), strict[8] };
+        }
         if (!usable || !b.playing) return;
         std::array<std::uint64_t, 10> v {};
         const bool read = token.load (v);
@@ -97,6 +125,15 @@ public:
         b.maximumDelaySamples = static_cast<std::uint32_t> (held[8]);
         b.runtimeExpired = samples - held[3] > rate * 2.0 || b.wallNanos - held[4] > lifetimeNanos;
     }
+    // A timer can revoke a W5 control proof before the next audio callback. Use current
+    // authority, never the retention of a legacy LISTEN token or an earlier meter cell.
+    std::uint64_t currentW5Control (std::uint64_t now) const noexcept
+    {
+        std::array<std::uint64_t, 9> v {};
+        return strictToken.load (v) && v[0] == epoch.load (std::memory_order_acquire)
+            && v[2] >= strictRevokedAt.load (std::memory_order_acquire)
+            && now >= v[4] && now - v[4] <= lifetimeNanos ? v[8] : 0;
+    }
     bool witness (ReaperCallbackWitness& out) const noexcept
     {
         std::array<std::uint64_t, 6> v {};
@@ -106,13 +143,16 @@ public:
     // Message thread, after host reads bracketed by callback witnesses. A true API flag
     // before playback is discarded, even if its number already equals the future latency.
     void publish (const ReaperPdcObservation& observed, const ReaperCallbackWitness& before,
-                  const ReaperCallbackWitness& after, bool hostPlaying, std::uint64_t now) noexcept
+                  const ReaperCallbackWitness& after, bool hostPlaying, std::uint64_t now,
+                  bool exactW5Read = false) noexcept
     {
         const bool bracketed = observed.valid && hostPlaying && before.playing && after.playing
             && before.epoch == after.epoch && before.run == after.run
             && before.epoch == epoch.load (std::memory_order_acquire)
             && after.serial >= before.serial && now >= after.nanos
             && now - after.nanos <= lifetimeNanos;
+        publishStrict (observed, after, now, exactW5Read && bracketed
+            && !observed.refilling (proven) && observed.delay != 0 && observed.delay <= ReaperTimingLimits::delay);
         auto reading = observed;
         if (bracketed && provenEpoch == before.epoch && observed.refilling (proven))
         {
@@ -135,6 +175,33 @@ public:
         previous = bracketed ? reading : ReaperPdcObservation {}; prior = after;
     }
 private:
+    void publishStrict (const ReaperPdcObservation& read, const ReaperCallbackWitness& after,
+                        std::uint64_t now, bool qualified) noexcept
+    {
+        const auto revoked = strictRevokedAt.load (std::memory_order_acquire);
+        const bool unchanged = qualified && read.sameStrict (strictPrevious)
+            && strictPrior.epoch == after.epoch && strictPrior.run == after.run
+            && strictPrior.serial >= revoked && now >= strictTime && now - strictTime <= lifetimeNanos;
+        if (!unchanged && strictGeneration != maxGeneration) ++strictGeneration;
+        if (unchanged && strictPrior.serial == after.serial) return; // never extend on an unchanged callback
+        // Include the strict raw fingerprint in cross-role agreement. Legacy LISTEN keeps its
+        // actual-or-reported upper bound and tolerates live-fill changes as before.
+        const auto a = read.chainA ^ ((read.rawA << 17u) | (read.rawA >> 47u));
+        const auto b = read.chainB ^ ((read.rawB << 19u) | (read.rawB >> 45u));
+        const bool publish = unchanged && a && b && after.serial > strictPrior.serial && strictGeneration != maxGeneration;
+        strictToken.store (publish ? std::array<std::uint64_t, 9> { after.epoch, after.run, after.serial,
+            after.samples, now, a, b, read.delay, strictGeneration } : std::array<std::uint64_t, 9> {});
+        strictPrevious = qualified ? read : ReaperPdcObservation {};
+        strictPrior = after; strictTime = now;
+    }
+    static constexpr auto maxGeneration = std::numeric_limits<std::uint64_t>::max();
+    // Separate same-raw-PDC publication. One writer; no fallback to a previous token on audio.
+    AtomicWords<9> strictToken;
+    std::atomic<std::uint64_t> strictRevokedAt { 0 };
+    std::uint64_t audioStrictControl = 0, audioStrictGeneration = 0;
+    ReaperPdcObservation strictPrevious;
+    ReaperCallbackWitness strictPrior;
+    std::uint64_t strictGeneration = 1, strictTime = 0;
     std::atomic<std::uint64_t> epoch { 1 };
     AtomicWords<6> callbacks;
     AtomicWords<10> token;

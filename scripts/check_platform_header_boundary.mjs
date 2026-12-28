@@ -16,6 +16,8 @@ export function violations(root) {
         // Exempt this one symbol, never the entire file or an SDK include.
         if (relative === 'juce_shell/src/live_compare/LiveCompareChainTiming.h')
           code = code.replace(/\bGetCurrentThreadId\b/g, '');
+        if (relative === 'juce_shell/src/HyphaThreadName.h')
+          code = code.replace(/\bGetCurrentThread\b/g, '');
         const sdkToken = /\b(?:HANDLE|HMODULE|HINSTANCE|HWND|HKEY|HDC|HRESULT|BOOL|DWORD|WORD|BYTE|UINT|LONG|LONGLONG|ULONG|FILETIME|LARGE_INTEGER|ULARGE_INTEGER|BY_HANDLE_FILE_INFORMATION|FILE_BASIC_INFO|REFKNOWNFOLDERID|PWSTR|LPCWSTR|INVALID_HANDLE_VALUE|GENERIC_READ|GENERIC_WRITE|FILE_ATTRIBUTE_\w+|FILE_FLAG_\w+|FILE_SHARE_\w+|CREATE_NEW|OPEN_ALWAYS|OPEN_EXISTING|THREAD_PRIORITY_\w+|PAGE_READWRITE|CreateFileW|CloseHandle|GetFileInformationByHandle|GetFileInformationByHandleEx|SetFileTime|ReadFile|SetFilePointerEx|GetFileAttributesW|SHGetKnownFolderPath|CoTaskMemFree|GetModuleHandleExW|CreateFileMappingW|GetLastError|GetThreadTimes|GetCurrentThread|SetThreadPriority|GetCurrentThreadId)\b/;
         if (sdkInclude || sdkToken.test(code)) found.push(relative);
       }

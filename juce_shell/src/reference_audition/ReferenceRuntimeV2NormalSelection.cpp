@@ -1,5 +1,7 @@
 #include "ReferenceRuntimeV2Controller.h"
+#include "ReferenceObservationTestHook.h"
 #include "ReferenceTrackingGain.h"
+#include "ReferencePeakCeiling.h"
 #include "ReferenceCopyCorrespondence.h"
 
 #include <cmath>
@@ -32,10 +34,12 @@ namespace hypha::reference_audition
         const auto& summary = source.measurementSummary;
         // FOLLOW A（B・C）は曲全体を鳴らすので、Cue の値ではなく曲全体の値（Kirin OS の LUFS-I・max TP）で合わせる。
         cueLevel = cueLevel && ! follow;
+        const juce::ScopedLock lock (stateLock);
+        const bool converted=referenceRateConverted(double(source.audio.sampleRateHz),requestedConfiguration.sampleRate);
         return { loudnessOffset + (cueLevel && ! versionComparison ? cueLoudness
                      : summary && summary->loudnessLufsI ? *summary->loudnessLufsI : unavailable()),
                  cueLevel && ! versionComparison && std::isfinite (cuePeak) ? cuePeak
-                     : summary && summary->maximumTruePeakDbtp ? *summary->maximumTruePeakDbtp : unavailable() };
+                     : summary && summary->maximumTruePeakDbtp ? *summary->maximumTruePeakDbtp : unavailable(), converted };
     }
 
     MatchFailure RuntimeV2Controller::requiredMatchGain (const juce::String& mode, const MatchLevels& levels,
@@ -76,7 +80,7 @@ namespace hypha::reference_audition
                 failure = MatchFailure::sourceLevelUnavailable;
                 return false;
             }
-            shortfall = referencePeakShortfallDb (requiredGain, levels.peak, aMaximumTruePeakDbtp, held);
+            shortfall = referencePeakShortfallDb (requiredGain, levels.peak, aMaximumTruePeakDbtp, held, levels.converted);
             appliedGain = requiredGain - shortfall;
         }
 
@@ -173,7 +177,9 @@ namespace hypha::reference_audition
         const auto rejectMatch = [&] (MatchFailure reason, double neededAttenuationDb = 0.0)
         {
             const juce::ScopedLock lock (stateLock);
-            if (normalSelectionGeneration.load (std::memory_order_acquire) == selectionGeneration)
+            if (normalSelectionGeneration.load (std::memory_order_acquire) == selectionGeneration
+                && auditionEpoch.load (std::memory_order_acquire) == epoch
+                && (expectedPlaybackIdentity.isEmpty() || currentSnapshot.playbackIdentity == expectedPlaybackIdentity))
             {
                 failMatchLocked (reason, neededAttenuationDb);
                 preparedNormalSelection.valid = false;
@@ -207,15 +213,15 @@ namespace hypha::reference_audition
         const juce::ScopedLock lock (stateLock);
         if (! ready.load (std::memory_order_acquire)
             || auditionEpoch.load (std::memory_order_acquire) != epoch
-            || normalSelectionGeneration.load (std::memory_order_acquire)
-                != selectionGeneration)
+            || normalSelectionGeneration.load (std::memory_order_acquire) != selectionGeneration
+            || (expectedPlaybackIdentity.isNotEmpty() && currentSnapshot.playbackIdentity != expectedPlaybackIdentity))
             return false;
         preparedNormalSelection = prepared;
         return true;
     }
 
     RuntimeV2Controller::StartResult RuntimeV2Controller::activatePreparedB (
-        std::uint64_t selectionGeneration) noexcept
+        std::uint64_t selectionGeneration, const std::function<void()>& takeOver) noexcept
     {
         if (dataOnlySelection.load (std::memory_order_acquire)) return StartResult::refused;
         std::uint64_t epoch = 0;
@@ -237,39 +243,74 @@ namespace hypha::reference_audition
         const auto observation = inputObservationGeneration.load (std::memory_order_acquire);
         const auto hostPosition = latestHostPosition.load (std::memory_order_acquire);
         restartCueAtPlayhead (hostPosition);
-        const auto mapping = mappingGeneration.load (std::memory_order_acquire);
+        const auto versionBank = readVersionBankBinding();
+        if (versionComparison && !versionBank.bank) return StartResult::preparing;
+        const auto mapping = versionComparison ? versionBank.mapping : mappingGeneration.load (std::memory_order_acquire);
         if ((mapping & 1u) != 0) return StartResult::preparing;
         const auto sourcePosition = mappedSourcePosition (hostPosition);
         if (mapping != mappingGeneration.load (std::memory_order_acquire)) return StartResult::preparing;
-        if (sourcePosition < 0 || sourcePosition >= currentPages().lengthInSamples())
+        std::optional<AudioPages::VersionPositionView> versionPosition;
+        if (versionComparison)
+        {
+            if (!versionBankStillCurrent (versionBank)) return StartResult::preparing;
+            versionPosition = versionBank.bank->tryRequestVersionPosition (versionBank.open, sourcePosition);
+            if (!versionPosition || !versionPosition->sourceOpen || versionPosition->unavailableReason != 0
+                || !versionBankStillCurrent (versionBank))
+                return StartResult::preparing;
+        }
+        const auto length = versionComparison ? versionPosition->length : currentPages().lengthInSamples();
+        if (sourcePosition < 0 || sourcePosition >= length)
         {
             if (versionComparison && ((observation & 1u) != 0
                 || ! referenceCopyProofCurrent (versionComparison, copyCorrespondence.load (std::memory_order_acquire),
                     contentMappingContinuity.load (std::memory_order_acquire), aCapture.continuity())
                 || mapping != mappingGeneration.load (std::memory_order_acquire)
-                || observation != inputObservationGeneration.load (std::memory_order_acquire)))
+                || observation != inputObservationGeneration.load (std::memory_order_acquire)
+                || !versionBankStillCurrent (versionBank)))
                 return StartResult::preparing;
             return StartResult::refused;
         }
-        currentPages().request (sourcePosition);
-        if (! currentPages().readyAt (sourcePosition, 1))
+        if (!versionComparison) currentPages().request (sourcePosition);
+        if (!(versionComparison ? versionPosition->ready : currentPages().readyAt (sourcePosition, 1)))
             return StartResult::preparing;
+        // The last look before anything else is let go. A refusal that comes after it finds this role already begun.
+        KIRIN_REFERENCE_TAKE_OVER_FOR_TEST (false);
+        if (startMayNotBegin()) return StartResult::refused;
+        if (takeOver) takeOver();
+        KIRIN_REFERENCE_TAKE_OVER_FOR_TEST (true);
         const auto gateToken = acquireOutputGate();
         if (gateToken == 0)
             return StartResult::refused;
 
+        const juce::ScopedLock adoption (stateLock);
         bool publicationStillValid = false;
+        bool awaitingReattachPublication = false;
+        bool versionBankChanged = false;
+        std::optional<ReferenceVersionReattachIntent::Clock::time_point> reattachDeadline;
         {
-            const juce::ScopedLock lock (stateLock);
-            publicationStillValid = ! dataOnlySelection.load (std::memory_order_acquire) && ready.load (std::memory_order_acquire)
+            versionBankChanged = versionComparison && !versionBankStillCurrent (versionBank);
+            reattachDeadline = preparedNormalSelection.reattachDeadline;
+            awaitingReattachPublication = reattachDeadline && (freshVersionPublicationHash.isEmpty()
+                || freshVersionPublicationHash != preparedNormalSelection.reattachPublicationHash);
+            publicationStillValid = !awaitingReattachPublication && (!reattachDeadline || ReferenceVersionReattachIntent::Clock::now() < *reattachDeadline)
+                && !versionBankChanged && ! dataOnlySelection.load (std::memory_order_acquire)
+                && !startMayNotBegin()
+                && ready.load (std::memory_order_acquire)
                 && auditionEpoch.load (std::memory_order_acquire) == epoch
                 && normalSelectionGeneration.load (std::memory_order_acquire)
                     == selectionGeneration
                 && preparedNormalSelection.valid
                 && preparedNormalSelection.auditionEpoch == epoch
                 && preparedNormalSelection.selectionGeneration == selectionGeneration;
-            if (! publicationStillValid)
-                preparedNormalSelection.valid = false;
+            if (!publicationStillValid)
+            {
+                // A delayed start may have yielded the prepared slot to a newer press.
+                // It can retire only the facts it originally tried to adopt.
+                if (!versionBankChanged && !awaitingReattachPublication
+                    && preparedNormalSelection.auditionEpoch == epoch
+                    && preparedNormalSelection.selectionGeneration == selectionGeneration)
+                    preparedNormalSelection.valid = false;
+            }
             else
             {
                 bLinearGain.store (preparedNormalSelection.linearGain, std::memory_order_release);
@@ -279,13 +320,28 @@ namespace hypha::reference_audition
         if (! publicationStillValid)
         {
             releaseOutputGate (gateToken);
+            return versionBankChanged || awaitingReattachPublication ? StartResult::preparing : StartResult::stale;
+        }
+        if (versionComparison && !versionBankStillCurrent (versionBank))
+        {
+            releaseOutputGate (gateToken);
+            return StartResult::preparing;
+        }
+        if (reattachDeadline && ReferenceVersionReattachIntent::Clock::now() >= *reattachDeadline)
+        {
+            releaseOutputGate (gateToken);
             return StartResult::stale;
         }
         activeAuditionEpoch.store (epoch, std::memory_order_release);
         normalReturnToken.store (0, std::memory_order_release);
         publicationReturn.store (0, std::memory_order_release);
+        if (reattachDeadline)
+            heldSelection.facts.reattachAudibleGate = gateToken;
+        firstReattachDeadlineNs.store (reattachDeadline ? std::chrono::duration_cast<std::chrono::nanoseconds> (
+            reattachDeadline->time_since_epoch()).count() : 0, std::memory_order_relaxed);
+        firstReattachBlock.store (reattachDeadline ? gateToken : 0, std::memory_order_release);
         bSelected.store (true, std::memory_order_release);
-        if (! ready.load (std::memory_order_acquire)
+        if ((versionComparison && !versionBankStillCurrent (versionBank)) || ! ready.load (std::memory_order_acquire)
             || auditionEpoch.load (std::memory_order_acquire) != epoch
             || normalSelectionGeneration.load (std::memory_order_acquire)
                 != selectionGeneration)
@@ -306,8 +362,9 @@ namespace hypha::reference_audition
 
     RuntimeV2Controller::StartResult RuntimeV2Controller::startB (
         double loudness, double peak, std::uint64_t queuedGeneration,
-        const juce::String& expectedPlaybackIdentity) noexcept
+        const juce::String& expectedPlaybackIdentity, const std::function<void()>& takeOver) noexcept
     {
+        startRefused.store (false, std::memory_order_release);
         if (blind.ongoing() || dataOnlySelection.load (std::memory_order_acquire)) return StartResult::refused;
         if (queuedGeneration == 0 && expectedPlaybackIdentity.isEmpty()
             && bSelected.load (std::memory_order_acquire)) return StartResult::started;
@@ -320,38 +377,64 @@ namespace hypha::reference_audition
                 && (expectedPlaybackIdentity.isEmpty() || currentSnapshot.playbackIdentity == expectedPlaybackIdentity);
         };
         if (!currentAttempt()) return StartResult::stale;
+        meetRefusal();
+        if (startMayNotBegin()) return StartResult::refused;
         if (revokeAfterFade.load (std::memory_order_acquire)) return StartResult::preparing;
         if (bSelected.load (std::memory_order_acquire)) return StartResult::started;
         if (!ready.load (std::memory_order_acquire) || !latestPositionValid.load (std::memory_order_acquire))
             return StartResult::preparing;
         if (versionComparison && !blind.snapshot().eligible) return StartResult::preparing;
         const auto baseline = bAudibleConfirmations.load (std::memory_order_acquire);
-        { const juce::ScopedLock lock (stateLock); beginMatchLocked(); }
+        {
+            const juce::ScopedLock lock (stateLock);
+            if (normalSelectionGeneration.load (std::memory_order_acquire) != generation
+                || (expectedPlaybackIdentity.isNotEmpty() && currentSnapshot.playbackIdentity != expectedPlaybackIdentity))
+                return StartResult::stale;
+            beginMatchLocked();
+        }
         if (!prepareReferenceGain (loudness, peak, generation, expectedPlaybackIdentity))
         {
             if (!currentAttempt()) return StartResult::stale;
             return versionComparison && !blind.snapshot().eligible ? StartResult::preparing : StartResult::refused;
         }
-        const auto result = activatePreparedB (generation);
-        if (result == StartResult::started) beginAuditionEventSession (baseline);
+        const auto result = activatePreparedB (generation, takeOver);
+        if (result == StartResult::started)
+        {
+            const juce::ScopedLock lock (stateLock);
+            // A superseded press cannot open a journal with the next source's context.
+            if (bSelected.load (std::memory_order_acquire)
+                && normalSelectionGeneration.load (std::memory_order_acquire) == generation)
+                beginAuditionEventSession (baseline);
+        }
         return result;
     }
 
-    void RuntimeV2Controller::selectA (bool allowFade) noexcept
+    void RuntimeV2Controller::selectA (bool allowFade, bool explicitPress) noexcept
     {
-        normalSelectionGeneration.fetch_add (1, std::memory_order_acq_rel);
-        if (blind.ongoing())
-        {
-            endBlind();
-            return;
-        }
+        bool wasSelected;
         const auto aBaseline = aAudibleConfirmations.load (std::memory_order_acquire);
-        const bool wasSelected = bSelected.exchange (false, std::memory_order_acq_rel);
+        {
+            const juce::ScopedLock lock (stateLock);
+            cancelVReaderSwapLocked();
+            normalSelectionGeneration.fetch_add (1, std::memory_order_acq_rel);
+            if (blind.ongoing()) { endBlind(); return; }
+            wasSelected = bSelected.exchange (false, std::memory_order_acq_rel);
+        }
         const bool fade = allowFade && wasSelected && normalAudible.load (std::memory_order_acquire)
             && ready.load (std::memory_order_acquire) && latestPlaying.load (std::memory_order_acquire);
-        if (fade) normalReturnToken.store (activeOutputGateToken.load (std::memory_order_acquire), std::memory_order_release);
-        else if (allowFade && normalReturnToken.load (std::memory_order_acquire)
-                 && ready.load (std::memory_order_acquire) && latestPlaying.load (std::memory_order_acquire)) return;
+        if (fade)
+        {
+            const auto token = activeOutputGateToken.load (std::memory_order_acquire);
+            explicitAReturnToken.store (explicitPress ? token : 0, std::memory_order_release);
+            normalReturnToken.store (token, std::memory_order_release);
+        }
+        else if (const auto token = normalReturnToken.load (std::memory_order_acquire);
+                 allowFade && token && ready.load (std::memory_order_acquire) && latestPlaying.load (std::memory_order_acquire))
+        {
+            // The explicit A press owns only this already-started return.
+            if (explicitPress) explicitAReturnToken.store (token, std::memory_order_release);
+            return;
+        }
         else { normalReturnToken.store (0, std::memory_order_release); activeAuditionEpoch.store (0, std::memory_order_release); }
         const bool deferredReturn = auditionReturnPending.exchange (
             false, std::memory_order_acq_rel);

@@ -1,0 +1,26 @@
+diff --git a/modules/juce_gui_basics/native/juce_Windowing_windows.cpp b/modules/juce_gui_basics/native/juce_Windowing_windows.cpp
+index f898fa3c20..901a8a9bcb 100644
+--- a/modules/juce_gui_basics/native/juce_Windowing_windows.cpp
++++ b/modules/juce_gui_basics/native/juce_Windowing_windows.cpp
+@@ -1564,7 +1564,8 @@ public:
+             UINT i = 0;
+             ComSmartPtr<IDXGIOutput> output;
+ 
+-            while (adapter->EnumOutputs (i, output.resetAndGetPointerAddress()) != DXGI_ERROR_NOT_FOUND)
++            // A session without a display (ssh, CI service, some remote desktops) returns other errors and a null output.
++            while (SUCCEEDED (adapter->EnumOutputs (i, output.resetAndGetPointerAddress())) && output != nullptr)
+             {
+                 if (getMonitorFromOutput (output) == monitor)
+                 {
+@@ -1596,7 +1597,10 @@ public:
+         UINT i = 0;
+         ComSmartPtr<IDXGIAdapter> adapter;
+ 
+-        while (factory->EnumAdapters (i, adapter.resetAndGetPointerAddress()) != DXGI_ERROR_NOT_FOUND)
++        if (factory == nullptr)
++            return;
++
++        while (SUCCEEDED (factory->EnumAdapters (i, adapter.resetAndGetPointerAddress())) && adapter != nullptr)
+         {
+             adapters.push_back (adapter);
+             ++i;

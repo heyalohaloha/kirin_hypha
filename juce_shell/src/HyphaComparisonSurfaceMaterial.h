@@ -13,12 +13,23 @@ inline void paintQuietBody (juce::Graphics& g, juce::Rectangle<float> area,
     surface_material::paintPanel (g, area, fillAlpha, corner);
 }
 
-inline juce::Rectangle<float> paintScreen (juce::Graphics& g, const juce::Component& component)
+// The quiet frame runs 10 px inside the screen.
+inline juce::Rectangle<float> frameFor (const juce::Component& component)
+{
+    return component.getLocalBounds().toFloat().reduced (10.0f);
+}
+
+inline juce::Rectangle<float> paintScreen (juce::Graphics& g, const juce::Component& component,
+                                           juce::Rectangle<float> area)
 {
     const key_light::Scope light (component);
     g.fillAll (BG);
-    const auto area = component.getLocalBounds().toFloat().reduced (10.0f);
     paintQuietBody (g, area);
     return area;
+}
+
+inline juce::Rectangle<float> paintScreen (juce::Graphics& g, const juce::Component& component)
+{
+    return paintScreen (g, component, frameFor (component));
 }
 }

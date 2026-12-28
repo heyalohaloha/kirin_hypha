@@ -1,5 +1,6 @@
 #pragma once
 #include "ReferenceMetricScan.h"
+#include "../HyphaThreadName.h"
 #include "ReferenceReceiptModuleLifetime.h"
 #include <mutex>
 #include <condition_variable>
@@ -55,7 +56,7 @@ public:
         try
         {
             auto next = std::make_shared<State> (generation);
-            auto worker = std::make_unique<std::thread> ([next, work = std::move (work)] () mutable {
+            auto worker = std::make_unique<std::thread> ([next, work = std::move (work)] () mutable { ::hypha::nameThisThread ("hypha-ref-metrc");
                 {
                     std::unique_lock<std::mutex> lock (next->mutex);
                     next->completed.wait (lock, [&] { return next->launched; });
@@ -106,18 +107,21 @@ public:
     }
 #if defined(KIRIN_REFERENCE_METRIC_JOB_TEST)
     static void failNextDetachForTest() { failDetach = true; }
+    // A hang guard, not a speed contract. The scan runs at utility priority and rests at
+    // least 1.2x its own wall work, so a busy machine stretches it well past five seconds.
+    static constexpr std::chrono::seconds testHangGuard {30};
     std::function<void()> completionForTest()
     {
         return [saved = state] {
             std::unique_lock<std::mutex> lock (saved->mutex);
-            if (!saved->completed.wait_for (lock, std::chrono::seconds(5), [&] { return saved->finished.load (std::memory_order_acquire); }))
+            if (!saved->completed.wait_for (lock, testHangGuard, [&] { return saved->finished.load (std::memory_order_acquire); }))
                 throw std::runtime_error("metric job completion timeout");
         };
     }
     void waitForTest()
     {
         std::unique_lock<std::mutex> lock (state->mutex);
-        if (!state->completed.wait_for (lock, std::chrono::seconds(5), [&] { return finished(); }))
+        if (!state->completed.wait_for (lock, testHangGuard, [&] { return finished(); }))
             throw std::runtime_error("metric job completion timeout");
     }
 #endif

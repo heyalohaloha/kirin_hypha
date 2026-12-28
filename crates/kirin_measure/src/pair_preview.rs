@@ -1,16 +1,16 @@
 //! Demand-only, bounded PRE preview. This is advisory; explicit pairing remains authoritative.
 use super::PreTmpJson;
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{collections::BTreeSet, fs};
 
 #[path = "pair_preview_budget.rs"]
 pub mod budget;
 #[path = "pair_preview_root.rs"]
 mod root;
-use budget::{Budget, Statistics, Stop};
+use budget::{Budget, Statistics, Stop, MAX_ENTRIES};
 
 pub const FILTER_REVISION: u32 = 1;
-pub const MAX_CANDIDATES: usize = 32;
+pub const MAX_CANDIDATES: usize = 512;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scope {
     pub root: PathBuf,
@@ -50,7 +50,10 @@ impl Snapshot {
 }
 
 pub fn scan(scope: Scope, cancelled: &dyn Fn() -> bool) -> Snapshot {
-    let mut budget = Budget::new(cancelled);
+    scan_with(scope, Budget::new(cancelled))
+}
+
+fn scan_with(scope: Scope, mut budget: Budget<'_>) -> Snapshot {
     let mut result = Snapshot {
         filter_revision: FILTER_REVISION,
         scope,
@@ -70,7 +73,8 @@ pub fn scan(scope: Scope, cancelled: &dyn Fn() -> bool) -> Snapshot {
         }
         result.root_identity = Some(root::identity(&result.scope.root, &mut budget)?);
         let scan_root = result.scope.root.clone();
-        walk(&scan_root, 0, &mut result, &mut budget)?;
+        let mut seen_ids = BTreeSet::new();
+        walk(&scan_root, 0, &mut result, &mut budget, &mut seen_ids)?;
         if Some(root::identity(&result.scope.root, &mut budget)?) != result.root_identity {
             return Err(Stop::Uncertain);
         }
@@ -81,11 +85,17 @@ pub fn scan(scope: Scope, cancelled: &dyn Fn() -> bool) -> Snapshot {
     result
 }
 
-fn walk(path: &Path, depth: u8, out: &mut Snapshot, budget: &mut Budget<'_>) -> Result<(), Stop> {
+fn walk(
+    path: &Path,
+    depth: u8,
+    out: &mut Snapshot,
+    budget: &mut Budget<'_>,
+    seen_ids: &mut BTreeSet<String>,
+) -> Result<(), Stop> {
     let mut entries = budget.operation(|| fs::read_dir(path))?;
     loop {
         // At the exact bound we cannot assume EOF without visiting one extra entry.
-        if budget.stats.entries == 512 {
+        if budget.stats.entries == MAX_ENTRIES {
             return Err(Stop::Limit);
         }
         let Some(entry) = budget.operation(|| entries.next().transpose())? else {
@@ -112,17 +122,22 @@ fn walk(path: &Path, depth: u8, out: &mut Snapshot, budget: &mut Budget<'_>) -> 
             if !crate::path_identity::is_path_safe_component(name) {
                 continue;
             }
-            walk(&entry.path(), depth + 1, out, budget)?;
+            walk(&entry.path(), depth + 1, out, budget, seen_ids)?;
         } else if depth == 2 && name == "pre.json" {
             if !kind.is_file() {
                 return Err(Stop::Uncertain);
             }
-            read_pre(&entry.path(), out, budget)?;
+            read_pre(&entry.path(), out, budget, seen_ids)?;
         }
     }
 }
 
-fn read_pre(path: &Path, out: &mut Snapshot, budget: &mut Budget<'_>) -> Result<(), Stop> {
+fn read_pre(
+    path: &Path,
+    out: &mut Snapshot,
+    budget: &mut Budget<'_>,
+    seen_ids: &mut BTreeSet<String>,
+) -> Result<(), Stop> {
     let bytes = budget.json(path)?.ok_or(Stop::Uncertain)?;
     let pre: PreTmpJson = serde_json::from_slice(&bytes).map_err(|_| Stop::Uncertain)?;
     let instance = path.parent().ok_or(Stop::Uncertain)?;
@@ -157,11 +172,7 @@ fn read_pre(path: &Path, out: &mut Snapshot, budget: &mut Budget<'_>) -> Result<
         return Err(Stop::Uncertain);
     }
     // Same-host explicit identity is the existing selector's supported boundary. No name/session inference.
-    if out
-        .candidates
-        .iter()
-        .any(|candidate| candidate.id == pre.instance_id)
-    {
+    if !seen_ids.insert(pre.instance_id.clone()) {
         return Err(Stop::Uncertain);
     }
     out.candidates.push(Candidate {

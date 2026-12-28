@@ -29,10 +29,14 @@ public:
         repaint();
     }
 
+    // A control that names a file may take more than one line.
+    void setMaximumLines (int count) noexcept { maximumLines = count; }
+
     void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 
 private:
     bool framed = true;
+    int maximumLines = 1;
     text_style::LabelPolicy labelPolicy = text_style::LabelPolicy::localized;
     presentation::Context presentationContext = presentation::defaultContext();
     std::optional<typography::TextRole> largeRole;

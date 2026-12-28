@@ -71,7 +71,7 @@ impl KirinHyphaEngine {
         let instance_id = Arc::new(RwLock::new(iid_str));
         // io_thread_pre が内部で set/管理する共有フラグ（FFI は false で生成して渡すだけ）。
         let recording = Arc::new(AtomicBool::new(false));
-        // B-054: record_acknowledged は engine と共有（PRE Keeping バナー / RecordActive LED が poll）。
+        // B-054: record_acknowledged は engine と共有（PRE Record バナー / RecordActive LED が poll）。
         let record_acknowledged = Arc::clone(&self.record_acknowledged);
         // B-054: PRE 名は engine.pre_name と Arc 共有（set_pair_target と完全対称・enable 後 live）。
         // 空のときのみ identity.name で seed（pre-enable の set_pre_name を温存）。空のままなら
@@ -106,6 +106,15 @@ impl KirinHyphaEngine {
             let oversized_drop = Arc::clone(&self.oversized_drop); // B-125
             let spectrum = Arc::clone(&self.spectrum);
             let meter_delta_history = self.meter_delta_history.as_ref().map(Arc::clone);
+            let watch_display = Arc::new(
+                kirin_measure::watch_link::LocalWatchDisplay::new(
+                    self.meter_session_publication.as_ref().map(Arc::clone),
+                    Arc::clone(&self.watch_share),
+                    layout.channel_count(),
+                )
+                .with_capture_tracker(Arc::clone(&record_take_tracker))
+                .with_signal_state(Arc::clone(&signal_state)),
+            );
             let sample_rate = self.sample_rate;
             Box::new(move || {
                 let io_shutdown = Arc::new(AtomicBool::new(false));
@@ -132,6 +141,7 @@ impl KirinHyphaEngine {
                     Arc::clone(&oversized_drop), // B-125: per-Record oversized block drop
                     Some(Arc::clone(&spectrum)),
                     meter_delta_history.as_ref().map(Arc::clone),
+                    Some(Arc::clone(&watch_display)),
                 );
                 IoThreadHandle {
                     shutdown: io_shutdown,

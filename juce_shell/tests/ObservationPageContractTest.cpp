@@ -1,3 +1,4 @@
+#include <memory>
 #include "ObservationPageContractTest.h"
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaTimePageNavigation.h"
@@ -41,7 +42,8 @@ void verifyObservationPageContract()
     for (auto role : { Role::pre, Role::post })
         for (const auto preset : sizePresets)
         {
-            View view (role);
+            const auto viewHeap = std::make_unique<View> (role);
+            auto& view = *viewHeap;
             view.setSize (preset.width, preset.height);
             view.setDomain (Domain::time);
             view.setTarget (ObservationTarget::delta);

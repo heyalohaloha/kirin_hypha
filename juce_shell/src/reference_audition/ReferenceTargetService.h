@@ -1,19 +1,16 @@
 #pragma once
 #include "ReferenceTargetMeasurement.h"
+#include "ReferenceTargetFile.h"
+#include "../HyphaThreadName.h"
 #include "ReferenceTargetTypes.h"
 #include "ReferenceTestCommitObserver.h"
 #include <atomic>
 #include <optional>
+#include <deque>
+#include <utility>
 
 namespace hypha::reference_audition
 {
-// A full collection never drops a target on its own: it says how many were not added and how to make
-// room (HyphaJapaneseReference.cpp).
-inline juce::String targetsFullIssue (int notAdded)
-{
-    return juce::String (notAdded) + " NOT ADDED: " + juce::String (static_cast<int> (TargetCollection::capacity))
-        + " TARGETS MAX / REMOVE ONE TO MAKE ROOM";
-}
 // Only project facts are shared. The worker owns each decoder and its short-lived PCM buffers.
 class TargetService final : private juce::Thread
 {
@@ -30,6 +27,10 @@ public:
         const juce::ScopedLock guard (mutex);
         auto result = state;
         if (nowMs() >= issueUntilMs) result.issue.clear();
+        result.waiting = static_cast<int> (waitingFiles.size()) + (waitingCapture ? 1 : 0);
+        result.showingQueue = ! result.measuring && result.waiting > 0 && result.issue.isEmpty();
+        if (result.showingQueue)
+            result.issue = juce::String (result.waiting) + " QUEUED / REMOVE A TARGET TO CONTINUE";
         return result;
     }
     int cueBlocks() const
@@ -46,38 +47,62 @@ public:
     {
         const juce::ScopedLock guard (mutex);
         const auto epoch = state.restoreEpoch + 1;
-        ++generation; pending.reset(); state = {}; state.restoreEpoch = epoch; state.collection = std::move (value);
+        ++dropEpoch; ++generation; pending.reset(); waitingFiles.clear(); waitingCapture.reset(); state = {}; state.restoreEpoch = epoch; state.collection = std::move (value);
         publishSelection();
         if (! workerActive) settled.signal();
         notify();
     }
-    bool importFiles (const juce::StringArray& files)
+    bool importFiles (const juce::StringArray& files, std::uint64_t restoreEpoch = 0)
     {
-        const juce::ScopedLock guard (mutex);
-        if (state.measuring) { setIssue ("MEASURING"); return false; }
         if (files.isEmpty()) return false;
-        if (! isThreadRunning() && ! startThread (juce::Thread::Priority::low)) { setIssue ("MEASUREMENT UNAVAILABLE"); return false; }
-        const auto slots = TargetCollection::capacity - state.collection.items.size();
-        if (slots == 0) { setIssue (targetsFullIssue (files.size())); return false; }
-        settled.reset(); state.measuring = true; state.progress = 0.0; state.issue.clear();
-        pending = Job { ++generation, files, slots };
-        notify(); return true;
+        // A slow volume must not hold the service lock or revive a drop after CANCEL.
+        std::uint64_t epoch;
+        {
+            const juce::ScopedLock guard (mutex);
+            if (restoreEpoch != 0 && restoreEpoch != state.restoreEpoch) return false;
+            epoch = dropEpoch;
+        }
+        std::vector<TargetFile> dropped;
+        dropped.reserve (static_cast<size_t> (files.size()));
+        for (const auto& path : files) dropped.emplace_back (path);
+        const juce::ScopedLock guard (mutex);
+        if (epoch != dropEpoch) return false;
+        if (! isThreadRunning() && ! startThread (juce::Thread::Priority::low)) { setIssue ("MEASUREMENT DID NOT START"); return false; }
+        // A song that already waits is not queued again; the newer drop replaces its revision.
+        const auto queued = waitingFiles.size();
+        for (auto& file : dropped)
+        {
+            const auto end = waitingFiles.begin() + static_cast<std::ptrdiff_t> (queued);
+            const auto same = std::find_if (waitingFiles.begin(), end, [&] (const auto& item) { return item.file == file.file; });
+            if (same != end) *same = std::move (file);
+            else waitingFiles.push_back (std::move (file));
+        }
+        state.issue.clear();
+        resume();
+        return true;
     }
-    void cancel()
+    bool cancel (std::uint64_t restoreEpoch = 0)
     {
         const juce::ScopedLock guard (mutex);
-        ++generation; pending.reset(); state.measuring = false; state.progress = 0; state.issue.clear();
+        if (restoreEpoch != 0 && restoreEpoch != state.restoreEpoch) return false;
+        ++dropEpoch; ++generation; pending.reset(); waitingFiles.clear(); waitingCapture.reset(); state.measuring = false; state.progress = 0; state.issue.clear();
         if (! workerActive) settled.signal();
-        notify();
+        notify(); return true;
     }
     bool add (MeasuredTarget target, std::uint64_t restoreEpoch = 0)
     {
         const juce::ScopedLock guard (mutex);
         if (restoreEpoch != 0 && restoreEpoch != state.restoreEpoch) return false;
-        if (state.collection.items.size() >= TargetCollection::capacity) { setIssue (targetsFullIssue (1)); return false; }
         if (state.measuring) { setIssue ("MEASURING"); return false; }
-        if (! target.valid()) { setIssue ("A WINDOW UNAVAILABLE"); return false; }
-        state.collection.items.push_back (std::move (target)); ++state.revision; state.issue.clear(); return true;
+        if (! target.valid()) { setIssue ("A SPAN UNAVAILABLE"); return false; }
+        if (waitingCapture || ! waitingFiles.empty()) return false;
+        if (state.collection.items.size() >= TargetCollection::capacity)
+        {
+            if (! isThreadRunning() && ! startThread (juce::Thread::Priority::low)) { setIssue ("MEASUREMENT DID NOT START"); return false; }
+            waitingCapture = std::move (target);
+        }
+        else state.collection.items.push_back (std::move (target));
+        ++state.revision; state.issue.clear(); return true;
     }
     bool select (const juce::String& id, std::uint64_t restoreEpoch = 0)
     {
@@ -86,20 +111,47 @@ public:
         if (id.isNotEmpty() && ! state.collection.find (id)) return false;
         state.collection.selected = id; state.issue.clear(); publishSelection(); ++state.revision; return true;
     }
-    bool remove (const juce::String& id)
+    bool remove (const juce::String& id, std::uint64_t restoreEpoch = 0)
     {
         const juce::ScopedLock guard (mutex);
+        if (restoreEpoch != 0 && restoreEpoch != state.restoreEpoch) return false;
         if (! state.collection.find (id)) return false;
         auto& values = state.collection.items;
         values.erase (std::remove_if (values.begin(), values.end(), [&] (const auto& item) { return item.id == id; }), values.end());
         if (state.collection.selected == id) state.collection.selected.clear();
         publishSelection();
-        ++state.revision; state.issue.clear(); return true;
+        ++state.revision; state.issue.clear(); resume(); return true;
     }
     void report (juce::String issue) { const juce::ScopedLock guard (mutex); setIssue (std::move (issue)); }
 
 private:
-    struct Job { std::uint64_t generation; juce::StringArray files; size_t slots; };
+    struct Job
+    {
+        std::uint64_t generation;
+        std::vector<TargetFile> files;
+        std::optional<MeasuredTarget> capture;
+        juce::String firstFailure;
+    };
+    std::uint64_t dropEpoch = 0;
+    std::deque<TargetFile> waitingFiles;
+    std::optional<MeasuredTarget> waitingCapture;
+    // Under mutex, after a drop, a removal or a worker commit. A removal during decoding
+    // is picked up at commit. Never look at a later A window to fill an earlier request.
+    void resume()
+    {
+        if (state.measuring || state.collection.items.size() >= TargetCollection::capacity
+            || (! waitingCapture && waitingFiles.empty())) return;
+        const auto slots = TargetCollection::capacity - state.collection.items.size();
+        Job job { ++generation, {}, std::exchange (waitingCapture, std::nullopt), {} };
+        for (size_t i = job.capture ? 1 : 0; i < slots && ! waitingFiles.empty(); ++i)
+        {
+            job.files.push_back (std::move (waitingFiles.front()));
+            waitingFiles.pop_front();
+        }
+        settled.reset(); state.measuring = true; state.progress = 0.0;
+        pending = std::move (job);
+        notify();
+    }
     mutable juce::CriticalSection mutex;
     TargetSnapshot state;
     std::optional<Job> pending;
@@ -111,13 +163,20 @@ private:
     const Clock nowMs;
     const std::function<void (const juce::StringArray&, std::uint64_t)> targetsAdded;
     double issueUntilMs = 0.0;
-    void setIssue (juce::String issue) { state.issue = std::move (issue); issueUntilMs = nowMs() + 5000.0; }
+    void setIssue (juce::String issue)
+    {
+        const auto reason = issue.fromLastOccurrenceOf (" / ", false, false);
+        const bool failed = reason == "MEASUREMENT UNAVAILABLE" || reason == "MEASUREMENT DID NOT START" || reason == "The file ends early. Export it again."
+                         || reason == "FILE UNREADABLE" || reason == "AUDIO INVALID";
+        issueUntilMs = nowMs() + (failed ? 30000.0 : 5000.0);
+        state.issue = std::move (issue);
+    }
     void publishSelection() { if (selectionChanged) selectionChanged (state.collection.selected.isNotEmpty()); }
    #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     std::function<void()> beforePublish;
    #endif
     void run() override
-    {
+    { ::hypha::nameThisThread ("hypha-ref-targt");
         while (! threadShouldExit())
         {
             std::optional<Job> job;
@@ -130,30 +189,49 @@ private:
              #endif
             }
             if (! job) { wait (-1); continue; }
-            std::vector<MeasuredTarget> completed;
-            juce::String issue;
-            int notAdded = 0;  // files past the free slots, in the order they were dropped
+            constexpr auto fileChanged = "Song file changed. Target skipped. Drop the song again.";
+            constexpr auto fileUnconfirmed = "Song file not confirmed. Target skipped. Check access, then drop it again.";
+            const auto lost = [&] (const TargetFile& source) {
+                return source.check() == TargetFile::Check::changed ? fileChanged : fileUnconfirmed; };
+            const auto cancelled = [&] { return threadShouldExit() || generation.load() != job->generation; };
+            std::vector<TargetMeasurement> results;
+            auto issue = std::move (job->firstFailure);
             try
             {
-                for (int i = 0; i < job->files.size(); ++i)
+                results.reserve (job->files.size());
+                for (const auto& source : job->files)
                 {
-                    if (completed.size() == job->slots)
-                    { notAdded = job->files.size() - i; break; }
-                    const auto cancelled = [&] { return threadShouldExit() || generation.load() != job->generation; };
-                    auto result = measureTargetFile (juce::File (job->files[i]), cancelled, [&] (double progress) {
+                    if (cancelled()) break;
+                    if (! source.unchanged())
+                    {
+                        results.push_back ({ {}, source.readable ? lost (source) : "FILE UNREADABLE" });
+                        continue;
+                    }
+                    auto result = measureTargetFile (source.file, cancelled, [&] (double progress) {
                         { const juce::ScopedLock guard (mutex);
-                          if (! cancelled()) state.progress = (i + progress) / job->files.size(); }
+                          if (! cancelled()) state.progress = (double (results.size()) + progress) / double (job->files.size()); }
                         KIRIN_REFERENCE_COMMIT_FOR_TEST();
                     });
-                    if (cancelled()) break;
-                    if (result.target.valid()) completed.push_back (std::move (result.target));
-                    else if (issue.isEmpty()) issue = result.issue;
+                    if (! cancelled() && (! source.unchanged() || result.issue == "FILE CHANGED"))
+                        result = { {}, lost (source) };
+                    results.push_back (std::move (result));
                 }
             }
-            catch (...) { issue = "MEASUREMENT UNAVAILABLE"; }
+            catch (...) { if (issue.isEmpty()) issue = "MEASUREMENT UNAVAILABLE"; }
            #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
             if (probe) probe();
            #endif
+            // An earlier song can change while later songs in the batch are measured.
+            try
+            {
+                for (size_t i = 0; i < results.size() && ! cancelled(); ++i)
+                {
+                    auto& result = results[i];
+                    if (result.target.valid() && ! job->files[i].unchanged()) result = { {}, lost (job->files[i]) };
+                    if (issue.isEmpty()) issue = result.issue;
+                }
+            }
+            catch (...) { results.clear(); if (issue.isEmpty()) issue = "MEASUREMENT UNAVAILABLE"; }
             bool changed = false;
             juce::StringArray addedIds;
             std::uint64_t epoch = 0;
@@ -161,14 +239,23 @@ private:
                 const juce::ScopedLock guard (mutex);
                 if (generation.load() == job->generation)
                 {
-                    for (auto& target : completed)
-                        if (state.collection.items.size() < TargetCollection::capacity)
-                        { addedIds.add (target.id); state.collection.items.push_back (std::move (target)); changed = true; }
-                        else ++notAdded;
+                    // Only this job can add items in this generation; remove can only create room.
+                    const auto publish = [&] (MeasuredTarget& target) {
+                        addedIds.add (target.id);
+                        state.collection.items.push_back (std::move (target));
+                        changed = true;
+                    };
+                    if (job->capture) publish (*job->capture);
+                    for (auto& result : results)
+                        if (result.target.valid()) publish (result.target);
                     ++state.revision;
-                    // How many did not fit comes first; a file that could not be measured still says why.
-                    if (notAdded > 0) issue = targetsFullIssue (notAdded) + (issue.isNotEmpty() ? " / " + issue : juce::String());
-                    setIssue (issue); state.measuring = false; state.progress = 0.0; epoch = state.restoreEpoch;
+                    state.measuring = false; state.progress = 0.0; epoch = state.restoreEpoch;
+                    resume();
+                    // A drop or selection can clear visible notices during the next decode.
+                    // Keep an unseen failure with the job until progress releases the row.
+                    if (pending) pending->firstFailure = std::move (issue);
+                    else if (issue.isNotEmpty()) setIssue (std::move (issue));
+                    else if (state.issue.isNotEmpty()) setIssue (state.issue);
                 }
                 workerActive = false;
             }

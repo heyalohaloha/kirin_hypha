@@ -36,6 +36,11 @@ pub unsafe extern "C" fn kirin_hypha_create(
 ) -> *mut KirinHyphaEngine {
     // panic を C ABI 境界で止める。panic 時は null を返す（UB 回避）。論理は変えない。
     catch_unwind(AssertUnwindSafe(|| {
+        // A host has not negotiated a sample rate until it has a nonzero value.
+        // Do not initialize an engine or background worker with absent format.
+        if sample_rate == 0 {
+            return std::ptr::null_mut();
+        }
         let Some(layout) = layout_from_abi(channel_roles, channel_count) else {
             return std::ptr::null_mut();
         };

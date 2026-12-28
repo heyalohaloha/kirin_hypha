@@ -78,7 +78,7 @@ mod cursor_progress_tests {
         while consumer.pop().is_ok() {
             consumed += 1;
         }
-        // Keep parks the empty Watch lane and its consumed count. Its Record lane has
+        // Record parks the empty Watch lane and its consumed count. Its Record lane has
         // separate PCM; several transport wraps still advance the shared playback pass.
         for _ in 0..3 {
             publish_watch_playback_pass_boundary(&pass, &epoch, &cursor_pass, &pushed, &cutover);

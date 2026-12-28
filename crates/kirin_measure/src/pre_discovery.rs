@@ -196,7 +196,7 @@ pub fn discover_active_pre_dir_for_pair(
 /// 返すのに対し、本関数は複数 project_uuid に PRE が分散する多 PRE 環境向けに
 /// **全候補を Vec で返す**。
 ///
-/// 用途: POST `trigger_keep` で全 PRE dir を flatten scan して `pair_pre_name`
+/// 用途: POST `ペア選択` で全 PRE dir を flatten scan して `pair_pre_name`
 /// filter で目的 PRE を見つける (B-027 段階 2)。POST GUI ComboBox dropdown で
 /// 候補順序を安定表示する (B-027 段階 3 (a) 仮説 1 / G-115-53)。
 ///
@@ -214,7 +214,7 @@ pub fn discover_active_pre_dirs(kirin_root: &Path) -> Vec<PathBuf> {
     let now = SystemTime::now();
     let stale_threshold = Duration::from_secs(DISCOVERY_STALE_SECS);
 
-    let project_entries = match fs::read_dir(kirin_root) {
+    let project_entries = match crate::pair_commit_budget::read_dir(kirin_root) {
         Ok(e) => e,
         Err(_) => return Vec::new(),
     };
@@ -227,7 +227,7 @@ pub fn discover_active_pre_dirs(kirin_root: &Path) -> Vec<PathBuf> {
             continue;
         }
 
-        let instance_entries = match fs::read_dir(&project_dir) {
+        let instance_entries = match crate::pair_commit_budget::read_dir(&project_dir) {
             Ok(e) => e,
             Err(_) => continue,
         };

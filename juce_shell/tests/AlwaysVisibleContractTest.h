@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaCaptureHistoryGeometry.h"
@@ -136,15 +137,17 @@ inline void verify()
 
     for (auto role : { observatory::Role::pre, observatory::Role::post })
     {
-        observatory::View view (role);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+        auto& view = *viewHeap;
         view.setSize (600, 400); view.setObservatoryFrame (frame, true); view.setHistory (live);
         KirinWatchDisplay watch {};
         watch.current.lufs_m = -13.8; watch.current.lufs_s = -14.2; watch.current.crest = 12.7;
         watch.maximum.lufs_m = -10.6; watch.maximum.lufs_s = -11.4; watch.maximum.crest = 16.3;
         view.setWatchDisplay (watch, true);
         render (view); // Resolve the same plot bounds used by the shipping painter.
+        // 「図を大きく」は図の枠の上端に数字が並ぶので、指すのは図の中ほど（下寄り）。
         const juce::Point<float> point (200.0f,
-            static_cast<float> (button (view, "history-live").getBottom() + 60));
+            static_cast<float> (view.levelHistoryBoundsForTest().getBottom() - 60));
         const auto now = juce::Time::getCurrentTime();
         const juce::MouseEvent click (juce::Desktop::getInstance().getMainMouseSource(),
             point, juce::ModifierKeys::leftButtonModifier, 0, 0, 0, 0, 0,

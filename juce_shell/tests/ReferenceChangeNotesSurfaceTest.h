@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "ReferenceGuideContractTest.h"
 #include "ReferenceControlLookup.h"
 #include "../src/HyphaReferenceChangeNotes.h"
@@ -13,7 +14,8 @@ inline void verifyReferenceChangeNotesSurface(const juce::String& preview)
     for(int width:{300,600,900})
     {
         const i18n::ScopedLanguage scoped(language);
-        observatory::View shell(observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize(width,width*2/3); shell.setDomain(observatory::Domain::reference);
         shell.setExternalAnalysisBodyActive(true);
         reference_ui::Component panel; shell.addAndMakeVisible(panel);

@@ -43,6 +43,7 @@ namespace hypha
         std::uint8_t snapshotTargetV2() const noexcept { return v2->target; }
         void retireV2 (bool preserveReadout = false);
         void setAnalysisUnavailable (const juce::String&);
+        void setPresentationBusyHidden (bool);
         void beginSnapshotV2();
         const attack_v2::Presentation& presentationSnapshotV2() const noexcept;
         capture::PresentationStamp capturePresentationStamp() const noexcept;
@@ -109,6 +110,7 @@ namespace hypha
 
     private:
         juce::String analysisUnavailable;
+        bool presentationBusyHidden = false;
         std::unique_ptr<attack_v2::State> v2 = std::make_unique<attack_v2::State>();
         std::optional<attack_v2::Presentation> evidenceV2;
         int evidenceScrollV2 = 0;

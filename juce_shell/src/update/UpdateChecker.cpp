@@ -1,4 +1,5 @@
 #include "UpdateChecker.h"
+#include "../HyphaThreadName.h"
 #include "UpdateManifest.h"
 #include "UpdateTransport.h"
 #include "UpdateBuildTrust.h"
@@ -32,6 +33,7 @@ Configuration shippingConfiguration()
    #endif
     value.fetch = fetchOfficialManifest;
     value.now = [] { return juce::Time::currentTimeMillis() / 1000; };
+    value.elapsedNow = [] { return std::chrono::steady_clock::now(); };
     return value;
 }
 
@@ -120,6 +122,19 @@ std::int64_t Checker::readClock() const noexcept
     catch (...) { return 0; }
 }
 
+std::int64_t Checker::liveSecondsRemaining() const noexcept
+{
+    if (! liveNotBefore) return 0;
+    try
+    {
+        const auto now = configuration.elapsedNow();
+        if (now >= *liveNotBefore) return 0;
+        return std::min<std::int64_t> (checkIntervalSeconds,
+            std::chrono::ceil<std::chrono::seconds> (*liveNotBefore - now).count());
+    }
+    catch (...) { return checkIntervalSeconds; } // no new permission on missing elapsed evidence
+}
+
 void Checker::publish (const Snapshot& state)
 {
     const std::lock_guard<std::mutex> lock (mutex);
@@ -157,7 +172,7 @@ bool Checker::claimNotification()
 }
 
 void Checker::run()
-{
+{ ::hypha::nameThisThread ("hypha-update");
     std::unique_lock<std::mutex> lock (mutex);
     while (! stop)
     {
@@ -166,8 +181,8 @@ void Checker::run()
         {
             if ((view.enabled || refreshRequired) && view.nextAttemptAt > 0 && configuration.now)
             {
-                const auto delay = std::clamp<std::int64_t> (
-                    view.nextAttemptAt - readClock(), 1, checkIntervalSeconds);
+                const auto delay = std::max (liveSecondsRemaining(), std::clamp<std::int64_t> (
+                    view.nextAttemptAt - readClock(), 1, checkIntervalSeconds));
                 if (! wake.wait_for (lock, std::chrono::seconds (delay), [this] { return stop || pending; }))
                     pending = true;
             }
@@ -190,7 +205,7 @@ void Checker::run()
             const std::lock_guard<std::mutex> failedLock (mutex);
             const bool preferenceCommitted = preferenceToken != 0
                 && view.preferenceCompletion >= preferenceToken;
-            view.busy = false; view.status = Status::failed; ++view.revision;
+            view.busy = false; view.status = Status::failed; view.failure = CheckFailure::unknown; ++view.revision;
             view.manualCompletion = std::max (view.manualCompletion, manualToken);
             view.preferenceCompletion = std::max (view.preferenceCompletion, preferenceToken);
             // perform publishes a successful setting save before it can start HTTP.
@@ -207,6 +222,9 @@ void Checker::perform (bool manual, std::optional<bool> preference,
                        std::uint64_t manualToken, std::uint64_t preferenceToken)
 {
     auto result = snapshot();
+    const auto previousAttempt = result.checkedAt;
+    const auto previousFailure = result.status == Status::failed ? result.failure : CheckFailure::unknown;
+    result.failure = CheckFailure::unknown;
     bool preferenceSaved = false;
     result.busy = true;
     publish (result);
@@ -279,7 +297,8 @@ void Checker::perform (bool manual, std::optional<bool> preference,
     refreshRequired = false; // Only the exclusion owner's successful read is authoritative.
     const auto now = readClock();
     if (now <= 0) { result.status = Status::unavailable; finish(); return; }
-    if (state.lastAttempt > now + checkIntervalSeconds)
+    const bool elapsedBudgetReady = liveSecondsRemaining() == 0;
+    if (elapsedBudgetReady && state.lastAttempt > now + checkIntervalSeconds)
     {
         if (! store.clearFutureAttempts (state, now))
         {
@@ -324,7 +343,11 @@ void Checker::perform (bool manual, std::optional<bool> preference,
         result.version.clear();
         result.publishedAt = result.expiresAt = 0;
     }
-    if ((manual || state.enabled) && now >= result.nextAttemptAt && ! cancelled.load())
+    // A failed attempt restored from disk has no authenticated transport reason. Only this live
+    // worker's previous in-memory classification for the exact attempt survives a budget-only poll.
+    if (result.status == Status::failed && previousAttempt > 0 && previousAttempt == result.checkedAt)
+        result.failure = previousFailure;
+    if ((manual || state.enabled) && elapsedBudgetReady && now >= result.nextAttemptAt && ! cancelled.load())
     {
         // Commit the lease timestamp BEFORE starting HTTP. Failed/cancelled checks,
         // worker crashes and DAW restarts all consume this identical 24-hour budget.
@@ -334,8 +357,12 @@ void Checker::perform (bool manual, std::optional<bool> preference,
           finish(); return; }
         result.checkedAt = now;
         result.nextAttemptAt = now + checkIntervalSeconds;
+        if (configuration.elapsedNow)
+            liveNotBefore = configuration.elapsedNow() + std::chrono::seconds (checkIntervalSeconds);
+        result.failure = CheckFailure::unknown;
         auto response = configuration.fetch (cancelled);
-        auto verified = response && ! cancelled.load()
+        const bool cancelledAfterFetch = cancelled.load();
+        auto verified = response && ! cancelledAfterFetch
             ? verifyManifest (*response, configuration.publicKey, now, state.lastSequence)
             : std::optional<Manifest>();
         // A sequence is immutable; changing signed content under the same sequence is
@@ -355,7 +382,14 @@ void Checker::perform (bool manual, std::optional<bool> preference,
             }
             else result.status = Status::unavailable;
         }
-        else result.status = Status::failed;
+        else
+        {
+            result.status = Status::failed;
+            result.failure = cancelledAfterFetch ? CheckFailure::cancelled
+                : ! response ? CheckFailure::noUsableResponse : CheckFailure::unverifiedResponse;
+            result.version.clear();
+            result.publishedAt = result.expiresAt = 0; // a previous cached offer cannot mask this failure.
+        }
     }
     if ((manual || state.enabled) && result.status == Status::available
         && state.dismissedVersion != result.version)

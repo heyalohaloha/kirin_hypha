@@ -46,7 +46,8 @@ public:
         actual = state.postActual;
         acceptedAt = std::chrono::steady_clock::now();
     }
-    bool resume (Processor& processor, juce::Component& editor, std::atomic<bool>& suspend)
+    bool resume (Processor& processor, juce::Component& editor, std::atomic<bool>& suspend,
+                 hypha::tests::FixtureAudioProgress& audioProgress)
     {
         if (! armed) return true; // fault scenarios have their own lifecycle assertions
         if (std::chrono::steady_clock::now() - acceptedAt < std::chrono::milliseconds (300)) return false;
@@ -71,6 +72,7 @@ public:
         require (! find (editor, "observatory-live-end")->isVisible()
             && ! find (editor, "observatory-live-pre")->isVisible(), "closed comparison has no stale controls");
         suspend.store (false);
+        audioProgress.changed();
         armed = false;
         return true;
     }

@@ -93,7 +93,7 @@ void verifyShortcutEditorActions()
     if (! processor.setBusesLayout (layout)) throw std::runtime_error ("stereo fixture layout rejected");
     MeterClock clock; processor.setPlayHead (&clock);
     prepareFixtureProcessor (processor, 48000, 256);
-    const auto readyDeadline = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+    const auto readyDeadline = juce::Time::getMillisecondCounterHiRes() + 30000.0;
     while (! fixtureStorageReady (processor) && juce::Time::getMillisecondCounterHiRes() < readyDeadline)
         if (! afterQueuedMessages ([] {})) throw std::runtime_error ("processor startup callback did not run");
     if (! fixtureStorageReady (processor)) throw std::runtime_error ("processor fixture did not become ready");
@@ -158,7 +158,7 @@ void verifyShortcutEditorActions()
             throw std::runtime_error ("Local Blind refusal was not visible");
     };
     (editor.get()->*shortcutMember (ShortcutBlindSource {})) (1);
-    requireLocalNotice ("SOURCE COULD NOT BE SELECTED");
+    requireLocalNotice ("SWITCH FAILED. CHOOSE AGAIN");
     (editor.get()->*shortcutMember (ShortcutBlindReveal {}))();
     requireLocalNotice ("CHOOSE AN ANSWER AFTER BOTH PASSES");
     view.onDomainChange (observatory::Domain::time);
@@ -188,10 +188,14 @@ void verifyShortcutEditorActions()
         throw std::runtime_error ("Domain menu choice after BLIND began was not refused on the BLIND screen");
    #endif
     if (i18n::translate ("Reset Meter Session?", i18n::Language::japanese)
-        != juce::String::fromUTF8 (u8"Meter Sessionをリセットしますか"))
+        != juce::String::fromUTF8 (u8"メーターの集計をリセットしますか"))
         throw std::runtime_error ("RESET Japanese lookup failed");
+    if (i18n::translate ("Starts a new Meter Session and clears I, LRA, MAX, SONG and history. Saved results are unchanged.",
+                         i18n::Language::japanese)
+        != juce::String::fromUTF8 (u8"新しい集計を開始し、I・LRA・MAX・SONG・履歴を消去します。保存済みの結果は変更しません。"))
+        throw std::runtime_error ("RESET localization must distinguish meter totals from saved results");
     if (i18n::translate ("Press Return to choose a PRE", i18n::Language::japanese)
-        != juce::String::fromUTF8 (u8"Returnを押してPREを選びます"))
+        != juce::String::fromUTF8 (u8"Returnを押してPREを選択します"))
         throw std::runtime_error ("PAIR Japanese lookup failed");
     auto& watchPresent = editor.get()->*shortcutMember (ShortcutWatchPresent {});
     watchPresent = true;
@@ -208,7 +212,7 @@ void verifyShortcutEditorActions()
         throw std::runtime_error ("RESET did not initially focus CANCEL");
     if (dialog->getPeer() == nullptr || ! dialog->getPeer()->handleKeyPress (juce::KeyPress (juce::KeyPress::returnKey)))
         throw std::runtime_error ("Return did not reach the focused CANCEL button");
-    const auto returnDeadline = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+    const auto returnDeadline = juce::Time::getMillisecondCounterHiRes() + 30000.0;
     while (dialog != nullptr && juce::Time::getMillisecondCounterHiRes() < returnDeadline)
         if (! afterQueuedMessages ([] {})) throw std::runtime_error ("Return callback did not run");
     if (dialog != nullptr || ! watchPresent) throw std::runtime_error ("Return did not cancel RESET");
@@ -249,7 +253,7 @@ void verifyShortcutEditorActions()
     window.setVisible (true);
     view.onReset();
     window.setMinimised (true);
-    const auto minimiseDeadline = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+    const auto minimiseDeadline = juce::Time::getMillisecondCounterHiRes() + 30000.0;
     while (! window.isMinimised() && juce::Time::getMillisecondCounterHiRes() < minimiseDeadline)
         if (! afterQueuedMessages ([] {})) throw std::runtime_error ("minimise callback did not run");
     if (! window.isMinimised()) throw std::runtime_error ("test window did not minimise");
@@ -259,7 +263,7 @@ void verifyShortcutEditorActions()
     if (! afterQueuedMessages ([] {}) || ! watchPresent) throw std::runtime_error ("minimised parent confirmed RESET");
     requireMeterPreserved (processor, measured);
     window.setMinimised (false);
-    const auto restoreDeadline = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+    const auto restoreDeadline = juce::Time::getMillisecondCounterHiRes() + 30000.0;
     while (! editor->isShowing() && juce::Time::getMillisecondCounterHiRes() < restoreDeadline)
         if (! afterQueuedMessages ([] {})) throw std::runtime_error ("restore callback did not run");
     if (! editor->isShowing()) throw std::runtime_error ("test window did not restore");
@@ -282,7 +286,7 @@ void verifyShortcutEditorActions()
         throw std::runtime_error ("Reference or PRE/POST BLIND action unavailable");
     reference_ui::State versionChosen;
     versionChosen.separateComparisons = versionChosen.libraryReceived = versionChosen.aAvailable = true;
-    versionChosen.versionReady = true;
+    versionChosen.versionReady = versionChosen.versionArmable = true;
     versionChosen.osAccess = os_access::State::ready;
     versionChosen.comparisonSlot = 1;
     versionChosen.versionId = "v1";

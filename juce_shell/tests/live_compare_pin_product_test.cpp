@@ -1,9 +1,11 @@
+#include "FixtureEngineClock.h"
 #include "ProductTestClock.h"
 #include "../src/PluginProcessor.h"
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaObservatoryView.h"
 #include "ReferenceValidationStorageSandbox.h"
 #include "TestProcessorStorage.h"
+#include "LiveTimingFixtureAccess.h"
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -60,10 +62,12 @@ struct Clock final : juce::AudioPlayHead
             info.setTimeInSamples (position);
             info.setTimeInSeconds (static_cast<double> (position) / 48000.0);
         }
+        engine.name (info);
         return info;
     }
     std::int64_t position = 0;
     bool playing = false;
+    hypha::tests::FixtureEngineClock engine;
 };
 
 class PinContract final : private juce::Timer
@@ -75,6 +79,9 @@ public:
         {
             juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
             auto instance = std::make_unique<Processor> (role);
+
+            require (std::isinf (instance->getTailLengthSeconds()) && instance->getTailLengthSeconds() > 0.0,
+                     "VST3 must keep stopped callback service for both roles");
             auto layout = instance->getBusesLayout();
             layout.inputBuses.set (0, juce::AudioChannelSet::stereo());
             layout.outputBuses.set (0, juce::AudioChannelSet::stereo());
@@ -196,6 +203,50 @@ private:
                     break;
                 // The mechanism through the processor (no entry calls it in 1.1.52), as the old
                 // entry did: pin, then end the live session.
+               #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
+                if (! switchedFormatForPin)
+                {
+                    // Real control-side prepare during the narrow handoff. Suspend only this
+                    // fixture's audio before prepare, as the real host contract requires.
+                    formatFixture = this;
+                    hypha::live_compare::afterPinCopyForTest = []
+                    {
+                        auto& f = *formatFixture;
+                        f.running.store (false);
+                        f.audio.join();
+                        require (LiveTimingFixtureAccess::ringStorageRetained (*f.post), "PIN fixture reached published storage");
+                        hypha::tests::prepareFixtureProcessor (*f.post, 96000, blockFrames);
+                        require (! LiveTimingFixtureAccess::ringStorageRetained (*f.post),
+                                 "after PIN copy, format retire collects with no counted reader left");
+                        f.switchedFormatForPin = true;
+                    };
+                    const auto stale = post->pinLiveCompareForBlind (post->meterContextPreference());
+                    hypha::live_compare::afterPinCopyForTest = nullptr;
+                    formatFixture = nullptr;
+                    require (! stale.pinned, "a PIN captured for the old format does not start Local Blind");
+                    if (! switchedFormatForPin) break; // the four-second range was not ready yet
+                    const auto view = post->localBlindProductView();
+                    require (view.phase == Phase::idle || view.phase == Phase::returned,
+                             "the stale PIN did not leave an active product capture");
+                    // The same-format control starts through normal fresh pairing and LISTEN.
+                    hypha::tests::prepareFixtureProcessor (*post, 48000, blockFrames);
+                    play.store (false);
+                    running.store (true);
+                    audio = std::thread ([this] { processAudio(); });
+                    preview.reset(); demanded = false; stage = 0;
+                    break;
+                }
+               #endif
+
+#if defined (KIRIN_HYPHA_TEST_WALL_CLOCK) && ! defined (KIRIN_HYPHA_U07Q)
+                {
+                    const auto previous = LiveTimingFixtureAccess::exchangePinPostTarget (*post, 0.5f);
+                    const auto held = post->pinLiveCompareForBlind (post->meterContextPreference());
+                    LiveTimingFixtureAccess::exchangePinPostTarget (*post, previous);
+                    require (! held.pinned && post->liveCompareStatus().active,
+                             "held POST attenuation must leave LISTEN active and refuse PIN");
+                }
+#endif
                 if (const auto result = post->pinLiveCompareForBlind (post->meterContextPreference()); ! result.pinned)
                 {
                     // A pending worker result may refuse PIN; retry only after another full
@@ -250,6 +301,7 @@ private:
                     buffer.setSample (c, f, buffer.getSample (c, f) * -0.5f);
             post->processBlock (buffer, midi);
             if (clock.playing) clock.position += blockFrames;
+            clock.engine.advance (blockFrames);
             next += std::chrono::nanoseconds (static_cast<long long> (blockFrames) * 1'000'000'000 / 48000);
             wallClock.advanceBlock (blockFrames, 48000);
             std::this_thread::sleep_until (next);
@@ -269,6 +321,10 @@ private:
     hypha::pair_preview::Ticket preview;
     int stage = 0, pinAttempts = 0;
     bool demanded = false;
+   #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
+    inline static thread_local PinContract* formatFixture = nullptr;
+    bool switchedFormatForPin = false;
+   #endif
 };
 }
 

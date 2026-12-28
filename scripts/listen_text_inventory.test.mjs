@@ -51,7 +51,8 @@ test('MATCH span refusals keep distinct recovery actions across both languages',
     assert.ok(japaneseNotices.includes(`{ "${message}", u8"${expectedJapanese}" }`),
       `${reason} matches the production Japanese notice exactly`);
     assert.equal(message.includes('END'), reason === 'wholeSpanLost');
-    assert.equal(expectedJapanese.includes('END'), reason === 'wholeSpanLost');
+    // LISTEN の釦は日本語では「終了」。文は釦の名で言う。
+    assert.equal(expectedJapanese.includes('「終了」'), reason === 'wholeSpanLost');
   }
   assert.match(cases, /for \(const auto& notice : matchSpanNotices\) add \(notice.english\);/);
   assert.match(layout, /for \(const auto& notice : listen_text::matchSpanNotices\)/);
@@ -67,7 +68,7 @@ test('a format change during the LISTEN press asks for the press again, not for 
   assert.equal(message, 'Audio format changed. Press LISTEN again.');
   assert.ok(recovery.includes(`formatChangedStartNotice = "${message}";`), 'the ledger matches the action source exactly');
   const expectedJapanese = cases.match(/live_compare_ui::formatChangedStartNotice, u8"([^"]+)"/)?.[1];
-  assert.equal(expectedJapanese, '形式が変わりました。LISTENを押し直してください');
+  assert.equal(expectedJapanese, '形式が変わりました。LISTENを押し直します');
   assert.ok(japaneseNotices.includes(`{ "${message}", u8"${expectedJapanese}" }`), 'the production Japanese notice matches');
   assert.match(cases, /add \(formatChangedStart\.english\);/);
   assert.match(layout, /i18n::tr \(listen_text::formatChangedStart\.english\)/);
@@ -75,8 +76,9 @@ test('a format change during the LISTEN press asks for the press again, not for 
   const choice = recovery.slice(recovery.indexOf('inline bool startNeedsPreChoice'), recovery.indexOf('inline const char* preUnavailableNotice'));
   assert.match(choice, /StartResult::noPair \|\| result == live_compare::StartResult::preUnavailable; \}/);
   assert.ok(!choice.includes('formatChanged'));
-  assert.match(processor, /if \(! mapping->open \(key, rate, false\)\)[^\n]*\n\s*return std::get<2> \(format\(\)\) != std::get<2> \(started\) \? StartResult::formatChanged : StartResult::preUnavailable;/);
-  assert.match(candidate, /StartResult::formatChanged\s*\? "A\/B could not start"/);
+  assert.match(processor, /if \(const auto opened = mapping->openForListen \(key, rate\); opened != SharedRingMapping::OpenResult::opened\)\n\s*return opened == SharedRingMapping::OpenResult::rateMismatch\n\s*\|\| std::get<2> \(format\(\)\) != std::get<2> \(started\) \? StartResult::formatChanged : StartResult::preUnavailable;/);
+  assert.match(processor, /if \(const auto current = format\(\); current != started\)\n\s*\{ stopLiveCompare\(\); return hypha::live_compare::changedListenHostLayout \(started, current\) \? StartResult::formatChanged : StartResult::notReady; \}/);
+  assert.match(candidate, /StartResult::formatChanged\s*\? "Audio format changed\. Reopen A\/B and confirm placement\."/);
 });
 
 test('release-source runs the full LISTEN text layout gate', () => {
@@ -84,4 +86,24 @@ test('release-source runs the full LISTEN text layout gate', () => {
   assert.match(gate, /\n  KirinListenTextLayoutTests\n/);
   const selected = gate.match(/JUCE_TEST_REGEX='([^']+)'/)[1];
   assert.ok(new RegExp(selected).test('kirin_listen_text_layout'));
+});
+
+test('N1064 source renderer inventory reaches the real terminal enum, including SIGNAL and offline', () => {
+    const read = f => readFileSync(new URL('../juce_shell/' + f, import.meta.url), 'utf8');
+    const tail = (f, type) => {
+        const s = read(f);
+        const body = s.slice(s.indexOf('enum class ' + type)).match(/\{([^}]+)\}/)[1]
+            .replace(/\/\/[^\n]*/g, '').trim().replace(/,$/, '');
+        return body.split(',').at(-1).trim();
+    };
+    const native = read('tests/ListenTextCases.h');
+    const holds = (s, qualifier, en) => s.includes('static_cast<int> (' + qualifier + '::' + en + '); ++n)');
+    for (const [f, type, qualifier, former] of [
+        ['src/OutputOwnership.h','Reason','output_owner::Reason','auditionRunning'],
+        ['src/local_blind/LocalBlindAdmission.h','CaptureAdmission','local_blind::CaptureAdmission','referenceAudition'],
+    ]) {
+        const end = tail(f, type);
+        assert.ok(holds(native, qualifier, end), qualifier + ': ' + end);
+        assert.ok(!holds(native.replace(qualifier + '::' + end, qualifier + '::' + former), qualifier, end));
+    }
 });

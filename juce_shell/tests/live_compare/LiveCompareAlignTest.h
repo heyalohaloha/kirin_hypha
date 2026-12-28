@@ -362,6 +362,55 @@ static void alignHoldIsOneLatchedDeadline()
              "a buffer-like, opposite, unchanged or uncomputable change of K keeps the correction");
 }
 
+// C16: apply the published correction before fading in PRE from proven full POST.
+static void blindFirstPreAdoptsPublishedPosition()
+{
+    using namespace hypha::live_compare;
+    constexpr std::int64_t rate = 48000, correction = 1065;
+    AlignPlayback playback; playback.context = { 2, 4, 6, 8 };
+    for (bool startsFromPost : { false, true })
+    {
+        RendererAlignment alignment; float weight = 0.0f;
+        alignment.update (playback, true, false, weight, rate, rate, 256);
+        alignment.request ({ correction }, playback.context);
+        playback.firstPreFromPost = startsFromPost;
+        alignment.update (playback, true, true, weight, rate, rate, 256);
+        require (alignment.value().frames == (startsFromPost ? correction : 0),
+                 "a new address is chosen before first PRE only on the explicit, proven full-POST boundary");
+        if (startsFromPost)
+        {
+            weight = 1.0f;
+            alignment.request ({ correction + 600 }, playback.context);
+            alignment.update (playback, true, true, weight, rate, rate, 256);
+            require (alignment.value().frames == correction, "an already sounding PRE never changes address");
+        }
+        playback.firstPreFromPost = false;
+    }
+    for (bool firstPre : { false, true })
+    {
+        RendererAlignment alignment; float weight = firstPre ? 1.0f : 0.0f;
+        alignment.update (playback, true, firstPre, weight, rate, rate, 256);
+        weight = firstPre ? 1.0f : 0.0f;
+        alignment.request ({ correction }, playback.context);
+        const bool secondPre = !firstPre;
+        playback.firstPreFromPost = secondPre;
+        alignment.update (playback, true, secondPre, weight, rate, rate, 256);
+        require (alignment.value().frames == (secondPre ? correction : 0),
+                 "opposite-side request takes the new address before PRE or leaves the retiring PRE untouched");
+        if (!secondPre)
+        {
+            weight = 0.0f; playback.firstPreFromPost = false;
+            alignment.update (playback, true, false, weight, rate, rate, 256);
+            playback.firstPreFromPost = true;
+            alignment.update (playback, true, true, weight, rate, rate, 256);
+        }
+        require (alignment.value().frames == correction, "both anonymous assignments reach the same confirmed PRE address");
+        std::printf ("C16 PRE boundary portable: firstPre=%d secondPre=%d confirmedFrames=%lld\n",
+                     firstPre, secondPre, static_cast<long long> (alignment.value().frames));
+        playback.firstPreFromPost = false;
+    }
+}
+
 // INV-LC28: a Blind trial moves PRE's address without the listener's switch only while PRE is silent
 // (here: the first block after a seek, PRE's reach not known yet), and both assignments move alike.
 static void blindMovesOnlyWhilePreIsSilent()
@@ -432,5 +481,6 @@ static void liveCompareAlignContract()
     aaxPendingCycleCannotSurviveASeek();
     candidateAlignWaitFadesFromTheLastOutput();
     alignHoldIsOneLatchedDeadline();
+    blindFirstPreAdoptsPublishedPosition();
     blindMovesOnlyWhilePreIsSilent();
 }

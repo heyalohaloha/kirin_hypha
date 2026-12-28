@@ -79,6 +79,30 @@ fn in_phase_inverse_and_balance_share_exact_three_second_window() {
 }
 
 #[test]
+fn a_whole_one_sided_window_cannot_retain_energy_from_expired_stereo() {
+    let mut meter = StereoMeter::new(SR, ChannelLayout::stereo()).unwrap();
+    for &(left, right, expected) in &[
+        (0.1, 0.1, BalanceState::Numeric),
+        (0.1, 0.0, BalanceState::LeftOnly),
+        (0.0, 0.1, BalanceState::RightOnly),
+        (0.0, 0.0, BalanceState::Unavailable),
+    ] {
+        let signal = observation(left, right);
+        for _ in 0..30 {
+            assert!(meter.push_observation(&signal));
+        }
+        let shown = meter.snapshot();
+        assert_eq!(shown.balance_state, expected);
+        if expected == BalanceState::Numeric {
+            assert!((shown.correlation.unwrap() - 1.0).abs() < 1e-12);
+        } else {
+            assert!(shown.correlation.is_none());
+            assert!(shown.balance_db.is_none());
+        }
+    }
+}
+
+#[test]
 fn one_sided_and_mono_are_explicit_not_invented_numeric_stereo() {
     let mut stereo = StereoMeter::new(SR, ChannelLayout::stereo()).unwrap();
     for _ in 0..30 {
@@ -315,4 +339,46 @@ fn mono_input_reports_no_mono_sum_instead_of_zero() {
         "mono input has no stereo to lose"
     );
     assert_eq!(snapshot.mono_sum_approximate_below_hz, 0.0);
+}
+
+#[test]
+fn vu_after_rejected_gap_and_expired_tails_has_no_ghost_level() {
+    for rate in [44100, 48000, 88200, 96000, 176400, 192000] {
+        for layout in [
+            ChannelLayout::mono(),
+            ChannelLayout::stereo(),
+            ChannelLayout::by_id(LayoutId::Surround5_1),
+        ] {
+            let channels = layout.channel_count();
+            let mut meter = StereoMeter::new(rate, layout).unwrap();
+            let frames = rate as usize / 10;
+            let zero = vec![0.; frames * channels];
+            for level in [0.1234567, 0.3678234, 0.5678912] {
+                assert!(meter.push_observation(&vec![level; frames * channels]));
+            }
+            let holds = meter.snapshot().sample_peak_hold_dbfs;
+            meter.cut_meter_gap();
+            for _ in 0..3 {
+                assert!(meter.push_observation(&zero));
+            }
+            let later = meter.snapshot();
+            assert!(
+                later.vu_dbfs.iter().all(Option::is_none),
+                "gap {rate} {channels}"
+            );
+            assert_eq!(later.sample_peak_hold_dbfs, holds);
+            for level in [0.1234567, 0.3678234, 0.5678912] {
+                assert!(meter.push_observation(&vec![level; frames * channels]));
+            }
+            // The real FIR boundary is allowed in the first silence interval,
+            // but subsequent exact three zero intervals must contain zero.
+            for _ in 0..4 {
+                assert!(meter.push_observation(&zero));
+            }
+            assert!(
+                meter.snapshot().vu_dbfs.iter().all(Option::is_none),
+                "expiry {rate} {channels}"
+            );
+        }
+    }
 }

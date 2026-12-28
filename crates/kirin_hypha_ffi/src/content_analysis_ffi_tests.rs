@@ -347,20 +347,63 @@ fn audio_unit_clock_delayed_pcm_and_proof_loss_use_separate_coordinates() {
     }
 }
 
+fn trace_h356_perceptual_rearm_controls() -> [(&'static str, bool, bool, u64); 4] {
+    use kirin_measure::spectrum_runtime::{SpectrumInputClock, SpectrumRuntime};
+    use std::time::Duration;
+    const RATE: u32 = 96_000;
+    const APERTURE: i64 = 9_600;
+    [
+        ("before-aperture", APERTURE - FRAMES as i64, false, false),
+        ("at-aperture", APERTURE, false, false),
+        ("missed-aperture", APERTURE + FRAMES as i64, false, true),
+        ("invalid-in-aperture", APERTURE, true, true),
+    ]
+    .map(|(case, start, invalid_pcm, expected)| {
+        let runtime = SpectrumRuntime::new(RATE, ChannelLayout::stereo());
+        assert!(runtime.set_analysis_mode(AnalysisViewMode::Perceptual));
+        assert!(runtime.set_perceptual_state_epoch(Some(APERTURE)));
+        assert!(runtime.set_enabled(true));
+        let mut samples = [0.125_f32; FRAMES * 2];
+        if invalid_pcm {
+            samples[1] = f32::NAN;
+        }
+        assert!(runtime.push_block_from_audio_with_clock(
+            &samples,
+            2,
+            Some(SpectrumInputClock::VerifiedVst3 {
+                start_samples: start,
+                proof_revision: 1,
+            }),
+        ));
+        assert!(runtime.wait_for_input_for_test(Duration::from_secs(2)));
+        let actual = runtime.take_perceptual_rearm_required();
+        let published = runtime.stats().analyzed_perceptual_frames;
+        runtime.shutdown_and_join();
+        (case, expected, actual, published)
+    })
+}
+
 #[test]
 fn certified_project_without_auxiliary_or_latency_joins_reaper_delta_at_96k() {
+    // Finish these independent runtimes before the unchanged delayed-PCM lanes begin.
+    // Report them first so a later original assertion cannot hide the controls.
+    let rearm = trace_h356_perceptual_rearm_controls();
+    eprintln!("H356_REARM_CONTROLS {rearm:?}");
+    let mut rows = Vec::with_capacity(12);
     for mode in [AnalysisViewMode::Spectrum, AnalysisViewMode::Perceptual] {
         for looping in [false, true] {
             let mut fixture = Fixture::at_rate(mode, DELAY, None, true, 96_000);
             fixture.project_only = true;
             fixture.loop_samples = if looping { 96_000 } else { 0 };
             fixture.change_delay(DELAY);
-            for delay in [DELAY, 0, DELAY] {
+            for (phase, delay) in [DELAY, 0, DELAY].into_iter().enumerate() {
                 fixture.change_delay(delay);
                 let (count, delta, psb) = fixture.observe(true);
+                rows.push((mode, looping, phase, delay, count, delta, psb));
                 assert!(
                     count > 20,
-                    "project delta must recover: {mode:?}, loop={looping}, delay={delay}"
+                    "project delta must recover: {mode:?}, loop={looping}, delay={delay}, phase={phase} ({stage}), count={count} (required > 20)",
+                    stage = ["initial_4096", "zero_delay", "restored_4096"][phase]
                 );
                 assert!(
                     delta < 1.0e-6 && psb < 1.0e-10,
@@ -373,5 +416,14 @@ fn certified_project_without_auxiliary_or_latency_joins_reaper_delta_at_96k() {
                 "proof loss clears old project delta"
             );
         }
+    }
+    for (mode, looping, phase, delay, count, delta, psb) in rows {
+        eprintln!(
+            "H356_ORIGINAL_EXACT mode={mode:?} loop={looping} phase={phase} delay={delay} count={count} delta={delta:e} psb={psb:e}"
+        );
+    }
+    for (case, expected, actual, published) in rearm {
+        assert_eq!(actual, expected, "{case}: rearm mismatch");
+        assert_eq!(published, 0, "{case}: no complete aperture was provided");
     }
 }

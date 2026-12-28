@@ -1,44 +1,58 @@
 #include "PluginEditor.h"
+#include "measure/LogicEditorAdmission.h"
+#include "PluginEditorCurrentAutoItem.h"
+#include "HyphaMeterMaterialPreference.h"
 #include "HyphaNoteDialog.h"
 #include "HyphaSnapshotSource.h"
 #include "HyphaComparisonPresentation.h"
+#include "HyphaLiveDeltaFramePoll.h"
 #include "PluginEditorLu.h"
+#include "PluginEditorObservatoryW5.h"
 
 #include <algorithm>
+#include <utility>
+namespace hypha::measure_face
+{
+template<class Processor, class Panel, class Allowed>
+auto bindProductUi (Processor& p, Panel& panel, Allowed allowed, int)
+ -> decltype (p.requestProductMeasurement (std::declval<const ProductRequest&>()),
+              p.prepareProductPlan (std::declval<const SignalSelection&>()),
+              p.readProductSnapshots (std::declval<AutoSnapshot&>(), std::declval<SignalSnapshot&>()), void())
+{
+    panel.onLogicAutoPress = [&p] (auto generation) { return p.beginLogicAutoPress (generation); };
+    panel.onLogicAutoPressRejected = [&p] (auto press, auto generation) {
+        p.recordLogicAutoPress (press, generation, "ui_rejected");
+    };
+    panel.onMeasureRequest = [&p, &panel, allowed] (const ProductRequest& r) {
+        if (const auto* reason = editorRefusal (r, allowed, [&]{ return p.signalUserGeneration(); },
+                    [&]{ return p.signalUserCanStart(); }, [&]{ return panel.measureFileModeGeneration(); },
+                    [&]{ return panel.autoPresented(); }, [&]{ return panel.measureResponsePresented(); }))
+        {
+            // Preserve the coarse receipt consumed by current diagnostics. This extra row shares its press.
+            p.recordLogicAutoPress (r.logicPress, r.generation, "editor_rejected");
+            if (r.logicPress) p.recordLogicAutoPress (r.logicPress, r.generation, reason);
+            return false;
+        }
+        return p.requestProductMeasurement (r);
+    };
+    panel.onPlanChange = [&p, allowed] (const SignalSelection& plan) {
+        if (allowed() && plan.usable()) p.prepareProductPlan (plan);
+    };
+    panel.readProductSnapshots = [&p] (AutoSnapshot& a, SignalSnapshot& s) {
+        return p.readProductSnapshots (a, s);
+    };
+    bindCurrentAutoItemView (p, panel, allowed, 0);
+    panel.screenReaderActive = current_item::screenReaderActive;
+}
+template<class Processor, class Panel, class Allowed>
+void bindProductUi (Processor&, Panel&, Allowed, long) {} // UI branch before sig integration
+}
+
 #include <cstddef>
 
 using hypha::COL_LED_BLUE;
 using hypha::COL_MUTED;
-
-namespace
-{
-juce::String observatoryPairText (bool isPost, int status, const juce::String& name)
-{
-    if (! isPost) return name.isNotEmpty() ? "SOURCE " + name : juce::String ("SOURCE");
-    if (status == KIRIN_PAIR_STATUS_PAIRED)
-        return name.isNotEmpty() ? "PAIR " + name : juce::String (juce::CharPointer_UTF8 ("PAIR ●"));
-    if (status == KIRIN_PAIR_STATUS_WAITING) return juce::CharPointer_UTF8 ("PAIR ◌");
-    return juce::CharPointer_UTF8 ("PAIR —");
-}
-
-juce::Colour observatoryPairColour (bool isPost, int status)
-{
-    if (! isPost) return hypha::COL_SPECTRUM_POST;
-    if (status == KIRIN_PAIR_STATUS_PAIRED) return COL_LED_BLUE;
-    if (status == KIRIN_PAIR_STATUS_WAITING) return hypha::COL_FLORA;
-    return COL_MUTED;
-}
-
-hypha::observatory::ConnectionState observatoryConnectionState (bool isPost, int status)
-{
-    if (! isPost) return hypha::observatory::ConnectionState::source;
-    if (status == KIRIN_PAIR_STATUS_PAIRED)
-        return hypha::observatory::ConnectionState::paired;
-    if (status == KIRIN_PAIR_STATUS_WAITING)
-        return hypha::observatory::ConnectionState::waiting;
-    return hypha::observatory::ConnectionState::unpaired;
-}
-}
+#include "PluginEditorObservatoryPairHelpers.h"
 
 void KirinHyphaEditor::applyPresentationContext()
 {
@@ -52,6 +66,9 @@ void KirinHyphaEditor::applyPresentationContext()
     attackView.setPresentationContext (context);
     referenceView.setPresentationContext (context);
     referenceAccessView.setPresentationContext (context);
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    referenceAppEntry.setPresentationContext (context);
+   #endif
     localBlindView.setPresentationContext (context);
     timePageNavigation.setPresentationContext (context);
     spectrumToggle.setPresentationContext (context);
@@ -63,6 +80,8 @@ void KirinHyphaEditor::configureMeterContext()
 {
     observatoryView.setSpaceLiveTap (&processorRef.spaceLive());
     observatoryView.setMeterContext (processorRef.meterContextPreference());
+    observatoryView.setMeterMaterial (hypha::MeterMaterialPreference::shared().material());
+    observatoryView.levelSplit.stored = [this] { return hypha::level_split::Handle::Stored { processorRef.levelSplitRestoreCount(), processorRef.levelSplitPreference() }; }; observatoryView.levelSplit.setPosition (processorRef.levelSplitPreference()); observatoryView.levelSplit.onChosen = [this] (int p) { processorRef.setLevelSplitPreference (p); };
     observatoryView.setScaleMode (processorRef.scaleModePreference());
     observatoryView.onContextChange = [this] (hypha::meter_context::MeterContext context)
     { applyMeterContextChoice (context); };
@@ -71,6 +90,50 @@ void KirinHyphaEditor::configureMeterContext()
         observatoryView.setScaleMode (scale);
         processorRef.setScaleModePreference (scale);
     };
+    // Never forward an AUTO / exact plan request to the older unparameterised Start.
+    // All three ports must exist together before the editor can enable product actions.
+    if (isPost)
+        hypha::measure_face::bindProductUi (processorRef, observatoryView, [this] {
+            return isVisible() && (getPeer() == nullptr || isShowing()) && ! informationBlockedByBlind();
+        }, 0);
+    observatoryView.onExpandMeasure = [this] {
+        if (getWidth() < 900 && sizeConstrainer.getMaximumWidth() >= 900)
+            setSize (900, 600);
+    };
+    observatoryView.onSignalRequest = [this] (bool start, auto generation, auto revision)
+    {
+        using Action = hypha::signal_measure::NativeCallback::UserAction;
+        requestSignal (start ? Action::start : Action::stop, generation, revision);
+    };
+   #if ! defined (KIRIN_HYPHA_U07Q)
+    hypha::measure_face::deviceBufferHost() = juce::PluginHostType().type;
+    observatoryView.deviceBufferUnchosen = [this] {
+        if (informationBlockedByBlind()) return false;
+        const auto device = processorRef.deviceBufferMenu();
+        return device.eligible && device.confirmed == 0;
+    };
+    observatoryView.onChooseDeviceBuffer = [this] (juce::Component& anchor) { showOperationsMenu (&anchor); };
+   #endif
+    observatoryView.onStopPreTestSignal = [this] (auto generation) {
+        return processorRef.stopSignalFromPre (generation);
+    };
+    observatoryView.onMeasureAbViewChanged = [this] { cancelMeasureResultFile(); };
+    observatoryView.onMeasureModeChanged = [this] (auto mode)
+    {
+        cancelMeasureResultFile();
+        processorRef.setMeasureModePreference (mode);
+    };
+    observatoryView.restoreMeasureMode (processorRef.measureModePreference());
+    observatoryView.onAutoPlanChanged = [this] (auto plan) { processorRef.setAutoPlanPreference (plan); };
+    observatoryView.restoreAutoPlanMinutes (static_cast<int> (kirin_hypha_auto_plan_minutes (0)),
+                                            static_cast<int> (kirin_hypha_auto_plan_minutes (1)));
+   #if ! defined (KIRIN_HYPHA_U07Q)
+    observatoryView.onAutoContinuationChosen = [this] (bool resume) { processorRef.setAutoContinuation (resume); };
+   #endif
+    observatoryView.restoreAutoPlan (processorRef.autoPlanPreference());
+    feedbackStrip.onSaveAgain = observatoryView.onMeasureSaveFile = [this] (auto token) { chooseMeasureResultFile (token); };
+    observatoryView.readResultContext = [this] (auto token) { return processorRef.measureResultContext (token); }, observatoryView.keepResultsIn (processorRef.keptResults);
+    observatoryView.onMeasureAbPin = [this] (std::uint64_t token, std::uint8_t slot) { pinMeasureAbResult (token, slot); };
     observatoryView.onDomainMenu = [this] { showDomainMenu(); };
     observatoryView.onSizeMenu = [this] { showSizeMenu(); };
     observatoryView.onOperationsMenu = [this] { showOperationsMenu(); };
@@ -81,6 +144,7 @@ void KirinHyphaEditor::configureMeterContext()
     observatoryView.onReset = [this] { requestMeterSessionReset(); };
     observatoryView.onClearPeakClipHolds = [this] { requestPeakClipClear(); };
     observatoryView.onVuLiveReading = [this] { return processorRef.vuLive().reading(); };
+    observatoryView.onStoppedMaximumHost = [this] { return processorRef.hasFreshHostStopForMaximumPeak(); };
     observatoryView.onHybridVuChange = [this] (bool visible)
     {
         processorRef.vuLive().setEnabled (visible);
@@ -88,6 +152,7 @@ void KirinHyphaEditor::configureMeterContext()
             observatoryView.manualHybridVuVisible());
         resized();
         if (visible) observatoryView.toFront (false);
+        publishUserWatchView(); // this callback comes only from the explicit VU toggle
        #if ! KIRIN_HYPHA_PRE_DISPLAY
         syncAnalysisDemand();
        #endif
@@ -111,86 +176,41 @@ void KirinHyphaEditor::configureMeterContext()
             if (safe == nullptr || result < 1
                 || result > static_cast<int> (hypha::vu_calibration::choices.size())) return;
             if (scope != safe->processorRef.hybridVuCalibrationScope())
-                safe->showToast ("Chain unavailable; previous VU setting retained.");
-            else if (! safe->processorRef.setHybridVuCalibration (
-                    hypha::vu_calibration::choices[static_cast<std::size_t> (result - 1)], scope))
-                safe->showToast ("VU calibration could not be saved. Previous setting retained.");
+                safe->showRefusal ("Chain changed. VU kept. Select again.");
+            else if (! (safe->pendingVuWrite = safe->processorRef.setHybridVuCalibrationDeferred (
+                    hypha::vu_calibration::choices[static_cast<std::size_t> (result - 1)], scope)))
+                safe->showRefusal ("VU calibration could not be saved. Previous setting retained.");
             safe->observatoryView.setVuCalibration (safe->processorRef.refreshHybridVuCalibration(),
                 safe->processorRef.hybridVuCalibrationScope().isNotEmpty());
         });
     };
     observatoryView.setVuCalibration (processorRef.refreshHybridVuCalibration(),
                                     processorRef.hybridVuCalibrationScope().isNotEmpty());
-    observatoryView.onNote = [this] { showNoteDialog(); };
     hypha::lu_editor::configure (observatoryView, processorRef);
 }
 
-void KirinHyphaEditor::showNoteDialog()
-{
-    if (! isPost || noteDialog != nullptr) return;
-    noteDialog = hypha::note_dialog::create (*this, textLookAndFeel, logicalPresentationContext());
-    const juce::Component::SafePointer<KirinHyphaEditor> safe (this);
-    noteDialog->enterModalState (true, juce::ModalCallbackFunction::create (
-        [safe] (int result)
-        {
-            auto* owner = safe.getComponent();
-            if (owner == nullptr || owner->noteDialog == nullptr) return;
-            const auto memo = owner->noteDialog->getTextEditorContents ("memo").trim();
-            if (result == 1)
-            {
-                if (memo.isEmpty()) owner->showToast ("NOTE is empty");
-                else if (owner->processorRef.addNote (memo))
-                    owner->showToast ("NOTE added at current sample");
-                else owner->showToast ("NOTE could not be added at current sample");
-            }
-            owner->noteDialog.reset();
-        }), false);
-}
-
-void KirinHyphaEditor::setObservatoryDomain (hypha::observatory::Domain domain)
-{
-    tooltip.hideTip();
-   #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (localBlindOpen || liveBlindOpen) return;
-   #endif
-    const auto role = isPost ? hypha::observatory::Role::post : hypha::observatory::Role::pre;
-    domain = hypha::observatory::sanitizeDomain (role, domain);
-    if (processorRef.surroundMeasurementOnly()
-        && domain != hypha::observatory::Domain::level
-        && domain != hypha::observatory::Domain::time)
-        domain = hypha::observatory::Domain::level;
-   #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (observatoryDomain == hypha::observatory::Domain::reference
-        && domain != hypha::observatory::Domain::reference)
-    {
-        if (processorRef.referenceAuditionSnapshot().blindPhase == hypha::reference_audition::BlindPhase::inactive)
-            processorRef.selectReferenceA();
-        else
-            processorRef.endReferenceBlind();
-        referenceRematchUntil = 0.0;
-        dropReferenceAfterTail();  // leaving REF drops a V, C or B press waiting for the A/B tail
-    }
-   #endif
-    observatoryDomain = domain;
-    processorRef.setObservatoryDomainPreference (hypha::observatory::stateValue (domain));
-    observatoryView.setDomain (domain);
-#if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (domain != hypha::observatory::Domain::frequency)
-        observatoryView.setDeltaTargetEnabled (true);
-    spectrumView.setAbsoluteObservation (
-        observatoryView.target() == hypha::observatory::ObservationTarget::absolute);
-    const auto page = domain == hypha::observatory::Domain::frequency
-        ? AnalysisPage::spectrum : AnalysisPage::meters;
-    setAnalysisPage (page);
-    updateTimePageNavigation();
-#endif
-    resized();
-    repaint();
-}
 
 void KirinHyphaEditor::visibilityChanged()
 {
-    if (! isVisible()) heldShortcutKeys.clear();
+    if (const auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+        manager != nullptr && manager->isThisTheMessageThread())
+        syncEditorPresentationCadence (isVisible() && (getPeer() == nullptr || isShowing()));
+    if (! isVisible())
+    {
+        if (auto* manager = juce::MessageManager::getInstanceWithoutCreating();
+            manager != nullptr && manager->isThisTheMessageThread())
+        {
+           #if (JUCE_WINDOWS || JUCE_MAC) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+            referenceAppEntry.retireWaitPresentation();
+           #endif
+            retireHiddenWatchView (true);
+        }
+        heldShortcutKeys.clear();
+       #if ! KIRIN_HYPHA_PRE_DISPLAY
+        processorRef.setReferenceViewPresented (false, this);
+       #endif
+        hypha::owned_popup::registry().clearWindows (*this);
+    }
     if (isVisible())
     {
         // The display the editor opened on decides the magnified steps; a size that is not a step
@@ -206,11 +226,13 @@ void KirinHyphaEditor::visibilityChanged()
     // it. Mark the already-updated exact dimensions dirty at that boundary as well as in dtor.
     if (! isVisible())
     {
+        if (measureFileRequest != 0) cancelMeasureResultFile();
         if (meterResetDialog != nullptr)
         {
             meterResetDialog->exitModalState (0);
             meterResetDialog.reset();
         }
+        infoDialog.reset();
         commitEditorSizeStateIfSettled (true);
        #if ! KIRIN_HYPHA_PRE_DISPLAY
         if (localBlindOpen) processorRef.cancelLocalBlindProductSession();
@@ -229,18 +251,21 @@ void KirinHyphaEditor::visibilityChanged()
 void KirinHyphaEditor::refreshObservatory()
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
+    // Same-domain host restore can leave an old subpage in this live editor.
+    leaveDrumOutsideTrack();
     if (localBlindOpen && ! processorRef.localBlindProductSupported())
         refreshLocalBlindProduct();
    #endif
     const bool surroundMeasurement = processorRef.surroundMeasurementOnly();
     observatoryView.setSurroundMeasurementOnly (surroundMeasurement);
-    observatoryView.setMeasurementFormatHeld (processorRef.measurementFormatHeld());
+    observatoryView.setMeasurementFormatHeld (processorRef.measurementFormatHeld(), ! processorRef.measurementFormatHeld() || processorRef.isRecording());
     if (surroundMeasurement
         && observatoryDomain != hypha::observatory::Domain::level
         && observatoryDomain != hypha::observatory::Domain::time)
         setObservatoryDomain (hypha::observatory::Domain::level);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     syncAnalysisDemand();
+    observatoryView.setCandidateMeasurementIsolated (processorRef.candidateMeasurementIsolated());
     if (liveBlindOpen) { refreshLiveBlind(); return; }
     if (localBlindOpen)
     {
@@ -282,14 +307,35 @@ void KirinHyphaEditor::refreshObservatory()
                              && processorRef.licenseIsOs();
     if (observatoryView.isReferenceOwned() != referenceOwned)
         observatoryView.setReferenceOwned (referenceOwned);
+    if (!watchTransient.base)
+    {
     auto restoredDomain = hypha::observatory::domainFromState (
         role, processorRef.observatoryDomainPreference());
-    if (restoredDomain != observatoryDomain)
+    if (!watchTransient.ownsLocalTime && restoredDomain != observatoryDomain)
+    {
+        watchRestoredView = true;
         setObservatoryDomain (restoredDomain);
+    }
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (! watchTransient.ownsLocalTime)
+    {
+        const auto serial = processorRef.legacyTimeRestoreSerial();
+        if (serial != seenLegacyTimeRestore)
+        {
+            seenLegacyTimeRestore = serial;
+            if (restoredDomain == hypha::observatory::Domain::time)
+            {
+                watchRestoredView = true;
+                setAnalysisPage (processorRef.timePagePreference());
+            }
+        }
+    }
+   #endif
     const auto restoredTarget = hypha::observatory::targetFromState (
         role, processorRef.observatoryTargetPreference());
     if (restoredTarget != observatoryView.preferredTarget())
     {
+        watchRestoredView = true;
         observatoryView.setTarget (restoredTarget);
        #if ! KIRIN_HYPHA_PRE_DISPLAY
         spectrumView.setAbsoluteObservation (
@@ -299,8 +345,15 @@ void KirinHyphaEditor::refreshObservatory()
     }
     const auto restoredRange = hypha::observatory::timeRangeFromState (
         processorRef.observatoryTimeRangePreference());
-    if (restoredRange != observatoryView.selectedTimeRange())
+    if (!watchTransient.ownsLocalTime && restoredRange != observatoryView.selectedTimeRange())
+    {
+        const bool userRange = watchUserTimeRange == hypha::observatory::stateValue (restoredRange);
+        watchRestoredView = watchRestoredView || !userRange;
         observatoryView.setTimeRange (restoredRange);
+        if (userRange && !watchRestoredView) publishUserWatchView();
+    }
+    observatoryView.levelSplit.setPosition (processorRef.levelSplitPreference());
+    }
     if (processorRef.meterContextPreference() != observatoryView.meterContext())
     {
         observatoryView.setMeterContext (processorRef.meterContextPreference());
@@ -312,22 +365,21 @@ void KirinHyphaEditor::refreshObservatory()
     if (processorRef.scaleModePreference() != observatoryView.scaleMode())
         observatoryView.setScaleMode (processorRef.scaleModePreference());
     updateResizeLimits();
-    const auto restoredSize = juce::jmin (
-        (size_t) processorRef.spectrumSizePreference(),
-        hypha::observatory::sizePresets.size() - 1u);
-    auto restoredEditorSize = hypha::observatory::unpackEditorSize (
-        processorRef.observatoryEditorSizePreference());
-    if (hypha::observatory::validEditorSize (restoredEditorSize.width, restoredEditorSize.height))
-        restoredEditorSize = sizeConstrainer.allowedSize (restoredEditorSize);
-    if (hypha::observatory::validEditorSize (
-            restoredEditorSize.width, restoredEditorSize.height)
-        && (restoredEditorSize.width != getWidth()
-            || restoredEditorSize.height != getHeight()))
+    const auto restoredSize = juce::jmin ((size_t) processorRef.spectrumSizePreference(), hypha::observatory::sizePresets.size() - 1u);
+    const auto sizeStamp = processorRef.observatoryEditorSizePreference();
+    const auto stored = hypha::observatory::unpackEditorSize (sizeStamp);
+    const auto restoredEditorSize = hypha::observatory::validEditorSize (stored.width, stored.height) ? sizeConstrainer.allowedSize (stored) : stored;
+    if (hypha::observatory::validEditorSize (restoredEditorSize.width, restoredEditorSize.height)
+       #if ! KIRIN_HYPHA_PRE_DISPLAY
+        // The old saved restoredEditorSize is not a new host restore while REF holds its temporary window.
+        && (! referenceHoldsEditorSize() || sizeStamp != editorSizeStoredStamp)
+       #endif
+        && (sizeStamp != editorSizeStoredStamp
+            || restoredEditorSize.width != getWidth() || restoredEditorSize.height != getHeight()))
     {
         observatorySizeIndex = restoredSize;
-        setSize (restoredEditorSize.width, restoredEditorSize.height);
+        applyObservedEditorSize (sizeStamp, restoredEditorSize);
     }
-
     KirinObservatoryFrame frame = observatoryView.frameForPoll();
     KirinLevelSnapshot levelSnapshot {};
     levelSnapshot.frame = frame;
@@ -345,11 +397,15 @@ void KirinHyphaEditor::refreshObservatory()
             observatoryView.levelChainRevision (latestOnly), latestOnly);
     // Keep the standalone observation for lifecycle/command decisions. LEVEL itself publishes
     // only complete packets; a busy writer cannot clear and then recreate its history.
-    const bool frameAvailable = levelReady || processorRef.pollObservatoryFrame (frame);
+    const bool frameAvailable = levelReady || (observatoryView.w5LevelVisible()
+        ? hypha::observatory::pollLiveDeltaFrame (frame,
+            [this] (KirinObservatoryFrame& next) { return processorRef.pollObservatoryFrame (next); })
+        : processorRef.pollObservatoryFrame (frame));
     if (levelReady)
         frame = levelSnapshot.frame;
     KirinMeterSessionV2 coverage {};
     const auto coverageStatus = hypha::snapshots::Source (processorRef).session (coverage);
+    observatoryView.refreshStoppedMaximumHost(); // invalidate presentation even while packets are retained
     const bool retainPacket = observatoryView.retainSessionPoll (
         frameAvailable ? &frame : nullptr, &coverage, coverageStatus,
         levelAbsolute ? levelReady : frameAvailable, juce::Time::getMillisecondCounterHiRes());
@@ -361,6 +417,12 @@ void KirinHyphaEditor::refreshObservatory()
         observatoryView.setObservatoryFrame (frame, frameAvailable);
         observatoryView.clearChainObservation();
     }
+    const bool watchBase = watchTransient.base.has_value(), comparisonHidden = informationBlockedByBlind();
+    if (retainPacket && ! comparisonHidden && ! watchBase && observatoryView.w5LevelVisible())
+        observatoryView.expireW5Level(); // Retain only the accepted packet on its existing deadline.
+    else
+        refreshObservatoryW5 (observatoryView, processorRef, frame, frameAvailable && ! retainPacket && ! comparisonHidden, watchBase);
+    stageObservatoryWatchTimePair (observatoryView, processorRef, watchWindowId, comparisonHidden, observatoryDomain, frame, frameAvailable && ! retainPacket, watchBase);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     spectrumView.setComparisonStatus (
         frameAvailable
@@ -369,16 +431,19 @@ void KirinHyphaEditor::refreshObservatory()
                   frame.comparison_state, frame.comparison_reason)
             : juce::String());
    #endif
+    stageObservatoryWatchMeterDetail (observatoryView, processorRef, watchWindowId, frame, frameAvailable && ! retainPacket && ! informationBlockedByBlind());
     if (frameAvailable) refreshComparisonNotice (frame);
+    refreshMissingPairRepair (frameAvailable && ! comparisonHidden ? &frame : nullptr);
     if (! retainPacket && (! levelAbsolute || levelReady))
         observatoryView.setWatchDisplay (observatoryWatchDisplay, haveObservatoryWatchDisplay);
     observatoryView.setShortTermLoudness (processorRef.useShortTermLoudness());
+    const auto pairStatus = processorRef.pairStatus();
+    if (observatoryView.measureLiveSelected() && ! comparisonHidden && measureFileRequest == 0)
+        refreshMeasureSound (frameAvailable ? &frame : nullptr, pairStatus);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (isPost)
-        refreshReferenceAudition (frame, frameAvailable);
+        refreshReferenceAudition (frame, frameAvailable, pairStatus);
    #endif
-
-    const auto pairStatus = processorRef.pairStatus();
 
     if (observatoryDomain == hypha::observatory::Domain::time
         && observatoryView.capabilities().historyRange)
@@ -393,12 +458,11 @@ void KirinHyphaEditor::refreshObservatory()
                                                 600u, levelOutput))
             observatoryView.setHistory (std::move (history));
     }
-
-    const auto sourceName = isPost ? processorRef.pairDisplayName() : processorRef.preName();
+    const auto badge = isPost ? hypha::pair_labels::connectedBadge (badgeNames, processorRef, nowSecs()) : juce::String();
+    const auto sourceName = ! isPost ? processorRef.preName() : badge.isNotEmpty() ? badge : processorRef.pairDisplayName();
     observatoryView.setConnection (observatoryPairText (isPost, pairStatus, sourceName),
                                    observatoryPairColour (isPost, pairStatus),
                                    observatoryConnectionState (isPost, pairStatus));
-
     const auto previousBody = observatoryView.bodyBounds();
 #if KIRIN_HYPHA_GUIDE_TRANSPORT
     const auto connection = processorRef.pendingPreDisplayConnection();
@@ -432,41 +496,5 @@ void KirinHyphaEditor::refreshObservatory()
     if (previousBody != observatoryView.bodyBounds())
         resized();
 }
-
-void KirinHyphaEditor::refreshComparisonNotice (const KirinObservatoryFrame& frame)
-{
-    comparisonObservedGeneration = juce::jmax (
-        comparisonObservedGeneration, frame.comparison_generation);
-    if (frame.comparison_reason != KIRIN_COMPARISON_REASON_PRE_INACTIVE) comparisonPreInactiveSince = 0.0;
-    if (comparisonActionAwaitingResult
-        && frame.comparison_generation > comparisonActionAfterGeneration)
-    {
-        if (frame.comparison_state == KIRIN_COMPARISON_STATE_ACTIVE)
-            comparisonActionAwaitingResult = false;
-        else if (hypha::comparison_presentation::notifiesExplicitAction (
-                     frame.comparison_state, frame.comparison_reason))
-        {
-            // Inactive measurement snapshots can lag PRE's timing/PCM publication at startup.
-            // Do not turn that independent measurement state into a LISTEN producer diagnosis.
-            if (frame.comparison_reason == KIRIN_COMPARISON_REASON_PRE_INACTIVE
-                && processorRef.liveCompareStatus().active)
-            {
-                comparisonActionAwaitingResult = false; // LISTEN owns the remedy; do not defer it past END.
-                return;
-            }
-            // PRE's first Active publication can trail POST's (a project just opened, PLAY just pressed,
-            // a quiet passage). Say PRE is stopped only once it has stayed inactive for 2 s.
-            if (frame.comparison_reason == KIRIN_COMPARISON_REASON_PRE_INACTIVE)
-            {
-                const auto now = nowSecs();
-                if (comparisonPreInactiveSince <= 0.0) comparisonPreInactiveSince = now;
-                if (now - comparisonPreInactiveSince < 2.0) return;
-            }
-            showToast (hypha::comparison_presentation::statusText (
-                frame.comparison_state,
-                frame.comparison_reason));
-            comparisonNoticeReason = frame.comparison_reason;
-            comparisonActionAwaitingResult = false;
-        }
-    }
-}
+#include "PluginEditorObservatoryComparisonNotice.h"
+#include "PluginEditorMissingPairRepair.h"

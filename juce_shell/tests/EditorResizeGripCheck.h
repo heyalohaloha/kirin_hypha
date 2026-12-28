@@ -5,6 +5,7 @@
 #include "EditorProductChecks.h"
 #include "../src/HyphaEditorResizeGrip.h"
 #include "EditorSizeRestoreCheck.h"
+#include "../src/HyphaFractionalRaster.h"
 
 namespace hypha::tests::editor_product
 {
@@ -42,6 +43,29 @@ inline void verifyResizeGrip()
                  "the size button stays whole to the click");
     }
     require (grip->getWidth() == 24, "a magnified editor scales the corner with its layout");
+    // The first dimension is logical, the second is virtual device pixel scale.
+    // The software snapshot is not evidence for either operating system compositor.
+    for (const auto preset : observatory::sizePresets)
+        for (const float dpi : {1.0f, 1.25f, 1.5f, 2.0f})
+        {
+            editor->setSize (preset.width, preset.height);
+            const auto checkAxis = [dpi] (int logical) {
+                const auto covering = fractional_raster::coveringExtent (logical, dpi);
+                const auto exact = static_cast<float> (logical) * dpi;
+                require (covering >= exact && covering - exact < 1.0f,
+                         "fractional overlay covers the layout without changing logical size");
+            };
+            checkAxis (preset.width);
+            checkAxis (preset.height);
+            auto& button = view->sizeMenuAnchor();
+            const auto localHit = editor->getLocalArea (&button, button.getLocalBounds()).getCentre();
+            auto* hit = editor->getComponentAt (localHit);
+            require (hit == &button || (hit && button.isParentOf (hit)),
+                     "device scale does not move the logical size-menu hit into a neighbouring control");
+            const auto visual = editor->createComponentSnapshot (editor->getLocalBounds(), true, dpi);
+            require (visual.isValid(), "every logical preset can render at each synthetic scale");
+        }
+
 
     // A drag on the grip goes through the size rule: 3:2 from the width asked for, 100% at least.
     editor->setSize (600, 400);

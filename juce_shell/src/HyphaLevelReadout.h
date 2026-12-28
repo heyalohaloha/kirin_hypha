@@ -1,7 +1,8 @@
 #pragma once
-#include "HyphaDisplaySettings.h"
 #include "kirin_hypha_ffi.h"
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace hypha::level_readout
 {
@@ -40,6 +41,13 @@ inline void availability (KirinMeasureResult& held, const KirinMeasureResult& ne
     availability (held.n_prime, next.n_prime);
     availability (held.psb_bark, next.psb_bark);
 }
+inline bool sameMeterSource (const KirinMeterSession& a, const KirinMeterSession& b) noexcept
+{
+    return a.generation == b.generation && a.measurement_epoch == b.measurement_epoch
+        && a.sample_rate == b.sample_rate && a.layout_id == b.layout_id && a.channels == b.channels
+        && std::equal (std::begin (a.channel_positions), std::end (a.channel_positions),
+                       std::begin (b.channel_positions));
+}
 // A held reading, not an average. Availability is always read from the current publication.
 // Session, pair, state and layout boundaries replace the numbers immediately.
 class Display
@@ -49,8 +57,7 @@ public:
     const KirinObservatoryFrame& read (const KirinObservatoryFrame& next, double now)
     {
         const auto& a = held.meter; const auto& b = next.meter;
-        const bool boundary = a.generation != b.generation || a.measurement_epoch != b.measurement_epoch
-            || a.sample_rate != b.sample_rate || a.layout_id != b.layout_id || a.channels != b.channels
+        const bool boundary = ! sameMeterSource (a, b)
             || a.state != b.state || held.signal_state != next.signal_state
             || held.comparison_identity != next.comparison_identity
             || held.comparison_generation != next.comparison_generation
@@ -80,7 +87,11 @@ public:
     }
     const KirinMeterSession& summary (const KirinMeterSession& next, int coverage = -1)
     {
-        if (summaryRevision != revision || summaryCoverage != coverage)
+        // The cumulative source is polled independently of the visible frame. A new
+        // session/clock/format must not borrow finite I, LRA or peak from the old one.
+        const bool newSource = ! sameMeterSource (heldSummary, next)
+            || heldSummary.state != next.state;
+        if (summaryRevision != revision || summaryCoverage != coverage || newSource)
         { heldSummary = next; summaryRevision = revision; summaryCoverage = coverage; }
         else availability (heldSummary, next);
         return heldSummary;
@@ -90,7 +101,7 @@ public:
     // for one, so this answers true once when the interval ends after a paint that still held.
     bool takeDue (double now) noexcept
     {
-        if (! pending || now - updated < interval) return false;
+        if (! pending || ! std::isfinite (now) || (now >= updated && now - updated < interval)) return false;
         pending = false;
         return true;
     }

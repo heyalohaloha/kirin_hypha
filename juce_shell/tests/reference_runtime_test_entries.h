@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_core/juce_core.h>
 #include "TestPathBudget.h"
+#include "ReferenceQuietTest.h"
 void testRuntimeV2Workspace (const juce::File& sandbox);
 void testRuntimeV2SourceCache();
 void runReferenceBSwitchTests (const juce::File&);
@@ -34,6 +35,7 @@ inline bool finishReferenceAbcMode (int argc, char** argv, const juce::File& san
     return true;
 }
 
+bool runWaitingTargetTest (int, char**);
 void testReferenceVisual (const juce::File&);
 void testReferenceAInput();  // A の受け渡し・Blind の枠・解析のフレーム数の上限（reference_a_input_test.cpp）
 

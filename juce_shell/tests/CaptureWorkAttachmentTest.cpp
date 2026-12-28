@@ -36,7 +36,7 @@ hypha::pre_display::WorkReference postWork()
 
 hypha::capture::WorkAttachmentDescriptor descriptor()
 {
-    return { 1'200, 630, "level", "absolute", 1'788'256'800'000 };
+    return { 1'200, 630, "level", "absolute", juce::Time::currentTimeMillis() };
 }
 
 juce::File publishedRequest (const juce::File& requests)
@@ -227,6 +227,28 @@ int main()
         require (controller.submit (preReference, captureBytes(), descriptor())
                     == hypha::capture::WorkAttachmentSubmit::invalidReference,
                  "reject a PRE or unaccepted Work authority");
+        for (const auto* bad : { "work-id", "11111111-1111-0111-8111-111111111111",
+                                "11111111-1111-4111-7111-111111111111" })
+        {
+            auto wrong = postWork();
+            wrong.workId = bad;
+            require (controller.submit (wrong, captureBytes(), descriptor())
+                        == hypha::capture::WorkAttachmentSubmit::invalidReference,
+                     "do not queue a Work identifier the receiver would ignore");
+            wrong = postWork();
+            wrong.bindingId = bad;
+            require (controller.submit (wrong, captureBytes(), descriptor())
+                        == hypha::capture::WorkAttachmentSubmit::invalidReference,
+                     "do not queue a binding identifier the receiver would ignore");
+        }
+        for (const int delta : { -360'000, 60'000 })
+        {
+            auto stale = descriptor();
+            stale.capturedAtMs += delta;
+            require (controller.submit (postWork(), captureBytes(), stale)
+                        == hypha::capture::WorkAttachmentSubmit::invalidCapture,
+                     "reject a stale or future capture before writing an artifact");
+        }
         auto wrongSize = descriptor();
         wrongSize.pixelWidth = 600;
         require (controller.submit (postWork(), captureBytes(), wrongSize)

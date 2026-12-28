@@ -1,4 +1,5 @@
 #include "HyphaAttackBandPainter.h"
+#include "HyphaDisplayNumber.h"
 
 #include <initializer_list>
 
@@ -32,7 +33,7 @@ int lineHeight (const presentation::Context& context, TextRole role)
 juce::String kilo (float hz)
 {
     const auto k = hz / 1'000.0f;
-    return juce::String (k, k < 10.0f ? 2 : 1);
+    return hypha::display_number::fixedAscii (k, k < 10.0f ? 2 : 1);
 }
 }
 
@@ -93,7 +94,7 @@ juce::String laneTooltip (Lane lane)
         case Lane::delay:
             return "DELAY: POST arrival minus PRE arrival in this band, ms. Arrival is where the envelope rises through its peak - 20 dB. RINGING: the previous hit still rings in this band, so the start cannot be timed.";
         case Lane::attackTime:
-            return "ATT: the rise from 10 % to 90 % of the band peak, ms. A rise shorter than the band's time resolution (one period) reads as an upper bound, such as <16 ms.";
+            return "ATT: rise from 10 % to 90 % of the filtered band envelope, not the source rise time. Less than one period reads as an upper bound, such as <16 ms.";
         case Lane::release:
             return "REL: the fall from the band peak to peak - 20 dB, ms. >288 ms: still ringing where the measured tail ends. NEXT HIT: the next hit came first. LONG TAIL: both sides ring past the tail.";
         case Lane::level:

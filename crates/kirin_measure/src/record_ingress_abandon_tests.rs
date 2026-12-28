@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn an_aborted_keep_releases_its_unattached_lane_for_the_next_keep() {
+fn an_aborted_record_releases_its_unattached_lane_for_the_next_record() {
     let ingress = RecordIngress::new(32);
     assert!(ingress.prepare_for_generation(2));
     assert!(!ingress.prepare_for_generation(3));

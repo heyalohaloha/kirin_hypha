@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "CandidateProductHost.h"
 #include "../src/HyphaHelpLineText.h"
 
@@ -16,7 +17,8 @@ template<class Require> void verifyCandidateHelpText (Require require)
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
-        observatory::View view (observatory::Role::post); view.setVisible (true);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap; view.setVisible (true);
         observatory::LiveCompareFooter footer;
         footer.entryEnabled = footer.active = footer.candidate = true;
         for (const auto size : observatory::sizePresets)

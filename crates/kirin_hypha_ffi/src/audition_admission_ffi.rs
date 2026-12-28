@@ -29,7 +29,6 @@ pub(crate) static ADMISSION_TEST: Mutex<()> = Mutex::new(());
 pub(crate) const AUDITION_NONE: u8 = 0;
 pub(crate) const AUDITION_REFERENCE: u8 = 1;
 const AUDITION_LOCAL_BLIND: u8 = 2;
-pub(crate) type SharedKeepRoster = Arc<Mutex<Option<Vec<(String, String, String)>>>>;
 
 pub(crate) struct AuditionState {
     active: Arc<AtomicBool>,
@@ -38,7 +37,6 @@ pub(crate) struct AuditionState {
     epoch: AtomicU64,
     version_blind: Mutex<Option<kirin_measure::reference_gain::visual::BlindCaptureExclusion>>,
     pub(crate) tail_pending: Arc<AtomicBool>,
-    pub(crate) tail_group: SharedKeepRoster,
     reference_owner: kirin_measure::reference_gain::visual::ReferenceAnalysisOwner,
 }
 
@@ -52,7 +50,6 @@ impl AuditionState {
             reference_owner: Default::default(),
             version_blind: Mutex::new(None),
             tail_pending: Arc::new(AtomicBool::new(false)),
-            tail_group: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -62,16 +59,6 @@ impl AuditionState {
 
     pub(crate) fn blocks_record(&self) -> bool {
         self.kind.load(Ordering::Acquire) != AUDITION_NONE
-    }
-
-    pub(crate) fn reject_keep(&self, notice: &RwLock<Option<String>>) -> bool {
-        if !self.blocks_record() {
-            return false;
-        }
-        if let Ok(mut message) = notice.write() {
-            *message = Some("Blind Compare active".to_string());
-        }
-        true
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -107,9 +94,7 @@ impl KirinHyphaEngine {
             return None;
         }
         let project_hash = self.audition_project()?;
-        if self.record_sm.is_recording()
-            || self.keep_phase.load(Ordering::Acquire) != KIRIN_KEEP_PHASE_IDLE
-        {
+        if self.record_sm.is_recording() {
             return None;
         }
         let mut admission = self.audition.admission.lock().ok()?;
@@ -142,9 +127,7 @@ impl KirinHyphaEngine {
                 return None;
             }
         }
-        if self.record_sm.is_recording()
-            || self.keep_phase.load(Ordering::Acquire) != KIRIN_KEEP_PHASE_IDLE
-        {
+        if self.record_sm.is_recording() {
             candidate.release();
             return None;
         }
@@ -337,13 +320,8 @@ mod tests {
     }
 
     #[test]
-    fn local_blind_rejects_record_and_keep_preparation() {
+    fn local_blind_rejects_record() {
         let post = post_engine(&format!("ffi-audition-{}", Uuid::new_v4()));
-        post.keep_phase
-            .store(KIRIN_KEEP_PHASE_PREPARING, Ordering::Release);
-        assert_eq!(post.begin_local_blind(), None);
-        post.keep_phase
-            .store(KIRIN_KEEP_PHASE_IDLE, Ordering::Release);
         post.record_sm.try_enter_record(License::Os).unwrap();
         assert_eq!(post.begin_local_blind(), None);
     }
@@ -409,8 +387,11 @@ mod tests {
         let _serial = ADMISSION_TEST.lock().unwrap();
         let project = format!("ffi-owner-{}", Uuid::new_v4());
         let a = post_engine(&project);
-        let b = post_engine(&project);
-        let c = post_engine(&project);
+        // A takes one physical slot even while several of its jobs hold grants.
+        let fillers: Vec<_> = (1..kirin_measure::ANALYSIS_SLOT_COUNT)
+            .map(|_| post_engine(&project))
+            .collect();
+        let late_engine = post_engine(&project);
         unsafe {
             let owner = kirin_hypha_reference_analysis_owner(&a);
             let same = kirin_hypha_reference_analysis_owner(&a);
@@ -419,10 +400,16 @@ mod tests {
             let revisit = kirin_reference_analysis_acquire(owner);
             assert!(!live.is_null() && !revisit.is_null());
             assert!(a.set_reference_audition_active(true)); // Shares the owner's one slot.
-            let other_owner = kirin_hypha_reference_analysis_owner(&b);
-            let late_owner = kirin_hypha_reference_analysis_owner(&c);
-            let other = kirin_reference_analysis_acquire(other_owner);
-            assert!(!other.is_null());
+            let occupied: Vec<_> = fillers
+                .iter()
+                .map(|engine| {
+                    let owner = kirin_hypha_reference_analysis_owner(engine);
+                    let grant = kirin_reference_analysis_acquire(owner);
+                    assert!(!grant.is_null());
+                    (owner, grant)
+                })
+                .collect();
+            let late_owner = kirin_hypha_reference_analysis_owner(&late_engine);
             assert!(kirin_reference_analysis_acquire(late_owner).is_null());
             assert!(a.set_reference_audition_active(false));
             kirin_reference_analysis_owner_drop(same);
@@ -435,9 +422,11 @@ mod tests {
             let late = kirin_reference_analysis_acquire(late_owner);
             assert!(!late.is_null());
             kirin_reference_analysis_grant_drop(late);
-            kirin_reference_analysis_grant_drop(other);
+            for (owner, grant) in occupied {
+                kirin_reference_analysis_grant_drop(grant);
+                kirin_reference_analysis_owner_drop(owner);
+            }
             kirin_reference_analysis_owner_drop(late_owner);
-            kirin_reference_analysis_owner_drop(other_owner);
             assert!(kirin_hypha_reference_analysis_owner(std::ptr::null()).is_null());
             assert!(kirin_reference_analysis_acquire(std::ptr::null()).is_null());
         }

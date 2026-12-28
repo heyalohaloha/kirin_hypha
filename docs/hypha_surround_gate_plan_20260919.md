@@ -136,7 +136,7 @@ UI から選べ、表示される名札が測っている対象と一致する�
 ### Gate F — 5.1 bus 開放
 
 `isBusesLayoutSupported` でexact 5.1（`L, R, C, LFE, Ls, Rs`）を受理する。
-初回の製品範囲はLEVEL／TIMEの計測専用とし、Record／Keep、Reference、ローカルBlind、
+初回の製品範囲はLEVEL／TIMEの計測専用とし、Record、Reference、ローカルBlind、
 Hybrid VU、FREQ、SPACEを開かない。5.0、役割不明6ch、7.1.4はfail closedする。
 **Gate D が閉じていることが前提。**
 
@@ -150,7 +150,7 @@ Gate B が mono / stereo しか見られない以上、surround 製品経路に�
 **リスクの性質が Gate C2 / E2 と異なる。**
 
 - 5.1 の Watch / Meter Session / reset / reopen
-- 5.1でRecord／Keep、Reference、ローカルBlind、Hybrid VU、FREQ、SPACEへ入れないこと
+- 5.1でRecord、Reference、ローカルBlind、Hybrid VU、FREQ、SPACEへ入れないこと
 - 5.1 の state save → reopen
 - 5.1 ↔ stereo の bus 変更（D-12 の保留動作）
 - 5.1でのhistory RSS（現行6役割clip count形の344 B entryについて、§17の旧328 B実測を流用しない）

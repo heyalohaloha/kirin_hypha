@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaComparisonSurfaceMaterial.h"
 #include "../src/HyphaReferenceComponent.h"
@@ -237,7 +238,7 @@ inline void verifyAccess (juce::Component& root, observatory::View& shell, int w
     panel.setOwned (true);
     verifyState ("owned-waiting", true, true);
     expect (!panel.getDescription().contains ("License not confirmed")
-                && panel.getDescription().contains ("Saved Reference presets"), "recognized ownership restores delivery guidance");
+                && panel.getDescription().contains ("Saved Reference sets"), "recognized ownership restores delivery guidance");
     panel.setOwned (false);
     verifyState ("unowned-restored", false, false);
     expect (panel.getDescription() == discovery && aboutCommands == 1 && recheckCommands == 1,
@@ -251,7 +252,8 @@ inline void verify()
         const i18n::ScopedLanguage shown (language);
         for (const auto& preset : observatory::sizePresets)
         {
-            observatory::View shell (observatory::Role::post); shell.setSize (preset.width, preset.height);
+            const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+            auto& shell = *shellHeap; shell.setSize (preset.width, preset.height);
             shell.setDomain (observatory::Domain::reference); shell.setExternalAnalysisBodyActive (true);
             juce::Component root; root.getProperties().set (key_light::rootProperty, true);
             root.setSize (preset.width, preset.height);

@@ -158,9 +158,10 @@ pub(super) fn service_post_analysis_endpoints(
             .as_ref()
             .and_then(|target| attack_pair_origin(target, binding));
         spectrum.set_attack_pair_authority(binding.generation, origin);
-        spectrum.service_post_endpoint(
+        spectrum.service_bound_post_endpoint(
             binding.post_instance_id,
             spectrum_target,
+            binding.generation,
             binding.pair_pre_name,
         );
     }

@@ -1,26 +1,41 @@
 use super::{
     function_body, without_line_comments, CORRESPONDENCE_H, PROCESSOR_CPP, RING_H, SESSION_H,
 };
-const BLOCK_H: &str = include_str!("../../juce_shell/src/live_compare/LiveCompareBlockClock.h");
-const AAX_CHUNK_H: &str = include_str!("../../juce_shell/src/live_compare/AaxChunkPosition.h");
-const ALIGN_H: &str = include_str!("../../juce_shell/src/live_compare/LiveCompareAlign.h");
-const PRE_ALIGN_H: &str = include_str!("../../juce_shell/src/live_compare/LiveComparePreAlign.h");
-const STATUS_H: &str =
-    include_str!("../../juce_shell/src/live_compare/LiveCompareProcessorStatus.h");
-const TIMING_H: &str = include_str!("../../juce_shell/src/live_compare/LiveCompareTimingWitness.h");
-const PREPARATION_H: &str =
-    include_str!("../../juce_shell/src/live_compare/LiveCompareTimingPreparation.h");
-const CHAIN_H: &str = include_str!("../../juce_shell/src/live_compare/LiveCompareChainTiming.h");
+const BLOCK_H: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/live_compare/LiveCompareBlockClock.h"
+));
+const AAX_CHUNK_H: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/live_compare/AaxChunkPosition.h"
+));
+const ALIGN_H: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/live_compare/LiveCompareAlign.h"
+));
+const PRE_ALIGN_H: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/live_compare/LiveComparePreAlign.h"
+));
+const STATUS_H: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/live_compare/LiveCompareProcessorStatus.h"
+));
+const TIMING_H: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/live_compare/LiveCompareTimingWitness.h"
+));
+const PREPARATION_H: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/live_compare/LiveCompareTimingPreparation.h"
+));
+const CHAIN_H: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/live_compare/LiveCompareChainTiming.h"
+));
+#[path = "rt_safety_live_compare_align_tests.rs"]
+mod align_tests;
 #[test]
 fn content_alignment_moves_only_the_audition_address() {
     let render = function_body(SESSION_H, "RenderReport renderBlock (");
     let alignment = function_body(ALIGN_H, "AlignUpdate update (AlignPlayback playback");
     assert!(alignment.contains("wanted != applied && weight <= 0.0f"));
     assert!(alignment.contains(
-        "(! blind || ! preSelected || ! playback.enabled || applied.verifySamples || unreadable)"
+        "(! blind || ! preSelected || ! playback.enabled || applied.verifySamples || unreadable || startsSilentPre)"
     ));
-    // One 1 s budget covers all unserved PRE paths, including BLIND. Only a new session,
-    // context or served correction renews it; seek/stop and clock loss cannot reset it.
+    // One 1 s budget covers every unserved PRE path; only a new session, context or served correction renews it.
     assert!(alignment.contains(
         "stake = holdable && unreached && (blind || (preSelected && playback.outputAllowed)) && ! expired ? playedFrames : 0;"
     ));
@@ -113,7 +128,9 @@ fn content_alignment_moves_only_the_audition_address() {
 }
 #[test]
 fn alignment_is_bound_to_the_context_measured_before_publication() {
-    let content = include_str!("../../juce_shell/src/PluginProcessorContentTiming.cpp");
+    let content = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorContentTiming.cpp"
+    ));
     let measure = function_body(
         content,
         "KirinHyphaProcessorBase::measureLiveCompareOffset()",
@@ -139,7 +156,9 @@ fn alignment_is_bound_to_the_context_measured_before_publication() {
         "if (measured == context && measuredRevision != expectedRevision) return unchanged;"
     ));
     assert!(!read.contains("while") && !read.contains("for ("));
-    let format = include_str!("../../juce_shell/src/PluginProcessorFormat.cpp");
+    let format = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorFormat.cpp"
+    ));
     assert!(format.contains("if (! preparedFormat.matches (sampleRate, roles))"));
     assert!(!format.contains("requestAlign"));
     assert!(
@@ -169,11 +188,12 @@ fn alignment_is_bound_to_the_context_measured_before_publication() {
     assert!(frames.contains("renderer.alignFrames (liveCompare.alignContext())"));
     assert!(ALIGN_H.contains("shown.read (forContext)"));
     assert!(rendered_alignment_requires_acceptance());
-    assert!(ALIGN_H.contains("ownerA == other.ownerA && ownerB == other.ownerB"));
     assert!(read.contains("ownerA.load(), ownerB.load()"));
     assert!(function_body(SESSION_H, "RenderReport renderBlock (")
         .contains("align.context = alignOwner (align.context, ring)"));
-    let state = include_str!("../../juce_shell/src/PluginProcessorState.cpp");
+    let state = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorState.cpp"
+    ));
     assert!(!state.contains("requestAlign"));
 }
 fn rendered_alignment_requires_acceptance() -> bool {
@@ -226,9 +246,8 @@ fn clock_preparation_and_shared_projection_stay_realtime_safe() {
     // AU's measured clamp may normalize corroboration coordinates, NEVER the PCM address/K.
     let projection = function_body(BLOCK_H, "inline bool corroborateLoop (");
     for required in [
-        "if (! LoopContext::identical (block.loop.ppq, block.loop.start)",
-        "|| static_cast<double> (block.project) >= loopStart",
-        "std::abs (static_cast<double> (block.project) - (expected - length)) > 1.01",
+        "const bool behind = placeBehind (preProof, start, native);",
+        "if (! behind || ! tailBehind (anchor, block, native, expected, rate)) return false;",
         "std::abs (expected) >= 9007199254740992.0",
     ] {
         assert!(
@@ -245,8 +264,8 @@ fn clock_preparation_and_shared_projection_stay_realtime_safe() {
         "preProof->clockAuthority != certified || block.clockAuthority != certified",
         "preProof->presentationSource != 1 || block.presentationSource != 1",
         "preProof->outputPresentationSamples <= block.outputPresentationSamples",
-        "anchor.loopSamples <= 0",
-        "std::abs (length - static_cast<double> (anchor.loopSamples)) > 1.01",
+        "anchor.loopSamples == 0",
+        "std::abs (length - std::abs (static_cast<double> (anchor.loopSamples))) > 1.01",
         "std::abs (static_cast<double> (block.project) - loopStart) > 1.01",
         "tail > static_cast<double> (delay) + 1.01",
         "std::abs (block.loop.ppq + block.loop.end - block.loop.start - ppq) > tolerance",
@@ -256,7 +275,12 @@ fn clock_preparation_and_shared_projection_stay_realtime_safe() {
             "VST3 projection lost {required}"
         );
     }
-    let loop_join = function_body(CORRESPONDENCE_H, "static bool loopJoin (");
+    let loop_join = function_body(
+        source_fixture!(include_str!(
+            "../../juce_shell/src/live_compare/LiveCompareReadAnchors.h"
+        )),
+        "static bool loopJoin (",
+    );
     for required in [
         "timing.generation != generation",
         "! timing.anchor.loop.sameRange (context)",
@@ -394,9 +418,15 @@ fn chain_timing_is_display_only_and_adds_no_clock_reading() {
     );
     assert_eq!(realtime.matches("callbackWallNanos()").count(), 1);
     assert!(realtime.contains("clock.callbackNanos != 0 ? clock.callbackNanos"));
-    let host_clock = include_str!("../../juce_shell/src/PluginProcessorHostClock.cpp");
-    assert_eq!(host_clock.matches("callbackWallNanos()").count(), 1);
-    assert!(host_clock.contains(
+    let host_clock = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorHostClock.cpp"
+    ));
+    let callback_clock = function_body(
+        host_clock,
+        "KirinHyphaProcessorBase::readHostProcessClock (const int frames)",
+    );
+    assert_eq!(callback_clock.matches("callbackWallNanos()").count(), 2); // PRE: a confirmed stop only
+    assert!(callback_clock.contains(
         "role == Role::Post ? hypha::live_compare::callbackWallNanos() : 0;\n    bool playing = false;"
     ));
     // PRE stamps without demand (INV-LC23); POST checks PRE's copied-block count.
@@ -432,12 +462,24 @@ fn chain_timing_is_display_only_and_adds_no_clock_reading() {
 }
 #[test]
 fn preparation_uses_the_existing_low_rate_service_timer() {
-    let service = include_str!("../../juce_shell/src/PluginProcessorService.cpp");
-    assert!(service.contains("idleTiming && !nativeHostContext.reaper.monitoring() ? 250 : 50"));
-    assert!(
-        function_body(service, "void KirinHyphaProcessorBase::timerCallback()")
-            .contains("nativeHostContext.reaper.service (")
-    );
+    let service = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorServiceTimerPart.h"
+    ));
+    let policy = source_fixture!(include_str!(
+        "../../juce_shell/src/signal/StoppedAuMeasurePolling.h"
+    ));
+    let timer = function_body(service, "void KirinHyphaProcessorBase::timerCallback()");
+    let call = timer.split_whitespace().collect::<String>();
+    assert!(call.contains("constboolreaperStopWatch=nativeHostContext.reaper.serviceTransport();"));
+    assert!(call.contains(concat!(
+        "stoppedAuMeasurePollingMs(signalMeasureCallback.hasPrepared(),idleTiming,",
+        "reaperStopWatch||nativeHostContext.reaper.monitoring(),",
+        "wrapperType==wrapperType_AudioUnit,visibleStoppedAuPreparations!=0)"
+    )));
+    assert_eq!(call.matches("stoppedAuMeasurePollingMs(").count(), 1);
+    assert!(call.contains("if(getTimerInterval()!=interval)startTimer(interval);"));
+    assert!(policy.contains("idle && ! reaperMonitor ? 250 : 50"));
+    assert!(timer.contains("nativeHostContext.reaper.service ("));
     assert!(!PREPARATION_H.contains("Timer") && !TIMING_H.contains("Timer"));
     let observer = function_body(TIMING_H, "TimingEvidence observe (");
     assert!(observer.contains("! post.loop.active"));
@@ -445,56 +487,13 @@ fn preparation_uses_the_existing_low_rate_service_timer() {
     assert!(TIMING_H.contains("CalibrationProfile profile"));
     assert!(CORRESPONDENCE_H.contains("CalibrationProfile profile"));
 }
-#[test]
-fn full_processor_probe_keeps_display_queries_off_the_audio_thread() {
-    let probe = include_str!("../../juce_shell/tests/live_compare_processor_benchmark.cpp");
-    let group = include_str!("../../juce_shell/tests/live_compare_aax_group_product_test.cpp");
-    for (source, signature) in [(probe, "void process()"), (group, "void processAudio()")] {
-        let audio = without_line_comments(function_body(source, signature));
-        assert!(!audio.contains("->liveCompareStatus()"));
-        assert!(!audio.contains("->liveBlindStatus()"));
-    }
-    let audio = function_body(probe, "void process()");
-    assert!(audio.contains("const bool preOutput = mode > 0;"));
-    assert!(audio.contains("hypha::test::exactScaledPcm (actual, input, matchedGain)"));
-    assert!(probe.contains("require (hypha::test::exactPcmControls()"));
-    let timing = include_str!("../../juce_shell/tests/live_compare_timing_product_test.cpp");
-    for signature in [
-        "void processAudio()",
-        "AuditedBlindCommand auditedBlindCommand()",
-    ] {
-        let audio = without_line_comments(function_body(timing, signature));
-        assert!(!audio.contains("->liveCompareStatus()"));
-        assert!(!audio.contains("->liveBlindStatus()"));
-    }
-}
-#[test]
-fn synthetic_clock_policy_and_first_loop_are_portable_not_diagnostic_side_effects() {
-    let timing = include_str!("../../juce_shell/tests/live_compare_timing_product_test.cpp");
-    let fixture = include_str!("../../juce_shell/tests/LiveTimingFixtureAccess.h");
-    let cmake = include_str!("../../juce_shell/cmake/LocalBlind.cmake");
-    assert!(timing.contains("LiveTimingFixtureAccess::configureStudioProClock (*instance)"));
-    assert!(timing.contains("LiveTimingFixtureAccess::initialObservationRequested (*post)"));
-    assert!(!timing.contains("#if defined (KIRIN_HYPHA_TIMING_PRODUCT_DIAGNOSTIC)"));
-    assert!(fixture.contains("hypha::live_compare_clock_policy::classify ("));
-    assert!(fixture.contains("configureVst3Clock (processor, \"Studio Pro\", \"8.1.2.113407\")"));
-    assert!(
-        fixture.contains("! hypha::live_compare::certifiedVst3Analysis (certificate.authority)")
-    );
-    assert!(fixture.contains("processor.liveCompare.blind.command()"));
-    assert!(cmake.contains("add_test(NAME kirin_live_initial_loop_product"));
-    let start = cmake
-        .find("add_test(NAME kirin_live_initial_loop_product")
-        .unwrap();
-    let preceding = &cmake[..start];
-    assert!(!preceding[preceding
-        .rfind("set_tests_properties(kirin_live_timing_product")
-        .unwrap()..]
-        .contains("if(KIRIN_HYPHA_TIMING_PRODUCT_DIAGNOSTIC)"));
-}
 #[path = "rt_safety_live_compare_ownership_tests.rs"]
 mod ownership_tests;
 #[test]
 fn pre_mapping_ownership_is_non_rt_and_cannot_restamp_readers() {
     ownership_tests::verify_ownership();
 }
+#[path = "rt_safety_live_compare_display_probe_tests.rs"]
+mod display_probe_tests;
+#[path = "rt_safety_live_compare_synthetic_tests.rs"]
+mod synthetic_tests;

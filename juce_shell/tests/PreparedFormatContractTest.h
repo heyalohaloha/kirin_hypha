@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../src/PreparedFormat.h"
+#include "../src/IngressScratchPreparation.h"
 #include "../src/ChannelRoles.h"
 
 #include <cstdlib>
@@ -31,6 +32,14 @@ inline void require (bool condition, const char* what, int line)
 
 inline void verify()
 {
+    // The scratch is private memory; consumer code must still explicitly fill its current prefix.
+    std::vector<float> scratch { 0.25f, -0.75f };
+    const auto* allocation = scratch.data();
+    hypha::prepareIngressScratch (scratch, 2);
+    KIRIN_PF_REQUIRE (scratch.data() == allocation);
+    KIRIN_PF_REQUIRE (scratch[0] == 0.25f && scratch[1] == -0.75f);
+    hypha::prepareIngressScratch (scratch, 3);
+    KIRIN_PF_REQUIRE (scratch.size() == 3 && scratch[0] == 0.0f && scratch[2] == 0.0f);
     using kirin::PrepareAction;
     const std::vector<uint8_t> stereo { kL, kR };
     const std::vector<uint8_t> fiveOne { kL, kR, kC, kLfe, kLs, kRs };

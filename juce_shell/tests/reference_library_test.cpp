@@ -133,8 +133,8 @@ void testReferenceLibraryContract (const juce::File& sandbox)
     hypha::storage::writeText (root.getChildFile ("library/presets/" + receipt["sha256"].toString() + ".json"), "{}");
     require (! repository.refreshLibrary().usable(), "preset tampering must fail closed");
 }
-
 void testReferenceVisualIntegration (ref::ReferenceComparisonController&, const juce::AudioBuffer<float>&);
+void testReferenceColdMediaDeferral (const juce::File& root);
 void testReferenceComparisons (const juce::File& sandbox);
 void testReferenceComparisons (const juce::File& sandbox)
 {
@@ -183,6 +183,7 @@ void testReferenceComparisons (const juce::File& sandbox)
     }
     object->setProperty ("checks", checks);
     require (writeJson (root.getChildFile ("library/manifest.json"), independentLibraryManifest (root, preset, 1)), "ABC publication");
+    testReferenceColdMediaDeferral (root);
     std::atomic<int> owners { 0 }, maximumOwners { 0 };
     std::atomic<bool> admissionAllowed { true };
     ref::ReferenceComparisonController controller (root, [&] (bool active)

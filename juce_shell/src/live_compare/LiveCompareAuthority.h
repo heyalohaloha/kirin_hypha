@@ -12,7 +12,8 @@ enum class StartResult : std::uint8_t
 {
     started, notPost, notReady, noPair, unsupportedLayout, preUnavailable, preMultiMono,
     comparisonBusy, returnRequired, returnPending,
-    formatChanged // the host re-prepared during this start: the same press again, not another PRE
+    formatChanged, // the host re-prepared during this start: the same press again, not another PRE
+    offlineRender
 };
 
 // A host restore may run off the message thread. Revoke output before reading the state,
@@ -37,6 +38,8 @@ public:
     std::uint64_t ticket() const noexcept { return state.load (std::memory_order_acquire); }
     std::uint64_t generation() const noexcept { return ticket() >> 32; }
     bool restoring() const noexcept { return (ticket() & depthMask) != 0; }
+    static bool sameSettledTicket (std::uint64_t stamped, std::uint64_t current) noexcept
+    { return stamped == current && (current & depthMask) == 0; }
     // Explicit pair mutation invalidates the old permission before any FFI/state mutation.
     std::uint64_t revoke() noexcept
     { return (state.fetch_add (epochStep, std::memory_order_acq_rel) + epochStep) >> 32; }
@@ -66,6 +69,7 @@ inline StartResult startResultFor (const output_owner::Decision& decision) noexc
     if (! decision.refused()) return StartResult::started;
     switch (decision.reason)
     {
+        case Reason::offlineRender:      return StartResult::offlineRender;
         case Reason::layout:             return StartResult::unsupportedLayout;
         case Reason::restoring:          return StartResult::notReady;
         case Reason::liveReturning:
@@ -75,6 +79,7 @@ inline StartResult startResultFor (const output_owner::Decision& decision) noexc
         case Reason::blindRunning:
         case Reason::recordRunning:
         case Reason::auditionRunning:
+        case Reason::signalMeasurement:
         case Reason::none:               break;
     }
     return StartResult::comparisonBusy;

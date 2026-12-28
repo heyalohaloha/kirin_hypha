@@ -238,6 +238,7 @@ bool KirinFingerprintMeter::configure (int sampleRate, int channels, int maximum
         weights.push_back ({ bin, pitchClass, 1.0 - fraction, fraction });
     }
     // BS.1770 の K 特性（前段の shelf と RLB の high-pass）。係数はサンプルレートごとに双一次変換で作る。
+    // Kirin OS が作った指紋と突き合わせる値なので、計器の側の率ごとの利得の補正はここに入れない（定義を揃える）。
     {
         const auto f0 = 1681.974450955533, gain = 3.999843853973347, q = 0.7071752369554196;
         const auto k = std::tan (pi * f0 / sampleRate);

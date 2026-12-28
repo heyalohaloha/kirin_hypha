@@ -46,9 +46,19 @@ const engineLifecycleIsOrdered = ({ format, processor, demand }) => {
   return prepare.includes('analysisApplication.engineDestroyed()')
     && prepare.includes('analysisApplication.engineCreated()')
     && prepare.indexOf('analysisApplication.engineDestroyed()')
-      < prepare.indexOf('kirin_hypha_destroy (hyphaHandle)')
-    && prepare.indexOf('kirin_hypha_create')
+      < prepare.indexOf('kirin_hypha_destroy (replaceEngine (nullptr))')
+    // The new engine exists before the old one goes: when none can be built, the old one stays.
+    && prepare.indexOf('built = kirin::createEngineForRoles (') > 0
+    && prepare.indexOf('built = kirin::createEngineForRoles (')
+      < prepare.indexOf('kirin_hypha_destroy (replaceEngine (nullptr))')
+    && prepare.indexOf('replaceEngine (built)') > 0
+    && prepare.indexOf('replaceEngine (built)')
       < prepare.indexOf('analysisApplication.engineCreated()')
+    // No audition starts between the return to A and the Reference's new format.
+    && prepare.includes('holdReferenceForFormatChange (true)')
+    && prepare.indexOf('holdReferenceForFormatChange (true)')
+      < prepare.indexOf('kirin_hypha_destroy (replaceEngine (nullptr))')
+    && enable.includes('configureReferenceAudition();')
     && writes >= 0 && writes < ready && ready < apply
     && demand.includes('appliedGeneration = 0;')
     && demand.includes('appliedDemand = {};');
@@ -127,7 +137,7 @@ const hiddenCompatibilityPathIsRemoved = ({ editor, meter, widgets, cmake }) => 
     && meter.includes('processorRef.pollWatchDisplay (watch)')
     && meter.includes('uint8_t KirinHyphaEditor::refreshRecordPhase()')
     && meter.includes('processorRef.pollRecordDisplay (observed)')
-    && meter.includes('observatoryView.setKeepActive (keepActive)')
+    && meter.includes('observatoryView.setRecordActive (recording)')
     && !shippingEditor.includes('pollDelta')
     && !shippingEditor.includes('DisplaySmoother')
     && !shippingEditor.includes('configureForKind')
@@ -155,7 +165,9 @@ test('structural repair detectors reject the nine known mutation classes', () =>
   const ffiHeader = read('crates/kirin_hypha_ffi/include/kirin_hypha_ffi.h');
   const ffiRoot = read('crates/kirin_hypha_ffi/src/lib.rs');
   const ffiObservation = read('crates/kirin_hypha_ffi/src/meter_observation_ffi.rs');
-  const observatoryEditor = read('juce_shell/src/PluginEditorObservatory.cpp');
+  const editorOwner = read('juce_shell/src/PluginEditorObservatory.cpp');
+  assert.ok(editorOwner.includes('#include "PluginEditorObservatoryComparisonNotice.h"'));
+  const observatoryEditor = editorOwner + read('juce_shell/src/PluginEditorObservatoryComparisonNotice.h');
   const comparisonPresentation = read('juce_shell/src/HyphaComparisonPresentation.h');
   const editor = read('juce_shell/src/PluginEditor.cpp');
   const meter = read('juce_shell/src/PluginEditorMeter.cpp');
@@ -203,6 +215,15 @@ test('structural repair detectors reject the nine known mutation classes', () =>
   assert.ok(
     !engineLifecycleIsOrdered({ ...lifecycle, format: staleGeneration }),
     'stale engine generation must be detected',
+  );
+
+  const openReference = format.replace(
+    'holdReferenceForFormatChange (true);',
+    '/* an audition may start on the old engine */',
+  );
+  assert.ok(
+    !engineLifecycleIsOrdered({ ...lifecycle, format: openReference }),
+    'an audition during a format change must be detected',
   );
 
   const overlappingPsr = layout.replace(

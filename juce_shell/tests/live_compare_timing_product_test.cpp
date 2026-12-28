@@ -330,7 +330,8 @@ private:
         hypha::tests::ProductTestClock wallClock;
         juce::AudioBuffer<float> buffer (2, blockFrames);
         juce::MidiBuffer midi;
-        std::array<std::array<float, 4096>, 2> physicalDelay {};
+        auto physicalDelayHeap = std::make_unique<std::array<std::array<float, 4096>, 2>>();
+        auto& physicalDelay = *physicalDelayHeap;
         std::array<std::array<float, blockFrames>, 2> input {}, delayed {}, processed {};
         DynamicChain dynamics;
         std::size_t head = 0;

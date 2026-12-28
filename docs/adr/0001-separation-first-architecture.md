@@ -37,9 +37,9 @@ contracts to the next layer.
 
 3. Pairing service
    - Owns PRE discovery, candidate listing, name matching, scope inference, latch semantics, and
-     Keep/Delta target selection.
+     Pair/Delta target selection.
    - GUI, FFI, JUCE, and IO threads must call the same selection semantics.
-   - Display target and Keep target may have different activity gates, but not different identity
+   - Display target and pair target may have different activity gates, but not different identity
      rules.
 
 4. Persistence and file exchange

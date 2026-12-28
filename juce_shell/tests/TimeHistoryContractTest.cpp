@@ -1,3 +1,4 @@
+#include <memory>
 #include "TimeHistoryContractTest.h"
 #include "TimeSnapshotContractTest.h"
 
@@ -64,7 +65,8 @@ std::vector<KirinMeterHistoryEntry> fixture (bool alternate)
 juce::Image render (const std::vector<KirinMeterHistoryEntry>& history,
                     int width, int height, bool delta = false)
 {
-    observatory::View view (observatory::Role::post);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+    auto& view = *viewHeap;
     view.setSize (width, height);
     view.setDomain (observatory::Domain::time);
     applyTimeSnapshotFixture (view, history, delta);
@@ -81,7 +83,7 @@ juce::Image renderPainter (const std::vector<KirinMeterHistoryEntry>& history,
     constexpr int height = 300;
     juce::Image image (juce::Image::ARGB, width, height, true);
     juce::Graphics graphics (image);
-    time_history::paint (graphics, image.getBounds(), history, "30 S", false, false,
+    time_history::paint (graphics, image.getBounds(), history, "30 s", false, false,
                          meter_context::ScaleMode::wide,
                          presentation::forEditor (width, height), {}, true, false, sessionPlr);
     return image;
@@ -177,13 +179,13 @@ void verifyTimeHistoryContract()
     const std::vector<KirinMeterHistoryEntry> noHistory;
     {
         juce::Graphics graphics (genericEmpty);
-        time_history::paint (graphics, genericEmpty.getBounds(), noHistory, "30 S", true,
+        time_history::paint (graphics, genericEmpty.getBounds(), noHistory, "30 s", true,
                              false, meter_context::ScaleMode::wide,
                              presentation::forEditor (600, 300));
     }
     {
         juce::Graphics graphics (refusedEmpty);
-        time_history::paint (graphics, refusedEmpty.getBounds(), noHistory, "30 S", true,
+        time_history::paint (graphics, refusedEmpty.getBounds(), noHistory, "30 s", true,
                              false, meter_context::ScaleMode::wide,
                              presentation::forEditor (600, 300),
                              juce::String (juce::CharPointer_UTF8 ("CHANNEL LAYOUTS DIFFER — MATCH PRE / POST BUS")));
@@ -311,13 +313,13 @@ void verifyTimeHistoryContract()
         KIRIN_TIME_HISTORY_REQUIRE (help (cells[0]).startsWith ("Momentary loudness (M)"));
         KIRIN_TIME_HISTORY_REQUIRE (help (cells[0], false, false).startsWith ("Short-term loudness (S)"));
         KIRIN_TIME_HISTORY_REQUIRE (help (cells[2]).startsWith ("True peak (TP)"));
-        KIRIN_TIME_HISTORY_REQUIRE (help (readoutRow.value).startsWith ("Peak to short-term loudness (PSR)"));
-        KIRIN_TIME_HISTORY_REQUIRE (help (readoutRow.plr).startsWith ("Average dynamics of the song (PLR)"));
+        KIRIN_TIME_HISTORY_REQUIRE (help (readoutRow.value).startsWith ("PSR is the highest True Peak minus LUFS-S"));
+        KIRIN_TIME_HISTORY_REQUIRE (help (readoutRow.plr).startsWith ("Average song dynamics (PLR)"));
         KIRIN_TIME_HISTORY_REQUIRE (help (readoutRow.correlation).contains ("lilac tick"));
         KIRIN_TIME_HISTORY_REQUIRE (help (readoutRow.correlation, true).startsWith ("Correlation (CORR)")
                                     && ! help (readoutRow.correlation, true).contains ("lilac"));
-        KIRIN_TIME_HISTORY_REQUIRE (help (readoutRow.definition).startsWith ("PSR is PEAK - S"));
-        KIRIN_TIME_HISTORY_REQUIRE (help (painterGeometry.psr.data.toNearestInt()).startsWith ("PSR over time"));
+        KIRIN_TIME_HISTORY_REQUIRE (help (readoutRow.definition).startsWith ("PSR is the highest True Peak minus LUFS-S"));
+        KIRIN_TIME_HISTORY_REQUIRE (help (painterGeometry.psr.data.toNearestInt()).startsWith ("PSR is the highest True Peak minus LUFS-S"));
         KIRIN_TIME_HISTORY_REQUIRE (help (painterGeometry.psr.data.toNearestInt(), true).contains ("below 0 where the chain"));
         KIRIN_TIME_HISTORY_REQUIRE (help (painterGeometry.mainPlot.toNearestInt()).isEmpty());
     }
@@ -378,7 +380,10 @@ void verifyTimeHistoryContract()
         const auto auxChanged = changedPixels (
             image, render (alternateAux, dimensions.first, dimensions.second));
         const auto compact = dimensions.first <= 375;
-        KIRIN_TIME_HISTORY_REQUIRE (dimensions.first == 300 ? auxChanged == 0 : auxChanged > 30);
+        KIRIN_TIME_HISTORY_REQUIRE (auxChanged > 30); // 300×200 も PSR のグラフと True Peak の線が動く
+        auto correlationOnly = normal; // 相関は TIME に描かない
+        for (auto& entry : correlationOnly) entry.correlation.mean -= 0.6;
+        KIRIN_TIME_HISTORY_REQUIRE (changedPixels (image, render (correlationOnly, dimensions.first, dimensions.second)) == 0);
         const auto geometry = time_history::makeGeometry (
             image.getBounds(), compact,
             presentation::forEditor (dimensions.first, dimensions.second));
@@ -392,7 +397,7 @@ void verifyTimeHistoryContract()
             const auto legendFont = monoFont (
                 presentation, typography::TextRole::legend,
                 typography::Composition::visualization);
-            const auto exactBasis = juce::String ("30 S  EXACT ") + hypha::delta()
+            const auto exactBasis = juce::String ("30 s  EXACT ") + hypha::delta()
                                   + " / AUDIO TIME / RUNS";
             KIRIN_TIME_HISTORY_REQUIRE (
                 time_history::legendBasisWidth (geometry.legend.getWidth(), false)
@@ -422,8 +427,10 @@ void verifyTimeHistoryContract()
     // An open editor holds the material cache (HyphaMaterialCache.h), so its steady repaint draws
     // the static panels and wells from images. The gate measures that repaint.
     material_cache::Lifetime editorMaterial;
-    SteadyPaintFixture firstSlot (normal);
-    SteadyPaintFixture secondSlot (normal);
+    const auto firstSlotHeap = std::make_unique<SteadyPaintFixture> (normal);
+    auto& firstSlot = *firstSlotHeap;
+    const auto secondSlotHeap = std::make_unique<SteadyPaintFixture> (normal);
+    auto& secondSlot = *secondSlotHeap;
     constexpr int warmupIterations = 3;
     for (int index = 0; index < warmupIterations; ++index)
     {

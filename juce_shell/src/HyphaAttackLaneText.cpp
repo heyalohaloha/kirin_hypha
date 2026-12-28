@@ -1,8 +1,10 @@
 #include "HyphaAttackLanePainter.h"
+#include "HyphaDisplayNumber.h"
 
 #include <cmath>
 
 #include "HyphaAttackUiContract.h"
+#include "HyphaDisplayDecimal.h"
 #include "HyphaTheme.h"
 
 // The words and numbers of the DRUM lanes: names, codes, scales, units, values and the reasons
@@ -74,11 +76,8 @@ juce::String valueText (Lane lane, float value, bool delta, bool withUnit)
     if (! std::isfinite (value))
         return "--";
     const auto decimals = lane == Lane::sharpness ? 2 : lane == Lane::release ? 0 : 1;
-    const auto step = std::pow (10.0f, static_cast<float> (decimals));
-    auto rounded = std::round (value * step) / step;
-    if (rounded == 0.0f)
-        rounded = 0.0f; // never print -0.0
-    auto text = juce::String (rounded, decimals);
+    const auto rounded = display_decimal::roundedFloat (value, decimals);
+    auto text = hypha::display_number::fixedAscii (rounded, decimals);
     if (delta && rounded >= 0.0f)
         text = "+" + text;
     return withUnit ? text + " " + unitFor (lane, delta) : text;

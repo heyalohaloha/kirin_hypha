@@ -37,3 +37,22 @@ export function verifyContainerDirectories(payloadRoot, leaves) {
     }
   }
 }
+
+
+// A matching bundle name elsewhere or in a second payload is not the install destination.
+// This check is independent of signer, binary loader, and the scope of the APP POST hash receipt.
+export function verifyArchivedBundleDestinations(payloadRoot, bundles, matches) {
+  const seen = new Set();
+  return bundles.map(({ install_relative: relative }) => {
+    const expected = path.resolve(payloadRoot, relative);
+    const within = path.relative(payloadRoot, expected);
+    const name = path.basename(relative);
+    const candidates = matches.get(name) || [];
+    if (!within || within === '..' || within.startsWith('..' + path.sep) || path.isAbsolute(within)
+        || seen.has(name) || candidates.length !== 1 || path.resolve(candidates[0]) !== expected) {
+      throw new Error(`Expanded PKG must contain exactly one bundle at ${relative}`);
+    }
+    seen.add(name);
+    return expected;
+  });
+}

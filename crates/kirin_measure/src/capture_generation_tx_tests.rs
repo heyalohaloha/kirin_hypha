@@ -588,7 +588,7 @@ fn dead_producer_generation_does_not_block_restart() {
 
     let replacement = generation();
     let transaction = CaptureGenerationTransaction::begin(temp.path(), &replacement)
-        .expect("a crashed producer must not own the next Keep");
+        .expect("a crashed producer must not own the next Record");
     drop(transaction);
 }
 
@@ -705,6 +705,6 @@ fn malformed_terminal_never_overrides_a_live_exact_writer_lease() {
 
     drop(writers);
     let replacement_transaction = CaptureGenerationTransaction::begin(temp.path(), &replacement)
-        .expect("closed exact leases allow the next Keep without terminal residue");
+        .expect("closed exact leases allow the next Record without terminal residue");
     drop(replacement_transaction);
 }

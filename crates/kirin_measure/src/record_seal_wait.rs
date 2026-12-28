@@ -49,7 +49,7 @@ fn wait_for_seal_with(
     let has_progress_detector = record_trace_queue.is_some();
     let absolute_deadline = now() + absolute_timeout;
     let mut no_progress_deadline = now() + no_progress_timeout;
-    // TRACE samples and drained Record-lane chunks are both progress: a Keep's later passes
+    // TRACE samples and drained Record-lane chunks are both progress: a Record's later passes
     // reach only the summary and add no TRACE, yet the drain is still advancing.
     let progress = || {
         (
@@ -119,7 +119,7 @@ mod tests {
         )
     }
 
-    /// A Keep's later passes reach only the summary: the drain advances while the TRACE queue
+    /// A Record's later passes reach only the summary: the drain advances while the TRACE queue
     /// stays still. Drained Record-lane chunks keep the wait alive, as growing TRACE does.
     #[test]
     fn drained_summary_only_chunks_keep_the_seal_wait_alive() {

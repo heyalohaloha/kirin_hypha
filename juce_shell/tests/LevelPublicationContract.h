@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaObservatoryView.h"
 #include <array>
 #include <cstdlib>
@@ -46,7 +47,10 @@ inline void verifyLevelAvailability (const KirinObservatoryFrame& frame,
     }};
     for (int width : { 300, 375, 450, 600, 900 })
     {
-        observatory::View view (observatory::Role::post), reference (observatory::Role::post);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap;
+        const std::unique_ptr<observatory::View> referenceHeap (new observatory::View(observatory::Role::post));
+        auto& reference = *referenceHeap;
         view.setSize (width, width * 2 / 3);
         reference.setSize (width, width * 2 / 3);
         KirinLevelSnapshot packet {};
@@ -93,7 +97,8 @@ inline void verifyLevelAvailability (const KirinObservatoryFrame& frame,
                            "Capture retains the actual historical curve at every size and state");
                 }
             }
-        observatory::View noHistory (observatory::Role::post);
+        const std::unique_ptr<observatory::View> noHistoryHeap (new observatory::View(observatory::Role::post));
+        auto& noHistory = *noHistoryHeap;
         noHistory.setSize (width, width * 2 / 3);
         auto empty = packet;
         empty.history_count = 0;
@@ -249,7 +254,8 @@ inline void verifyLevelPublication (KirinObservatoryFrame frame,
     frame.meter.observed_frames = history.back().last_observed_frames;
     for (int width : { 300, 375, 450, 600, 900 })
     {
-        observatory::View view (observatory::Role::post);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap;
         view.setSize (width, width * 2 / 3);
         KirinLevelSnapshot packet {};
         packet.version = KIRIN_LEVEL_SNAPSHOT_VERSION;

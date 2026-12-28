@@ -1,5 +1,5 @@
 #pragma once
-#include "ReferenceControllerTestAccess.h"
+#include "ReferencePageWaitTestAccess.h"
 #include "../src/reference_audition/ReferenceLiveALevel.h"
 #include "ReferenceWholeSongInputClock.h"
 namespace hypha::tests::reference_control
@@ -133,7 +133,7 @@ void verifyReferenceSelectionSafety (const juce::File& sandbox)
     WholeSongInputClock clock;
     require (clock.waitFor (controller, fixture, cursor,
         [] (const auto& state) { return state.versionReady; }), "Version calibration worker completes");
-    require (controller.snapshot().versionReady, "safety Version has verified content correspondence");
+    require (hypha::tests::reference_control::settledVersionSnapshot (controller).versionReady, "safety Version has verified content correspondence");
     require (controller.requestAudition (1, level.loudness, level.peak), "start safety Version B");
     const auto b = *controller.snapshot().versionSelection;
     require (!std::isfinite (b.aIntegratedLoudness), "Version's frozen display must not fabricate whole-song A LUFS");

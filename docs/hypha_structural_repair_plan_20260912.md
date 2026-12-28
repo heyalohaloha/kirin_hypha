@@ -72,7 +72,7 @@ PT-13の停止後の遅れは、現在の400ms設定だけで解決済みとせ�
 ## 3. 変更しない境界
 
 - 通常A経路のbit identical、0 samples latency。Audio Threadにalloc/lock/IOを追加しない。
-- Meter Session、Record、Keep、TRACEの測定・保存契約。UI非表示でこれらを停止しない。
+- Meter Session、Record、TRACEの測定・保存契約。UI非表示でこれらを停止しない。
 - TRACE公開に必要な完全な指標集合と、正しい同時刻PRE/POSTだけを使う差分契約。
 - Reference試聴の独立した所有権とA/B制御。接続・復元だけでBへ切り替えない。
 - AAXのローカルPRE/POST Blindは、exact-range clock/PDC実証までfail closedを維持する。

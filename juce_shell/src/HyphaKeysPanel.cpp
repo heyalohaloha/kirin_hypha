@@ -71,6 +71,7 @@ KeysPanel::KeysPanel()
     viewport.setComponentID ("keys-list");
     viewport.setScrollBarsShown (true, false);
     viewport.setScrollBarThickness (8);
+    viewport.getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, COL_MUTED);
     viewport.setWantsKeyboardFocus (true);
     viewport.setViewedComponent (&list, false);
     addAndMakeVisible (viewport);

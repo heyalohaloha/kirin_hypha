@@ -108,6 +108,15 @@ void testReferenceDynamicsRange()
             bins[index].short_lufs = index < 29 ? std::numeric_limits<double>::quiet_NaN() : -325.7;
         }
         const auto silent = aggregateHops (bins.data(), bins.size(), 1, 2);
+        require (std::isnan (silent[DynamicsFact::onset][0])
+                     && silent[DynamicsFact::onset][1] == 0.0,
+                 "first silent hop has unknown predecessor; later measured silence is no-rise");
+        auto interrupted = bins;
+        interrupted[1].rms[0] = std::numeric_limits<double>::quiet_NaN();
+        const auto gap = aggregateHops (interrupted.data(), interrupted.size(), 1, 2);
+        require (std::isnan (gap[DynamicsFact::onset][1]) && std::isnan (gap[DynamicsFact::onset][2])
+                     && gap[DynamicsFact::onset][3] == 0.0,
+                 "invalid current or preceding hop has no onset; recovered silence is measured");
         require (! rangeOf (silent[DynamicsFact::lufsM]).valid()
                      && ! rangeOf (silent[DynamicsFact::lufsS]).valid(),
                  "silent loudness has no range or extreme axis");
@@ -332,4 +341,50 @@ void testReferenceDynamicsRange()
     require (monoHops.size() == 2 && std::isnan (monoHops[DynamicsFact::width][0]) && std::isnan (monoHops[DynamicsFact::correlation][0])
                  && std::abs (monoHops[DynamicsFact::crest][0] - 20.0 * std::log10 (0.3 / 0.1)) < 1.0e-9,
              "mono has crest but no width or correlation");
+    // Independent integer endpoint oracle for every 6rate/4hop/4hop/4cue.
+    for (const auto rate : {44100,48000,88200,96000,176400,192000})
+    for (const auto cMs : {100,200,400,600})
+    for (const auto sMs : {100,200,400,600})
+    {
+        const std::int64_t cHop=static_cast<std::int64_t>(rate)*cMs/1000;
+        const std::int64_t sHop=static_cast<std::int64_t>(rate)*sMs/1000;
+        RuntimeNullableIntegerSeries cValues,sValues;
+        for(std::int64_t i=0;i<rate*10/cHop;++i)cValues.push_back(3000+i*100);
+        for(std::int64_t i=0;i<rate*10/sHop;++i)sValues.push_back(-40000+i*500);
+        RuntimeDetailedMeasurement m;
+        m.dynamics=RuntimeMeasurementTimeline{cHop,{{"crest_millidb",cValues}}};
+        m.loudness=RuntimeMeasurementTimeline{sHop,{{"lufs_s_millilu",sValues},{"lufs_m_millilu",sValues}}};
+        m.stereo=RuntimeMeasurementTimeline{sHop,{{"width_basis_points",cValues},{"correlation_milli",cValues}}};
+        const std::array<std::pair<std::int64_t,std::int64_t>,4> cues{{
+            {0,rate*3},{rate/20,rate*3+rate/20},{rate*2/3,rate*5/3},{0,rate/20}}};
+        std::vector<KirinReferenceVisualBin> aBins(60);
+        for(auto& q:aBins){q.frames=rate/10;q.peak[0]=q.peak[1]=.3;q.rms[0]=q.rms[1]=.1;q.short_lufs=-20.;q.momentary_lufs=-21.;}
+        const auto exact=[&](const auto& v,std::int64_t h,std::int64_t a,std::int64_t b) {
+            std::vector<double> wanted;
+            for(std::size_t j=0;j<v.size();++j) {
+                const auto lo=static_cast<std::int64_t>(j)*h,hi=lo+h;
+                if(lo>=a && hi<=b)wanted.push_back(static_cast<double>(*v[j])/1000.);
+            }
+            if(wanted.empty()) for(std::size_t j=0;j<v.size();++j) {
+                const auto lo=static_cast<std::int64_t>(j)*h,hi=lo+h;
+                if(lo<b && hi>a)wanted.push_back(static_cast<double>(*v[j])/1000.);
+            }
+            return wanted;
+        };
+        for(const auto& cue:cues) {
+            auto c=kirinHops(m,cue.first,cue.second);
+            require(c[DynamicsFact::crest]==exact(cValues,cHop,cue.first,cue.second),"all exact crest windows");
+            require(c[DynamicsFact::lufsS]==exact(sValues,sHop,cue.first,cue.second),"all exact S windows");
+            auto a=comparableAHops(c,aBins.data(),aBins.size(),2,rate);
+            require(a.hopOf(DynamicsFact::crest)==cHop && a.hopOf(DynamicsFact::lufsS)==sHop,"per-fact A hop");
+            require(a[DynamicsFact::crest].size()==60/(cMs/100) && a[DynamicsFact::lufsS].size()==60/(sMs/100),"A full count each hop");
+            const auto independent=aggregateHops(aBins.data(),aBins.size(),sMs/100,2);
+            require(a[DynamicsFact::lufsS]==independent[DynamicsFact::lufsS],"same-hop A values unchanged");
+        }
+        m.loudness->hopSamples=rate*3/20; // 150ms: C valid, A incomparable
+        auto c=kirinHops(m,0,rate*3);
+        auto a=comparableAHops(c,aBins.data(),aBins.size(),2,rate);
+        require(rangeOf(c[DynamicsFact::lufsS]).valid() && a[DynamicsFact::lufsS].empty(),"non-integer A hop not guessed");
+    }
+
 }

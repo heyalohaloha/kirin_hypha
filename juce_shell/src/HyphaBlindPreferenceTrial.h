@@ -80,7 +80,7 @@ public:
     {
         if (currentPhase != Phase::listening || generation != context || epoch != assignmentEpoch
             || playedMask < 0 || playedMask > 3) return false;
-        heard |= static_cast<unsigned> (playedMask); return true;
+        heard = static_cast<unsigned> (playedMask); return true;
     }
     bool canAnswer() const noexcept { return currentPhase == Phase::listening && heard == 3; }
     // selectedA comes ONLY from successful BlindSession::acceptPreference. The
@@ -128,7 +128,10 @@ public:
     {
         Summary result;
         for (unsigned i = 0; i < count; ++i) (records[i].choseA ? result.a : result.b)++;
-        result.chance = probability (result.a, result.b); return result;
+        // The fair-binomial display presumes the planned fixed number of trials.
+        // An interrupted or early-revealed series retains its count, not a fixed-n probability.
+        if (target != 0 && count == target) result.chance = probability (result.a, result.b);
+        return result;
     }
 private:
     std::array<Answer, 10> records {};

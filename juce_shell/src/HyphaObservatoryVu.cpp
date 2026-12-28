@@ -76,10 +76,11 @@ void View::updateVuVisibility()
             if (! hybridVuVisible() || ! isShowing()) return;
             for (int channel = 0; channel < 2; ++channel)
             {
-                const auto next = hybrid_vu::vuNormalized (hybrid_vu::needleDbfs (vuAnimator->position (channel)), vuCalibration());
+                const auto next = hybrid_vu::needleNormalized (
+                    hybrid_vu::needleDbfs (vuAnimator->position (channel)), vuCalibration(), vuPaintMaterial);
                 if (next != vuRepaintPositions[channel])
-                    for (const auto& area : hybrid_vu::needle_painter::dirtyRegions (
-                             getLocalBounds(), channel, vuRepaintPositions[channel], next))
+                    for (const auto& area : hybrid_vu::needleDirtyRegions (
+                             getLocalBounds(), channel, vuRepaintPositions[channel], next, vuPaintMaterial))
                         repaint (area);
                 vuRepaintPositions[channel] = next;
             }
@@ -90,7 +91,8 @@ void View::updateVuVisibility()
         {
             const auto amplitude = onVuLiveReading ? 0.0
                 : targetFor (observatoryFrame.meter, currentFactsAvailable(), channel);
-            vuRepaintPositions[channel] = hybrid_vu::vuNormalized (hybrid_vu::needleDbfs (amplitude), vuCalibration());
+            vuRepaintPositions[channel] = hybrid_vu::needleNormalized (
+                hybrid_vu::needleDbfs (amplitude), vuCalibration(), vuPaintMaterial);
             vuAnimator->snap (channel, amplitude);
         }
     vuAnimator->setVisible (visible);
@@ -98,8 +100,8 @@ void View::updateVuVisibility()
     {
         vuAnimator->accept (onVuLiveReading());
         for (int channel = 0; channel < 2; ++channel)
-            vuRepaintPositions[channel] = hybrid_vu::vuNormalized (
-                hybrid_vu::needleDbfs (vuAnimator->position (channel)), vuCalibration());
+            vuRepaintPositions[channel] = hybrid_vu::needleNormalized (
+                hybrid_vu::needleDbfs (vuAnimator->position (channel)), vuCalibration(), vuPaintMaterial);
     }
 }
 
@@ -124,14 +126,22 @@ void View::parentHierarchyChanged()
     updateVuVisibility();
 }
 
+void View::setMeterMaterial (meter_material::Material next)
+{
+    if (meterFinish == next) return;
+    meterFinish = next;
+    repaint();
+}
+
 void View::paintHybridVu (juce::Graphics& g)
 {
-    const hybrid_vu::State state {
+    hybrid_vu::State state {
         role, observatoryFrame.meter, watchDisplay,
         currentFactsAvailable(), cumulativeFactsAvailable(), watchDisplayAvailable,
         selectedShortTermLoudness, hostRecording, connectionText, connectionColour,
-        jungleAppearance, presentationContext(), vuCalibration()
+        jungleAppearance, presentationContext(), vuCalibration(), true, meterMaterial()
     };
+    vuPaintMaterial = state.material;
     updateVuVisibility();
     if (metricFaceActive())
     {
@@ -145,7 +155,7 @@ void View::paintHybridVu (juce::Graphics& g)
         frame.ownIsPre = role == Role::pre;
         if (!currentFactsAvailable()) { frame.own = metric_needle::missing; frame.pre = metric_needle::missing; }
         if (metric_face::paintMetricCandidate (g, getLocalBounds(), state, frame,
-                metricSelection.candidateChassis.get(), metricSelection.candidateBackdrop))
+                metricSelection.candidateArtwork(), metricSelection.candidateBackdrop))
             return;
         hybrid_vu::paintStatic (g, getLocalBounds(), state);
         metric_face::paint (g, hybrid_vu::needle_painter::faceBounds (getLocalBounds()).toNearestInt(),
@@ -161,13 +171,16 @@ void View::paintHybridVu (juce::Graphics& g)
     }
     // Offscreen rendering uses the published values and has no dependency on frame timing.
     if (! vuAnimator->isVisible()) { hybrid_vu::paint (g, getLocalBounds(), state); return; }
+    vuNumericReadout.setInterval (500.0); // display only: at most 2 Hz for stable input
+    state.heldNumbers = &vuNumericReadout.read (observatoryFrame, juce::Time::getMillisecondCounterHiRes()).meter;
+    state.heldWatchNumbers = &vuNumericReadout.watch (watchDisplay, watchDisplayAvailable);
     // Only the frame callback consumes live state. Paint must use exactly the position for
     // which that callback invalidated the swept needle, even if audio published again meanwhile.
     // The cache is drawn at the pixels it lands on: the editor's magnification and a Retina or
     // high-DPI display both count, so the face stays as sharp as the needle drawn over it.
     vuLayerCache.paint (g, getLocalBounds(), state,
                         g.getInternalContext().getPhysicalPixelScaleFactor(),
-                        hybrid_vu::vuNormalized (hybrid_vu::needleDbfs (vuAnimator->position (0)), vuCalibration()),
-                        hybrid_vu::vuNormalized (hybrid_vu::needleDbfs (vuAnimator->position (1)), vuCalibration()));
+                        hybrid_vu::needleNormalized (hybrid_vu::needleDbfs (vuAnimator->position (0)), vuCalibration(), state.material),
+                        hybrid_vu::needleNormalized (hybrid_vu::needleDbfs (vuAnimator->position (1)), vuCalibration(), state.material));
 }
 }

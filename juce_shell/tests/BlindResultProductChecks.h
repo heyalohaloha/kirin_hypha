@@ -159,6 +159,9 @@ inline void verifyBlindResultEndsWithItsPre (const juce::File& sandbox)
         if (! window) r.close();
         if (owner) LiveTimingFixtureAccess::retirePreparedFormatRing (*r.pre); // PRE leaves the host
         else r.post->clearPairCandidate();
+        if (window && owner)
+            require (! late (target) && ! target.exists(),
+                     "delivery immediately after removal, before any host callback or editor tick, never writes");
         r.advance (0.3);
         require (r.status().stage == live_compare::BlindStage::invalidated, "the lost PRE ends the trial");
         require (memory->activeRounds == 0 && memory->preference.answered() == 0, "its answers go with it");
@@ -170,6 +173,40 @@ inline void verifyBlindResultEndsWithItsPre (const juce::File& sandbox)
     }
 }
 
+// Inject retirement at the final ownership check. Encoding and the sibling are
+// already complete; a real prior target must neither be replaced nor reported as saved.
+inline void verifyBlindPngRetiredAtCommit (const juce::File& sandbox)
+{
+    ScopedChainTimingStorage preferences (sandbox);
+    BlindRig r (sandbox); r.start (1); r.hearBoth(); r.reveal();
+    const auto directory = sandbox.getChildFile ("blind-png-commit");
+    require (directory.createDirectory().wasOk(), "isolated PNG directory");
+    const auto target = directory.getChildFile ("blind-commit-retired.png");
+    const auto original = juce::String ("previous contents");
+    require (hypha::storage::writeText (target, original), "save distinct original in synthetic storage");
+    const auto before = directory.findChildFiles (juce::File::findFiles, false).size();
+    auto& view = r.blind(); view.openImageSheet();
+    require (view.imageSheetOpen(), "the image belongs to a current RESULT");
+    auto owner = view.onResultOwner;
+    int calls = 0;
+    bool siblingPresent = false;
+    view.onResultOwner = [&] (std::uint64_t generation, std::uint32_t epoch)
+    {
+        if (++calls == 2)
+        {
+            siblingPresent = directory.findChildFiles (juce::File::findFiles, false).size() > before;
+            r.post->clearPairCandidate();
+        }
+        return owner && owner (generation, epoch);
+    };
+    const bool saved = view.saveImageTo (target);
+    view.onResultOwner = std::move (owner);
+    require (! saved && calls == 2 && siblingPresent, "retirement after writing stops replacement");
+    require (target.loadFileAsString() == original
+             && directory.findChildFiles (juce::File::findFiles, false).size() == before,
+             "original retained and temporary PNG cleaned");
+    require (!view.actionNoticeShown().containsIgnoreCase ("Image saved"), "no save or name success is reported");
+}
 // What the audio thread does when the raised PRE meets the ceiling: the trial moves onto the quieter-side tuple, and
 // the tuple's receipt follows in a later block.
 inline live_compare::ProcessorState& commitTrialTuple (BlindRig& r)

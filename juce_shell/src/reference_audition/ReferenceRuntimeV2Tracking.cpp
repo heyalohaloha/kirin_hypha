@@ -1,4 +1,5 @@
 #include "ReferenceRuntimeV2Controller.h"
+#include "ReferencePeakCeiling.h"
 
 #include <cmath>
 #include <limits>
@@ -42,10 +43,12 @@ TrackingAction RuntimeV2Controller::followSelection (const std::vector<KirinMete
     juce::String mode;
     double currentGain = 0.0, anchorGain = unavailable, selectionAPeak = unavailable, cueLoudness = unavailable, cuePeak = unavailable, loudnessOffset = 0.0;
     bool cueLevel = false;
+    double hostRate=0.0;
     {
         const juce::ScopedLock lock (stateLock);
         if (currentSnapshot.tracking != TrackingState::following) return TrackingAction::keep;
         source = publishedSource;
+        hostRate=requestedConfiguration.sampleRate;
         mode = currentSnapshot.comparisonMode;
         currentGain = currentSnapshot.appliedGainDb;
         anchorGain = trackingAnchorDb;
@@ -79,7 +82,8 @@ TrackingAction RuntimeV2Controller::followSelection (const std::vector<KirinMete
         required = aLoudness - sourceLoudness;
     }
     const auto step = trackingStep (required, currentGain, sourcePeak, louder (aSessionPeakDbtp, selectionAPeak), anchorGain,
-                                    heldAttenuationDb.load (std::memory_order_acquire));
+                                    heldAttenuationDb.load (std::memory_order_acquire),
+                                    referenceRateConverted(double(source->audio.sampleRateHz),hostRate));
     if (step.action == TrackingAction::keep)
     {
         const juce::ScopedLock lock (stateLock);
@@ -141,12 +145,14 @@ RematchResult RuntimeV2Controller::rematch (double aLoudness, double aSessionPea
     std::shared_ptr<const RuntimeSource> source;
     double selectionAPeak = unavailable, cueLoudness = unavailable, cuePeak = unavailable, loudnessOffset = 0.0;
     bool cueLevel = false;
+    double hostRate=0.0;
     {
         const juce::ScopedLock lock (stateLock);
         if (currentSnapshot.comparisonMode == "peak_match") return RematchResult::peakMatch;
         if (currentSnapshot.tracking == TrackingState::none || currentSnapshot.comparisonMode != "loudness_match")
             return RematchResult::original;
         source = publishedSource;
+        hostRate=requestedConfiguration.sampleRate;
         selectionAPeak = currentSnapshot.aMaximumTruePeakDbtp;
         cueLevel = currentSnapshot.cueLevelAvailable && ! followA.load (std::memory_order_acquire);  // FOLLOW A は曲全体
         cueLoudness = currentSnapshot.cueIntegratedLoudness;
@@ -159,10 +165,16 @@ RematchResult RuntimeV2Controller::rematch (double aLoudness, double aSessionPea
         : summary && summary->loudnessLufsI ? *summary->loudnessLufsI : unavailable);
     const auto sourcePeak = cueLevel && std::isfinite (cuePeak) ? cuePeak
         : summary && summary->maximumTruePeakDbtp ? *summary->maximumTruePeakDbtp : unavailable;
+    if (! std::isfinite (sourceLoudness)) return RematchResult::sourceLevelUnavailable;
+    if (! std::isfinite (aLoudness)) return RematchResult::levelUnavailable;
     const auto required = aLoudness - sourceLoudness;
-    if (! std::isfinite (required) || required < -100.0 || required > 100.0) return RematchResult::levelUnavailable;
+    const auto held = heldAttenuationDb.load (std::memory_order_acquire);
+    if (! std::isfinite (required) || required < -100.0 || required > 100.0
+        || (required + held > 0.0 && ! std::isfinite (sourcePeak)))
+        return RematchResult::sourceLevelUnavailable;
     const auto aPeak = louder (aSessionPeakDbtp, selectionAPeak);
-    const auto shortfall = referencePeakShortfallDb (required, sourcePeak, aPeak, heldAttenuationDb.load (std::memory_order_acquire));
+    const auto shortfall = referencePeakShortfallDb (required, sourcePeak, aPeak, held,
+        referenceRateConverted(double(source->audio.sampleRateHz),hostRate));
 
     const juce::ScopedLock lock (stateLock);
     if (normalSelectionGeneration.load (std::memory_order_acquire) != generation || ! bSelected.load (std::memory_order_acquire))

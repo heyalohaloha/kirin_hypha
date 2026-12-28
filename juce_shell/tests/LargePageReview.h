@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "CompactReviewShowcase.h"
 #include "DrumBandMock.h"
@@ -60,7 +61,8 @@ inline bool writeLargePageReview()
         {
             const auto name = [&directory, &prefix, size] (const char* page)
             { return directory.getChildFile (prefix + juce::String (size[0]) + "_" + page + ".png"); };
-            observatory::View shell (observatory::Role::post);
+            const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+            auto& shell = *shellHeap;
             shell.setSize (size[0], size[1]);
             for (int observation = 0; observation < 60; ++observation)
                 shell.setObservatoryFrame (large_review::monoFrame (observation), true);
@@ -92,6 +94,22 @@ inline bool writeLargePageReview()
             shell.setDomain (observatory::Domain::space);
             written = written && freq_showcase::writePng (name ("space"), renderShell (shell));
         }
+    }
+    // RUN の見出しは狭い窓でも言い切る（100%）。
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
+        const i18n::ScopedLanguage shown (language);
+        const std::unique_ptr<observatory::View> shell (new observatory::View (observatory::Role::post));
+        shell->setSize (300, 200);
+        for (int observation = 0; observation < 60; ++observation) // 長さは sample rate の分かる時だけ出る
+            shell->setObservatoryFrame (large_review::monoFrame (observation), true);
+        shell->setWatchDisplay (watch(), true);
+        shell->setHistory (large_review::runs());
+        shell->setConnection ("PAIR DRUM", COL_LED_BLUE, observatory::ConnectionState::paired);
+        shell->setDomain (observatory::Domain::time);
+        shell->setRunSummaryMode (true);
+        written = written && freq_showcase::writePng (directory.getChildFile (
+            juce::String (language == i18n::Language::japanese ? "ja_" : "") + "300_run.png"), renderShell (*shell));
     }
     return written;
 }

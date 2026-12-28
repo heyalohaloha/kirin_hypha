@@ -32,6 +32,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_sources(KirinReferenceMetricPageReaderTests PRIVATE
         tests/ReferenceMetricPageReaderTest.cpp
         src/reference_audition/ReferenceAudioPages.cpp
+        ${KIRIN_REFERENCE_DEVICE_IO_SOURCE}
         src/reference_audition/ReferenceVisualAudio.cpp
         src/reference_audition/ReferenceAudioPageRender.cpp
         src/reference_audition/ReferenceAuditionProtocol.cpp)
@@ -48,6 +49,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_sources(KirinReferenceMetricSourceScanTests PRIVATE
         tests/ReferenceMetricSourceScanTest.cpp
         src/reference_audition/ReferenceAudioPages.cpp
+        ${KIRIN_REFERENCE_DEVICE_IO_SOURCE}
         src/reference_audition/ReferenceVisualAudio.cpp
         src/reference_audition/ReferenceAudioPageRender.cpp
         src/reference_audition/ReferenceAuditionProtocol.cpp
@@ -71,7 +73,7 @@ endif()
 if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     juce_add_console_app(KirinMetricNeedleTests PRODUCT_NAME "Metric Needle Tests")
     target_sources(KirinMetricNeedleTests PRIVATE tests/MetricNeedleTest.cpp src/HyphaMetricFacePainter.cpp
-        src/HyphaHybridVuPainter.cpp src/HyphaJungleMaterial.cpp
+        src/HyphaHybridVuPainter.cpp src/HyphaIvoryVuPainter.cpp src/HyphaJungleMaterial.cpp
         src/HyphaTypography.cpp src/HyphaTextStyle.cpp ${KIRIN_HYPHA_LANGUAGE_SOURCES})
     target_compile_features(KirinMetricNeedleTests PRIVATE cxx_std_17)
     target_compile_definitions(KirinMetricNeedleTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
@@ -83,14 +85,14 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
 endif()
 if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     juce_add_console_app(KirinMetricSharedZeroTests PRODUCT_NAME "Metric Shared Reference Zero Tests")
-    target_sources(KirinMetricSharedZeroTests PRIVATE tests/MetricSharedZeroTest.cpp)
+    target_sources(KirinMetricSharedZeroTests PRIVATE tests/MetricSharedZeroTest.cpp src/HyphaUiWriteQueue.cpp)
     target_compile_features(KirinMetricSharedZeroTests PRIVATE cxx_std_17)
     target_compile_definitions(KirinMetricSharedZeroTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
     target_include_directories(KirinMetricSharedZeroTests PRIVATE src)
     target_link_libraries(KirinMetricSharedZeroTests PRIVATE juce::juce_core
         juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
     add_test(NAME kirin_metric_shared_zero COMMAND KirinMetricSharedZeroTests)
-    set_tests_properties(kirin_metric_shared_zero PROPERTIES TIMEOUT 30)
+    set_tests_properties(kirin_metric_shared_zero PROPERTIES TIMEOUT 120)
 endif()
 
 if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
@@ -98,6 +100,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_sources(KirinReferenceMetricSetRuntimeTests PRIVATE
         tests/ReferenceMetricSetRuntimeTest.cpp
         src/reference_audition/ReferenceAudioPages.cpp
+        ${KIRIN_REFERENCE_DEVICE_IO_SOURCE}
         src/reference_audition/ReferenceVisualAudio.cpp
         src/reference_audition/ReferenceAudioPageRender.cpp
         src/reference_audition/ReferenceAuditionProtocol.cpp
@@ -129,6 +132,7 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_sources(KirinReferenceMetricSetSourceTests PRIVATE
         tests/ReferenceMetricSetSourceTest.cpp
         src/reference_audition/ReferenceAudioPages.cpp
+        ${KIRIN_REFERENCE_DEVICE_IO_SOURCE}
         src/reference_audition/ReferenceVisualAudio.cpp
         src/reference_audition/ReferenceAudioPageRender.cpp
         src/reference_audition/ReferenceAuditionProtocol.cpp

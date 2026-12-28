@@ -1,4 +1,5 @@
 #include "HyphaSpectrumFocusTrailPainter.h"
+#include "HyphaMonotoneCurve.h"
 
 #include "HyphaSpectrumUiContract.h"
 #include "HyphaTheme.h"
@@ -106,15 +107,15 @@ void paint (juce::Graphics& g,
 
     const auto displayY = [&] (size_t index)
     {
-        auto value = history.valueAt (index, normalisedBand);
+        auto value = history.shownAt (index, normalisedBand);
         if (! std::isfinite (value))
             return std::numeric_limits<float>::quiet_NaN();
         if (index > 0u && index + 1u < history.size()
             && ! history.hasGapBetween (index - 1u, index)
             && ! history.hasGapBetween (index, index + 1u))
         {
-            const auto before = history.valueAt (index - 1u, normalisedBand);
-            const auto after = history.valueAt (index + 1u, normalisedBand);
+            const auto before = history.shownAt (index - 1u, normalisedBand);
+            const auto after = history.shownAt (index + 1u, normalisedBand);
             if (std::isfinite (before) && std::isfinite (after))
                 value = 0.25f * before + 0.50f * value + 0.25f * after;
         }
@@ -135,10 +136,7 @@ void paint (juce::Graphics& g,
     recentGlow.preallocateSpace (pathCoordinates);
     const auto appendRun = [&] (juce::Path& path, size_t first, size_t last)
     {
-        const auto keep = polyline_geometry::retainedVertices (x, y, first, last);
-        path.startNewSubPath (x[first], y[first]);
-        for (size_t i = first + 1; i <= last; ++i)
-            if (keep[i]) path.lineTo (x[i], y[i]);
+        monotone_curve::append (path, x, y, first, last, true, true);
     };
     // Simplify only within continuous runs, at a bounded subpixel error. Unlike a fixed stride,
     // this keeps narrow excursions and the two sides of every missing-data gap at every size.

@@ -5,6 +5,7 @@
 #include "../../src/live_compare/LiveCompareSession.h"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
@@ -65,6 +66,8 @@ struct Options
     std::uint32_t bound = 16383;
     bool preAfterPost = false;          // PRE runs after POST's chunk instead of one chunk ahead
     std::int64_t loopFrames = 0;
+    double loopMusical = 0.0;           // the range's own length when it is no whole number of samples
+    bool loopExact = false;             // the host keeps the exact place: its laps differ by one sample
     bool preDemand = true;              // false: PRE publishes its clock and no PCM
     bool postCarriesPre = false;        // POST's input is PRE's audio contentK samples later
     std::int64_t contentK = 0;
@@ -74,6 +77,7 @@ struct Options
     bool preRightSilent = false;        // PRE's right is silent
     float postRightDc = 0.0f;           // POST's right adds this DC (an outboard's offset)
     bool candidate = false;             // A/B: alignment is verified and withdrawals fade
+    bool verifyAlign = false;           // LISTEN and BLIND as the product: alignment is verified too
 };
 
 class Chain
@@ -123,7 +127,7 @@ public:
     void setK (std::int64_t k)
     {
         postHead = preProject - (preClock - postClock) - k;
-        if (options.loopFrames > 0 && postHead < 0) postHead += options.loopFrames;
+        if (options.loopFrames > 0 && ! options.loopExact && postHead < 0) postHead += options.loopFrames;
         expectedK = k;
     }
     void enterLoop (std::int64_t frames) { options.loopFrames = frames; }
@@ -155,13 +159,17 @@ private:
         return c == 1 && options.preRightFromLeft != 0 ? pcm (clock - options.preRightFromLeft, 0) : pcm (clock, c);
     }
     std::int64_t wrapped (std::int64_t position) const noexcept
-    { return options.loopFrames > 0 && position >= options.loopFrames ? position % options.loopFrames : position; }
+    { return ! options.loopExact && options.loopFrames > 0 && position >= options.loopFrames ? position % options.loopFrames : position; }
+    double place (std::int64_t linear) const noexcept
+    { const auto x = static_cast<double> (linear); return x - std::floor (x / options.loopMusical) * options.loopMusical; }
 
     void stampLoop (BlockClock& b) const noexcept
     {
         if (options.loopFrames <= 0) return;
-        b.loop = { true, true, static_cast<double> (b.project) / 24000.0, 0.0,
-                   static_cast<double> (options.loopFrames) / 24000.0, 120.0 };
+        const auto exact = options.loopExact ? place (b.project) : static_cast<double> (b.project);
+        b.project = static_cast<std::int64_t> (std::floor (exact));
+        b.loop = { true, true, exact / 24000.0, 0.0,
+                   (options.loopMusical > 0.0 ? options.loopMusical : static_cast<double> (options.loopFrames)) / 24000.0, 120.0 };
     }
 
     BlockClock rawPost (std::int64_t clock) const noexcept
@@ -217,7 +225,7 @@ private:
         decision = {};
         report = renderer.render (*ring, key, rate, b, out, 2, preSelected, 1.0f, level, 1.0f, 1.0f,
                                   blindTrial, RecoveryReason::none, &decision,
-                                  { {}, true, true, options.candidate }, 0, options.candidate);
+                                  { {}, true, true, options.candidate || options.verifyAlign, { options.candidate } }, 0, options.candidate);
         renderedClock = b.clock;
         if (report.timelineChanged) renewal.lost (report.loss, true);
         if (options.record)

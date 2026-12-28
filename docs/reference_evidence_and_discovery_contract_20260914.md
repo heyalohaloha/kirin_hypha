@@ -127,7 +127,7 @@ Referenceを非表示にした間は照合を停止する。再表示時は小�
 | 需要 | 未接続画面のopen/foreground、名前欄へのpointer進入・keyboard focus、接続境界変更で要求。既存のdiscovery更新結果も再利用 |
 | 周期 | 同じ需要の自動要求は最大1 Hzに集約。無変更の画面から全探索を周期起動しない。再要求は新しいイベントか既存providerのrevision変更がある場合 |
 | 所有者 | 一つのloaded module内で共有するlazyな非RT実行者。1実行＋1個の再要求bit。インスタンスごとのthread・watcher・待ちqueueを作らない |
-| 1 batch | directory entry最大32、file operation最大8、読込合計64 KiB。2 ms経過を次の操作前に確認してyield |
+| 1 batch | directory entry最大32、file operation最大8、読込合計64 KiB。2 ms経過を次の操作前に確認してyield。譲りに使う時間は1 scan合計100 msまで |
 | 1 scan | entry最大512、JSON最大64件、1ファイル64 KiB、総読込1 MiB、累積実行30 ms、経過250 msのいずれかで打ち切る |
 | cache | 同一moduleで公開中・退役中を合わせて8個のsnapshot slot、総計1 MiB以内。全slotが参照中なら更新をskipし、追加確保も解放待ちもしない |
 | 公開 | PREとPOST claimsを同じscan世代へまとめ、complete/incomplete/failed/cancelledを返す。途中結果を単一候補の根拠にしない |
@@ -150,7 +150,7 @@ workerが遅延してもAudio Thread・UI・engine破棄はjoinしない。既�
 候補メニューを明示的に開く既存の経路は維持する。新しい背景探索の予算を、その選択機能の削除理由にしない。
 押下時にpreviewのIDと世代を固定し、更新された先頭候補へ置き換えない。
 接続は既存のexact identity・claims・再生制限を再検証するcommandへ渡し、待機中の二重要求を抑止する。snapshotだけで接続成功にしない。
-background snapshotの変更に合わせて別のPOSTの接続を解除したり、通常のKeep/Recordの可用性を上書きしたりしない。
+background snapshotの変更に合わせて別のPOSTの接続を解除したり、通常のRecordの可用性を上書きしたりしない。
 
 ## 4. 実装開始時のG0検証と失敗時の行動
 

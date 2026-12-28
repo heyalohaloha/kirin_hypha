@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 
 #include "live_compare/LiveCompareChainTiming.h"
+#include "HyphaDisplayNumber.h"
 
 // The words POST's information menu puts on a chain timing reading (LiveCompareChainTiming.h).
 // A reading that was not measured is given its reason; it is never shown as a zero.
@@ -13,13 +14,13 @@ inline juce::String reasonText (live_compare::ChainTimingReason reason)
     using Reason = live_compare::ChainTimingReason;
     switch (reason)
     {
-        case Reason::noPre:         return "PRE timing is not available";
+        case Reason::noPre:         return "PRE timing unknown. Check PRE and play";
         case Reason::notPlaying:    return "playback is stopped";
         case Reason::preFeeding:    return "PRE is feeding PRE/POST LISTEN";
         case Reason::otherThread:   return "PRE and POST run on different threads";
         case Reason::unevenCalls:   return "PRE and POST are not called once each per block";
         case Reason::unevenBlocks:  return "PRE and POST get different block lengths";
-        case Reason::orderUnproven: return "PRE is not confirmed to run before POST";
+        case Reason::orderUnproven: return "PRE not confirmed before POST. Check order";
         case Reason::none:          break;
     }
     return {};
@@ -28,7 +29,7 @@ inline juce::String reasonText (live_compare::ChainTimingReason reason)
 // A chain takes anything from microseconds to milliseconds: keep about three significant places.
 inline juce::String number (double value)
 {
-    return juce::String (value, value >= 10.0 ? 1 : value >= 0.1 ? 2 : 3);
+    return hypha::display_number::fixedAscii (value, value >= 10.0 ? 1 : value >= 0.1 ? 2 : 3);
 }
 
 // The footer's one-line form: the typical / peak share of the block's own length, as a load.

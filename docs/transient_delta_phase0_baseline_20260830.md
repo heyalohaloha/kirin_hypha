@@ -74,7 +74,7 @@ repository before connecting to the validation machine.
   offsets, status values, exported functions, transport slots, and Windows mapping size.
 - Existing Spectrum, Perceptual, and Absolute Rust analyzer/history modules and their golden values.
 - Existing FREQ, SHARP, and LIVE JUCE components, painters, hit targets, palettes, and render goldens.
-- Watch, Record, Keep, Pairing, PRE Display, TRACE, `plugin_data`, and release package schemas.
+- Watch, Record, Pairing, PRE Display, TRACE, `plugin_data`, and release package schemas.
 - Audio Thread calls already admitted by `process_block_calls_only_rt_safe_ffi_surface`.
 
 ATTACK may add a top-level route, dedicated runtime/analyzer modules, dedicated request/readiness and

@@ -1,10 +1,18 @@
 use super::{function_body, RING_H, SESSION_H};
 
 pub(super) fn verify_ownership() {
-    let mapping = include_str!("../../juce_shell/src/live_compare/LiveCompareSharedRing.cpp");
-    let header = include_str!("../../juce_shell/src/live_compare/LiveCompareSharedRing.h");
-    let claim = include_str!("../../juce_shell/src/live_compare/LiveCompareOwnerClaim.h");
-    let windows = include_str!("../../juce_shell/src/live_compare/LiveCompareOwnerClaim.cpp");
+    let mapping = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/LiveCompareSharedRing.cpp"
+    ));
+    let header = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/LiveCompareSharedRing.h"
+    ));
+    let claim = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/LiveCompareOwnerClaim.h"
+    ));
+    let windows = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/LiveCompareOwnerClaim.cpp"
+    ));
     assert!(header.contains("std::unique_ptr<OwnerClaim> claim;"));
     assert!(!header.contains("#include \"LiveCompareOwnerClaim.h\""));
     assert!(!RING_H.contains("OwnerClaim") && !SESSION_H.contains("OwnerClaim"));

@@ -1,4 +1,5 @@
 #include "LocalBlindCaptureService.h"
+#include "../HyphaThreadName.h"
 
 #include <utility>
 
@@ -15,7 +16,9 @@ constexpr unsigned int maximumPrePublishFailures = 20;
 struct LocalBlindCaptureService::Scheduler
 {
     Scheduler() : thread ("Kirin Local Blind capture")
-    { thread.startThread (juce::Thread::Priority::low); }
+    { thread.addTimeSliceClient (&named); thread.startThread (juce::Thread::Priority::low); }
+    struct Named final : juce::TimeSliceClient
+    { int useTimeSlice() override { ::hypha::nameThisThread ("hypha-blind"); return -1; } } named;
     ~Scheduler()
     {
         thread.removeAllClients();

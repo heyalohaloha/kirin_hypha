@@ -1,10 +1,45 @@
 //! Audio capture transaction shared by every shell format.
 use super::*;
+use kirin_measure::watch_playback_pass::w5::{with_watch_reservation, AcceptedWatchRange};
+#[path = "w5_watch_ffi.rs"]
+mod w5_watch_ffi;
+#[cfg(test)]
+pub(crate) use w5_watch_ffi::kirin_hypha_push_w5;
+use w5_watch_ffi::W5Continuation;
+
+pub(super) fn new_watch_ingress(
+    capacity: usize,
+    channels: usize,
+) -> (
+    Arc<WatchProducerHandoff>,
+    kirin_measure::watch_playback_pass::w5::ingress::W5WatchConsumer,
+) {
+    let (producer, consumer) = rtrb::RingBuffer::new(capacity);
+    let (w5_tx, consumer) = if channels <= 2 {
+        let (tx, rx) = kirin_measure::watch_playback_pass::w5::ingress::pair(consumer);
+        (Some(tx), rx)
+    } else {
+        (None, consumer.into())
+    };
+    (
+        Arc::new(WatchProducerHandoff::new_with_w5(producer, w5_tx)),
+        consumer,
+    )
+}
 
 impl KirinHyphaEngine {
     /// Shipping Audio-Thread transaction. A non-empty callback must already have an exact host
     /// descriptor staged by the wrapper; the direct Rust shelf above is never used by JUCE.
     pub(super) fn push_samples_transaction(&self, interleaved: &[f32], num_channels: u32) -> bool {
+        self.push_audio_with_watch(interleaved, num_channels, None)
+    }
+
+    fn push_audio_with_watch(
+        &self,
+        interleaved: &[f32],
+        num_channels: u32,
+        watch: Option<W5Continuation>,
+    ) -> bool {
         self.aax_analysis.begin_callback();
         // (1) heartbeat は常に進める（空ブロック keepalive でも Active を維持できる）。
         self.heartbeat.fetch_add(1, Ordering::Relaxed);
@@ -43,6 +78,9 @@ impl KirinHyphaEngine {
         if num_channels as usize != self.num_channels {
             self.pending_capture_valid.store(false, Ordering::Release);
             self.pending_record_valid.store(false, Ordering::Release);
+            if !interleaved.is_empty() {
+                self.record_take_tracker.stage_missing_audio();
+            }
             return false;
         }
 
@@ -52,6 +90,9 @@ impl KirinHyphaEngine {
             self.pending_record_valid.store(false, Ordering::Release);
             self.push_overflow
                 .fetch_add(interleaved.len() as u64, Ordering::Relaxed);
+            if !interleaved.is_empty() {
+                self.record_take_tracker.stage_missing_audio();
+            }
             return false;
         }
         let frames = (interleaved.len() / self.num_channels) as u64;
@@ -60,6 +101,9 @@ impl KirinHyphaEngine {
             self.pending_record_valid.store(false, Ordering::Release);
             self.push_overflow
                 .fetch_add(interleaved.len() as u64, Ordering::Relaxed);
+            if !interleaved.is_empty() {
+                self.record_take_tracker.stage_missing_audio();
+            }
             return false;
         }
         let had_pending_clock = self.pending_capture_valid.load(Ordering::Acquire);
@@ -71,11 +115,17 @@ impl KirinHyphaEngine {
             // it whole; accepting unclocked audio would shift every later producer coordinate.
             self.push_overflow
                 .fetch_add(interleaved.len() as u64, Ordering::Relaxed);
+            if !interleaved.is_empty() {
+                self.record_take_tracker.stage_missing_audio();
+            }
             return false;
         }
         if had_pending_record && pending_record.is_none() {
             self.push_overflow
                 .fetch_add(interleaved.len() as u64, Ordering::Relaxed);
+            if !interleaved.is_empty() {
+                self.record_take_tracker.stage_missing_audio();
+            }
             return false;
         }
         if interleaved.is_empty() {
@@ -90,6 +140,9 @@ impl KirinHyphaEngine {
             // every non-empty push, so this is a malformed transaction.
             self.push_overflow
                 .fetch_add(interleaved.len() as u64, Ordering::Relaxed);
+            if !interleaved.is_empty() {
+                self.record_take_tracker.stage_missing_audio();
+            }
             return false;
         }
         self.push_optional_analysis(interleaved, pending_clock);
@@ -125,11 +178,10 @@ impl KirinHyphaEngine {
                                     clock.force_new_epoch || offline_capture_boundary,
                                 );
                         }
-                        for &sample in interleaved {
-                            // The single producer checked the complete cardinality above. A
-                            // concurrent consumer can only increase, never consume, free slots.
-                            let _ = producer.push(sample);
-                        }
+                        // The single producer checked the complete cardinality above. A
+                        // concurrent consumer can only increase, never consume, free slots.
+                        // One reservation and one publication per callback, not one per sample.
+                        with_watch_reservation(producer, interleaved, |_| {});
                         interleaved.len() as u64
                     })
             };
@@ -143,29 +195,59 @@ impl KirinHyphaEngine {
             // the callback or a handoff swap.
             unsafe {
                 self.producer_handoff
-                    .with_active_producer_from_audio(|producer| {
+                    .with_watch_and_w5_from_audio(|producer, evidence| {
                         if producer.slots() < interleaved.len() {
                             self.push_overflow
                                 .fetch_add(interleaved.len() as u64, Ordering::Relaxed);
                             return 0;
                         }
-                        if let Some(block) = pending_record {
-                            self.commit_pending_record_block(block);
-                        }
-                        if let Some(clock) = pending_clock {
-                            self.record_take_tracker
-                                .note_capture_window_with_clocks_boundary(
-                                    clock.position_valid,
-                                    clock.position_samples,
-                                    clock.num_frames,
-                                    clock.clock_source,
-                                    clock.presentation_latency,
-                                    clock.auxiliary,
-                                    clock.force_new_epoch || offline_capture_boundary,
-                                );
-                        }
-                        for &sample in interleaved {
-                            let _ = producer.push(sample);
+                        let admit_clock = || {
+                            if let Some(block) = pending_record {
+                                self.commit_pending_record_block(block);
+                            }
+                            if let Some(clock) = pending_clock {
+                                self.record_take_tracker
+                                    .note_capture_window_with_clocks_boundary(
+                                        clock.position_valid,
+                                        clock.position_samples,
+                                        clock.num_frames,
+                                        clock.clock_source,
+                                        clock.presentation_latency,
+                                        clock.auxiliary,
+                                        clock.force_new_epoch || offline_capture_boundary,
+                                    );
+                            }
+                        };
+                        if let Some(watch) = watch {
+                            let accepted =
+                                with_watch_reservation(producer, interleaved, |commit| {
+                                    admit_clock();
+                                    let (ring_incarnation, first_sample, end_sample) = self
+                                        .producer_handoff
+                                        .admit_watch_samples(interleaved.len() as u64);
+                                    watch.finish(
+                                        commit,
+                                        AcceptedWatchRange {
+                                            ring_incarnation,
+                                            first_sample,
+                                            end_sample,
+                                            capture_epoch: self
+                                                .record_take_tracker
+                                                .admitted_capture_epoch(),
+                                            callback_id: watch.id,
+                                        },
+                                        num_channels,
+                                        evidence,
+                                    );
+                                });
+                            if !accepted {
+                                return 0;
+                            }
+                        } else {
+                            admit_clock();
+                            self.producer_handoff
+                                .admit_watch_samples(interleaved.len() as u64);
+                            with_watch_reservation(producer, interleaved, |_| {});
                         }
                         interleaved.len() as u64
                     })
@@ -186,6 +268,18 @@ impl KirinHyphaEngine {
                 pushed,
             );
         }
+        if pushed != interleaved.len() as u64 && !interleaved.is_empty() {
+            self.record_take_tracker.stage_missing_audio();
+        }
         pushed == interleaved.len() as u64
+    }
+
+    /// B-125: oversized block drop count; Audio Thread remains fetch_add-only.
+    pub fn note_oversized_drop(&self, dropped_samples: u64) {
+        if dropped_samples > 0 {
+            self.record_take_tracker.stage_missing_audio();
+        }
+        self.oversized_drop
+            .fetch_add(dropped_samples, Ordering::Relaxed);
     }
 }

@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaHelpLineText.h"
@@ -10,7 +11,8 @@ namespace hypha::tests
 {
 inline void verifyListenAccessibleNames()
 {
-    observatory::View view (observatory::Role::post);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+    auto& view = *viewHeap;
     view.setSize (900, 600);
     observatory::LiveCompareFooter state;
     state.active = true;
@@ -43,6 +45,25 @@ inline void verifyListenAccessibleNames()
             throw std::runtime_error ("LISTEN PRE description and accessible help must be localized");
         if (help_line::forLine (pre->getTooltip(), false) != "Listen to PRE, the input of this chain")
             throw std::runtime_error ("localized help still has a short footer line");
+    }
+    observatory::Button returnControl ("RETURNING +3.0 dB", false);
+    returnControl.setTitle ("RETURNING +3.0 dB");
+    returnControl.setStatusOnly (true);
+    {
+        auto reading = returnControl.createAccessibilityHandler();
+        if (returnControl.getWantsKeyboardFocus() || returnControl.isEnabled()
+            || reading->getRole() != juce::AccessibilityRole::staticText
+            || reading->getTitle() != "RETURNING +3.0 dB"
+            || reading->getActions().contains (juce::AccessibilityActionType::press))
+            throw std::runtime_error ("return-pending is readable status, not a focusable action");
+    }
+    returnControl.setTitle ("RETURN +3.0 dB");
+    returnControl.setStatusOnly (false);
+    {
+        auto action = returnControl.createAccessibilityHandler();
+        if (! returnControl.getWantsKeyboardFocus() || ! returnControl.isEnabled()
+            || ! action->getActions().contains (juce::AccessibilityActionType::press))
+            throw std::runtime_error ("explicit RETURN is still a keyboard action");
     }
     state.candidate = true;
     view.setLiveCompareFooter (state);

@@ -86,7 +86,7 @@ Kirin OS側の現行schema、manifest、projection、publisher試験28件は2026
 4. 利用者の明示操作だけでReference試聴を開始する。
 5. 固定Gain Match、切替、終了、通常A経路への復帰を確認する。
 6. 欠損ファイル、改変、不正Work、license不成立、DAW offline render、seek、停止、再読込でfail closedになることを確認する。
-7. Reference開始中にBlind、Keep、All Keep、Record、別Reference開始が同時所有しないことを確認する。
+7. Reference開始中にBlind、Record、別Reference開始が同時所有しないことを確認する。
 
 Referenceファイル、通常入力、正本のPRE/POST測定、Recordを書き換えない。
 接続、読込、DAW再起動だけでReference再生を自動開始しない。
@@ -125,7 +125,7 @@ TRACK/STEMはDAWをsoloにせず対象POST出力だけを同じ時刻の固定�
 - seek、loop、transport停止、sample rate変更、pair変更、PRE削除、POST削除を試す。
 - editor closeと再表示、host再初期化、worker停止、保存失敗、旧版混在を試す。
 - 別trackとの同期を確認する。既存の同一track PDC実証だけから別trackを合格にしない。
-- Analysis二枠、三つ目の待機、Reference、Keep、All Keep、下流Recordとの競合を製品UIから確認する。
+- Analysis二枠、三つ目の待機、Reference、下流Recordとの競合を製品UIから確認する。
 - 125%、150%、200%と最小300×200で操作が欠けず、accessibilityやtooltipからReveal前の情報が漏れないことを確認する。
 
 ### 5.3 性能
@@ -146,7 +146,7 @@ B-784で長時間解析のbudget probeを安定させた。
 B-785とB-786で、PREを選ばなくてもPOST単体Sharpnessを選択して0〜3 acumの絶対値を表示できるようにした。
 B-791で既存Footerの`VU`ボタンから通常再生中もHybrid VUを開けるようにし、同じ面へ`CLEAR`を置いた。
 手動VU選択は読み込まれているplugin instanceのeditor再表示まで保持するが、DAW project stateには保存しない。
-`CLEAR`が解除するのは左右のheld TP markerとVU専用Clip表示ラッチだけであり、現在TP、300 ms VU、sample peak hold、I／LRA／全Session Max TP／PLR、LEVEL／CaptureのSession累積Clip event、TIME履歴、Record／Keepを維持する。
+`CLEAR`が解除するのは左右のheld TP markerとVU専用Clip表示ラッチだけであり、現在TP、300 ms VU、sample peak hold、I／LRA／全Session Max TP／PLR、LEVEL／CaptureのSession累積Clip event、TIME履歴、Recordを維持する。
 clipが継続中なら次の100 ms観測で表示だけ再点灯し、同じ連続runをTIME履歴へ二重算入しない。
 B-792の対象検証ではClip／CLEAR 2件、FFI ABI 7件、Hybrid VU UI contractがgreenだった。UI契約はPRE／POSTと5サイズでSession累積ClipだけではVU表示を変えず、専用ラッチだけが表示を点灯することも確認した。
 

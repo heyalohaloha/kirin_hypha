@@ -3,7 +3,6 @@
 #include <cstring>
 #include <stdexcept>
 #include "TestProcessorStorage.h"
-#include "../src/HyphaKeepPreWait.h"
 #include "../src/HyphaRecordBindingNotice.h"
 #include "../src/HyphaReferenceAccessPanel.h"
 namespace hypha::tests::editor_product
@@ -12,8 +11,12 @@ struct AutoNoticePage { using Type = analysis_navigation::Page KirinHyphaEditor:
 template struct PrivateAccess<AutoNoticePage, &KirinHyphaEditor::analysisPage>;
 struct AutoNoticeSetPage { using Type = void (KirinHyphaEditor::*) (analysis_navigation::Page); friend Type privateMember (AutoNoticeSetPage); };
 template struct PrivateAccess<AutoNoticeSetPage, &KirinHyphaEditor::setAnalysisPage>;
-struct AutoNoticeLeave { using Type = void (KirinHyphaEditor::*)(); friend Type privateMember (AutoNoticeLeave); };
-template struct PrivateAccess<AutoNoticeLeave, &KirinHyphaEditor::leaveDrumOutsideTrack>;
+struct DrumRestoreDomain { using Type = observatory::Domain KirinHyphaEditor::*; friend Type privateMember (DrumRestoreDomain); };
+template struct PrivateAccess<DrumRestoreDomain, &KirinHyphaEditor::observatoryDomain>;
+struct DrumRestoreTabs { using Type = TimePageNavigation KirinHyphaEditor::*; friend Type privateMember (DrumRestoreTabs); };
+template struct PrivateAccess<DrumRestoreTabs, &KirinHyphaEditor::timePageNavigation>;
+struct DrumRestoreRefresh { using Type = void (KirinHyphaEditor::*)(); friend Type privateMember (DrumRestoreRefresh); };
+template struct PrivateAccess<DrumRestoreRefresh, &KirinHyphaEditor::refreshObservatory>;
 struct AutoNoticeFeedback { using Type = void (KirinHyphaEditor::*) (double, bool, const juce::String&); friend Type privateMember (AutoNoticeFeedback); };
 template struct PrivateAccess<AutoNoticeFeedback, &KirinHyphaEditor::updateFeedback>;
 struct AutoNoticeShown { using Type = juce::String KirinHyphaEditor::*; friend Type privateMember (AutoNoticeShown); };
@@ -33,21 +36,92 @@ inline void verifyAutomaticNoticeDelivery()
     std::unique_ptr<juce::AudioProcessorEditor> owner (processor.createEditorIfNeeded());
     auto* editor = dynamic_cast<KirinHyphaEditor*> (owner.get());
     require (editor != nullptr, "shipping editor exists");
-    (editor->*privateMember (AutoNoticeSetPage {})) (analysis_navigation::Page::attack);
-    require (editor->*privateMember (AutoNoticePage {}) == analysis_navigation::Page::attack, "DRUM is open");
+    using Page = analysis_navigation::Page;
+    for (const auto context : { meter_context::MeterContext::trackStem, meter_context::MeterContext::twoMix })
+    {
+        processor.setMeterContextPreference (context, false);
+        (editor->*privateMember (AutoNoticeSetPage {})) (Page::attack);
+        require (editor->*privateMember (AutoNoticePage {}) == Page::meters,
+                 "shipping editor denies DRUM in both meter contexts");
+    }
+    // A legacy TIME state has no child-page field. Stay in the same TIME
+    // domain throughout: a LEVEL to TIME switch must not satisfy the test.
+    processor.setObservatoryDomainPreference (observatory::stateValue (observatory::Domain::time));
+    (editor->*privateMember (DrumRestoreRefresh {})) ();
+    require (editor->*privateMember (DrumRestoreDomain {}) == observatory::Domain::time, "already in TIME");
+    juce::MemoryBlock saved;
+    processor.getStateInformation (saved);
+    (editor->*privateMember (AutoNoticeSetPage {})) (Page::perceptual);
+    auto& tabs = editor->*privateMember (DrumRestoreTabs {});
+    require (tabs.page() == Page::perceptual, "SHARP visible before legacy TIME restore");
+    processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+    (editor->*privateMember (DrumRestoreRefresh {})) ();
+    require (editor->*privateMember (DrumRestoreDomain {}) == observatory::Domain::time
+                 && editor->*privateMember (AutoNoticePage {}) == Page::meters
+                 && tabs.page() == Page::meters, "same-domain legacy TIME restore visibly opens HISTORY");
+    require (processor.requestedAnalysisDemand() == analysis::Demand {}, "legacy TIME restore requests no analyzer");
+    for (const auto page : { Page::meters, Page::run, Page::perceptual, Page::absolute })
+    {
+        (editor->*privateMember (AutoNoticeSetPage {})) (page);
+        (editor->*privateMember (DrumRestoreRefresh {})) ();
+        require (editor->*privateMember (AutoNoticePage {}) == page,
+                 "ordinary TIME selection remains unchanged while refresh retires only closed DRUM");
+    }
+
+    // An open native chooser carries project authority separately from view mode.
+    hypha::live_compare::Authority context;
+    const auto before = context.ticket();
+    require (decltype (context)::sameSettledTicket (before, context.ticket()), "same settled project can save");
+    {
+        const auto r = context.restoringState();
+        require (! decltype (context)::sameSettledTicket (before, context.ticket()), "old chooser cannot save during restore");
+        require (! decltype (context)::sameSettledTicket (context.ticket(), context.ticket()), "matching transient restore ticket is not settled");
+    }
+    require (! decltype (context)::sameSettledTicket (before, context.ticket())
+             && decltype (context)::sameSettledTicket (context.ticket(), context.ticket()),
+             "same visible mode cannot authorise old callback after restoring, fresh interaction may proceed");
+
+    // A version-shaped control, not actual saved 1.1.59 bytes.
+    juce::XmlElement stateShape ("KirinHyphaState");
+    stateShape.setAttribute ("display_state_version", 5);
+    stateShape.setAttribute ("observatory_domain", static_cast<int> (observatory::stateValue (observatory::Domain::measure)));
+    for (const auto* literal : { "", "0", "1", "2", "1unexpected", "3", "-1", "01" })
+    {
+        stateShape.removeAttribute ("measure_view_mode");
+        const juce::String value (literal);
+        if (value.isNotEmpty()) stateShape.setAttribute ("measure_view_mode", value);
+        juce::MemoryBlock encoded;
+        juce::AudioProcessor::copyXmlToBinary (stateShape, encoded);
+        processor.setStateInformation (encoded.getData(), static_cast<int> (encoded.getSize()));
+        const bool valid = value.length() == 1 && value.containsOnly ("012");
+        require (processor.measureModePreference() == (valid ? value.getIntValue() : 0)
+                    && processor.restoredMeasureModeDefaulted() == ! valid,
+                 "missing 1.1.59 setting and malformed new setting use the true default, not a partial numeric parse");
+    }
+    require (! processor.projectStateCouldNotBeRead(),
+             "a recognized state with a missing or invalid MEASURE view is not an unreadable project chunk");
+    juce::XmlElement unrelated ("NotHyphaState");
+    juce::MemoryBlock wrongProduct;
+    juce::AudioProcessor::copyXmlToBinary (unrelated, wrongProduct);
+    processor.setStateInformation (wrongProduct.getData(), static_cast<int> (wrongProduct.getSize()));
+    require (processor.projectStateCouldNotBeRead(), "a non-empty foreign chunk must be reported as unreadable");
+    processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+    require (! processor.projectStateCouldNotBeRead(), "an accepted restore clears the unreadable chunk notice");
+    processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));
+    (editor->*privateMember (DrumRestoreRefresh {})) ();
+
     const auto now = juce::Time::getMillisecondCounterHiRes() * 0.001;
-    (editor->*privateMember (AutoNoticeFeedback {})) (now, false, "Earlier notice");
-    processor.setMeterContextPreference (meter_context::MeterContext::twoMix, false);
-    (editor->*privateMember (AutoNoticeLeave {})) ();
-    require (editor->*privateMember (AutoNoticePage {}) == analysis_navigation::Page::meters, "2MIX opens HISTORY");
+    const auto automatic = privateMember (AutoNoticeCall {});
+    (editor->*privateMember (ShowToast {})) ("Earlier notice");
+    (editor->*automatic) ("Mode notice", true);
     (editor->*privateMember (AutoNoticeFeedback {})) (now, false, "Earlier notice");
     require (editor->*privateMember (AutoNoticeShown {}) == "Earlier notice", "earlier notice retains priority");
+    (editor->*privateMember (AutoNoticeUntil {}) = 0.0);
     (editor->*privateMember (AutoNoticeFeedback {})) (now, false, {});
     (editor->*privateMember (AutoNoticeFeedback {})) (now, false, {});
-    require (editor->*privateMember (AutoNoticeShown {}) == "2MIX has no DRUM; showing TIME / HISTORY",
+    require (editor->*privateMember (AutoNoticeShown {}) == "Mode notice",
              "deferred change notice names the actual page");
     (editor->*privateMember (ShowToast {})) ("Earlier notice");
-    const auto automatic = privateMember (AutoNoticeCall {});
     (editor->*automatic) ("First queued", true);
     (editor->*automatic) ("Withdrawn", true);
     (editor->*automatic) ("Withdrawn", false);
@@ -61,12 +135,8 @@ inline void verifyAutomaticNoticeDelivery()
     expire(); require (editor->*privateMember (AutoNoticeShown {}) == "Second queued", "later notice appears after the first");
     expire(); require ((editor->*privateMember (AutoNoticeShown {})).isEmpty(), "withdrawn notice is not shown");
     (editor->*privateMember (ShowToast {})) ("Earlier notice");
-    processor.setMeterContextPreference (meter_context::MeterContext::trackStem, false);
-    (editor->*privateMember (AutoNoticeSetPage {})) (analysis_navigation::Page::attack);
-    processor.setMeterContextPreference (meter_context::MeterContext::twoMix, false);
-    (editor->*privateMember (AutoNoticeLeave {})) ();
-    processor.setMeterContextPreference (meter_context::MeterContext::trackStem, false);
-    (editor->*privateMember (AutoNoticeLeave {})) ();
+    (editor->*automatic) ("Reverted mode", true);
+    (editor->*automatic) ("Reverted mode", false);
     expire(); require ((editor->*privateMember (AutoNoticeShown {})).isEmpty(), "reverting the change withdraws its waiting notice");
     (editor->*privateMember (ShowToast {})) ("Earlier notice");
     (editor->*automatic) ("First queued", true);
@@ -132,12 +202,6 @@ struct HiddenToastUntil
     friend Type privateMember (HiddenToastUntil);
 };
 template struct PrivateAccess<HiddenToastUntil, &KirinHyphaEditor::toastUntil>;
-struct WaitKeepSince { using Type = double KirinHyphaEditor::*; friend Type privateMember (WaitKeepSince); };
-template struct PrivateAccess<WaitKeepSince, &KirinHyphaEditor::keepPreWaitSince>;
-struct WaitKeepNext { using Type = double KirinHyphaEditor::*; friend Type privateMember (WaitKeepNext); };
-template struct PrivateAccess<WaitKeepNext, &KirinHyphaEditor::keepPreWaitNextAt>;
-struct WaitKeepPair { using Type = juce::String KirinHyphaEditor::*; friend Type privateMember (WaitKeepPair); };
-template struct PrivateAccess<WaitKeepPair, &KirinHyphaEditor::keepPreWaitPair>;
 struct WaitListenUntil { using Type = double KirinHyphaEditor::*; friend Type privateMember (WaitListenUntil); };
 template struct PrivateAccess<WaitListenUntil, &KirinHyphaEditor::liveCompareStartAfterReturnUntil>;
 struct WaitListenBlind { using Type = bool KirinHyphaEditor::*; friend Type privateMember (WaitListenBlind); };
@@ -152,21 +216,17 @@ struct WaitMatchNext { using Type = double KirinHyphaEditor::*; friend Type priv
 template struct PrivateAccess<WaitMatchNext, &KirinHyphaEditor::referenceRematchNextAt>;
 struct WaitMatchKey { using Type = juce::String KirinHyphaEditor::*; friend Type privateMember (WaitMatchKey); };
 template struct PrivateAccess<WaitMatchKey, &KirinHyphaEditor::referenceRematchKey>;
-struct WaitMenu { using Type = juce::PopupMenu (KirinHyphaEditor::*)(); friend Type privateMember (WaitMenu); };
+struct WaitMenu { using Type = juce::PopupMenu (KirinHyphaEditor::*)(const KirinHyphaProcessorBase::DeviceBufferMenu&); friend Type privateMember (WaitMenu); };
 template struct PrivateAccess<WaitMenu, &KirinHyphaEditor::operationsMenu>;
 struct WaitView { using Type = observatory::View KirinHyphaEditor::*; friend Type privateMember (WaitView); };
 template struct PrivateAccess<WaitView, &KirinHyphaEditor::observatoryView>;
 struct WaitPairKey { using Type = juce::String (KirinHyphaEditor::*)() const; friend Type privateMember (WaitPairKey); };
 template struct PrivateAccess<WaitPairKey, &KirinHyphaEditor::waitingPairKey>;
 
-// A Keep, LISTEN or C MATCH press that waits runs only for the same target, within its deadline, and
+// Queued LISTEN and C MATCH remain scoped to the original pair.
 // never after the window hid or a Stop: the real editor handlers check those before any side effect.
 inline void verifyWaitingRequests()
 {
-    const juce::String changed = "All Keep targets changed or unavailable. Try again.";
-    require (i18n::translate (changed, i18n::Language::english) == changed
-             && i18n::translate (changed, i18n::Language::japanese) == juce::String::fromUTF8 (u8"All Keepの対象が変更・不明。再試行してください。"),
-             "the cancelled All Keep explains its changed or missing targets in both languages");
     juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
     Processor processor (Processor::Role::Post);
     hypha::tests::prepareFixtureProcessor (processor, 48'000, 512);
@@ -177,85 +237,27 @@ inline void verifyWaitingRequests()
     const auto now = [] { return juce::Time::getMillisecondCounterHiRes() * 0.001; };
     const auto tick = [&] { (e->*privateMember (HiddenTimer {}))(); };
     const auto pairKey = (e->*privateMember (WaitPairKey {})) ();  // the PRE, its name and the restore ticket
-    // Keep: a changed pair drops the wait silently; a wait past its deadline says why and starts nothing.
-    e->*privateMember (HiddenToast {}) = {};
-    e->*privateMember (WaitKeepSince {}) = now(); e->*privateMember (WaitKeepNext {}) = 0.0;
-    e->*privateMember (WaitKeepPair {}) = "another PRE|"; tick();
-    require (e->*privateMember (WaitKeepSince {}) <= 0.0 && (e->*privateMember (HiddenToast {})).isEmpty(),
-             "a Keep waiting for one PRE is dropped when the pair changes");
-    // Only the two-minute bound asks to choose PRE again (output_ownership_test: 8 s still waits).
-    e->*privateMember (WaitKeepSince {}) = now() - (keep_ui::preWaitSeconds + 1.0); e->*privateMember (WaitKeepNext {}) = 0.0;
-    e->*privateMember (WaitKeepPair {}) = pairKey; tick();
-    require (e->*privateMember (WaitKeepSince {}) <= 0.0
-                 && e->*privateMember (HiddenToast {}) == "PRE unavailable. Choose PRE again.",
-             "a Keep past its wait asks to choose PRE again before trying Keep");
-    // A restore of the same pair (preset, Undo) while a Keep or LISTEN press waits drops the press: the
+    // Restore revokes the ticket even for the same pair.
     // editor compares the processor's restore and pair generation, not only the PRE id and name.
     {
         juce::MemoryBlock same;
         processor.getStateInformation (same);
         const auto key = pairKey;
         e->*privateMember (HiddenToast {}) = {};
-        e->*privateMember (WaitKeepSince {}) = now(); e->*privateMember (WaitKeepNext {}) = 0.0;
-        e->*privateMember (WaitKeepPair {}) = key;
         e->*privateMember (WaitListenUntil {}) = now() + 5.0; e->*privateMember (WaitListenKey {}) = key;
         processor.setStateInformation (same.getData(), static_cast<int> (same.getSize()));
         tick();
-        require (e->*privateMember (WaitKeepSince {}) <= 0.0 && e->*privateMember (WaitListenUntil {}) <= 0.0
+        require (e->*privateMember (WaitListenUntil {}) <= 0.0
                      && (e->*privateMember (HiddenToast {})).isEmpty() && ! processor.liveCompareStatus().active,
-                 "a restore of the same pair drops a waiting Keep and LISTEN without starting either");
+                 "restore drops the pending LISTEN");
     }
-    // While a Keep waits, MENU offers Stop, and the screen Stop drops the wait.
-    e->*privateMember (WaitKeepSince {}) = now(); e->*privateMember (WaitKeepNext {}) = now() + 60.0;
-    e->*privateMember (WaitKeepPair {}) = pairKey;
-    if (processor.stereoWorkflowsSupported())
-    {
-        bool stopOffered = false;
-        const auto menu = (e->*privateMember (WaitMenu {})) ();
-        for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
-            stopOffered = stopOffered || it.getItem().itemID == 5;
-        require (stopOffered, "a waiting Keep offers Stop in MENU");
-    }
-    auto& view = e->*privateMember (WaitView {});
-    require (static_cast<bool> (view.onStop), "the screen Stop exists");
-    view.onStop();
-    require (e->*privateMember (WaitKeepSince {}) <= 0.0, "the screen Stop drops a waiting Keep");
-    // V, C, B or Keep waiting for the A/B tail: another pair drops it without starting anything.
+    // V, C or B waiting for the A/B tail: another pair drops it without starting anything.
     {
         auto& waiting = e->*privateMember (WaitAfterTail {});
         waiting.action = live_compare_ui::AfterTail::referenceC; waiting.pairKey = "another PRE|"; tick();
         require ((e->*privateMember (WaitAfterTail {})).action == live_compare_ui::AfterTail::none
                      && ! processor.referenceAuditionSnapshot().bSelected,
                  "a press waiting for the A/B tail is dropped when the pair changes");
-    }
-    {
-        auto& waiting = e->*privateMember (WaitAfterTail {});
-        require (processor.pairedPreInstanceId().isEmpty(), "the re-prepared engine has not restored its pair yet");
-        waiting = { live_compare_ui::AfterTail::keepAll, "saved PRE|", processor.restoreOrPairTicket(), now(), 0.0, true };
-        tick();
-        require (waiting.action == live_compare_ui::AfterTail::keepAll && !processor.isRecording(),
-                 "a staged All Keep waits for its pair to be restored rather than being dropped");
-        waiting.since = now() - (keep_ui::preWaitSeconds + 1.0); tick();
-        require (waiting.action == live_compare_ui::AfterTail::none
-                 && (e->*privateMember (HiddenToast {})) == live_compare_ui::keepTailEndedNotice,
-                 "a missing pair does not extend the original two-minute bound");
-    }
-    {
-        auto& waiting = e->*privateMember (WaitAfterTail {});
-        waiting = { live_compare_ui::AfterTail::keepAll, "saved PRE|", processor.restoreOrPairTicket() + 1, now(), 0.0, true };
-        e->*privateMember (HiddenToast {}) = {}; tick();
-        require (waiting.action == live_compare_ui::AfterTail::none && (e->*privateMember (HiddenToast {})) == changed,
-                 "a cancelled All Keep explains the changed authority");
-    }
-    for (const auto action : { live_compare_ui::AfterTail::keepPair, live_compare_ui::AfterTail::keepAll })
-    {
-        auto& waiting = e->*privateMember (WaitAfterTail {});
-        waiting = { action, (e->*privateMember (WaitPairKey {})) (), processor.restoreOrPairTicket(),
-                    now() - (keep_ui::preWaitSeconds + 1.0), now() + 60.0 };
-        e->*privateMember (HiddenToast {}) = {}; tick();
-        require (waiting.action == live_compare_ui::AfterTail::none && ! processor.isRecording()
-                 && (e->*privateMember (HiddenToast {})) == live_compare_ui::keepTailEndedNotice,
-                 "an expired tail wait ends before a throttled check can start Keep");
     }
     // LISTEN after RETURN and C MATCH: another target drops the press without starting or matching.
     e->*privateMember (HiddenToast {}) = {};
@@ -279,11 +281,11 @@ inline void verifyWaitingRequests()
              "a BLIND press for another pair is dropped without starting BLIND");
     e->*privateMember (WaitListenBlind {}) = false;
     // Hiding the window drops every press that has not started.
-    e->*privateMember (WaitKeepSince {}) = now(); e->*privateMember (WaitListenUntil {}) = now() + 5.0;
+    e->*privateMember (WaitListenUntil {}) = now() + 5.0;
     e->*privateMember (WaitMatchUntil {}) = now() + 5.0;
-    (e->*privateMember (WaitAfterTail {})).action = live_compare_ui::AfterTail::keepPair;
+    (e->*privateMember (WaitAfterTail {})).action = live_compare_ui::AfterTail::referenceB;
     e->setVisible (false); tick();
-    require (e->*privateMember (WaitKeepSince {}) <= 0.0 && e->*privateMember (WaitListenUntil {}) <= 0.0
+    require (e->*privateMember (WaitListenUntil {}) <= 0.0
                  && e->*privateMember (WaitMatchUntil {}) <= 0.0
                  && (e->*privateMember (WaitAfterTail {})).action == live_compare_ui::AfterTail::none,
              "a hidden window drops every waiting press");
@@ -317,7 +319,7 @@ template <typename Rig> void verifyClosedAutoEnded (Rig& r)
     enableHiddenAuto (*r.editor, {});
     r.close(); r.post->finishLiveCompare(); r.advance (3.3);
     r.open(); r.advance (0.03);
-    require (! hiddenAutoOn (*r.editor, {}) && r.view().feedback() == "AUTO stopped: editor hidden",
+    require (! hiddenAutoOn (*r.editor, {}) && r.view().feedback() == "AUTO stopped while hidden. Retry",
              "END while closed does not continue AUTO, and the reopened window says AUTO stopped");
     r.editor.get()->*privateMember (HiddenToastUntil {}) = 0.0; r.advance (0.03);
 }

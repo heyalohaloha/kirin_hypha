@@ -62,8 +62,8 @@ fn comparison_state_drives_the_shipping_observatory_without_a_hidden_delta_path(
     assert!(meter.contains("processorRef.pollWatchDisplay (watch)"));
     assert!(meter.contains("uint8_t KirinHyphaEditor::refreshRecordPhase()"));
     assert!(meter.contains("processorRef.pollRecordDisplay (observed)"));
-    assert!(meter.contains("observatoryView.setKeepActive (keepActive)"));
-    assert!(meter.contains("processorRef.drainKeepActionNotice()"));
+    assert!(meter.contains("observatoryView.setRecordActive (recording)"));
+    assert!(meter.contains("processorRef.drainPairActionNotice()"));
     for retired in [
         "pollDelta",
         "DisplaySmoother",
@@ -85,7 +85,9 @@ fn comparison_state_drives_the_shipping_observatory_without_a_hidden_delta_path(
     assert!(producer.contains("POST absolute until it resumes"));
     assert!(!producer.contains("idle はラッチ維持で Stale"));
 
-    let observatory = read_repo("juce_shell/src/PluginEditorObservatory.cpp");
+    // v31k moved the comparison notice out of the editor file; it is included at the end.
+    let observatory = read_repo("juce_shell/src/PluginEditorObservatory.cpp")
+        + &read_repo("juce_shell/src/PluginEditorObservatoryComparisonNotice.h");
     let presentation = read_repo("juce_shell/src/HyphaComparisonPresentation.h");
     assert!(observatory.contains("observatoryView.setObservatoryFrame (frame, frameAvailable)"));
     assert!(observatory.contains("frame.comparison_state"));

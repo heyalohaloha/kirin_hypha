@@ -115,10 +115,22 @@ inline void chunkedPost (int channels)
     chain.until (200, [&] { return post.liveCompareAlignFrames() == 1024; }, "on again aligns it again");
     post.finishLiveCompare();
     chain.run (4);
-    require (post.setPairCandidate (chain.pre->instanceId(), {}), "an explicit pair change is accepted");
-    require (post.startLiveCompare() == hypha::live_compare::StartResult::started, "start immediately after the pair change");
-    post.selectLiveComparePre (true);
-    for (int i = 0; i < 30; ++i) chain.chunk (false);
+    const auto listenAfter = [&] (const char* what)
+    {
+        require (post.startLiveCompare() == hypha::live_compare::StartResult::started, what);
+        post.selectLiveComparePre (true);
+        for (int i = 0; i < 30; ++i) chain.chunk (false);
+    };
+    // Only a new commit ends what was measured for the pair: choosing the same PRE again is no change.
+    require (post.setPairCandidate (chain.pre->instanceId(), {}), "the same PRE can be chosen again");
+    listenAfter ("start after choosing the same PRE");
+    require (post.liveCompareStatus().preSelected && post.liveCompareAlignFrames() == 1024,
+             "choosing the same PRE again keeps the measured alignment");
+    post.finishLiveCompare();
+    chain.run (4);
+    post.clearPairCandidate();
+    chain.until (200, [&] { return post.setPairCandidate (chain.pre->instanceId(), {}); }, "an explicit pair change is accepted");
+    listenAfter ("start immediately after the pair change");
     require (!post.liveCompareStatus().preAudible && post.liveCompareStatus().preSelected
              && post.liveCompareAlignFrames() == 0,
              "a pair change discards alignment and keeps the choice on POST until fresh service evidence");

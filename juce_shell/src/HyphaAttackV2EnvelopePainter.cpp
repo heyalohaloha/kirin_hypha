@@ -1,4 +1,5 @@
 #include "HyphaAttackV2Painter.h"
+#include "HyphaCurveRuns.h"
 #include "HyphaAttackUiContract.h"
 #include "HyphaAttackStage.h"
 #include "HyphaTheme.h"
@@ -17,48 +18,58 @@ juce::Point<float> position (std::size_t at, std::size_t count, double level, ju
     return { plot.getX() + plot.getWidth() * static_cast<float> (at) / static_cast<float> (count - 1),
              plot.getBottom() - plot.getHeight() * static_cast<float> (std::clamp ((level + 120.0) / 120.0, 0.0, 1.0)) };
 }
-void edge (juce::Graphics& g, juce::Point<float> a, juce::Point<float> b, juce::Colour colour)
-{ g.setColour (colour.withAlpha (0.90f)); g.drawLine ({ a, b }, 1.0f); }
+void stroke (juce::Graphics& g, curve_runs::Trace& trace, juce::Colour colour)
+{ g.setColour (colour.withAlpha (0.90f)); g.strokePath (trace.path(), juce::PathStrokeType (1.0f)); }
 template <typename Point>
 void average (juce::Graphics& g, const Point* points, std::size_t count,
               juce::Rectangle<float> plot, bool pre, juce::Colour colour)
 {
+    curve_runs::Trace mean;
+    std::vector<juce::Point<float>> upper, lower;
+    const auto close = [&] {
+        juce::Path range;
+        if (upper.size() > 1u) curve_runs::addBand (range, upper, lower);
+        g.setColour (colour.withAlpha (.10f)); g.fillPath (range);
+        upper.clear(); lower.clear(); mean.gap();
+    };
     for (std::size_t i = 0; i < count; ++i)
     {
         const auto& p = points[i];
-        if (p.valid_count == 0 || (pre && ! p.has_pre)) continue;
-        const auto mean = pre ? p.pre_mean : p.post_mean;
-        const auto current = position (i, count, mean, plot);
-        if (i == 0 || ! p.connect_previous || points[i - 1].participating_bits != p.participating_bits)
-        { g.setColour (colour); g.fillEllipse (current.x - .7f, current.y - .7f, 1.4f, 1.4f); continue; }
-        const auto& old = points[i - 1];
-        if (old.valid_count == 0 || (pre && ! old.has_pre)) continue;
-        juce::Path range;
-        range.startNewSubPath (position (i - 1, count, pre ? old.pre_min : old.post_min, plot));
-        range.lineTo (position (i - 1, count, pre ? old.pre_max : old.post_max, plot));
-        range.lineTo (position (i, count, pre ? p.pre_max : p.post_max, plot));
-        range.lineTo (position (i, count, pre ? p.pre_min : p.post_min, plot)); range.closeSubPath();
-        g.setColour (colour.withAlpha (.10f)); g.fillPath (range);
-        edge (g, position (i - 1, count, pre ? old.pre_mean : old.post_mean, plot), current, colour);
+        if (p.valid_count == 0 || (pre && ! p.has_pre)) { close(); continue; }
+        const auto current = position (i, count, pre ? p.pre_mean : p.post_mean, plot);
+        if (i == 0 || ! p.connect_previous || points[i - 1].participating_bits != p.participating_bits
+            || points[i - 1].valid_count == 0 || (pre && ! points[i - 1].has_pre))
+        { close(); g.setColour (colour); g.fillEllipse (current.x - .7f, current.y - .7f, 1.4f, 1.4f); }
+        mean.add (current);
+        upper.push_back (position (i, count, pre ? p.pre_max : p.post_max, plot));
+        lower.push_back (position (i, count, pre ? p.pre_min : p.post_min, plot));
     }
+    close();
+    stroke (g, mean, colour);
 }
 void measured (juce::Graphics& g, const double* points, const std::uint8_t* mask,
                std::size_t count, juce::Rectangle<float> plot, juce::Colour colour)
 {
+    curve_runs::Trace trace;
     for (std::size_t i = 0; i < count; ++i)
     {
-        if (mask[i] == 0) continue;
+        if (mask[i] == 0) { trace.gap(); continue; }
         const auto current = position (i, count, points[i], plot);
-        if (i != 0 && mask[i - 1]) edge (g, position (i - 1, count, points[i - 1], plot), current, colour);
-        else { g.setColour (colour); g.fillEllipse (current.x - .7f, current.y - .7f, 1.4f, 1.4f); }
+        if (i == 0 || ! mask[i - 1]) { g.setColour (colour); g.fillEllipse (current.x - .7f, current.y - .7f, 1.4f, 1.4f); }
+        trace.add (current);
     }
+    stroke (g, trace, colour);
 }
 void allShape (juce::Graphics& g, const KirinAttackDetail& detail, juce::Rectangle<float> plot, juce::Colour colour)
 {
     const auto count = std::min (detail.shape_count, static_cast<std::uint32_t> (KIRIN_ATTACK_SHAPE_CAPACITY));
-    for (std::size_t i = 1; i < count; ++i)
-        if (std::isfinite (detail.shape[i - 1]) && std::isfinite (detail.shape[i]))
-            edge (g, position (i - 1, count, detail.shape[i - 1], plot), position (i, count, detail.shape[i], plot), colour);
+    curve_runs::Trace trace;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        if (std::isfinite (detail.shape[i])) trace.add (position (i, count, detail.shape[i], plot));
+        else trace.gap();
+    }
+    stroke (g, trace, colour);
 }
 }
 void paintEnvelopes (juce::Graphics& g, const Presentation& p, const Geometry& geometry,
@@ -80,7 +91,10 @@ void paintEnvelopes (juce::Graphics& g, const Presentation& p, const Geometry& g
             title = words ("Mean(dB)", u8"平均(dB)") + " " + juce::String (min) + juce::String::fromUTF8 (u8"–") + juce::String (max)
                 + "/" + juce::String (p.summary->cohort_count);
         }
-        else title = words ("Single hit", u8"一打");
+        else if (p.single || c.output == presentation::OutputTarget::capture)
+            title = words ("Single hit", u8"一打");
+        else
+            title = words ("Cohort waiting", u8"打音を待っています");
         text_style::drawText (g, title, caption, juce::Justification::centredRight, false);
         auto postPlot = inner.toFloat(), prePlot = postPlot;
         const bool hasPre = p.header.target == KIRIN_TARGET_DELTA;

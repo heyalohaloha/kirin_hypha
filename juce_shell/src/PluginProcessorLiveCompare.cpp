@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <thread>
 #include <tuple>
 
@@ -12,7 +13,7 @@
 namespace
 {
 using hypha::live_compare::SharedRingMapping;
-using Slot = hypha::local_blind::RtPublicationSlot<SharedRingMapping>;
+using Slot = hypha::local_blind::CountedPublicationSlot<SharedRingMapping>;
 
 // Non-RT: an Audio Thread reader leaves the slot within one callback; wait for it briefly.
 bool collectWithin (Slot& slot)
@@ -44,28 +45,55 @@ void KirinHyphaProcessorBase::prepareLiveCompareForPreparedFormat()
 {
     stopCandidateReceiver();
     liveCompare.postLevel.configure (preparedFormat.sampleRate);
-    // PRE stamps a ring for its identity and the prepared rate once its writes are enabled. Any
-    // ring it still owns closes first: the name is never re-stamped under a live mapping, and a
-    // POST holding the old one sees its owner go.
+    publishPreRingForPreparedFormat (true);
+}
+
+// PRE's ring for the prepared format. One that is wanted and could not be published is remembered for the timer.
+void KirinHyphaProcessorBase::publishPreRingForPreparedFormat (bool waitForReaders)
+{
+    liveCompare.preRingMissing.store (false, std::memory_order_release);
     if (role != Role::Pre || ! stereoWorkflowsSupported() || persistInstanceId.isEmpty())
         return;
+    const auto tryLater = [this]
+    {
+        liveCompare.preRingRetryAtMs = juce::Time::getMillisecondCounterHiRes() + 1000.0;
+        liveCompare.preRingMissing.store (true, std::memory_order_release);
+        requestServiceTimer();
+    };
     liveCompare.ring.retire();
-    if (! collectWithin (liveCompare.ring))
-        return;
+    if (! (waitForReaders ? collectWithin (liveCompare.ring) : liveCompare.ring.collect()))
+        return tryLater();
     auto mapping = std::make_unique<SharedRingMapping>();
-    const auto key = hypha::live_compare::pairKeyForPreInstance (persistInstanceId.toStdString());
-    // INV-LC9: a PRE that is one channel of a multi-mono set says so, and POST refuses it with the
-    // reason. The set is complete by now: writes are enabled well after the host creates it.
+    const auto key = hypha::live_compare::runtimePairKey (persistInstanceId.toStdString(), runtimePairProcessId);
     const auto source = aaxMultiMonoMember() ? hypha::live_compare::ringSourceMultiMono : 0u;
     if (mapping->create (key, static_cast<std::uint32_t> (preparedFormat.sampleRate), source))
     {
+        if (liveCompare.clockAuthority == static_cast<std::uint8_t> (hypha::live_compare::ClockAuthority::certifiedProject))
+            hypha::live_compare::stampW5Pre (mapping->ring()->header, hyphaHandle,
+                static_cast<unsigned> (getTotalNumInputChannels()), hypha::live_compare::w5ProcessId());
         mapping->ring()->header.candidate.hostInactive.store (!liveCompare.candidate.hostActive.load (std::memory_order_acquire), std::memory_order_release);
-        liveCompare.ring.publish (std::move (mapping));
+        if (liveCompare.ring.publish (std::move (mapping)))
+            return;
     }
+    tryLater();
 }
 
-void KirinHyphaProcessorBase::stopLiveCompareForFormatChange()
+// Timer. Only the ring is tried again, at most once a second and without waiting for a reader.
+void KirinHyphaProcessorBase::retryPreRingPublication()
 {
+    if (! liveCompare.preRingMissing.load (std::memory_order_acquire)) return;
+    const juce::ScopedTryLock services (formatServicesLock);
+    const juce::ScopedTryLock owner (handleLock);
+    if (! services.isLocked() || ! owner.isLocked() || ! liveCompare.preRingMissing.load (std::memory_order_acquire)
+        || juce::Time::getMillisecondCounterHiRes() < liveCompare.preRingRetryAtMs || heldFormat.held
+        || hyphaHandle == nullptr || ! writesEnabled.load (std::memory_order_acquire))
+        return;
+    publishPreRingForPreparedFormat (false);
+}
+
+void KirinHyphaProcessorBase::stopLiveCompareForFormatChange (bool waitForReaders)
+{
+    liveCompare.preRingMissing.store (false, std::memory_order_release); // no ring is wanted until the next publication
     endCandidateCompare(); // its capture exclusion stays held until the return has drained
     stopCandidateReceiver();
     if (role == Role::Post)
@@ -74,13 +102,16 @@ void KirinHyphaProcessorBase::stopLiveCompareForFormatChange()
         liveCompare.loopBlock.store (hypha::live_compare::LoopPairingBlock::none, std::memory_order_relaxed);
         stopLiveCompare (hypha::live_compare::RecoveryReason::formatChanged);
         if (!candidateMeasurementIsolated())
-        { liveCompare.ring.retire(); collectWithin (liveCompare.ring); }
+        {
+            liveCompare.ring.retire (waitForReaders);
+            if (waitForReaders) collectWithin (liveCompare.ring);
+        }
         liveCompare.preAudible.store (false, std::memory_order_release);
     }
     else
     {
-        liveCompare.ring.retire();
-        collectWithin (liveCompare.ring);
+        liveCompare.ring.retire (waitForReaders);
+        if (waitForReaders) collectWithin (liveCompare.ring);
     }
 }
 hypha::live_compare::StartResult KirinHyphaProcessorBase::startLiveCompare (std::optional<std::uint64_t> pressedTicket,
@@ -117,7 +148,7 @@ hypha::live_compare::StartResult KirinHyphaProcessorBase::startLiveCompare (std:
         auto before = liveCompare.alignFormat.load (std::memory_order_acquire);
         do liveCompare.renderer.alignState().readiness.carryInto (before + 1);
         while (! liveCompare.alignFormat.compare_exchange_weak (before, before + 1, std::memory_order_acq_rel));
-        liveCompare.preAlign.candidateRestarted (before, permission, hypha::live_compare::pairKeyForPreInstance (pre.toStdString()));
+        liveCompare.preAlign.candidateRestarted (before, permission, hypha::live_compare::runtimePairKey (pre.toStdString(), runtimePairProcessId));
     }
     stopLiveCompare();
     if (! hypha::live_compare::prepareRendererAfterLease (liveCompare.ring,
@@ -129,9 +160,10 @@ hypha::live_compare::StartResult KirinHyphaProcessorBase::startLiveCompare (std:
             }))
         return StartResult::notReady;
     auto mapping = std::make_unique<SharedRingMapping>();
-    const auto key = hypha::live_compare::pairKeyForPreInstance (pre.toStdString());
-    if (! mapping->open (key, rate, false)) // a ring refused for a rate the host just changed is not a stopped PRE
-        return std::get<2> (format()) != std::get<2> (started) ? StartResult::formatChanged : StartResult::preUnavailable;
+    const auto key = hypha::live_compare::runtimePairKey (pre.toStdString(), runtimePairProcessId);
+    if (const auto opened = mapping->openForListen (key, rate); opened != SharedRingMapping::OpenResult::opened)
+        return opened == SharedRingMapping::OpenResult::rateMismatch
+            || std::get<2> (format()) != std::get<2> (started) ? StartResult::formatChanged : StartResult::preUnavailable;
     if ((mapping->ring()->header.source.load (std::memory_order_acquire) & hypha::live_compare::ringSourceMultiMono) != 0)
         return StartResult::preMultiMono;
     liveCompare.preparation.initialRequested.store (true, std::memory_order_release);
@@ -151,10 +183,11 @@ hypha::live_compare::StartResult KirinHyphaProcessorBase::startLiveCompare (std:
             liveCompare.alignFormat.fetch_add (1, std::memory_order_acq_rel);
         liveCompare.contentHold.stopped();
     }
-    { // The ring opens only for the prepare, the enabled engine and the PRE this start read; a later
-      // prepare finds the session open and ends it.
+    if (hypha::live_compare::beforeListenPublicationForTest) hypha::live_compare::beforeListenPublicationForTest();
+    { // The ring opens only for the prepare, engine and PRE this start read; a later prepare finds it open and ends it.
         const juce::ScopedLock formatLock (handleLock);
-        if (format() != started) { stopLiveCompare(); return StartResult::notReady; }
+        if (const auto current = format(); current != started)
+        { stopLiveCompare(); return hypha::live_compare::changedListenHostLayout (started, current) ? StartResult::formatChanged : StartResult::notReady; }
         if (! publishMapping (liveCompare.ring, std::move (mapping))) return StartResult::notReady;
         if (! liveCompare.authority.arm (permission)) { stopLiveCompare(); return StartResult::notReady; }
         liveCompare.waitNotice.begin (hypha::live_compare::callbackWallNanos());
@@ -263,21 +296,34 @@ hypha::live_compare::MatchResult KirinHyphaProcessorBase::measureLiveCompare(boo
     result.generationBound = true;
     return result;
 }
+namespace
+{
+// One line per refused apply, so a press that did not take can be traced. Never on the audio thread.
+hypha::live_compare::MatchApplication staleMatch (hypha::live_compare::MatchStale why) noexcept
+{
+    static constexpr const char* names[] { "none", "format-lock", "format-change", "session", "history-proof",
+        "post-lowered", "owner", "compensation", "gain-lease", "ring-reader" };
+    std::fprintf (stderr, "Hypha MATCH stale: %s\n", names[static_cast<int> (why)]);
+    return { hypha::live_compare::MatchFailure::stale, why };
+}
+}
 // Message thread. A plan that needs approval takes the user's choice: lower POST with PRE at its
 hypha::live_compare::MatchApplication KirinHyphaProcessorBase::applyLiveCompareMatch (const hypha::live_compare::MatchPlan& plan,
                                                      hypha::live_compare::MatchChoice choice)
 {
     const juce::ScopedTryLock formatLock (handleLock);
     using hypha::live_compare::MatchChoice; using hypha::live_compare::MatchFailure;
-    if (!formatLock.isLocked() || formatChangeHeld.load(std::memory_order_acquire)) return { MatchFailure::stale };
+    using hypha::live_compare::MatchStale;
+    if (!formatLock.isLocked() || hypha::live_compare::liveMatchFormatLockLost()) return staleMatch (MatchStale::formatLock);
+    if (formatChangeHeld.load(std::memory_order_acquire)) return staleMatch (MatchStale::formatChange);
     if (role != Role::Post || ! liveCompare.sessionActive.load (std::memory_order_acquire)
         || liveCompare.completion.pending() || liveCompare.blind.command().active()
         || ! liveCompare.authority.permitted()
         || (plan.generationBound && plan.generation != liveCompare.sessionGeneration.load (std::memory_order_acquire)))
-        return { MatchFailure::stale };
+        return staleMatch (MatchStale::session);
     const auto failure = hypha::live_compare::validateMatchPlan (plan, choice); if (failure != MatchFailure::none) return { failure };
     if (const auto history = liveCompare.renderer.historyView(); plan.proofBound
-        && (! history.kValid || history.proof != plan.proof || history.preRun != plan.preRun)) return { MatchFailure::stale };
+        && (! history.kValid || history.proof != plan.proof || history.preRun != plan.preRun)) return staleMatch (MatchStale::proof);
     const bool lower = choice == MatchChoice::lowerPost;
     const double preDb = lower ? 0.0 : plan.preGainDb;
     const double postDb = lower ? plan.lowerPostGainDb : plan.postGainDb;
@@ -286,8 +332,8 @@ hypha::live_compare::MatchApplication KirinHyphaProcessorBase::applyLiveCompareM
     // A second MATCH may have approved more attenuation while a menu/plan was pending.
     // Only END/RETURN can raise POST; remeasure a stale plan rather than undo that approval.
     if (wantedPost > liveCompare.postTarget.load (std::memory_order_acquire))
-        return { MatchFailure::stale };
-    bool applied = false;
+        return staleMatch (MatchStale::postLowered);
+    bool applied = false; auto why = MatchStale::ringReader;
     liveCompare.ring.withControlReader([&](const SharedRingMapping& mapping)
     {
         const auto* ring = mapping.ring();
@@ -309,13 +355,16 @@ hypha::live_compare::MatchApplication KirinHyphaProcessorBase::applyLiveCompareM
                 && hypha::live_compare::wholeProofCurrent (*ring, history)
                 && plan.wholeOwner.same (hypha::live_compare::gainIdentity (*ring, liveCompare.authority.ticket())));
         };
+        why = MatchStale::ownerChanged;
         if (! current()) return;
         const auto currentOwner = hypha::live_compare::gainIdentity (*ring, liveCompare.authority.ticket());
         hypha::live_compare::beforeLiveMatchCommitLock();
         const std::lock_guard<std::recursive_mutex> commitLock (liveCompare.matchCommitLock);
         const auto compensation = liveCompare.compensationState.load(std::memory_order_acquire);
+        why = MatchStale::compensation;
         if ((compensation & 1u) != 0 || (plan.compensationProofBound && compensation != plan.compensationProof)
             || ! current()) return; // no revision was opened for a rejected proof
+        why = MatchStale::gainLease;
         hypha::live_compare::GainUpdate update (liveCompare.gainRevision);
         if (!update || wantedPost > liveCompare.postTarget.load(std::memory_order_acquire)) return;
         liveCompare.gainApproval.bind (currentOwner);
@@ -332,7 +381,7 @@ hypha::live_compare::MatchApplication KirinHyphaProcessorBase::applyLiveCompareM
         liveCompare.matchPeakDbtp = plan.prePeakDbtp; // MATCH on checks a kept boost from here
         applied = true;
     });
-    return {applied ? MatchFailure::none : MatchFailure::stale};
+    return applied ? hypha::live_compare::MatchApplication {} : staleMatch (why);
 }
 
 // INV-LC16: AUTO ramps only PRE; approved ceiling and POST stay fixed.
@@ -412,86 +461,20 @@ bool KirinHyphaProcessorBase::aaxMultiMonoMember() const noexcept
 {
     return wrapperType == wrapperType_AAX && getTotalNumInputChannels() < 2 && ! liveCompare.aaxGroup.alone();
 }
-// Message thread. A session belongs to the PRE ring it opened: a changed or cleared pair, or a PRE
-// that closed that ring (re-prepared, removed), ends it. Returns true when it ended the session.
-bool KirinHyphaProcessorBase::serviceLiveCompare()
+const char* KirinHyphaProcessorBase::aaxPostMonoComparisonReason() const noexcept
 {
-    serviceCandidateCompare();
-    // Only the message thread changes stages or retires a ring. RT permission was already
-    // revoked by the host restore fence, even if this service has not run yet.
-    const auto restore = liveCompare.authority.generation();
-    const bool restored = role == Role::Post && restore != liveCompare.restoreServiced;
-    liveCompare.restoreServiced = restore;
-    if (restored)
+    if (wrapperType != wrapperType_AAX || getTotalNumInputChannels() >= 2) return nullptr;
+    using Status = hypha::live_compare::AaxGroupMembership::Status;
+    switch (liveCompare.aaxGroup.status())
     {
-        ++liveCompare.blindPreparation;
-        forgetBlindTrial();
-        stopLiveCompare (restore == liveCompare.pairRevocationGeneration.load (std::memory_order_acquire)
-            ? hypha::live_compare::RecoveryReason::pairChanged
-            : hypha::live_compare::RecoveryReason::restored); // holds POST and explicit END
+        case Status::single: return nullptr;
+        case Status::multiple: return "POST is multi-mono: insert it as stereo";
+        case Status::unknown: return "POST mono group unconfirmed; use a stereo insert";
     }
-    // INV-LC14: half a second without a callback means nothing sounds (the DAW stopped), so END's
-    // return finishes now; the first block after the quiet rises at once.
-    if (role == Role::Post && liveCompare.completion.pending() && hypha::live_compare::quietSince (
-            liveCompare.lastCallbackNanos.load (std::memory_order_acquire), hypha::live_compare::callbackWallNanos()))
-        if (hypha::live_compare::GainUpdate update (liveCompare.gainRevision); update)
-        {
-            liveCompare.postTarget.store (1.0f, std::memory_order_release);
-            liveCompare.postActual.store (1.0f, std::memory_order_release);
-            liveCompare.preAudible.store (false, std::memory_order_release); // nothing to fade: a new LISTEN starts now
-            liveCompare.preWaiting.store (false, std::memory_order_release);
-            liveCompare.quietReturn.fetch_add (1, std::memory_order_acq_rel);
-            liveCompare.completion.complete (liveCompare.completion.command());
-        }
-    if (role == Role::Post && liveCompare.completion.receipt() > liveCompare.finishServiced)
-    {
-        liveCompare.finishServiced = liveCompare.completion.receipt();
-        stopLiveCompare();
-        liveCompare.blindStage = hypha::live_compare::BlindStage::idle;
-        liveCompare.selection.select (false);
-        liveCompare.blind.reset();
-        forgetBlindTrial();
-        liveCompare.blindPreparationReason = hypha::live_compare::RecoveryReason::none;
-    }
-    const bool inactive = ! liveCompare.sessionActive.load (std::memory_order_acquire);
-    // PRE owns its publication for the prepared format, independently of POST session/fade state.
-    // This retirement manages only POST's reader and renderer lease.
-    if (role == Role::Post && inactive && ! candidateMeasurementIsolated() && ! liveCompare.completion.pending()
-        && ! liveCompare.preAudible.load (std::memory_order_acquire))
-    {
-        liveCompare.ring.retire();
-        collectWithin (liveCompare.ring);
-    }
-    if (liveCompare.blindScope != 0 && inactive
-        && ! liveCompare.completion.pending()
-        && ! liveCompare.preAudible.load (std::memory_order_acquire)
-        && ! candidateMeasurementIsolated() && releaseLocalBlindProductScope (liveCompare.blindScope))
-        liveCompare.blindScope = 0;
-    if (role != Role::Post || ! liveCompare.sessionActive.load (std::memory_order_acquire))
-    {
-        if (role == Role::Post)
-        {
-            const auto pre = writesEnabled.load (std::memory_order_acquire) && liveCompareSupported()
-                ? liveComparePreInstance() : juce::String();
-            liveCompare.preparation.service (pre.isNotEmpty()
-                ? hypha::live_compare::pairKeyForPreInstance (pre.toStdString()) : 0,
-                static_cast<std::uint32_t> (preparedFormat.sampleRate), liveCompare.authority.ticket());
-        }
-        return restored;
-    }
-    const auto* mapping = liveCompare.ring.control();
-    const auto pre = liveComparePreInstance();
-    const bool current = mapping != nullptr && mapping->ring() != nullptr && pre.isNotEmpty()
-        && hypha::live_compare::pairKeyForPreInstance (pre.toStdString()) == mapping->key()
-        && mapping->ring()->header.ownerClosed.load (std::memory_order_acquire) == 0;
-    if (current)
-        return false;
-    const bool pairChanged = mapping != nullptr && (pre.isEmpty()
-        || hypha::live_compare::pairKeyForPreInstance (pre.toStdString()) != mapping->key());
-    stopLiveCompare (pairChanged ? hypha::live_compare::RecoveryReason::pairChanged
-                                : hypha::live_compare::RecoveryReason::preUnavailable);
-    return true;
+    return nullptr;
 }
+#include "live_compare/LiveCompareSessionService.h"
 #include "live_compare/LiveCompareProcessorStatus.h"
+#include "live_compare/LiveCompareFreshPeak.h"
 #include "live_compare/LiveCompareMatchToggle.h"
 #include "live_compare/CandidateProcessorControl.h"

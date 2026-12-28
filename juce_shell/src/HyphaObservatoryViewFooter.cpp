@@ -1,5 +1,7 @@
+#include "HyphaDisplayNumber.h"
 #include "HyphaObservatoryView.h"
 #include "HyphaTimeSnapshotPainter.h"
+#include "measure/MeasureCompactInventory.h"
 #include "HyphaComparisonPresentation.h"
 #include "HyphaRunSummary.h"
 #include "HyphaSurfaceMaterial.h"
@@ -26,23 +28,19 @@ void drawPanel (juce::Graphics& g, juce::Rectangle<int> area,
 
 void View::setNoteAvailability (bool osOwned, bool recording)
 {
-    const auto help = ! osOwned ? juce::String ("NOTE requires Kirin OS")
-                    : ! recording ? juce::String ("NOTE requires an active Keep")
-                                  : juce::String ("Add a note at the current sample position");
-    const bool enabled = osOwned && recording;
-    const bool visibilityMayChange = noteButton.isEnabled() != enabled;
-    unavailable::set (noteButton, enabled, help);
-    noteButton.setTitle (help);
-    noteButton.setDescription (help);
-    noteButton.setTooltip (help);
-    if (visibilityMayChange)
-        resized();
+    // The former Keep/Record NOTE entry is retired. Preserve existing files and
+    // internal close handling; do not offer or announce an obsolete action.
+    juce::ignoreUnused (osOwned, recording);
+    noteButton.setVisible (false);
+    noteButton.setTitle ({});
+    noteButton.setDescription ({});
+    noteButton.setTooltip ({});
 }
 
-void View::setKeepActive (bool active)
+void View::setRecordActive (bool active)
 {
-    if (keepActive == active) return;
-    keepActive = active;
+    if (recordActive == active) return;
+    recordActive = active;
     resized();
 }
 
@@ -64,31 +62,34 @@ void View::layoutFooterActions (juce::Rectangle<int> actions)
     hybridVuButton.setVisible (! captureFrame && ! measurementOnlySurround);
     clearPeakClipButton.setVisible (false);
     operationsButton.setVisible (! captureFrame);
-    stopButton.setVisible (role == Role::post && keepActive && ! captureFrame
+    stopButton.setVisible (role == Role::post && recordActive && ! captureFrame
                            && ! measurementOnlySurround);
     resetButton.setVisible (false); // Reset Meter Session has one entry in MENU.
-    // INV-L5: NOTE stands in the POST footer; without Kirin OS or a Keep it is greyed and says why.
-    noteButton.setVisible (role == Role::post && full && ! captureFrame);
+    noteButton.setVisible (false); // former Record NOTE is not an ordinary control
     captureButton.setVisible (false); // Image Capture has one entry in MENU.
     localBlindButton.setVisible (full && localBlindEntryEnabled && ! captureFrame);
-    unavailable::set (localBlindButton, ! keepActive, "Finish Keep / Record before PRE / POST Blind");
+    unavailable::set (localBlindButton, ! recordActive, "Finish Record before PRE / POST Blind");
     localBlindButton.setButtonText (reference ? "LIVE BLIND" : "BLIND");
-    localBlindButton.setTooltip (keepActive ? juce::String ("Finish Keep / Record before PRE / POST Blind")
-        : localBlindButton.getDescription() + "\n" + live_compare_ui::realtimeBounceNotice);
+    const auto blindHelp = recordActive ? i18n::tr ("Finish Record before PRE / POST Blind")
+        : i18n::tr (localBlindButton.getDescription()) + "\n" + i18n::tr (live_compare_ui::realtimeBounceNotice);
+    localBlindButton.setTooltip (blindHelp);
     // A POST that offers comparison keeps LISTEN and A/B; greyed, a click says why (INV-LC9).
     const bool entryShown = liveCompareState.entryEnabled || liveCompareState.entrySupported;
     candidateCompareButton.setVisible (full && entryShown && ! captureFrame);
     liveCompareButton.setVisible (full && entryShown && ! captureFrame);
     for (auto* entry : { &candidateCompareButton, &liveCompareButton })
         unavailable::set (*entry, liveCompareState.entryEnabled, liveCompareState.entryRefusal);
+    for (auto* entry : { &candidateCompareButton, &liveCompareButton }) // greyed: the reason also under the pointer
+        entry->setTooltip (! entry->isEnabled() && *liveCompareState.entryRefusal != 0 ? i18n::tr (liveCompareState.entryRefusal)
+            : entry->getDescription() + "\n" + live_compare_ui::realtimeBounceNotice);
     liveCompareButton.setButtonText ("LISTEN");
     if (layoutLiveCompareFooter (actions))
         return;
-    // Reserve NOTE and Stop slots: starting a recording does not move primary actions.
+    // Keep the former internal stop route reserved; no obsolete NOTE slot.
     juce::Array<juce::Button*> visible;
     if (full && ! captureFrame)
     {
-        visible = { &hybridVuButton, &stopButton, &noteButton };
+        visible = { &hybridVuButton, &stopButton };
         if (liveCompareButton.isVisible()) visible.add (&liveCompareButton);
         if (localBlindButton.isVisible()) visible.add (&localBlindButton);
         if (candidateCompareButton.isVisible()) visible.add (&candidateCompareButton);
@@ -98,8 +99,39 @@ void View::layoutFooterActions (juce::Rectangle<int> actions)
         for (auto* button : { &hybridVuButton, &stopButton, &operationsButton })
             if (button->isVisible()) visible.add (button);
     juce::Array<int> widths;
+    int wanted = 0;
     for (auto* button : visible)
-        widths.add (footerButtonWidth (button->getButtonText()));
+    {
+        const auto width = footerButtonWidth (button->getButtonText());
+        widths.add (width);
+        wanted += width;
+    }
+    if (wanted > actions.getWidth() && visible.size() > 1 && visible.getLast() == &operationsButton)
+    {
+        // Use free space first: the status rail on this row or, with the status on the row above,
+        // the empty left of this row up to the guide button.
+        const bool statusBeside = sessionArea.getY() == actions.getY();
+        const bool statusAbove = sessionArea.getBottom() <= actions.getY();
+        const auto leftLimit = statusBeside ? sessionArea.getX()
+            : ! statusAbove ? actions.getX()
+            : guideButton.isVisible() && ! guideArea.isEmpty() ? guideArea.getRight() + 4
+            : footerArea.getX() + 4;
+        const auto borrow = juce::jlimit (0, wanted - actions.getWidth(),
+            juce::jmax (0, actions.getX() - leftLimit));
+        actions.setLeft (actions.getX() - borrow);
+        if (statusBeside)
+            sessionArea.setRight (juce::jmin (sessionArea.getRight(), actions.getX()));
+        int remaining = juce::jmax (0, actions.getWidth() - widths.getLast());
+        int nominal = wanted - widths.getLast();
+        for (int i = 0; i + 1 < widths.size(); ++i)
+        {
+            const auto original = widths[i];
+            const auto fitted = measure_face::fitFooterSlot (original, remaining, nominal);
+            widths.set (i, fitted);
+            remaining -= fitted;
+            nominal -= original;
+        }
+    }
     placeFooterButtons (visible, widths, actions);
 }
 
@@ -127,23 +159,71 @@ void View::placeFooterButtons (const juce::Array<juce::Button*>& visible,
     }
 }
 
-int View::statusStripHeight() const
+int View::statusStripHeight (bool withNotice) const
 {
     const auto context = presentationContext();
     const int minimum = juce::roundToInt (monoFont (context, typography::TextRole::status).getHeight()) + 5;
-    return feedbackText.isEmpty() || compactReferenceNotices ? minimum : juce::jmax (minimum,
-        footer_notice_font::wrappedHeight (context, feedbackText, bodyArea.getWidth() - 12) + 6);
+    // The same 5 px as the empty strip: a one-line notice comes and goes without moving the graph.
+    return ! withNotice || feedbackText.isEmpty() || compactReferenceNotices ? minimum : juce::jmax (minimum,
+        footer_notice_font::wrappedHeight (context, feedbackText, bodyArea.getWidth() - 12) + 5);
 }
 
 juce::String View::footerStatusText() const
 {
-    if (measurementFormatHeld) return "FORMAT HELD / STOP KEEP";
+    if (measurementFormatHeld) return formatHeldByRecord ? "FORMAT HELD / STOP RECORD" : "CHANGING FORMAT";
     if (recordDisplayAvailable)
     {
         if (recordDisplay.phase == KIRIN_RECORD_DISPLAY_FINALIZING) return "RECORD FINALIZING";
+        if (recordDisplay.phase == KIRIN_RECORD_DISPLAY_UNAVAILABLE || recordDisplay.phase == KIRIN_RECORD_DISPLAY_RESULT_HOLD)
+        {
+            if (recordDisplay.close_artifact == 4) return "Record file could not be written";
+            if (recordDisplay.close_artifact == 3) return "Record closed with diagnostic data only";
+            if (recordDisplay.close_artifact == 2) return "Pair not confirmed when Record closed";
+        }
         if (recordDisplay.phase == KIRIN_RECORD_DISPLAY_UNAVAILABLE) return "Final measurement unavailable";
         if (recordDisplay.phase == KIRIN_RECORD_DISPLAY_RESULT_HOLD) return "RECORD RESULT";
     }
+    // 始める前の確認は AUTO の見出しが言うので、足元で同じ「確認中」を重ねない。
+    if (autoPresented() && measurement.active())
+        return measurePanelVisible() && measurement.automatic.stage == measure_face::SessionStage::preparing
+            ? juce::String() : measure_face::plot::stageLabel (measurement.automatic.stage);
+    // The footer describes the accepted visible result, not the idle DAW meter.
+    // Never claim a saved result without the existing current-token receipt.
+    // Once the DAW plays again the rail goes back to the meter's own state.
+    const bool playing = frameAvailable && observatoryFrame.meter.state == KIRIN_METER_SESSION_ACTIVE;
+    // 途中で止まった AUTO の結果が出ている間は、足元を「待機中」にしない（画面の途中結果と食い違う）。
+    // SIGNAL も同じ：止まった測定の結果が出ている間は「途中結果」。
+    if (! playing && ((measurePanelVisible() && autoPresented() && measurement.automatic.measured > 0
+            && measurement.automatic.stage == measure_face::SessionStage::stopped)
+        || (measureResponsePresented() && signalResultPartial()
+            && (measurement.signal.takeInterrupted || acceptsMeasureFilePresentation (measureFileToken)))))
+        return i18n::current() == i18n::Language::japanese
+            ? juce::String::fromUTF8 (u8"途中結果") : juce::String ("Partial result");
+    if (! playing && measurePanelVisible() && ! measureDisclosureBlocked && acceptsMeasureFilePresentation (measureFileToken))
+    {
+        const auto complete = i18n::current() == i18n::Language::japanese
+            ? juce::String::fromUTF8 (u8"測定完了") : juce::String ("Measurement complete");
+        const auto saved = i18n::current() == i18n::Language::japanese
+            ? juce::String::fromUTF8 (u8"結果を保存済み") : juce::String ("Result saved");
+        if (autoPresented() && measurement.automatic.stage == measure_face::SessionStage::complete)
+        {
+            const bool partial = measurement.automatic.status.startsWith ("PARTIAL ");
+            const bool savedCurrent = savedAutoFilePresentation == measureFileToken;
+            if (partial)
+                return i18n::current() == i18n::Language::japanese
+                    ? juce::String::fromUTF8 (savedCurrent ? u8"一部結果を保存済み" : u8"一部測定が完了")
+                    : juce::String (savedCurrent ? "Partial result saved" : "Partial measurement complete");
+            return savedCurrent ? saved : complete;
+        }
+        if (measureLiveSelected() && showingFinishedSound && lastSoundToken == measureFileToken)
+            return lastSoundSaved ? saved : complete;
+        if (measureResponsePresented() && ! measurement.signal.takeRequested && ! measurement.signal.takeInterrupted)
+            return complete; // SIGNAL has no persisted saved-state receipt in this view.
+    }
+    // SOUND の図が鳴っている音を描いている間は、LEVEL 側の計測がまだ空でも「待機中」と言わない。
+    if (measureLiveSelected() && ! showingFinishedSound && measureSoundSnapshot.count > 0 && heldSoundResult() == 0
+        && observatoryFrame.signal_state != KIRIN_SIGNAL_STATE_BYPASSED)
+        return "LIVE";
     if (! frameAvailable || observatoryFrame.meter.state == KIRIN_METER_SESSION_EMPTY)
         return "WAITING";
     if (observatoryFrame.signal_state == KIRIN_SIGNAL_STATE_BYPASSED)
@@ -151,10 +231,10 @@ juce::String View::footerStatusText() const
     // LIVE only while the meter advances: ACTIVE input whose meter stopped is held (INV-S15).
     if (! currentFactsAvailable() || observatoryFrame.meter_stalled != 0u) return "HOLD";
     if (measurementOnlySurround) return "5.1 MEASURE";
-    // A Keep that went on past its first pass: the TRACE ends there, later passes reach the
+    // A Record that went on past its first pass: the TRACE ends there, later passes reach the
     // summary and the meters (INV-R10).
     if (recordDisplayAvailable && recordDisplay.phase == KIRIN_RECORD_DISPLAY_LIVE
-        && observatoryFrame.keep_first_pass_only != 0u)
+        && observatoryFrame.record_first_pass_only != 0u)
         return "LIVE / TRACE: FIRST PASS ONLY";
     return "LIVE";
 }
@@ -167,7 +247,9 @@ void View::paintFooter (juce::Graphics& g, const ShellLayout&)
     const auto state = footerStatusText();
     const auto seconds = frameAvailable && meter.sample_rate > 0
         ? static_cast<double> (meter.active_frames) / static_cast<double> (meter.sample_rate) : 0.0;
-    g.setColour (frameAvailable ? COL_TEXT_SECONDARY : COL_MUTED);
+    const bool referenceWaiting = domain() == Domain::reference && state == "WAITING";
+    g.setColour (referenceWaiting ? COL_MUTED.interpolatedWith (COL_NORMAL, .55f)
+                                  : frameAvailable ? COL_TEXT_SECONDARY : COL_TEXT_TERTIARY);
     chainReadoutShown = false;
     if (! captureFrame)
     {
@@ -177,6 +259,8 @@ void View::paintFooter (juce::Graphics& g, const ShellLayout&)
         // live state in this narrow rail (the old development label rendered as "d...").
         const auto font = g.getCurrentFont();
         auto label = state;
+        if (autoPresented() && state == "HOLD") label = i18n::current() == i18n::Language::japanese
+            ? juce::String::fromUTF8 (u8"更新待ち") : juce::String ("Awaiting update");
         if (text_style::shownWidth (font, label) > (float) session.getWidth())
             label = state == "BYPASSED" ? "BYP" : state == "WAITING" ? "WAIT"
                   : state == "5.1 MEASURE" ? "5.1" : measurementFormatHeld ? "FORMAT"
@@ -198,7 +282,16 @@ void View::paintFooter (juce::Graphics& g, const ShellLayout&)
         const bool replaces = chainWanted && ! both && ! measurementFormatHeld
             && (state == "LIVE" || state == "HOLD" || state == "WAITING")
             && ! chainReadoutText.endsWith ("--") && text_style::shownWidth (font, chain) <= width;
-        if (railFree && ! replaces)
+        // A state longer than the rail (as "Measurement complete" at 600 wide) takes two lines, where no word
+        // has to break for it.
+        bool twoLines = text_style::shownWidth (font, label) > width
+            && text_style::shownWrappedHeight (label, font, session.getWidth()) <= (float) session.getHeight();
+        if (twoLines && i18n::current() != i18n::Language::japanese)
+            for (const auto& word : juce::StringArray::fromTokens (label, " ", {}))
+                twoLines = twoLines && text_style::shownWidth (font, word) <= width;
+        if (railFree && ! replaces && twoLines)
+            text_style::drawLines (g, label, session, juce::Justification::centredLeft, 2);
+        else if (railFree && ! replaces)
             text_style::drawEllipsized (g, label, session, juce::Justification::centredLeft);
         if (both || replaces)
         {
@@ -232,7 +325,7 @@ void View::paintFooter (juce::Graphics& g, const ShellLayout&)
         provenance += "  |  v" + captureVersion;
     g.setFont (monoFont (presentationContext(), typography::TextRole::captureMetadata));
     auto statusArea = upper.removeFromLeft (juce::roundToInt (upper.getWidth() * 0.55f));
-    text_style::draw (g, (state.isNotEmpty() ? state.trimEnd() + " " : juce::String()) + juce::String (seconds, 1) + " S  |  ITU-R BS.1770",
+    text_style::draw (g, (state.isNotEmpty() ? state.trimEnd() + " " : juce::String()) + hypha::display_number::fixedAscii (seconds, 1) + " s  |  ITU-R BS.1770",
                       statusArea, presentationContext(), typography::TextRole::captureMetadata,
                       juce::Justification::centredLeft);
     text_style::draw (g, provenance, upper, presentationContext(),
@@ -255,10 +348,10 @@ void View::paintTime (juce::Graphics& g, juce::Rectangle<int> area)
     area.reduce (main_frame::inset(), main_frame::inset()); // the page's main window, in its frame
     timeHistoryArea = showRunSummary && target() == ObservationTarget::absolute ? juce::Rectangle<int>() : area;
     if (showRunSummary && target() == ObservationTarget::absolute)
-        run_summary::paint (g, area, runSummary,
+        run_summary::paint (g, area, run_summary::withRunExtras (runSummary, frameAvailable ? &observatoryFrame.meter : nullptr),
                             frameAvailable ? observatoryFrame.meter.sample_rate : 0.0,
                             presentationContext(),
-                            frameAvailable ? &observatoryFrame.meter : nullptr, true);
+                            frameAvailable ? &observatoryFrame.meter : nullptr, true, &readoutReasons);
     else
         time_snapshot::paint (g, area, timePresentation, selectedScaleMode,
                               presentationContext(), historyRequest().label);

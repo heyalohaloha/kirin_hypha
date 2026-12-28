@@ -1,3 +1,4 @@
+#include <memory>
 #include "SurroundObservatoryContractTest.h"
 
 #include "../src/HyphaObservatoryView.h"
@@ -90,7 +91,8 @@ int differentPixels (const juce::Image& a, const juce::Image& b)
 void verifySurroundObservatoryContract()
 {
     const auto frame = surroundFrame();
-    observatory::View surround (observatory::Role::post);
+    const std::unique_ptr<observatory::View> surroundHeap (new observatory::View(observatory::Role::post));
+    auto& surround = *surroundHeap;
     surround.setSize (600, 400);
     surround.setObservatoryFrame (frame, true);
     surround.setSurroundMeasurementOnly (true);
@@ -99,11 +101,12 @@ void verifySurroundObservatoryContract()
     bypassed.signal_state = KIRIN_SIGNAL_STATE_BYPASSED;
     surround.setObservatoryFrame (bypassed, true);
     KIRIN_SURROUND_REQUIRE (surround.footerStatusForTest() == "BYPASSED");
-    observatory::View waiting (observatory::Role::post);
+    const std::unique_ptr<observatory::View> waitingHeap (new observatory::View(observatory::Role::post));
+    auto& waiting = *waitingHeap;
     waiting.setSurroundMeasurementOnly (true);
     KIRIN_SURROUND_REQUIRE (waiting.footerStatusForTest() == "WAITING");
     surround.setMeasurementFormatHeld (true);
-    KIRIN_SURROUND_REQUIRE (surround.footerStatusForTest() == "FORMAT HELD / STOP KEEP");
+    KIRIN_SURROUND_REQUIRE (surround.footerStatusForTest() == "FORMAT HELD / STOP RECORD");
     surround.setMeasurementFormatHeld (false);
     surround.setObservatoryFrame (frame, true);
     KIRIN_SURROUND_REQUIRE (surround.surroundMeasurementOnlyForTest());
@@ -123,7 +126,8 @@ void verifySurroundObservatoryContract()
 
     auto stereoFrame = frame;
     stereoFrame.meter.channels = 2;
-    observatory::View stereo (observatory::Role::post);
+    const std::unique_ptr<observatory::View> stereoHeap (new observatory::View(observatory::Role::post));
+    auto& stereo = *stereoHeap;
     stereo.setSize (600, 400);
     stereo.setObservatoryFrame (stereoFrame, true);
     KIRIN_SURROUND_REQUIRE (
@@ -131,8 +135,10 @@ void verifySurroundObservatoryContract()
 
     for (const auto preset : observatory::sizePresets)
     {
-        observatory::View first (observatory::Role::post);
-        observatory::View second (observatory::Role::post);
+        const std::unique_ptr<observatory::View> firstHeap (new observatory::View(observatory::Role::post));
+        auto& first = *firstHeap;
+        const std::unique_ptr<observatory::View> secondHeap (new observatory::View(observatory::Role::post));
+        auto& second = *secondHeap;
         first.setSize (preset.width, preset.height);
         second.setSize (preset.width, preset.height);
         first.setSurroundMeasurementOnly (true);

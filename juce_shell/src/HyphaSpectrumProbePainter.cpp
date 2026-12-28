@@ -1,6 +1,10 @@
+#include "HyphaSpectrumWeakBands.h"
+#include "HyphaDisplayNumber.h"
+#include "HyphaDisplayDecimal.h"
 #include "HyphaSpectrumProbePainter.h"
 
 #include "HyphaSpectrumGeometry.h"
+#include "HyphaSpectrumProbeSupport.h"
 #include "HyphaSpectrumUiContract.h"
 #include "HyphaTheme.h"
 #include "HyphaTextStyle.h"
@@ -33,25 +37,25 @@ void paintProbe (juce::Graphics& g,
     const size_t lower = static_cast<size_t> (std::floor (bandPosition));
     const size_t upper = std::min (
         lower + 1u, static_cast<size_t> (KIRIN_SPECTRUM_BAND_COUNT - 1u));
-    const float blend = bandPosition - (float) lower;
+    const float blend = spectrum_geometry::effectiveProbeBlend (bandPosition - (float) lower);
     const float preDbfs = juce::jmap (
         blend, state.readoutPre[lower], state.readoutPre[upper]);
     const float postDbfs = juce::jmap (
         blend, state.readoutPost[lower], state.readoutPost[upper]);
     const float deltaDb = juce::jmap (
         blend, state.readoutDelta[lower], state.readoutDelta[upper]);
-    const bool deltaValid = state.readoutDeltaValid[lower] != 0u
-        && (upper == lower || blend < 0.0001f
-            || state.readoutDeltaValid[upper] != 0u);
+    // Use the same frozen numeric frame as the displayed readout. Do not consult
+    // the newest live snapshot while the readout is held. The number and the dot follow the line:
+    // a band whose line is cut reads "—".
+    const auto told = spectrum_painter::toldBands (state.readoutPre, state.readoutPost,
+        state.readoutDeltaValid, state.shapeObservation, state.readoutDeltaValid);
+    const bool deltaValid = spectrum_probe::numericAvailable (lower, upper, blend,
+        [&] (size_t bin) { return told[bin] != 0u && std::isfinite (state.readoutDelta[bin]); });
     const float pointY = state.absoluteObservation
         ? spectrum_painter::yForMagnitude (juce::jmap (blend, state.post[lower], state.post[upper])
             + spectrum_display::tiltAt (lower, minimumHz, maximumHz, state.settings.tiltDb()), plot, state.settings.rangeDb())
         : spectrum_geometry::yForDeltaDb (deltaDb, plot);
 
-    g.setColour (COL_NORMAL.withAlpha (focusLocked ? 0.48f : 0.30f));
-    g.drawLine (hoverX, plot.getY(), hoverX, plot.getBottom(),
-                ui_contract::spectrumStrokeScale (scale)
-                    * ui_contract::spectrumHoverLineWidth);
     const auto pointColour = state.absoluteObservation
         ? COL_SPECTRUM_POST : COL_SPECTRUM_DELTA;
     if (! state.midSideObservation && (state.absoluteObservation || deltaValid))
@@ -66,8 +70,13 @@ void paintProbe (juce::Graphics& g,
     }
 
     const auto readout = state.midSideObservation
-        ? spectrum_geometry::midSideReadoutBoundsFor (outerPlot, scale, expanded)
-        : spectrum_geometry::readoutBoundsFor (outerPlot, scale, expanded, focusLocked);
+        ? spectrum_geometry::midSideReadoutBoundsFor (outerPlot, scale, expanded, state.absoluteObservation)
+        : spectrum_geometry::readoutBoundsFor (outerPlot, scale, expanded, focusLocked, state.absoluteObservation);
+    g.setColour (COL_NORMAL.withAlpha (focusLocked ? 0.48f : 0.30f));
+    // 図の一番上の行（凡例と 0 dBFS）は線で横切らない。
+    g.drawLine (hoverX, juce::jmax (plot.getY(), spectrum_geometry::viewOnly (scale) ? plot.getY() : readout.getY()), hoverX, plot.getBottom(),
+                ui_contract::spectrumStrokeScale (scale)
+                    * ui_contract::spectrumHoverLineWidth);
     g.setColour (BG.brighter (0.10f).withAlpha (0.96f));
     g.fillRoundedRectangle (readout, scaled (ui_contract::spectrumHoverReadoutRadius));
     g.setColour (pointColour.withAlpha (0.38f));
@@ -76,11 +85,17 @@ void paintProbe (juce::Graphics& g,
 
     const float frequency = spectrum_geometry::frequencyForProbeNormalisedX (
         effectiveNormalisedX, minimumHz, maximumHz);
-    const auto deltaText = deltaValid
-        ? juce::String (deltaDb >= 0.0f ? "+" : "") + juce::String (deltaDb, 1)
+    const auto deltaRounded = display_decimal::roundedFloat (deltaDb, 1);
+    const auto deltaText = deltaValid && std::isfinite (deltaRounded)
+        ? juce::String (deltaRounded >= 0.0 ? "+" : "") + hypha::display_number::fixedAscii (deltaRounded, 1) + " dB"
         : juce::String (juce::CharPointer_UTF8 ("—"));
     const juce::String deltaLabel = state.shapeObservation ? "S" :
         juce::String (juce::CharPointer_UTF8 ("Δ"));
+    // 無音（測定の床 −144 dB）は数を出さない。
+    const auto levelText = [] (float dbfs) {
+        return std::isfinite (dbfs) && dbfs > -143.95f
+            ? hypha::display_number::fixedAscii (display_decimal::roundedFloat (dbfs, 1), 1)
+            : juce::String (juce::CharPointer_UTF8 ("—")); };
     const int textY = juce::roundToInt (readout.getY());
     g.setFont (monoFont (state.presentation, typography::TextRole::readout,
                          typography::Composition::visualization));
@@ -98,10 +113,10 @@ void paintProbe (juce::Graphics& g,
         drawText (frequencyAndNoteText (frequency, state.snapshot.approximate_below_hz),
                   COL_NORMAL.withAlpha (0.94f), 6, expanded ? 66 : 62,
                   juce::Justification::centredLeft);
-        drawText ("M " + juce::String (preDbfs, 1), COL_SPECTRUM_MID.withAlpha (0.98f),
+        drawText ("M " + levelText (preDbfs), COL_SPECTRUM_MID.withAlpha (0.98f),
                   72, expanded ? 84 : 72,
                   juce::Justification::centredRight);
-        drawText ("S " + juce::String (postDbfs, 1), COL_SPECTRUM_SIDE.withAlpha (0.98f),
+        drawText ("S " + levelText (postDbfs) + (expanded ? " dBFS" : " dB"), COL_SPECTRUM_SIDE.withAlpha (0.98f),
                   expanded ? 158 : 148, expanded ? 84 : 70,
                   juce::Justification::centredRight);
         if (focusLocked)
@@ -123,11 +138,11 @@ void paintProbe (juce::Graphics& g,
                   expanded ? ui_contract::spectrumExpandedFrequencyWidth
                            : ui_contract::spectrumHoverFrequencyWidth,
                   juce::Justification::centredLeft);
-        drawText ((expanded ? "POST " : "") + juce::String (postDbfs, 1),
+        drawText ((expanded ? "POST " : "") + levelText (postDbfs) + (expanded ? " dBFS" : " dB"),
                   COL_NORMAL.withAlpha (0.98f),
                   expanded ? ui_contract::spectrumExpandedPostX
                            : ui_contract::spectrumHoverDeltaX,
-                  expanded ? ui_contract::spectrumExpandedPostWidth
+                  expanded ? ui_contract::spectrumExpandedPostWidth + ui_contract::spectrumExpandedDeltaWidth
                            : ui_contract::spectrumHoverDeltaWidth,
                   juce::Justification::centredRight);
         if (focusLocked)
@@ -148,12 +163,12 @@ void paintProbe (juce::Graphics& g,
                   ui_contract::spectrumExpandedFrequencyX,
                   ui_contract::spectrumExpandedFrequencyWidth,
                   juce::Justification::centredLeft);
-        drawText ("PRE " + juce::String (preDbfs, 1),
+        drawText ("PRE " + levelText (preDbfs),
                   COL_SPECTRUM_PRE.withAlpha (0.98f),
                   ui_contract::spectrumExpandedPreX,
                   ui_contract::spectrumExpandedPreWidth,
                   juce::Justification::centredRight);
-        drawText ("POST " + juce::String (postDbfs, 1),
+        drawText ("POST " + levelText (postDbfs),
                   COL_NORMAL.withAlpha (0.98f),
                   ui_contract::spectrumExpandedPostX,
                   ui_contract::spectrumExpandedPostWidth,

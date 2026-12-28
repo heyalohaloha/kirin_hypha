@@ -23,19 +23,21 @@ inline void verifyJapaneseSentences()
     { return i18n::translate (english, i18n::Language::japanese); };
     using Metric = level_metrics::Metric;
     const juce::String notes[] {
-        "Latest Session input coverage is not confirmed; MAX TP is a confirmed lower bound and PLR is unavailable.",
-        "Session values cover processed audio. The final analysis chunk is pending; MAX TP is a confirmed lower bound and PLR is unavailable."
+        // The notes View::sessionSummaryScope gives since v24 (B-11576); both are whole catalog entries.
+        "Session result pending. MAX TP is a lower bound.",
+        "I and LRA so far. MAX TP is a lower bound."
     };
     for (const auto* side : { "PRE. ", "POST. ", "POST minus PRE. " })
         for (const auto metric : { Metric::integrated, Metric::maximumTruePeak, Metric::loudnessRange, Metric::plr })
         {
-            const juce::String help (level_metrics::scopeHelp (metric));
+            const auto help = juce::String::fromUTF8 (level_metrics::scopeHelp (metric)); // MAX TP's help holds a non-ASCII ≥
             for (const auto& note : notes)
             {
                 const auto shown = japanese (side + help + " " + note);
-                require (shown == japanese (side + help) + japanese (note),
-                         "the value help and the Session note each read in Japanese");
-                require (! shown.contains (help.substring (0, 12)) && ! shown.contains ("Session values"),
+                const auto helpJa = japanese (side + help), noteJa = japanese (note);
+                require (helpJa.isNotEmpty() && noteJa != note && shown == helpJa + noteJa,
+                         "the exact metric help and the separately catalogued Session note both appear");
+                require (! shown.contains (help.substring (0, 12)) && ! shown.contains ("MAX TP is a lower"),
                          "no English sentence is left inside the Japanese help");
             }
         }

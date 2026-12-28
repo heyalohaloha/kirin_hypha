@@ -78,7 +78,7 @@ RT safety を壊すのか、製品保証だけが変わるのかが分かる。*
 | interleave scratch | 「processBlock が allocate しないように事前確保（RT-safe）」。`max(declared block, 262144)` | **ホスト宣言分 = 現行方式の working set + RT headroom（§5.1）。<br>262,144 への上乗せ = product guarantee** |
 | Watch ring | 「One Watch lane only has to retain one complete host callback」 | **burst absorption（1 callback）。<br>その 1 callback が 262,144 であること = product guarantee** |
 | Record burst ×3 | 「Maximum number of complete Record callbacks that may remain unconsumed」 | **burst absorption（3 callback）。<br>「3 つまで」の公表契約 = product guarantee** |
-| raw pre-roll 1 秒 | 「bounded Keep notification/ACK handoff をカバーする。Watch metrics から Record データを導出しないため」 | **product guarantee**（用途が明示されている） |
+| raw pre-roll 1 秒 | 「bounded Record notification/ACK handoff をカバーする。Watch metrics から Record データを導出しないため」 | **product guarantee**（用途が明示されている） |
 
 module doc（`ingest_contract.rs:1-7`）が契約を明言している。
 
@@ -269,7 +269,7 @@ bytes 一定になるようチャンネル数で割る案は、メモリは一�
 
 §6 (a) 6 / 7 の最優先項目を追った。
 
-`ingest_contract.rs` は `49e6118 [B-409] Make Keep generations sample-exact and monotonic`
+`ingest_contract.rs` は `49e6118 [B-409] Make Record generations sample-exact and monotonic`
 （2026-07-16）で**完成した形で導入されている**。導入時点で既に
 
 - `CAPTURE_GENERATION_RSS_BUDGET_BYTES = 384 * 1024 * 1024`

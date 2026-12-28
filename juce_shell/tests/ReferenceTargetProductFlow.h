@@ -21,7 +21,7 @@ template <auto Timeline, auto Deadline, auto Refresh> struct HoldAccess
         editor.*Timeline = std::move (timeline);
         editor.*Deadline = juce::Time::getMillisecondCounterHiRes() + 3000;
     }
-    friend void refresh (KirinHyphaEditor& editor, HoldTag) { (editor.*Refresh) ({}, false); }
+    friend void refresh (KirinHyphaEditor& editor, HoldTag) { (editor.*Refresh) ({}, false, -1); }
 };
 template struct HoldAccess<&KirinHyphaEditor::referenceSwitchTimeline, &KirinHyphaEditor::referenceSwitchHoldUntilMs,
                           &KirinHyphaEditor::refreshReferenceAudition>;
@@ -48,7 +48,17 @@ public:
             std::cerr << "Target stage " << stage << " / license " << processor.licenseIsOs()
                 << " / A frames " << (runtime.visualTimeline && runtime.visualTimeline->aKirin ? runtime.visualTimeline->aKirin->frames : 0)
                 << " / Check " << runtime.checkReady << " / MATCH blocks " << processor.referenceWindowLoudness (2).neededBlocks
-                << " / editor visible " << (editor && editor->isVisible()) << '\n';
+                << " / editor visible " << (editor && editor->isVisible());
+            if (auto* panel = editor ? findPanel (*editor) : nullptr)
+            {
+                const auto& shown = panel->state();
+                std::cerr << " / panel slot " << shown.comparisonSlot
+                    << " / panel A frames " << (shown.aKirin ? shown.aKirin->frames : 0);
+                if (auto* bar = panel->findChildWithID ("reference-targets"))
+                    if (auto* make = bar->findChildWithID ("reference-make-target"))
+                        std::cerr << " / make visible " << make->isVisible() << " / enabled " << make->isEnabled();
+            }
+            std::cerr << '\n';
             require (false, "target product makes progress");
         }
         if (! editor)
@@ -56,8 +66,11 @@ public:
             processor.setObservatoryDomainPreference (static_cast<uint8_t> (hypha::observatory::Domain::reference));
             editor.reset (processor.createEditorIfNeeded());
             require (editor != nullptr, "target product creates the shipping editor");
-            editor->setVisible (true);
             editor->setSize (900, 600);
+            // The saved REFERENCE view authorizes media only on a real host surface.
+            editor->addToDesktop (juce::ComponentPeer::windowIsTemporary);
+            editor->setVisible (true);
+            require (editor->getPeer() != nullptr && editor->isShowing(), "target product has a native Reference surface");
         }
         auto* panel = findPanel (*editor);
         if (! panel || ! panel->isVisible()) return false;
@@ -73,6 +86,12 @@ public:
                 windowChosen = true;
             }
             if (! runtime.visualTimeline || ! runtime.visualTimeline->aKirin || runtime.visualTimeline->aKirin->frames < 30) return false;
+            // This fixture already observed the actual producer threshold. Pull it through the
+            // shipping refresh path on this GUI tick rather than waiting on two timers in phase.
+            // The button still must enable through the real panel, never from a test setter.
+            auto* shipping = dynamic_cast<KirinHyphaEditor*> (editor.get());
+            require (shipping != nullptr, "initial target test uses the shipping editor");
+            hypha::tests::target_editor::refresh (*shipping, {});
             auto* bar = panel->findChildWithID ("reference-targets");
             require (bar && bar->isVisible(), "licensed owner can reach target controls before registration");
             auto* details = dynamic_cast<juce::Button*> (bar->findChildWithID ("reference-target-details"));
@@ -129,15 +148,15 @@ public:
             const auto targets = processor.referenceTargetSnapshot();
             require (targets.collection.selected == selected, "file measurement preserves the selected B target");
             if (targets.measuring) return false;
-            require (targets.collection.items.size() == 16 && targets.issue == "5 NOT ADDED: 16 TARGETS MAX / REMOVE ONE TO MAKE ROOM",
-                     "the real REF drop fills the fifteen remaining slots and says how many files were not added");
+            require (targets.collection.items.size() == 16 && targets.waiting == 5 && targets.issue == "5 QUEUED / REMOVE A TARGET TO CONTINUE",
+                     "the real REF drop fills the fifteen remaining slots and queues the five remaining files");
             auto legacyProject = juce::AudioProcessor::getXmlFromBinary (saved.getData(), static_cast<int> (saved.getSize()));
             require (legacyProject && legacyProject->getChildByName ("ReferenceChoices"), "project contains Reference choices");
             legacyProject->getChildByName ("ReferenceChoices")->setAttribute ("viewed_slot", 2);
             juce::MemoryBlock legacyData; juce::AudioProcessor::copyXmlToBinary (*legacyProject, legacyData);
             processor.setStateInformation (legacyData.getData(), static_cast<int> (legacyData.getSize()));
             const auto round = processor.referenceTargetSnapshot();
-            require (round.collection.items.size() == 1 && round.collection.selected == selected
+            require (round.waiting == 0 && round.collection.items.size() == 1 && round.collection.selected == selected
                 && ! processor.referenceAuditionSnapshot().bSelected, "processor state round trip retains facts and never starts playback");
             require (processor.selectReferenceVisualSlot (3), "the old C target remains available on B after restore");
             auto* shipping = dynamic_cast<KirinHyphaEditor*> (editor.get());
@@ -262,8 +281,9 @@ public:
             auto* shipping = dynamic_cast<KirinHyphaEditor*> (editor.get());
             require (shipping != nullptr, "the recovery uses the shipping editor");
             hypha::tests::target_editor::refresh (*shipping, {});
-            require (panel->statusTextLayout (panel->footerStatusStrip().getLocalBounds()).line.text == "FILE UNREADABLE",
-                     "the compact product initially shows the failed drop");
+            const auto targetFailure = panel->statusTextLayout (panel->footerStatusStrip().getLocalBounds()).line.text;
+            require (targetFailure.startsWith ("FILE UNREADABLE") && targetFailure.contains ("Try another WAV or AIFF"),
+                     "the compact product keeps the actual failed drop and a concrete next file");
             require (processor.selectReferenceVisualSlot (2) && processor.selectReferenceC()
                 && processor.referenceAuditionSnapshot().pendingAudition.waiting(),
                      "the real C button queues a stopped audition");

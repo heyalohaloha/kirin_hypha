@@ -1,3 +1,4 @@
+#include <memory>
 #include "TimeSnapshotContractTest.h"
 #include "TimeComparisonLifetimeContractTest.h"
 #include "SessionCoverageContractTest.h"
@@ -193,6 +194,10 @@ void verifyRawCurrentAndLifetime()
 
 void verifyAxisGapsAndRetirement()
 {
+    require (time_snapshot::rangeIndex (Metric::plr) >= 5u
+             && time_snapshot::rangeIndex (Metric::psr) == 4u
+             && time_snapshot::rangeIndex (Metric::correlation) == 3u,
+             "current PLR never resolves to PSR history");
     auto data = packet();
     Presentation accepted;
     require (accepted.apply (data, history (480'000), history (470'400), 1'000, 1'000, true),
@@ -256,7 +261,8 @@ void verifyAxisGapsAndRetirement()
 
 void verifyViewComparisonRetirement()
 {
-    observatory::View view (observatory::Role::post);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+    auto& view = *viewHeap;
     view.setSize (375, 250);
     view.setDomain (observatory::Domain::time);
     const auto data = packet();
@@ -283,14 +289,20 @@ void verifyViewComparisonRetirement()
              "changed comparison identity retires only delta PSR and keeps absolute POST main");
 }
 
+#include "TimeSnapshotLateFormatTest.h"
+#include "TimeSnapshotPartialReading.h"
+
 void verifyFailureReasons()
 {
-    struct Case { uint8_t reason; const char* english; const char* japanese; };
+    struct Case { uint8_t reason; const char* english; const char* japanese; std::uint8_t cycle = 0; };
     const Case cases[] {
-        { KIRIN_TIME_REASON_WAITING, "Waiting for corresponding PRE observation", u8"同じ時刻のPREの計測値を待っています" },
-        { KIRIN_TIME_REASON_STOPPED, "PRE observation stopped; history held", u8"PREの計測が停止・履歴を保持" },
-        { KIRIN_TIME_REASON_INCOMPATIBLE, "PRE and POST observations are incompatible", u8"PREとPOSTの計測値は比較できません" },
-        { KIRIN_TIME_REASON_MISSING, "PRE observation unavailable", u8"PREの計測値を取得できません" },
+        { KIRIN_TIME_REASON_WAITING, "Waiting for corresponding PRE observation", u8"同じ時刻のPREの測定値を待っています" },
+        { KIRIN_TIME_REASON_STOPPED, "PRE observation stopped; history held", u8"PREの測定停止（履歴を保持）" },
+        { KIRIN_TIME_REASON_INCOMPATIBLE, "PRE and POST observations are incompatible", u8"PREとPOSTの測定値は比較できません" },
+        { KIRIN_TIME_REASON_MISSING, "No PRE data. Check PRE", u8"PREの値なし。PREを確認" },
+        { KIRIN_TIME_REASON_CLOCK_UNVERIFIED, "Clocks not matched yet. Stop and play again", u8"時刻が未確認です。停止してもう一度再生します", 2 },
+        { KIRIN_TIME_REASON_CLOCK_UNVERIFIED, "Clocks not matched yet. Compared from next lap", u8"時刻が未確認です。次の周で比較します", 1 },
+        { KIRIN_TIME_REASON_CLOCK_UNVERIFIED, "Clocks not matched. Next lap or replay compares", u8"時刻が未確認です。次の周か再生し直しで比較します", 0 },
     };
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
@@ -301,11 +313,11 @@ void verifyFailureReasons()
             data.psr.current.state = KIRIN_TIME_CURRENT_WAITING;
             data.psr.current.finite_mask = 0;
             data.psr.reason = value.reason;
-            observatory::View view (observatory::Role::post);
-            view.setSize (450, 300);
-            view.setDomain (observatory::Domain::time);
+            const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+            auto& view = *viewHeap;
+            view.setSize (450, 300); view.setDomain (observatory::Domain::time);
             applyDisplayFacts (view, data);
-            require (view.setTimeSnapshot (data, history (480'000), history (470'400), 1'000, 1'000, true),
+            require (view.setTimeSnapshot (data, history (480'000), history (470'400), 1'000, 1'000, true, value.cycle),
                      "adopt comparison reason without replacing main POST");
             require (time_snapshot::currentReason (view.acceptedTimePresentation().psr()) == value.english,
                      "distinct PRE waiting, stopped, incompatible and missing facts");
@@ -317,6 +329,8 @@ void verifyFailureReasons()
                 language == i18n::Language::english ? value.english : value.japanese);
             require (hasText (log, expected), "actual reason remains distinct in JA and EN output");
         }
+        verifyPartialReading (language);
+        verifyStoppedWithoutHistory (language);
     }
 }
 
@@ -329,7 +343,8 @@ void verifyNativePaintAndCapture()
         i18n::ScopedLanguage scoped (language);
         for (const auto& preset : observatory::sizePresets)
         {
-            observatory::View view (observatory::Role::post);
+            const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+            auto& view = *viewHeap;
             view.setSize (preset.width, preset.height);
             view.setDomain (observatory::Domain::time);
             auto data = packet();
@@ -345,15 +360,18 @@ void verifyNativePaintAndCapture()
             text_style::ShownTextLog log;
             juce::Graphics graphics (image);
             view.paintEntireComponent (graphics, true);
-            require (hasText (log, "PLR 12.0 dB") || ! showPsr,
+            // TIME の画面は PLR を出さない（LEVEL が出す）。どちらの値に従うかは値の層で確かめる。
+            require ((time_snapshot::currentText (view.acceptedTimePresentation().main(), Metric::plr) == "12.0"
+                         && ! hasText (log, "PLR 99.0 dB")) || ! showPsr,
                      "PLR follows main POST, never independent PSR's PLR 99");
-            require (hasText (log, juce::String::fromUTF8 ("PSR Δ −3.3 dB")) == showPsr,
-                     "PSR is visible from 125 percent and absent at 100 percent");
+            require (hasText (log, juce::String::fromUTF8 ("PSR Δ −3.3 dB")) == showPsr, "PSR is visible from 125 percent and absent at 100 percent");
             const auto context = presentation::forEditor (preset.width, preset.height);
             const auto actual = view.timeHistoryBounds();
-            require (! actual.isEmpty(), "native View reports its actual painted TIME bounds");
             const auto layout = time_snapshot::geometry (actual, context, showPsr);
-            require (actual.contains (layout.mainReadout) && actual.contains (layout.mainAxis)
+            // The True Peak of a finished song runs along the top of the plot: the units stay out of its way.
+            for (int text = 0; text < log.texts().size(); ++text)
+                require ((log.texts()[text] != "LUFS" && log.texts()[text] != "dBTP") || ! layout.mainPlot.withBottom (layout.mainPlot.getCentreY()).contains (log.areas()[static_cast<std::size_t> (text)].getCentre()), "TIME names its units at the foot of the plot");
+            require (! actual.isEmpty() && actual.contains (layout.mainReadout) && actual.contains (layout.mainAxis)
                 && ! layout.mainReadout.intersects (layout.mainFacts),
                 "main readout, facts and axis fit the actual View area without overlap");
             if (showPsr)
@@ -387,22 +405,22 @@ void verifyNativePaintAndCapture()
                 require (language == i18n::Language::english
                     ? scope.contains ("processed Session prefix") && scope.contains ("completed 100 ms point")
                         && scope.contains ("LEVEL: latest Session") && scope.contains ("PSR is independent")
-                    : scope.contains (juce::String::fromUTF8 (u8"完了した100 ms時点までの処理済みSession"))
-                        && scope.contains (juce::String::fromUTF8 (u8"LEVELは最新のSession"))
-                        && scope.contains (juce::String::fromUTF8 (u8"PSRは独立")),
+                    : scope.contains (juce::String::fromUTF8 (u8"TIMEのPLRは処理済み100 ms刻みのSession値"))
+                        && scope.contains (juce::String::fromUTF8 (u8"LEVELは最新Session値"))
+                        && scope.contains (juce::String::fromUTF8 (u8"PSRは別計算")),
                     "localized concise help preserves completed-point prefix and independent Session/PSR scopes");
             }
             if (showPsr) require (language == i18n::Language::english
-                ? help.contains ("400 ms sample peak minus 3 s loudness") && help.contains ("independently compares")
-                : help.contains (juce::String::fromUTF8 (u8"400 msのSample Peak"))
-                    && help.contains (juce::String::fromUTF8 ("全体表示とは独立")),
+                ? help.contains ("the highest True Peak minus LUFS-S, both over the same 3 seconds") && help.contains ("independently compares")
+                : help.contains (juce::String::fromUTF8 (u8"同じ3秒の最大True Peak − LUFS-S"))
+                    && help.contains (juce::String::fromUTF8 (u8"全体表示とは別の値です。"))
+                    && help.contains (juce::String::fromUTF8 (u8"比較を待つ間の値をPOSTに置き換えません。")),
                 "formula and independent scope live in localized help");
-            require (! hasText (log, "PSR = 400 ms sample peak minus 3 s loudness"),
+            require (! hasText (log, "PSR is the highest True Peak minus LUFS-S, both over the same 3 seconds"),
                      "formula cannot consume the primary value row");
             if (output.isNotEmpty())
             {
-                auto dir = juce::File (output);
-                require (dir.createDirectory().wasOk(), "create isolated native image output");
+                const juce::File dir (output); require (dir.createDirectory().wasOk(), "create isolated native image output");
                 const auto name = "time-" + juce::String (preset.width) + "-"
                     + (language == i18n::Language::japanese ? "ja" : "en") + ".png";
                 auto stream = dir.getChildFile (name).createOutputStream();
@@ -473,6 +491,7 @@ void verifyTimeSnapshotContract()
     verifyTimeComparisonLifetimeContract (packet(), history (480'000), history (470'400));
     verifyAxisGapsAndRetirement();
     verifyViewComparisonRetirement();
+    verifyLateTimePacketAfterHostFormatChange();
     verifyTimeSnapshotMainTargetContract (packet(), history (480'000), history (470'400));
     verifyTimeSnapshotInputContract (packet(), history (480'000), history (470'400));
     verifyNativePaintAndCapture();

@@ -171,7 +171,7 @@ Reference通常比較とReference Blindは、それぞれの状態機械につ�
 | CS5 復旧 | Pause、offline終了、bypass解除、失敗復旧、欠損音源復活、OS再起動、Library再配信 | 明示操作なしの比較コピーへの切替0。古い準備と開始要求の再実行0。実適用済み減衰の復帰待ちを消さない |
 | CS6 再起動 | Editor再表示、project reopen、動作中restore、processor再生成 | 保存対象は維持し、再生許可を復元しない。必要な復帰待ちを消さない |
 | CS7 実時間出力 | 両Blindの一時減衰と通常復帰、通常ReferenceのA復帰 | 実適用の量と復帰表示が一致。古いreceipt、callback不在で通常復帰済みとしない |
-| CS8 境界と共存 | 複数POST、両Blind排他、Keep、Capture保存中に上記を実行 | 一方の旧要求が他方へ作用しない。音声復帰は保存やdecodeを待たない。追加RT alloc/lock/I/O 0 |
+| CS8 境界と共存 | 複数POST、両Blind排他、Capture保存中に上記を実行 | 一方の旧要求が他方へ作用しない。音声復帰は保存やdecodeを待たない。追加RT alloc/lock/I/O 0 |
 
 CS1〜CS8をReference通常比較、Reference Blind、Local Blindへ適用する。
 対象に存在しない状態は理由付きN/Aとし、他方の試験結果を代用しない。

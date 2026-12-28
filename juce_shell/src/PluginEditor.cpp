@@ -1,9 +1,12 @@
 #include "BinaryData.h"
+#include "HyphaKeptArt.h"
 #include "HyphaPairLabels.h"
 #include "PluginEditor.h"
+#include "HyphaFaultTriggers.h"
 #include "HyphaRecordBindingNotice.h"
 #include "HyphaKeyLight.h"
 #include "HyphaTextStyle.h"
+#include "measure/ScreenReaderActive.h"
 #if ! KIRIN_HYPHA_PRE_DISPLAY
  #include "HyphaAttackUiContract.h"
 #endif
@@ -16,27 +19,27 @@ using hypha::COL_SPECTRUM_DELTA;
 namespace
 {
     namespace ui = hypha::ui_contract;
-    const auto& meterArtwork()
+    std::shared_ptr<const hypha::metric_face::MetricChassisPair> meterArtwork()
     {
         using namespace BinaryData;
-        static const auto artwork = std::make_shared<const hypha::metric_face::MetricChassisPair> (
-            hypha::metric_face::MetricChassisPair {
+        return hypha::kept_art::Store::get<hypha::metric_face::MetricChassisPair> (
+            hypha::kept_art::Item::metricChassis, [] { return hypha::metric_face::MetricChassisPair {
                 { juce::ImageFileFormat::loadFrom (hybrid_vu_chassis_single_png, static_cast<size_t> (hybrid_vu_chassis_single_pngSize)),
                   { 1531.0f, 1251.0f } }, // Centre on the full 3072 x 2048 single-dial original.
-                juce::ImageFileFormat::loadFrom (hybrid_vu_chassis_png, static_cast<size_t> (hybrid_vu_chassis_pngSize)) });
-        return artwork;
+                juce::ImageFileFormat::loadFrom (hybrid_vu_chassis_png, static_cast<size_t> (hybrid_vu_chassis_pngSize)) }; });
     }
 }
 
 KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     : juce::AudioProcessorEditor (&p), processorRef (p), isPost (p.isPostRole()),
       observatoryView (isPost ? hypha::observatory::Role::post
-                              : hypha::observatory::Role::pre, meterArtwork())
+                              : hypha::observatory::Role::pre, {}, meterArtwork)
 {
     addMouseListener (&unavailableClicks, true);
     analysisOwnerToken = processorRef.beginAnalysisUiSession();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    const bool openAttackAtLaunch = isPost
+    seenLegacyTimeRestore = processorRef.legacyTimeRestoreSerial();
+    const bool openAttackAtLaunch = hypha::analysis_navigation::drumEntryInRelease && isPost
         && juce::SystemStats::getEnvironmentVariable (
             hypha::attack_ui::activationEnvironmentVariable, {})
                .trim() == hypha::attack_ui::activationValue;
@@ -53,9 +56,8 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     // The editor's logical coordinates: the key light stands above them (HyphaKeyLight.h).
     scaleRoot.getProperties().set (hypha::key_light::rootProperty, true);
     addAndMakeVisible (scaleRoot);
-    observatorySizeIndex = juce::jmin (
-        (size_t) processorRef.spectrumSizePreference(),
-        hypha::observatory::sizePresets.size() - 1u);
+    observatorySizeIndex = juce::jmin ((size_t) processorRef.spectrumSizePreference(),
+                                       hypha::observatory::sizePresets.size() - 1u);
     observatoryDomain = hypha::observatory::domainFromState (
         isPost ? hypha::observatory::Role::post : hypha::observatory::Role::pre,
         processorRef.observatoryDomainPreference());
@@ -69,8 +71,8 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     addAndMakeVisible (resizeGrip);
     addMouseListener (this, true); // the help line follows the pointer over every child
     updateResizeLimits();
-    const auto storedEditorSize = hypha::observatory::unpackEditorSize (
-        processorRef.observatoryEditorSizePreference());
+    const auto storedSizeStamp = processorRef.observatoryEditorSizePreference();
+    const auto storedEditorSize = hypha::observatory::unpackEditorSize (storedSizeStamp);
     auto initialWidth = storedEditorSize.width;
     auto initialHeight = storedEditorSize.height;
     if (! hypha::observatory::validEditorSize (initialWidth, initialHeight))
@@ -79,20 +81,17 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
         initialWidth = fallback.width;
         initialHeight = fallback.height;
     }
-    // A saved size opens as this display allows it: a magnified one on its nearest step.
     const auto allowedInitial = sizeConstrainer.allowedSize ({ initialWidth, initialHeight });
     initialWidth = allowedInitial.width;
     initialHeight = allowedInitial.height;
+    // Clamping the presentation on open must not replace the host's saved size.
+    applyObservedEditorSize (storedSizeStamp, { initialWidth, initialHeight });
     editorSizePersistenceReady = true;
-    setSize (initialWidth, initialHeight);
     observatoryView.onBodyLayoutChanged = [this] { layoutBodyAndFeedback(); };
     observatoryView.setHybridVuOnRecordEnabled (processorRef.hybridVuOnRecordPreference());
     observatoryView.setManualHybridVuVisible (processorRef.manualHybridVuSelection());
     configureNavigationActions();
-    observatoryView.onTimeRangeChange = [this] (hypha::observatory::TimeRange range)
-    {
-        processorRef.setObservatoryTimeRangePreference (hypha::observatory::stateValue (range));
-    };
+    observatoryView.onTimeRangeChange = [this] (auto range) { chooseWatchTimeRange (range); };
     observatoryView.onSizeChange = [this] (hypha::observatory::SizePreset preset)
     {
         // A size this display cannot hold wraps to 100%.
@@ -108,7 +107,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     };
     observatoryView.onCapture = [this] { beginObservatoryCapture(); };
     observatoryView.onInformation = [this] { showInformationMenu(); };
-    observatoryView.onActionNotice = [this] (const juce::String& text) { showActionNotice (text); };
+    observatoryView.onActionNotice = [this] (const juce::String& text) { showActionNotice (text); }; observatoryView.onActionRefusal = [this] (const juce::String& text) { showActionRefusal (text); };
     observatoryView.onAutomaticNotice = [this] (const juce::String& text, bool showing) { showAutomaticNotice (text, showing); };
     configureUpdateChecking();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
@@ -118,7 +117,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     };
    #endif
     scaleRoot.addAndMakeVisible (observatoryView);
-
+    configureMeasureSavedNotice();
     scaleRoot.addAndMakeVisible (led);
     observatoryView.onLoudnessChange = [this] (bool shortTerm)
     {
@@ -127,7 +126,6 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     };
 
     scaleRoot.addAndMakeVisible (nameField);
-
     if (isPost)
     {
         nameField.setTitle ("PRE pair selection");
@@ -165,7 +163,7 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
         spectrumToggle.onClick = [this]
         {
             setAnalysisPage (analysisPage == AnalysisPage::meters
-                               ? AnalysisPage::attack : AnalysisPage::meters);
+                               ? hypha::analysis_navigation::publicPage (AnalysisPage::attack) : AnalysisPage::meters);
         };
         scaleRoot.addAndMakeVisible (spectrumToggle);
         timePageNavigation.onPageChange = [this] (AnalysisPage page) { requestTimePage (page); };
@@ -212,8 +210,11 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
         else
             showFeedbackInformationMenu();
     };
-    feedbackStrip.onAction = [this] { unpairAutomaticNotice(); };
+    feedbackStrip.onAction = [this] { handleFooterAction(); };
+    feedbackStrip.onRecovery = [this] (hypha::fault::Id id) { faultAction (id, true); };
     scaleRoot.addChildComponent (feedbackStrip);
+    signalMuteNotice.attach (*this, processorRef, isPost, observatoryView);
+    signalMuteNotice.onRefused = [this] (const juce::String& reason) { showActionRefusal (reason); };
     scaleRoot.addChildComponent (helpLineBar);
 
    #if ! KIRIN_HYPHA_PRE_DISPLAY
@@ -224,8 +225,10 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     refreshObservatory();
     // Producer JSON and meter snapshots advance at 100 ms. Spectrum raises this same timer to
     // 30 Hz only while its exact-pair exchange is active; every normal meter stays at 10 Hz.
-    startTimerHz (ui::preDisplayPresentationHz);
+    setEditorPresentationRate (ui::preDisplayPresentationHz);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (isPost && observatoryDomain == hypha::observatory::Domain::time)
+        setAnalysisPage (processorRef.timePagePreference());
     if (openAttackAtLaunch && ! processorRef.surroundMeasurementOnly())
     {
         observatorySizeIndex = ui::spectrumSizePresets.size() - 1u;
@@ -235,23 +238,19 @@ KirinHyphaEditor::KirinHyphaEditor (KirinHyphaProcessorBase& p)
     }
    #endif
 }
-
 juce::String KirinHyphaEditor::instanceId8() const
 {
     return processorRef.instanceId().substring (0, 8);
 }
-
 void KirinHyphaEditor::paint (juce::Graphics& g)
 {
     bg.draw (g, getLocalBounds()); // mycelium PNG over BG (R-12: pure chrome)
-
     g.setColour (COL_NORMAL);
     g.setFont (hypha::labelFont (hypha::presentation::forEditor (getWidth(), getHeight()),
                                  hypha::typography::TextRole::shellTitle));
     hypha::text_style::drawText (g, isPost ? ui::postTitle : ui::preTitle,
                 titleArea,
                 juce::Justification::centredLeft);
-
     // Spectrum page changes only this separator to its cool accent; meter pages keep flora.
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     g.setColour (analysisPage != AnalysisPage::meters
@@ -262,7 +261,6 @@ void KirinHyphaEditor::paint (juce::Graphics& g)
     g.fillRect ((float) ui::margin, (float) floraY,
                 (float) (getWidth() - 2 * ui::margin), 1.0f);
 }
-
 void KirinHyphaEditor::resized()
 {
     size_t nearestPreset = 0u;
@@ -275,14 +273,22 @@ void KirinHyphaEditor::resized()
     {
         editorSizeWritten = { getWidth(), getHeight() };
         processorRef.setSpectrumSizePreference ((uint8_t) nearestPreset);
+        if (hypha::observatory::validEditorSize (getWidth(), getHeight()))
+            editorSizeStoredStamp = hypha::observatory::packEditorSize (editorSizeWritten);
         if (processorRef.setObservatoryEditorSizePreference (getWidth(), getHeight()))
         {
             editorSizeStateDirty = true;
             editorSizeLastChangedAt = nowSecs();
         }
     }
-
+   #if defined (KIRIN_HYPHA_U07Q)
+    auto content = getLocalBounds();
+    auto diagnostic = content.removeFromBottom (hypha::u07q::EditorControls::height);
+    qualificationControls.setBounds (diagnostic.withTrimmedRight (hypha::EditorResizeGrip::geometryFor (getWidth(), getHeight()).side));
+    const auto viewport = hypha::observatory::displayViewport (content.getWidth(), content.getHeight());
+   #else
     const auto viewport = hypha::observatory::displayViewport (getWidth(), getHeight());
+   #endif
     scaleRoot.setTransform (juce::AffineTransform());
     scaleRoot.setBounds (0, 0, viewport.width, viewport.height);
     scaleRoot.setBufferedToImage (false);
@@ -292,7 +298,8 @@ void KirinHyphaEditor::resized()
     observatoryView.toBack();
     applyPresentationContext();
     auto connection = observatoryView.connectionBounds().reduced (4, 2);
-    led.setBounds (connection.removeFromLeft (10).withSizeKeepingCentre (7, 7));
+    // Concentric with the header's lamp socket (7.5 px in); the name keeps its place.
+    led.setBounds (connection.removeFromLeft (10).withWidth (7).withSizeKeepingCentre (7, 7));
     if (isPost)
     {
         nameField.setPrefix (getWidth() < 450 ? "" : "PAIR ");
@@ -333,7 +340,6 @@ void KirinHyphaEditor::cycleSpectrumSize()
     const auto preset = ui::spectrumSizePresets[observatorySizeIndex];
     setSize (preset.width, preset.height);
 }
-
 void KirinHyphaEditor::updateSpectrumSizeControl()
 {
     const auto preset = ui::spectrumSizePresets[observatorySizeIndex];
@@ -341,13 +347,11 @@ void KirinHyphaEditor::updateSpectrumSizeControl()
     spectrumSizeToggle.setTooltip (preset.tooltip);
 }
 #endif
-
 hypha::presentation::Context KirinHyphaEditor::logicalPresentationContext() const
 {
     const auto viewport = hypha::observatory::displayViewport (getWidth(), getHeight());
     return hypha::presentation::forEditor (viewport.width, viewport.height);
 }
-
 void KirinHyphaEditor::updateResizeLimits()
 {
     // The display containing the editor sets the steps and the
@@ -365,7 +369,7 @@ void KirinHyphaEditor::updateResizeLimits()
 }
 
 void KirinHyphaEditor::updateFeedback (
-    double now, bool keeping, const juce::String& persistentError)
+    double now, bool recordBanner, const juce::String& persistentError)
 {
     juce::String text;
 
@@ -380,31 +384,44 @@ void KirinHyphaEditor::updateFeedback (
     const bool wavWaiting = persistentError == hypha::record_ui::wavWaiting;
     if (feedbackRead && (shownNotice.isEmpty() || (wavWaiting && shownNotice == persistentError))
         && now >= toastUntil && (persistentError.isEmpty() || wavWaiting)
-        && ! keeping && ! pendingAutomaticNotices.isEmpty() && automaticNoticeMayShow())
+        && ! recordBanner && ! pendingAutomaticNotices.isEmpty() && automaticNoticeMayShow())
     {
-        toastText = pendingAutomaticNotices[0];
+        namedMatchToastScope = {}; toastText = pendingAutomaticNotices[0];
+        feedbackStrip.faults.report (hypha::fault::trigger (toastText), now);
         pendingAutomaticNotices.remove (0);
         toastUntil = now + 3.0;
         automaticPairNotice = false;
         comparisonNoticeReason = KIRIN_COMPARISON_REASON_NONE;
     }
 
+    sayNoticeAfterRefusal (now);
     // Direct user-action feedback must remain visible even while a persistent producer error is
     // present (R-28). After the three-second toast, the persistent error automatically returns;
     // the short acknowledgement is the lowest-priority informational state.
-    if (now < toastUntil && toastText.isNotEmpty())
-        text = toastText;
-    else if (persistentError.isNotEmpty())
+    if (now < toastUntil && toastText.isNotEmpty()) text = scopedMatchToastText();
+    if (text.isEmpty() && persistentError.isNotEmpty())
         text = persistentError;
-    else if (keeping)
-        text = "Keeping";
+    else if (text.isEmpty() && recordBanner)
+        text = "Now recording"; // not "Recording": a Reference check has that name (v33z285)
 
     if (now >= toastUntil)
-        toastText.clear();
+        { namedMatchToastScope = {}; toastText.clear(); }
+    const bool repairOffered = offerMissingPairRepair (text, recordBanner);
+    const bool userLine = now < toastUntil && toastText.isNotEmpty();
+    const auto direct = userLine ? hypha::fault::fromNotice (toastText) : hypha::fault::Id::none;
+    const bool suppress = repairOffered || informationBlockedByBlind()
+        || (userLine && direct == hypha::fault::Id::none);
+    const auto reported = feedbackStrip.faults.current (now, ! suppress && isVisible() && (getPeer() == nullptr || isShowing()));
+    if (reported == hypha::fault::Id::none && (direct != hypha::fault::Id::none
+            || hypha::fault::fromNotice (text) != hypha::fault::Id::none)) text.clear();
+    const auto faultId = feedbackStrip.present (reported, faultAction (reported, false), text);
+    const auto spoken = reported == hypha::fault::Id::none ? text : hypha::fault::copy (reported).full();
+    const auto previousNotice = shownNotice;
     shownNotice = text;
     feedbackRead = true;
 
-    feedbackStrip.setUnpairActionVisible (automaticPairNotice && now < toastUntil && text == toastText);
+    if (repairOffered) feedbackStrip.setRepairActionVisible();
+    else feedbackStrip.setUnpairActionVisible (automaticPairNotice && now < toastUntil && text == toastText);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     const auto slot = referenceView.state().comparisonSlot;
     const bool compactReference = isPost && referenceView.isVisible()
@@ -412,45 +429,62 @@ void KirinHyphaEditor::updateFeedback (
         && (slot == 1 || slot == 2 || slot == 3);
     observatoryView.setCompactReferenceNotices (compactReference);
    #endif
-    observatoryView.setFeedback (text);
+    const bool card = faultId != hypha::fault::Id::none; // the card above the footer says it; the footer keeps its own state
+    observatoryView.setFeedback (card && ! observatoryView.statusStripFolded() ? juce::String() : text);
     // The strip also carries the footer's short status (WAITING, BYPASSED) while nothing else shows,
     // and then the chain timing the user turned on (POST only; empty otherwise).
     const auto footerStatus = observatoryView.footerStatus();
-    auto displayText = observatoryView.feedback();
+    auto displayText = card ? text : observatoryView.feedback();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (! compactReference)
    #endif
         if (displayText.isEmpty()) displayText = footerStatus.isNotEmpty() ? footerStatus : chainFooterText;
+    // 小さい LEVEL には中央に案内を置く場所が無い。まだ測っていない間は、この帯で次の 1 手を言う。
+    if (displayText == "WAITING" && observatoryView.domain() == hypha::observatory::Domain::level)
+        displayText = "Play to see loudness, even without PRE.";
     feedbackStrip.setFeedback (displayText);
     layoutBodyAndFeedback();
+    // Speak only a new, actually displayed ordinary notice. Neither hidden Blind notices nor
+    // the continuously changing fallback status should become a spoken disclosure.
+    if (text != previousNotice && text.isNotEmpty() && (card || observatoryView.feedback() == text)
+        && isShowing() && ! informationBlockedByBlind())
+    {
+        const auto* messages = juce::MessageManager::getInstanceWithoutCreating();
+        if (messages && messages->isThisTheMessageThread()
+            && hypha::measure_face::current_item::screenReaderActive())
+            juce::AccessibilityHandler::postAnnouncement (hypha::i18n::tr (spoken),
+                juce::AccessibilityHandler::AnnouncementPriority::low);
+    }
 }
-
 void KirinHyphaEditor::layoutBodyAndFeedback()
 {
     // One parent-owned geometry boundary, also called when feedback changes the shell without
-    // changing editor size. Component::setBounds is a no-op for equal rectangles; never call
-    // parent resized() from the shell callback (it would persist size and re-enter the shell).
+    // changing editor size; never call parent resized() here (it would persist size and re-enter).
+    observatoryView.setCardReserve (feedbackStrip.faultShown() == hypha::fault::Id::none ? 0 : feedbackStrip.boundsFor (observatoryView.cardRoom()).getHeight() + 2);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (isPost)
     {
         const auto body = observatoryView.analysisBodyBounds();
         timePageNavigation.setBounds (observatoryView.timeNavigationBounds());
-        for (auto* pane : std::array<juce::Component*, 6> { &spectrumView, &perceptualView,
-                                                         &absoluteView, &attackView, &referenceView, &referenceAccessView })
+        for (auto* pane : std::array<juce::Component*, 4> { &spectrumView, &perceptualView, &absoluteView, &attackView })
             if (pane->getBounds() != body) pane->setBounds (body);
+        layoutReferenceBody (body);
     }
    #endif
-    bool shown = (observatoryView.statusStripFolded() || (automaticPairNotice && nowSecs() < toastUntil)) && feedbackStrip.text().isNotEmpty();
+    bool shown = (feedbackStrip.faultShown() != hypha::fault::Id::none || observatoryView.statusStripFolded() || feedbackStrip.repairActionVisible() || (automaticPairNotice && nowSecs() < toastUntil)) && feedbackStrip.text().isNotEmpty();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     shown = shown && ! localBlindOpen && ! liveBlindOpen;
    #endif
-    const auto stripBounds = observatoryView.statusStripBounds();
-    feedbackStrip.setBounds ((automaticPairNotice && nowSecs() < toastUntil) ? stripBounds.withTop (juce::jmin (stripBounds.getY(), stripBounds.getBottom() - 20)) : stripBounds);
-   #if ! KIRIN_HYPHA_PRE_DISPLAY
-   #endif
+    auto stripBounds = observatoryView.statusStripBounds();
+    const bool card = feedbackStrip.faultShown() != hypha::fault::Id::none; // inset like the footer, just above it
+    if (card)
+        stripBounds = observatoryView.statusStripFolded() && ! observatoryView.hybridVuVisible() ? stripBounds.reduced (4, 0)
+                    : observatoryView.cardRoom();
+    feedbackStrip.setBounds (feedbackStrip.boundsFor ((automaticPairNotice && nowSecs() < toastUntil) ? stripBounds.withTop (juce::jmin (stripBounds.getY(), stripBounds.getBottom() - 20)) : stripBounds));
     feedbackStrip.setVisible (shown);
-    // Raise the strip only when a visible body has overtaken it.
-    if (shown)
+    observatoryView.setFoldedLevelNoticeHeight (shown && observatoryView.statusStripFolded() && (card || observatoryView.feedback().isNotEmpty())
+        ? juce::jmax (0, observatoryView.bodyBounds().getBottom() - feedbackStrip.getY()) : 0); // follow the painted notice; keep LEVEL facts above it
+    if (shown) // raise the strip only when a visible body has overtaken it
     {
         const int index = scaleRoot.getIndexOfChildComponent (&feedbackStrip);
         for (int i = index + 1; i < scaleRoot.getNumChildComponents(); ++i)
@@ -461,40 +495,6 @@ void KirinHyphaEditor::layoutBodyAndFeedback()
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     placeReferenceStatus();
    #endif
+    layoutMeasureSavedNotice();
+    orderFrontOverlays();
 }
-
-#if ! KIRIN_HYPHA_PRE_DISPLAY
-// 2026-10-04（状態の表示はどの画面でも左下に）：足元の段があるとき（150% 以上）は、REF の状態の行もほかの
-// 画面と同じ足元の左（LIVE／HOLD の場所）に出し、REF の中の 1 段を図に回す。知らせ（通知・Keeping など）が出ている
-// あいだは知らせを出し、状態の行は隠すだけで図の高さは変えない。ただし承認・VERSION BLIND のボタンがあるときは、
-// どちらも隠さないよう行を REF の一番下へ戻す。足元の段が無い 100%・125% は REF の一番下。
-// 計測の更新ごとに呼ばれるので、置き場所・大きさ・見え方が変わったときだけ前に出す（描き直しは REF の setState）。
-void KirinHyphaEditor::placeReferenceStatus()
-{
-    if (! isPost) return;
-    auto& strip = referenceView.footerStatusStrip();
-    const auto footer = observatoryView.statusStripBounds();
-    const bool feedbackShown = observatoryView.feedback().isNotEmpty();
-    const bool footerMode = ! observatoryView.statusStripFolded() && ! footer.isEmpty()
-                         && ! (referenceView.state().separateComparisons && (referenceView.state().comparisonSlot == 1
-                                                                        || referenceView.state().comparisonSlot == 2))
-                         && ! (feedbackShown && referenceView.statusRowHasControls());
-    referenceView.setStatusInFooter (footerMode);
-    if (footerMode)
-    {
-        const bool moved = strip.getParentComponent() != &scaleRoot;
-        if (moved) scaleRoot.addChildComponent (strip);
-        strip.setInFooter (true);
-        const bool shown = referenceView.isVisible() && ! feedbackShown && ! referenceView.statusRowConcealed();
-        const bool changed = moved || strip.getBounds() != footer || strip.isVisible() != shown;
-        strip.setBounds (footer);
-        strip.setVisible (shown);
-        if (shown && changed) strip.toFront (false);
-    }
-    else if (strip.getParentComponent() != &referenceView)
-    {
-        referenceView.addChildComponent (strip);
-        referenceView.resized();
-    }
-}
-#endif

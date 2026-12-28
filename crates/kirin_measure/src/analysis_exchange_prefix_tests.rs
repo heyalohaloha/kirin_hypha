@@ -56,3 +56,33 @@ fn foreign_attack_header_probe_copies_bounded_bytes_at_full_tick_rate() {
         "fixed header must reduce actual transport work"
     );
 }
+
+#[test]
+fn attack_capacity_exact_and_one_byte_over_preserve_previous_bytes_on_both_transports() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("attack/pre.bin");
+    let exact = vec![0x5a; ATTACK_SNAPSHOT_MAX_BYTES as usize];
+    write(directory.path(), &path, AnalysisSlot::Attack, &exact).unwrap();
+    assert_eq!(
+        read(
+            directory.path(),
+            &path,
+            AnalysisSlot::Attack,
+            ATTACK_SNAPSHOT_MAX_BYTES
+        ),
+        Some(exact.clone())
+    );
+    let over = vec![0xa5; exact.len() + 1];
+    let err = write(directory.path(), &path, AnalysisSlot::Attack, &over).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(
+        read(
+            directory.path(),
+            &path,
+            AnalysisSlot::Attack,
+            ATTACK_SNAPSHOT_MAX_BYTES
+        ),
+        Some(exact)
+    );
+    remove(directory.path(), &path, AnalysisSlot::Attack).unwrap();
+}

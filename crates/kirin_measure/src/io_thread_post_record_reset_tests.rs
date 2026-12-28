@@ -1,4 +1,4 @@
-//! A continued Keep must accept new exact facts after an explicit meter reset.
+//! A continued Record must accept new exact facts after an explicit meter reset.
 use super::*;
 use crate::{channel_layout::ChannelLayout, MeterClockStart, MeterSession};
 use std::sync::{Arc, Mutex};
@@ -87,7 +87,7 @@ fn an_explicit_post_session_reset_refreshes_the_continuing_keeps_delta() {
     );
     assert!(
         after.lufs.is_some_and(|v| (v + 6.0206).abs() < 0.001),
-        "new Keep delta after reset: {:?}",
+        "new Record delta after reset: {:?}",
         after.lufs
     );
     let rebound = sm.record_delta_boundary(generation).unwrap();
@@ -99,7 +99,7 @@ fn an_explicit_post_session_reset_refreshes_the_continuing_keeps_delta() {
 }
 
 #[test]
-fn session_reset_cannot_bootstrap_an_unadmitted_keep() {
+fn session_reset_cannot_bootstrap_an_unadmitted_record() {
     let mut session = MeterSession::new_in_epoch(48_000, ChannelLayout::mono(), 1).unwrap();
     let sm = crate::RecordStateMachine::new();
     sm.reset_meter_session(&mut session);
@@ -122,13 +122,13 @@ fn session_reset_cannot_bootstrap_an_unadmitted_keep() {
     assert_eq!(
         sm.record_delta_boundary(generation).unwrap().span,
         after.span,
-        "a closed Keep retains its own boundary"
+        "a closed Record retains its own boundary"
     );
     sm.try_enter_record(crate::identity::License::Os).unwrap();
     let next = sm.generation();
     sm.reset_meter_session(&mut session);
     assert!(
         sm.record_delta_boundary(next).is_none(),
-        "an old Keep's boundary cannot admit its successor"
+        "an old Record's boundary cannot admit its successor"
     );
 }

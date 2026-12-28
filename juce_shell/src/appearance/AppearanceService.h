@@ -50,6 +50,7 @@ private:
     mutable std::mutex stateMutex;
     std::condition_variable wake;
     Storage storage;
+    const std::string writerKey = "appearance:" + juce::Uuid().toString().toStdString();
     std::thread worker;
     Snapshot current;
     UserActionReceipt lastUserAction;

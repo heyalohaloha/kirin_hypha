@@ -72,8 +72,8 @@ test('preference acknowledgement waits for persisted worker result and manual av
   assert.match(refresh, /showToast \("Update check setting changed in another Hypha window"\)/);
   assert.match(refresh, /! state\.preferenceSaved \|\| state\.preferenceValue != requestedUpdatePreference/);
   assert.doesNotMatch(refresh, /state\.enabled != requestedUpdatePreference/);
-  assert.match(refresh, /showToast \("Update check preference could not be saved"\)/);
-  assert.match(refresh, /if \(state\.status == hypha::update::Status::available\)\s*updateChecker->claimNotification\(\);\s*showToast \(updateResultToast \(state\)\)/);
+  assert.match(refresh, /showRefusal \("Update check preference could not be saved"\)/);
+  assert.match(refresh, /if \(state\.status == hypha::update::Status::available\)\s*updateChecker->claimNotification\(\);\s*if \(state\.status != hypha::update::Status::failed\) feedbackStrip\.faults\.resolved \(hypha::fault::Id::update\);\s*showToast \(updateResultToast \(state\)\)/);
   const action = method('handleUpdateCheckMenu');
   assert.match(action, /updatePreferenceToken = updateChecker->setEnabled \(requestedUpdatePreference\)/);
   assert.match(action, /showToast \("Changing update check preference\.\.\."\)/);
@@ -94,7 +94,11 @@ test('the existing fixed official download and copy routes remain explicit user 
 
 test('every new update sentence has Japanese and the catalog section is registered', () => {
   assert.equal(findUntranslated(root).filter(finding => finding.path === updateFile).length, 0);
-  assert.match(read('juce_shell/src/HyphaJapaneseCatalog.h'), /noticeSection\(\),[^}]*\bupdateSection\(\) \};/);
+  const sections = read('juce_shell/src/HyphaJapaneseCatalog.h').match(/sections\(\)\s*\{\s*return \{([^}]*)\}/)?.[1];
+  assert.ok(sections, 'read the actual return list, not a declaration or comment');
+  const calls = sections.trim().split(/\s*,\s*/);
+  assert.equal(calls.filter(call => call === 'updateSection()').length, 1);
+  assert.ok(calls.indexOf('noticeSection()') >= 0 && calls.indexOf('noticeSection()') < calls.indexOf('updateSection()'));
   const catalog = catalogEnglish(root);
   for (const sample of ['New official version available: v1.1.51',
     'Development build; official version: v1.1.51',

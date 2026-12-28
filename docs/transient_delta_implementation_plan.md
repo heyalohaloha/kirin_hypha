@@ -17,7 +17,7 @@ POST限定の一つのAnalysis画面として、六秒の時間軸を持つ`ATTA
 キック、スネア、ハイハットなどの楽器名は推定しない。
 利用者へスコア、良否、目標値、修正提案を出さない。
 画面へ複数の連続曲線を詰め込まず、イベントの位置と変化量を最初に読める構成にする。
-既存の METERS、FREQ、SHARP、LIVE、Watch、Record、Keep、Pairing、ABS、Kirin OS 連携は変更しない。
+既存の METERS、FREQ、SHARP、LIVE、Watch、Record、Pairing、ABS、Kirin OS 連携は変更しない。
 
 ## 2. 目的
 

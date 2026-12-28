@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace hypha::reference_audition
 {
@@ -97,10 +98,15 @@ DynamicsHops aggregateHops (const KirinReferenceVisualBin* bins, std::size_t cou
             ? std::min (150.0, std::sqrt (side / frames) / (std::sqrt (mid / frames) + 1e-10) * 100.0) : nan);
         hops[DynamicsFact::peak].push_back (decibels (std::max (peak[0], peak[1])));
         hops[DynamicsFact::rms].push_back (decibels (rms));
-        hops[DynamicsFact::onset].push_back (rms > 1e-15 ? (std::isfinite (previousRms) ? std::max (0.0, rms - previousRms) / rms : nan) : 0.0);
+        // Zero is an observed no-rise, not a substitute for an unknown earlier/current hop.
+        const bool onsetComparable = frames > 0.0 && std::isfinite (rms) && std::isfinite (previousRms);
+        hops[DynamicsFact::onset].push_back (! onsetComparable ? nan
+            : rms > 1e-15 ? std::max (0.0, rms - previousRms) / rms : 0.0);
         hops[DynamicsFact::attack].push_back (attackOf (hops[DynamicsFact::peak].back(), hops[DynamicsFact::lufsM].back()));
-        previousRms = rms;
+        previousRms = frames > 0.0 && std::isfinite (rms) ? rms : nan;
     }
+    hops.factHopSamples.fill(hops.hopSamples);
+    hops.coverageSamples=hops.hopSamples*static_cast<std::int64_t>(hops.size());
     return hops;
 }
 
@@ -109,29 +115,30 @@ DynamicsHops kirinHops (const RuntimeDetailedMeasurement& measurement, std::int6
     DynamicsHops hops;
     const auto hop = measurement.dynamics ? measurement.dynamics->hopSamples
         : measurement.loudness ? measurement.loudness->hopSamples : measurement.stereo ? measurement.stereo->hopSamples : 0;
-    const auto* crest = find (measurement.dynamics, "crest_millidb");
-    std::size_t count = 0;
-    for (const auto* series : { crest, find (measurement.loudness, "lufs_m_millilu"), find (measurement.stereo, "correlation_milli") })
-        if (series != nullptr)
-        {
-            const auto [first, last] = hopIndices (hop, startSample, endSample, series->size());
-            count = std::max (count, last - first);
-        }
     hops.hopSamples = hop;
-    const auto timelineHop = [hop] (const std::optional<RuntimeMeasurementTimeline>& timeline)
-    { return timeline ? timeline->hopSamples : hop; };
-    hops[DynamicsFact::crest] = scaled (crest, timelineHop (measurement.dynamics), startSample, endSample, 1000.0, count);
-    hops[DynamicsFact::lufsM] = scaled (find (measurement.loudness, "lufs_m_millilu"), timelineHop (measurement.loudness), startSample, endSample, 1000.0, count);
-    hops[DynamicsFact::lufsS] = scaled (find (measurement.loudness, "lufs_s_millilu"), timelineHop (measurement.loudness), startSample, endSample, 1000.0, count);
-    hops[DynamicsFact::width] = scaled (find (measurement.stereo, "width_basis_points"), timelineHop (measurement.stereo), startSample, endSample, 100.0, count);
-    hops[DynamicsFact::correlation] = scaled (find (measurement.stereo, "correlation_milli"), timelineHop (measurement.stereo), startSample, endSample, 1000.0, count);
-    hops[DynamicsFact::peak].assign (count, nan);
-    hops[DynamicsFact::rms].assign (count, nan);
+    const auto set = [&](DynamicsFact fact,const std::optional<RuntimeMeasurementTimeline>& timeline,
+                         const char* key,double scale) {
+        const auto* values=find(timeline,key);
+        if (!values || !timeline) return;
+        const auto ownHop=timeline->hopSamples;
+        const auto [first,last]=hopIndices(ownHop,startSample,endSample,values->size());
+        hops.setHop(fact,ownHop);
+        hops[fact]=scaled(values,ownHop,startSample,endSample,scale,last-first);
+    };
+    set(DynamicsFact::crest,measurement.dynamics,"crest_millidb",1000.);
+    set(DynamicsFact::lufsM,measurement.loudness,"lufs_m_millilu",1000.);
+    set(DynamicsFact::lufsS,measurement.loudness,"lufs_s_millilu",1000.);
+    set(DynamicsFact::width,measurement.stereo,"width_basis_points",100.);
+    set(DynamicsFact::correlation,measurement.stereo,"correlation_milli",1000.);
     if (measurement.waveform && ! measurement.waveform->samplePeakMillidbfs.empty())
     {
         const auto& waveform = *measurement.waveform;
         const auto [first, last] = hopIndices (waveform.framesPerBin, startSample, endSample, waveform.samplePeakMillidbfs.front().size());
-        for (std::size_t index = first; index < last && index - first < count; ++index)
+        hops.setHop(DynamicsFact::peak,waveform.framesPerBin);
+        hops.setHop(DynamicsFact::rms,waveform.framesPerBin);
+        hops[DynamicsFact::peak].assign(last-first,nan);
+        hops[DynamicsFact::rms].assign(last-first,nan);
+        for (std::size_t index = first; index < last; ++index)
         {
             double peak = -std::numeric_limits<double>::infinity(), power = 0.0;
             int channels = 0;
@@ -149,19 +156,53 @@ DynamicsHops kirinHops (const RuntimeDetailedMeasurement& measurement, std::int6
             hops[DynamicsFact::rms][index - first] = rms > silenceDb ? rms : nan;
         }
     }
-    hops[DynamicsFact::onset].assign (count, nan);
     if (measurement.transient)
     {
         const auto& onset = measurement.transient->onsetStrengthQ15;
         const auto [first, last] = hopIndices (measurement.transient->hopSamples, startSample, endSample, onset.size());
-        for (std::size_t index = first; index < last && index - first < count; ++index)
+        hops.setHop(DynamicsFact::onset,measurement.transient->hopSamples);
+        hops[DynamicsFact::onset].assign(last-first,nan);
+        for (std::size_t index = first; index < last; ++index)
             hops[DynamicsFact::onset][index - first] = static_cast<double> (onset[index]) / 32'767.0;
     }
-    hops[DynamicsFact::attack].assign (count, nan);
-    for (std::size_t index = 0; index < count; ++index)
-        if (index < hops[DynamicsFact::peak].size() && index < hops[DynamicsFact::lufsM].size())
+
+    // Arrays can both contain values even when their local indices refer to
+    // different sample intervals. ATTACK needs a peak and LUFS-M from the same interval.
+    if (measurement.waveform && measurement.loudness && measurement.loudness->hopSamples > 0
+        && measurement.waveform->framesPerBin == measurement.loudness->hopSamples)
+    {
+        const auto count=std::min(hops[DynamicsFact::peak].size(),hops[DynamicsFact::lufsM].size());
+        hops.setHop(DynamicsFact::attack,measurement.loudness->hopSamples);
+        hops[DynamicsFact::attack].assign(count,nan);
+        for (std::size_t index = 0; index < count; ++index)
             hops[DynamicsFact::attack][index] = attackOf (hops[DynamicsFact::peak][index], hops[DynamicsFact::lufsM][index]);
+    }
+    // Keep absent legacy facts as blank rows, not missing numeric storage.
+    const auto count=hops.size();
+    for(auto& fact:hops.values) if(fact.empty()) fact.assign(count,nan);
     return hops;
+}
+
+DynamicsHops comparableAHops(const DynamicsHops& other,const KirinReferenceVisualBin* bins,
+                             std::size_t count,int channels,std::int64_t rate)
+{
+    DynamicsHops out;
+    if(!bins || count==0) return out;
+    out.hopSamples=other.hopSamples;
+    std::vector<std::pair<std::int64_t,DynamicsHops>> cache;
+    for(std::size_t i=0;i<out.values.size();++i) {
+        const auto fact=static_cast<DynamicsFact>(i);
+        auto hop=other.hopOf(fact);
+        if(hop<=0) {if(other.hopSamples>0) continue; hop=rate/10;}
+        const auto ticks=exactTicksPerHop(hop,rate);
+        if(ticks==0) continue;
+        auto found=std::find_if(cache.begin(),cache.end(),[hop](const auto& x){return x.first==hop;});
+        if(found==cache.end()) {cache.emplace_back(hop,aggregateHops(bins,count,ticks,channels));found=std::prev(cache.end());}
+        out.values[i]=found->second.values[i];
+        out.setHop(fact,hop);
+        out.coverageSamples=std::max(out.coverageSamples,static_cast<std::int64_t>(out.values[i].size())*hop);
+    }
+    return out;
 }
 
 FactRange rangeOf (const std::vector<double>& values)

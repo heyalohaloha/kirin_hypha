@@ -4,6 +4,7 @@
 #include "ReferencePageWaitTestAccess.h"
 #include "reference_rt_probe.h"
 #include "../src/reference_audition/ReferencePinnedSource.h"
+#include "../src/reference_audition/ReferenceExactPcmReader.h"
 #include "ReferenceTransientSourceTest.h"
 #include <cstdio>
 #include <fcntl.h>
@@ -15,32 +16,23 @@
 #else
 #include <sys/stat.h>
 #endif
-
 namespace hypha::tests::reference_control
 {
-struct SourcePageTag {};
 std::int64_t& sourceRetryDeadline (Runtime&, SourcePageTag);
 template <auto Deadline> struct SourceRetryAccess
 {
     friend std::int64_t& sourceRetryDeadline (Runtime& r, SourcePageTag) { return r.*Deadline; }
 };
 template struct SourceRetryAccess<&Runtime::sourceRetryAtMs>;
-reference_audition::VisualObservation& sourceVisual (Comparison&, SourcePageTag);
-template <auto Visual> struct SourceVisualAccess
-{
-    friend reference_audition::VisualObservation& sourceVisual (Comparison& c, SourcePageTag)
-    { return c.*Visual; }
-};
-template struct SourceVisualAccess<&Comparison::visual>;
 bool cachedSourcePage (reference_audition::AudioPages&, std::int64_t, SourcePageTag);
 void suspendSourcePage (reference_audition::AudioPages&, SourcePageTag);
 juce::AudioFormatReader* sourcePageReader (reference_audition::AudioPages&, SourcePageTag);
-template <auto Reader> struct SourceReaderAccess
+template <auto Decoder> struct SourceReaderAccess
 {
     friend juce::AudioFormatReader* sourcePageReader (reference_audition::AudioPages& p, SourcePageTag)
-    { return (p.*Reader).get(); }
+    { return (p.*Decoder)->reader.get(); }
 };
-template struct SourceReaderAccess<&reference_audition::AudioPages::reader>;
+template struct SourceReaderAccess<&reference_audition::AudioPages::decode>;
 template <auto Verified> struct SuspendSourcePageAccess
 {
     friend void suspendSourcePage (reference_audition::AudioPages& p, SourcePageTag)
@@ -155,7 +147,7 @@ inline void testReferenceSourceCtime (const juce::File& sandbox, SourceChange ch
         return sounded;
     };
     while (cursor < 192000) feed (false);
-    require (c.snapshot().versionReady && c.requestAudition (1, -22, -6) && feed (true), "V is audible before metadata change");
+    require (control::settledVersionSnapshot (c).versionReady && c.requestAudition (1, -22, -6) && feed (true), "V is audible before metadata change");
     auto& currentPages = control::currentPagesFor (control::roleFor (c, { 1 }), {});
     for (int slot = 1; slot <= 3; ++slot)
         control::stopPageRefill (control::currentPagesFor (control::roleFor (c, { slot }), {}));
@@ -164,8 +156,9 @@ inline void testReferenceSourceCtime (const juce::File& sandbox, SourceChange ch
     auto file = root.getChildFile ("version-1.wav");
     if (change == SourceChange::attributes)
     {
-        testTransientSourceFailures (root, control::roleFor (c, { 1 }).visualBinding().source);
         auto& runtime = control::roleFor (c, { 1 });
+        testTransientSourceFailures (root, runtime.visualBinding().source);
+        testOrdinaryVersionOwnership (root, runtime);
         ref::revision_detail::pathFailureForTest.store (true);
         auto& monitor = ref::revision_detail::service();
         const auto source = runtime.visualBinding().source;
@@ -193,7 +186,10 @@ inline void testReferenceSourceCtime (const juce::File& sandbox, SourceChange ch
         const auto source = runtime.visualBinding().source;
         require (source != nullptr, "source is available for page read race");
         auto* reader = control::sourcePageReader (currentPages, {});
-        auto* readerInput = reader ? dynamic_cast<ref::revision_detail::SharedInput*> (reader->input) : nullptr;
+        // The pinned source handle sits under the decoder that checks exact bytes; reach it there.
+        auto* exact = dynamic_cast<ref::ExactPcmDecoder*> (reader);
+        auto* counted = exact ? dynamic_cast<ref::ExactPcmInput*> (exact->inputForTest()) : nullptr;
+        auto* readerInput = counted ? dynamic_cast<ref::revision_detail::SharedInput*> (counted->inputForTest()) : nullptr;
         require (readerInput != nullptr, "page reader owns the pinned source handle");
         std::int64_t absent = -1;
         for (std::int64_t at = 0; at < currentPages.lengthInSamples(); at += currentPages.cachedPageFrames())
@@ -495,5 +491,6 @@ inline void testReferenceSourceCtime (const juce::File& sandbox, SourceChange ch
         require (state.bSelected && !feed (true)
             && state.versionSelection->sourceFailureReason == "reference_source_changed",
             "changed content pauses output and retains both the selection and the confirmed reason");
-    c.selectA();
+    if (change == SourceChange::attributes) testOrdinaryVersionRetirement (c, control::roleFor (c, {1}), state.bSelected, feed);
+    else c.selectA();
 }

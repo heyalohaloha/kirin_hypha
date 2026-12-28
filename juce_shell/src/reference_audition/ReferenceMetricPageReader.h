@@ -31,7 +31,7 @@ public:
         // Smaller reads also stay below every supported page capacity.
         for (std::int64_t offset = 0; offset < frames;)
         {
-            if (invalid()) return ReadState::failed;
+            if (invalid() || frames > pages.lengthInSamples() - start) return ReadState::failed;
             const auto chunk = static_cast<int> (std::min<std::int64_t> (256, frames - offset));
             buffer.setSize (static_cast<int> (channels), chunk, false, false, true);
             auto state = AudioPages::RenderResult::waitingForPages;
@@ -45,7 +45,7 @@ public:
                 state = pages.renderResult (buffer, start + offset, 1.0f);
                 if (state != AudioPages::RenderResult::waitingForPages) break;
             }
-            if (invalid() || state == AudioPages::RenderResult::invalid) return ReadState::failed;
+            if (invalid() || frames > pages.lengthInSamples() - start || state == AudioPages::RenderResult::invalid) return ReadState::failed;
             if (state != AudioPages::RenderResult::rendered || pages.sourceUnavailable())
                 return ReadState::waiting;
             for (int f = 0; f < chunk; ++f)

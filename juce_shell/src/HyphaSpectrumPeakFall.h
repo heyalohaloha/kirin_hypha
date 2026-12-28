@@ -42,6 +42,7 @@ public:
     // line on screen now (it may be stale: it is only a floor, never a clock).
     void accept (const Values& received, const Values& visible, double nowMs) noexcept
     {
+        if (! std::isfinite (nowMs)) return;
         const double at = time (nowMs);
         for (std::size_t index = 0; index < Size; ++index)
         {
@@ -56,17 +57,17 @@ public:
     // Returns whether the drawn line moved. A line resting on its floor reports no movement, so a
     // settled display is not repainted.
     bool advance (const Values& visible, double nowMs) noexcept
-    { return have && place (visible, time (nowMs)); }
+    { return have && std::isfinite (nowMs) && place (visible, time (nowMs)); }
 
     void pause (const Values& visible, double nowMs) noexcept
     {
-        if (paused) return;
+        if (paused || ! std::isfinite (nowMs)) return;
         advance (visible, nowMs);
         paused = true; pausedAtMs = std::max (nowMs, clockMs);
     }
     void resume (double nowMs) noexcept
     {
-        if (! paused) return;
+        if (! paused || ! std::isfinite (nowMs)) return;
         paused = false;
         const double stood = std::max (0.0, nowMs - pausedAtMs);
         for (auto& at : maximumAt) at += stood;

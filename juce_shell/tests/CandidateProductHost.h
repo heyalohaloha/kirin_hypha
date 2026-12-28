@@ -7,6 +7,7 @@
 #include "CandidateAllocationProbe.h"
 #include "CandidateOutputOracle.h"
 #include "CandidateTraceTest.h"
+#include "CandidateMeasurementObservation.h"
 #include "../src/AtomicFile.h"
 #include "ValidationStorageSandbox.h"
 #include <array>
@@ -56,6 +57,8 @@ struct CandidateClock final : juce::AudioPlayHead
                                              static_cast<double> (loopStart + loopLength) / (sampleRate * 0.5) });
         }
         if (available) { info.setTimeInSamples (project); info.setTimeInSeconds (static_cast<double> (project) / sampleRate); }
+        // A real VST3 callback also witnesses its realtime ProcessContext; without it the transport reads as absent.
+        if (source == 1) { info.setKirinVst3StopContextPresent (true); info.setKirinVst3TransportContextPresent (true); }
         info.setKirinAuxiliaryClockSource (source);
         if (auxiliaryAvailable) info.setKirinAuxiliaryClockSamples (
             (compensatedContent ? reported - delay + offset : clock) + continuousOffset);
@@ -103,7 +106,7 @@ public:
     int reportedDelayA = 0, reportedDelayB = 0; // added to physical delays only in host positions
     double sampleRate = 48000.0;
     bool postEnabled = true, pre1Enabled = true, pre2Enabled = true, auditTransition = false, overlapLease = false, heartbeatAhead = false;
-    float inputScale = 1.0f, lastWeight = 0.0f;
+    float inputScale = 1.0f, lastWeight = 0.0f, audibleWeight = 0.0f; // audibleWeight: PRE's share, 0..1
     std::array<CandidateClock, 3> clocks;
     std::array<std::unique_ptr<P>, 3> instances;
     std::vector<P*> passengers; // other pairs of the project, fed after POST
@@ -198,7 +201,7 @@ public:
             clocks[1].delay = delayA + reportedDelayA;
             clocks[2].delay = delayA + delayB + reportedDelayA + reportedDelayB;
             for (auto& clock : clocks) clock.clock = cursor;
-            auto* changing = instances[1] ? const_cast<SharedRingMapping*> (LiveTimingFixtureAccess::publishedRing (pre2())) : nullptr;
+            auto changing = instances[1] ? LiveTimingFixtureAccess::publishedRing (pre2()) : decltype (LiveTimingFixtureAccess::publishedRing (pre2())) {};
             auto* request = changing && changing->ring() ? &changing->ring()->header.candidate : nullptr;
             if (request && heartbeatAhead) request->refreshLease (request->owner.load(), wall.nanos() + 1000000);
             if (request && overlapLease) request->leaseSequence.fetch_add (1);
@@ -216,7 +219,7 @@ public:
                     audio.setSample (ch, i, candidateA (cursor + i - delayA, ch, inputScale));
                 }
             if (pre2Enabled && instances[1]) callback (pre2());
-            const auto* mapping = instances[1] ? LiveTimingFixtureAccess::publishedRing (pre2()) : nullptr;
+            const auto mapping = instances[1] ? LiveTimingFixtureAccess::publishedRing (pre2()) : decltype (LiveTimingFixtureAccess::publishedRing (pre2())) {};
             const auto* receipt = mapping && mapping->ring() ? &mapping->ring()->header.candidate : nullptr;
             const auto receiptClock = cursor + clocks[1].continuousOffset
                 + (clocks[1].compensatedContent ? clocks[1].offset - clocks[1].delay : 0);
@@ -266,8 +269,15 @@ public:
             const bool sourceA = blindCommand.active() ? blindCommand.pre() : selectA;
             callback (post());
             if (post().candidateMeasurementIsolated())
-                require (post().signalStateLive() == KIRIN_SIGNAL_STATE_INACTIVE,
-                         "comparison input never activates canonical Watch measurement");
+            {
+                const auto observed = LiveTimingFixtureAccess::canonicalMeasurementState (post());
+                const auto shown = post().signalStateLive();
+                const bool explicitBypassBadge = LiveTimingFixtureAccess::explicitVst3BypassBadge (post());
+                const bool ordinary = isolatedMeasurementStayedInactive (observed, shown, explicitBypassBadge);
+                if (! ordinary) std::cerr << "isolated measurement evidence: raw=" << observed
+                    << " display=" << shown << " VST3 bypass=" << explicitBypassBadge << " step=" << step << '\n';
+                require (ordinary, "comparison input never activates canonical Watch measurement; host bypass indication remains separate");
+            }
             const auto status = post().liveCompareStatus();
             outputContinuity.check (require, audio, [&] (int i, int ch)
             {
@@ -288,7 +298,18 @@ public:
                     [&] (int i, int ch) { return candidateA (cursor + i - delayA - delayB, ch, inputScale) * status.gain; },
                     [&] (int i, int ch) { const auto at = cursor + i - delayB;
                         return candidateB (history (ch, at), history (ch, at - 997)) * status.postActual; });
-            if (! wholeOutput && oracle && comparing && step > 30 && status.verdict == Verdict::accepted && (!sourceA || status.preAudible))
+            // A verdict can arrive in any block, also after step 30 on a slow machine. That block starts
+            // the 5 ms fade: its samples are the two sources in the weights below, not A alone.
+            // 遅れを替えた直後の区切りは前の並びが残り得る（step 0 で 1 度見た。30 区切り＝256 で約 160 ms まで照らさない）。
+            const bool audible = comparing && status.verdict == Verdict::accepted && (!sourceA || status.preAudible);
+            const float weightTarget = sourceA ? 1.0f : 0.0f, weightStart = audible ? audibleWeight : 0.0f;
+            const float weightStep = 1.0f / static_cast<float> (std::max (1, static_cast<int> (sampleRate * 0.005 + 0.5)));
+            const auto weightAt = [&] (int i) { return sourceA ? std::min (1.0f, weightStart + weightStep * static_cast<float> (i + 1))
+                                                               : std::max (0.0f, weightStart - weightStep * static_cast<float> (i + 1)); };
+            const bool settled = weightStart >= weightTarget && weightStart <= weightTarget;
+            audibleWeight = audible ? weightAt (block - 1) : 0.0f;
+            const bool unity = status.gain >= 1.0f && status.gain <= 1.0f && status.postActual >= 1.0f && status.postActual <= 1.0f;
+            if (! wholeOutput && oracle && step > 30 && audible && (settled || unity))
             {
                 ++matchedBlocks;
                 for (int ch = 0; ch < channels; ++ch)
@@ -297,13 +318,17 @@ public:
                         const auto at = cursor + i - delayA - delayB;
                         // The current B input must be independent unity x (checked above),
                         // while its echo can still contain an earlier unverified input.
-                        const auto expected = sourceA ? candidateA (at, ch, inputScale) * status.gain
+                        const auto settledSource = sourceA ? candidateA (at, ch, inputScale) * status.gain
                             : candidateB (scaledInput (at, ch),
                                 history (ch, cursor + i - delayB - 997)) * status.postActual;
+                        const auto other = sourceA ? candidateB (history (ch, cursor + i - delayB), history (ch, cursor + i - delayB - 997))
+                                                   : candidateA (at, ch, inputScale);
+                        const auto share = sourceA ? weightAt (i) : 1.0f - weightAt (i);
+                        const auto expected = settled ? settledSource : settledSource * share + other * (1.0f - share);
                         if (std::abs (audio.getSample (ch, i) - expected) >= 3.0e-6f)
                             std::cerr << "candidate sample " << cursor + i << ", channel " << ch
                                 << ", delay " << delayA << "/" << delayB << ", source " << (sourceA ? "A" : "B") << ": " << audio.getSample (ch, i)
-                                << " expected " << expected << " align=" << post().liveCompareAlignFrames() << '\n';
+                                << " expected " << expected << " weight=" << weightAt (i) << " step=" << step << " align=" << post().liveCompareAlignFrames() << '\n';
                         require (std::abs (audio.getSample (ch, i) - expected) < 3.0e-6f,
                                  "A and B match independent nonlinear, tail and delay oracles, never B(A(x))");
                     }
@@ -322,23 +347,6 @@ public:
                 }
             }
         }
-    }
-    // Keep needs PRE's announcement, which its IO worker writes on its own wall-clock schedule.
-    // A refusal that outlasts this bound is a real one.
-    void requireKeep (P& processor, const char* message)
-    {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
-        bool kept = processor.keepPair();
-        while (!kept && std::chrono::steady_clock::now() < deadline)
-        {
-            render (1, false, false);
-            std::this_thread::sleep_for (std::chrono::milliseconds (100));
-            kept = processor.keepPair();
-        }
-        if (!kept) std::cerr << "Keep refused: \"" << processor.drainKeepActionNotice() << "\" phase=" << processor.keepPhase()
-            << " recording=" << processor.isRecording() << " refused="
-            << processor.outputDecision (output_owner::Activity::recordKeep).refused() << '\n';
-        require (kept, message);
     }
     void pair()
     {

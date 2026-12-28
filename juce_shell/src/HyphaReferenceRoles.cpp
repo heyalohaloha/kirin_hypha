@@ -124,16 +124,6 @@ void Component::applyOverlay (reference_audition::BalanceOverlay next)
     setState (State (current));
 }
 
-// C は100%と300%でそのまま使い、その間の大きさでは広げてから聴く。V は今の大きさで使う。
-bool Component::openLarge (int slot)
-{
-    if (slot == 1 || (slot == 2 && presentationContext.logicalWidth == 300)
-        || ! current.separateComparisons || current.blindLargeScreen || isBlindSession (current.blindPhase)) return false;
-    if (onSelectVisualSlot) onSelectVisualSlot (slot);
-    if (onOpenLarge) onOpenLarge (slot);
-    return true;
-}
-
 void Component::syncRoles (bool blindSession)
 {
     const bool waiting = current.pendingAudition.waiting() && current.pendingAudition.slot == 3;
@@ -151,7 +141,10 @@ void Component::syncRoles (bool blindSession)
     syncSelectionControl (songSetBox, current.songSets, current.songSetId);
     const auto* chosenTarget = current.targetsEnabled ? current.targets.collection.find (current.targets.collection.selected) : nullptr;
     syncSelectionControl (songBox, current.songs, chosenTarget != nullptr ? juce::String {} : current.songId);
-    songBox.setTextWhenNothingSelected (chosenTarget != nullptr ? chosenTarget->name : juce::String {});
+    // A set just chosen has no song yet. B plays the song chosen before until then, so the field names what B plays.
+    songBox.setTextWhenNothingSelected (chosenTarget != nullptr ? chosenTarget->name : current.songInOtherSet.isNotEmpty()
+        ? i18n::tr ("Other set: %1").replace ("%1", current.songInOtherSet) : i18n::tr ("Choose"));
+    songBox.getProperties().set (ReferenceSelectorLookAndFeel::nameAloneProperty, chosenTarget == nullptr ? current.songInOtherSet : juce::String {});
     const bool referenceView = current.separateComparisons && current.comparisonSlot == 3 && ! blindSession;
     // B の曲と Reference のセットは、どの大きさでも選べる（2026-11-11：100% では見つからず、切り替えられなかった）。
     // A を鳴らしたままでも替えられる（B が鳴っていれば前の曲を鳴らしたまま次の曲を準備する）。
@@ -161,7 +154,8 @@ void Component::syncRoles (bool blindSession)
     // 曲が無くても、ドロップした目標があれば一覧と Balance を出す。
     const bool targetsListed = current.targetsEnabled && (! current.targets.collection.items.empty() || current.targets.measuring);
     songList.setVisible (referenceView && rolePage() && (! current.songs.empty() || targetsListed));
-    overlaySwitch.setVisible (songList.isVisible() || (referenceView && current.targetsEnabled && presentationContext.referenceCompact && ! targetBar.isExpanded()));
+    overlaySwitch.setVisible (songList.isVisible() || (chartFirstB() && (! current.songs.empty() || targetsListed))
+        || (referenceView && current.targetsEnabled && presentationContext.referenceCompact && ! targetBar.isExpanded()));
     overlaySwitch.setChoice (current.overlay.all, current.overlay.drawing, presentationContext);
     std::vector<SongList::Row> rows;
     for (const auto& item : overlayItems (current))
@@ -185,17 +179,24 @@ void Component::syncRoles (bool blindSession)
         const auto& song = current.songs[index];
         const auto fact = index < current.songFacts.size() ? current.songFacts[index] : SongFact {};
         const bool selected = song.id == current.songId && current.targets.collection.selected.isEmpty();
-        // 選んだ行はすぐ選択中になり、PLAYING は実際に出力へ出た曲だけに付く。
-        const bool playing = roleSounds && song.id == current.audibleSongId;
+        // An armed role can remain selected during stop. PLAYING is the
+        // same callback/transport/buffer proof used by the status strip.
+        const bool hearingB = roleSounds && current.audibleHeard;
+        const bool playing = hearingB && song.id == current.audibleSongId;
         // MATCH：鳴っている曲は実際の gain、ほかは押したときの gain（A の窓 − その曲の Cue の値）。どちらも読みの基準で。
         const auto would = fact.prepared && ! preparationFailed (fact.preparation)
             ? songPreviewGainDb (current, fact, selected) : std::numeric_limits<double>::quiet_NaN();
-        rows.push_back ({ song.id, songChoiceName (song.label), fact.lufsI,
+        rows.push_back ({ song.id, item.name, fact.lufsI,
                           displayGainDb (current, playing ? current.appliedGainDb : would),
-                          selected, playing, ! fact.prepared, preparationWord (fact.preparation),
+                          selected, playing, ! fact.prepared,
+                          // 準備の状態がどの曲の物か分からないとき（曲の台帳に無い）は、選んでいる曲にだけ出す。
+                          preparationWord (selected && current.comparisonSlot == 3 && preparationFailed (current.rolePreparation)
+                                               && ! preparationFailed (fact.preparation) ? current.rolePreparation : fact.preparation),
                           selected && ! playing && current.action.kind == ActionKind::lowerAAndPlay
                               && current.action.offer.slot == 3 ? current.action.offer.db : std::numeric_limits<double>::quiet_NaN(),
-                          selected && ! playing && (roleSounds || current.switchingSlot == 3), fact.loaded });
+                          selected && ! playing && (hearingB || current.switchingSlot == 3 || waiting), fact.loaded });
+        rows.back().verifyingSource = selected && ! playing && waiting
+            && current.pendingAudition.reasonCode == "reference_source_revalidating";
         rows.back().shown = item.line != nullptr;
         rows.back().colour = colour;
     }
@@ -208,7 +209,7 @@ void Component::syncRoles (bool blindSession)
     }
     songList.setOverlay (current.overlay.all, current.overlay.drawing == reference_audition::BalanceOverlay::Drawing::allShape);
     songList.setRows (std::move (rows), presentationContext);
-    songList.setLive (current.aWindowLoudness, juce::roundToInt (static_cast<double> (current.aWindowBlocks) / 10.0));
+    songList.setLive (current.aWindowLoudness, juce::roundToInt (static_cast<double> (current.aWindowBlocks) / 10.0), current.followA);
     if (! referenceView) return;
     // B の画面には V・C の選択を出さない（REFERENCE SET と曲だけ）。
     for (auto* box : { &versionBox, &checkBox, &presetBox, &cueBox }) box->setVisible (false);
@@ -234,7 +235,7 @@ void Component::configurePlayback()
     const auto live = [this] { return ! pageCurrent || pageCurrent (current.comparisonSlot); };
     const auto step = [] { return juce::ModifierKeys::getCurrentModifiers().isShiftDown() ? 0.01 : 0.1; };
     playbackButtons[0].onClick = [this, live] { if (live() && onSetFollowA) onSetFollowA (false); };
-    playbackButtons[1].onClick = [this, live] { if (live() && onSetFollowA) onSetFollowA (! current.followA); };
+    playbackButtons[1].onClick = [this, live] { if (live() && onSetFollowA && (! chartFirstB() || ! current.followA)) onSetFollowA (! current.followA); };
     playbackButtons[2].onClick = [this, live, step] { if (live() && onNudgeFollow) onNudgeFollow (current.comparisonSlot, -step()); };
     playbackButtons[3].onClick = [this, live] { if (live() && onResetFollow) onResetFollow (current.comparisonSlot); };
     playbackButtons[4].onClick = [this, live, step] { if (live() && onNudgeFollow) onNudgeFollow (current.comparisonSlot, step()); };
@@ -246,35 +247,62 @@ void Component::configurePlayback()
 void Component::syncPlayback (bool blindSession)
 {
     const bool referencePage = current.separateComparisons && current.comparisonSlot == 3 && ! current.songs.empty();
-    const bool checkRow = (checkPage() || (presentationContext.referenceCheck && ! detailedLayout()))
-        && ! current.checks.empty();
+    const bool checkRow = presentationContext.referenceCheck && ! current.checks.empty()
+        && (checkPage() || ! detailedLayout() || presentationContext.density == observatory::Density::observatory);
     const bool compactB = presentationContext.logicalWidth == 300 && referencePage;
     const bool compactCheck = presentationContext.referenceCompact && checkRow;
     const bool shown = ! blindSession && (referencePage || checkRow) && (! compactB || targetBar.isExpanded())
         && (! compactCheck || detailsOpen);
-    const bool both = shown && (compactB || rolePage() || (checkRow && ! detailedLayout()));
+    const bool both = shown && (compactB || chartFirstB() || rolePage() || checkRow);
     playbackButtons[0].setToggleState (! current.followA, juce::dontSendNotification);
     playbackButtons[1].setToggleState (current.followA, juce::dontSendNotification);
     playbackButtons[3].setButtonText (followOffsetText (current.followOffsetSeconds));
     playbackButtons[0].setVisible (both);
     playbackButtons[1].setVisible (shown);
     for (const size_t index : { size_t { 2 }, size_t { 3 }, size_t { 4 } })
-        playbackButtons[index].setVisible (both && ! compactB && ! compactCheck && current.followA && (! presentationContext.referenceCheck || (checkPage() && detailsOpen)));
+        playbackButtons[index].setVisible (both && ! compactB && ! compactCheck && current.followA && ! compactChartOffset()
+            && (! chartFirstB() || presentationContext.logicalWidth >= 900)
+            && (! presentationContext.referenceCheck || (checkPage() && detailsOpen)));
 }
 
-// 見えているボタンを左から並べる（幅は文字に合わせ、今の量は桁が変わっても動かない幅）。
+namespace
+{
+int playbackWidth (const juce::Button& button, size_t index, const juce::Font& font)
+{
+    auto text = text_style::shownWidth (font, button.getButtonText());
+    if (index == 3) text = std::max (text, text_style::shownWidth (font, "+000.00 s"));
+    return juce::roundToInt (std::ceil (text)) + (index == 2 || index == 4 ? 18 : 16);
+}
+auto playbackFont (presentation::Context context)
+{
+    return minimumLabelFont (labelFont (context, typography::TextRole::action, typography::Composition::information), 14.f);
+}
+}
+
+int Component::playbackRowWidth() const
+{
+    const auto font = playbackFont (presentationContext);
+    int width = 0, gap = 0;
+    for (size_t index = 0; index < playbackButtons.size(); ++index)
+        if (playbackButtons[index].isVisible())
+        {
+            width += gap + playbackWidth (playbackButtons[index], index, font);
+            gap = index == 1 ? 12 : 3;
+        }
+    return width;
+}
+
+// 見えているボタンを左から並べる。足りない領域から隣の当たり判定へは広げない。
 void Component::layoutPlayback (juce::Rectangle<int> row)
 {
-    const auto font = labelFont (presentationContext, typography::TextRole::action, typography::Composition::information);
+    const auto font = playbackFont (presentationContext);
     const auto height = juce::jmin (row.getHeight(), 24);
     for (size_t index = 0; index < playbackButtons.size(); ++index)
     {
         auto& button = playbackButtons[index];
         if (! button.isVisible()) continue;
-        auto text = text_style::shownWidth (font, button.getButtonText());
-        if (index == 3) text = std::max (text, text_style::shownWidth (font, "+000.00 S"));
-        const auto width = juce::roundToInt (std::ceil (text)) + (index == 2 || index == 4 ? 18 : 16);
-        button.setBounds (row.removeFromLeft (width).withSizeKeepingCentre (width, height));
+        const auto bounds = row.removeFromLeft (playbackWidth (button, index, font));
+        button.setBounds (bounds.withSizeKeepingCentre (bounds.getWidth(), height));
         row.removeFromLeft (index == 1 ? 12 : 3);
     }
 }

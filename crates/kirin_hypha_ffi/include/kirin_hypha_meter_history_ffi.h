@@ -40,7 +40,7 @@ typedef struct {
   KirinMeterHistoryRange lufs_s;
   KirinMeterHistoryRange true_peak;
   KirinMeterHistoryRange correlation;
-  /* 400 ms のサンプルピーク − LUFS-S. 曲の中で動く. ABI revision 7 で PLR から替えた.
+  /* 同じ3秒の最大True Peak − LUFS-S. 曲の中で動く. ABI revision 7 で PLR から替えた.
    * PLR は Session 全体の値なので、各点に繰り返さず KirinMeterSession.plr から読む. */
   KirinMeterHistoryRange psr;
 } KirinMeterHistoryEntry;

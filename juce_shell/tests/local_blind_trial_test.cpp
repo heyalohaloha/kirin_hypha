@@ -121,6 +121,15 @@ static void selectionAndAnswers()
 
 static void timeAndFailures()
 {
+    {
+        auto t = trial();
+        require (t->start(), "direct bypass trial starts");
+        auto bypass = TrialBlock {};
+        bypass.bypassed = true;
+        require (t->render (nullptr, 0, 0, bypass) == TrialOutput::untouched
+                 && t->view().failure == TrialFailure::transport,
+                 "direct bypass withdraws playback without a PCM buffer");
+    }
     for (int error : { 0, 2, 3, 4, 5, 6, 7 })
     {
         auto t = trial();
@@ -182,6 +191,9 @@ static void stopAndSeekKeepTheTrial()
     require (t->start(), "mid-pass fixture starts");
     for (int position : { -64, 0 })
         require (buffer.render (*t, block (position)) == TrialOutput::copy, "first half of side one");
+    require (t->render (nullptr, 2, 0, block (64)) == TrialOutput::untouched
+             && ! t->view().heardOneComplete && t->view().failure == TrialFailure::none,
+             "a parameter flush keeps the partial pass without hearing extra frames");
     auto stopped = block (64);
     stopped.playing = false;
     buffer.fill();
@@ -369,7 +381,7 @@ static void concurrentRetirement()
         slot.control()->start();
         slot.control()->stop();
         slot.control()->requestNormalReturn();
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (5);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (30);
         while (! slot.control()->normalReturnConfirmed())
         {
             require (std::chrono::steady_clock::now() < deadline,

@@ -351,9 +351,11 @@ export function authorization(state, options) {
 export function readBudgetPolicy(root) {
   // Re-read at every push/tag/release mutation. Never modify the account budget or dispatch CI here.
   const common = path.join(process.env.HOME || '', '.codex', 'AGENTS.md');
-  const files = [common, path.join(root, 'AGENTS.md')].filter(fs.existsSync);
-  if (!files.some(file => /GitHub予算|GitHub budget/.test(fs.readFileSync(file, 'utf8')))) {
+  const texts = [common, path.join(root, 'AGENTS.md')].filter(fs.existsSync).map(file => fs.readFileSync(file, 'utf8'));
+  // The shared instructions may keep the policy in one document they link to by absolute path.
+  const linked = texts.flatMap(text => [...text.matchAll(/\]\((\/[^)\s]+\.md)\)/g)].map(match => match[1])).filter(fs.existsSync);
+  const policy = /GitHub予算|GitHub budget|GitHubは別予算/;
+  if (![...texts, ...linked.map(file => fs.readFileSync(file, 'utf8'))].some(text => policy.test(text))) {
     throw new Error('Shared GitHub budget policy is unavailable; publication preflight required');
   }
-  for (const file of files) fs.readFileSync(file, 'utf8');
 }

@@ -62,21 +62,33 @@ pub fn value_row(ui: &mut egui::Ui, label: &str, value: String, unit: &str, colo
     ui.end_row();
 }
 
-/// 通常値 → 小数1桁。None → `---`。
-pub fn fmt_val(v: Option<f64>) -> String {
-    match v {
-        Some(x) => format!("{:.1}", x),
-        None => "---".to_string(),
+/// Display-only half-away from zero; never apply to saved or comparison values.
+fn display_round(value: f64, places: i32) -> Option<f64> {
+    if !value.is_finite() {
+        return None;
     }
+    let scale = 10_f64.powi(places);
+    let magnitude = value.abs();
+    let scaled = magnitude * scale;
+    if !scaled.is_finite() || scaled >= 4503599627370496.0 {
+        return Some(value);
+    }
+    let base = scaled.floor();
+    let threshold = (base + 0.5) / scale;
+    let r = (base + if magnitude >= threshold { 1.0 } else { 0.0 }) / scale;
+    Some(if r == 0.0 { 0.0 } else { r.copysign(value) })
 }
 
-/// Δ値 → 符号付き小数1桁（+1.3 / -1.3 / `---`）。
+/// 通常値 → 小数1桁。欠け・非有限は `---`。
+pub fn fmt_val(v: Option<f64>) -> String {
+    v.and_then(|x| display_round(x, 1))
+        .map_or_else(|| "---".to_owned(), |x| format!("{x:.1}"))
+}
+
+/// Δ値 → 符号付き小数1桁、表示0の負符号なし。
 pub fn fmt_delta(v: Option<f64>) -> String {
-    match v {
-        Some(x) if x >= 0.0 => format!("+{:.1}", x),
-        Some(x) => format!("{:.1}", x),
-        None => "---".to_string(),
-    }
+    v.and_then(|x| display_round(x, 1))
+        .map_or_else(|| "---".to_owned(), |x| format!("{x:+.1}"))
 }
 
 /// 通常値の色: 値あり=通常、None=muted。
@@ -128,4 +140,22 @@ pub fn pairing_label(ui: &mut egui::Ui, pair_label: &str) {
         pair_label
     };
     ui.label(RichText::new(text).size(11.0).color(COL_MUTED).monospace());
+}
+
+#[cfg(test)]
+mod n1818_decimal_tests {
+    use super::*;
+    #[test]
+    fn decimal_ties_missing_and_negative_zero() {
+        assert_eq!(fmt_val(Some(-0.04)), "0.0");
+        assert_eq!(fmt_delta(Some(-0.04)), "+0.0");
+        assert_eq!(fmt_delta(Some(-0.05)), "-0.1");
+        assert_eq!(fmt_delta(Some(0.05)), "+0.1");
+        assert_eq!(fmt_val(Some(9.95)), "10.0");
+        assert_eq!(fmt_val(Some(99.95)), "100.0");
+        assert_eq!(fmt_val(Some(-144.05)), "-144.1");
+        assert_eq!(fmt_val(None), "---");
+        assert_eq!(fmt_val(Some(f64::NAN)), "---");
+        assert_eq!(fmt_delta(Some(f64::INFINITY)), "---");
+    }
 }

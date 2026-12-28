@@ -51,10 +51,11 @@ inline void testReferenceVersionLoop (const juce::File& sandbox, bool workingMix
     for (int at = 0; at < 192000; at += 256)
     {
         feed (at, at, false);
+        control::waitBehindWorkerFor (control::roleFor (c, {1}), {});
         if (at == 96000 - 256)
             require (! c.snapshot().versionReady, "initial alignment still needs a full capture, not a retained candidate");
     }
-    const auto initial = c.snapshot();
+    const auto initial = control::settledVersionSnapshot (c);
     if (! initial.versionReady && initial.versionSelection)
         std::cerr << "Initial Version preparation: " << initial.versionSelection->rejectionCode << '\n';
     require (initial.versionReady, "initial full alignment is ready");
@@ -114,7 +115,7 @@ inline void testReferenceVersionLoop (const juce::File& sandbox, bool workingMix
         require (c.snapshot().versionSelection && ! c.snapshot().versionSelection->blindEligible,
                  "a matching block never upgrades the old full Blind calibration");
         for (int at = 256; at < 192000; at += 256) feed (at, at, true);
-        const auto current = c.snapshot();
+        const auto current = control::settledVersionSnapshot (c);
         require (current.versionReady && current.versionSelection && current.versionSelection->blindEligible,
                  "new continuous PCM including silence renews the same full calibration after a seek");
         c.selectA();

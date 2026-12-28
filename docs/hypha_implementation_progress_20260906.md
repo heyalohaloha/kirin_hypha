@@ -136,7 +136,7 @@ EBU v05 の全 70 WAV の検証は別途供給される公式音源が必要で�
 
 - 2MIX ATTACK: 使用権と隔離履歴のある開発用／holdout 素材、各 20 本の 30 秒抜粋、二人の独立した人の注釈。AI のラベルで代用しない。
 - SPACE: 別の素材台帳と区間注釈、R²／再上昇／floor 余裕／区間選択条件の実測と凍結。固定区間の式だけで自動解析を有効化しない。
-- Blind: 同一区間の取得・PDC・短い TRACK の固定 Gain Match、実際の DAW participant scope、Keep／All Keep との相互排他、下流の正本保護、RT 出力確認後の解放、減衰保持と明示復帰。
+- Blind: 同一区間の取得・PDC・短い TRACK の固定 Gain Match、実際の DAW participant scope、Record との相互排他、下流の正本保護、RT 出力確認後の解放、減衰保持と明示復帰。
 - 共通: 旧版との組合せ、macOS AU／VST3 と Windows VST3、DPI・モニター移動、実ホストでの browser／コピー操作、表示と聴取の検証。
 - 自動試験: macOS の実行前待機が解消した環境で、最終 source の `cargo test --workspace` を完走させる。今回の個別 pass や一覧取得で代替しない。
 

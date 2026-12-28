@@ -20,6 +20,16 @@ impl KirinHyphaEngine {
             .ok_or(KIRIN_SNAPSHOT_UNSUPPORTED)?;
         let session = session.try_lock().map_err(|_| KIRIN_SNAPSHOT_BUSY)?;
         let value = session.snapshot_v2();
+        // A legacy reader ignores reserved. Leave prefix and status byte unchanged.
+        let mut reserved = [0; 7];
+        reserved[5] = u8::from(value.pending_loudness_gates_unchanged);
+        if let Some(db) = value
+            .stopped_max_tp
+            .filter(|db| db.is_finite() && db.abs() <= 400.0)
+        {
+            reserved[0] = 1; // stopped MAX TP only, little-endian IEEE f32
+            reserved[1..5].copy_from_slice(&(db as f32).to_le_bytes());
+        }
         Ok(KirinMeterSessionV2 {
             version: 2,
             struct_size: std::mem::size_of::<KirinMeterSessionV2>() as u32,
@@ -27,7 +37,7 @@ impl KirinHyphaEngine {
             processed_frames: value.processed_frames,
             pending_frames: value.pending_frames,
             summary_status: value.summary_status as u8,
-            reserved: [0; 7],
+            reserved,
         })
     }
 }

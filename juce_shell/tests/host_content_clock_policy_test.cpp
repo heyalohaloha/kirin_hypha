@@ -1,3 +1,4 @@
+#include <memory>
 #include "ChainClockPolicyContract.h"
 #include <stdexcept>
 #include "ValidationStorageSandbox.h"
@@ -8,6 +9,7 @@
 #include "AuCycleCallbackGuidanceTest.h"
 #include "AuCycleGuidanceUiTest.h"
 #include "AuCycleSpectrumUiTest.h"
+#include "ComparisonGhostUiTest.h"
 #include "AuCycleSpectrumCallbackTest.h"
 #include "ReaperTimingUiTest.h"
 #include "ReaperListenFeedbackTest.h"
@@ -32,6 +34,7 @@ try
     hypha::tests::verifyAuCycleCallbackGuidance();
     hypha::tests::editor_product::verifyReaperListenFeedback();
     hypha::tests::verifyAuCycleSpectrumUi();
+    hypha::tests::verifyComparisonGhostUi();
     hypha::tests::verifyAuCycleSpectrumCallbacks();
     hypha::tests::verifyAuCycleGuidanceUi();
     hypha::tests::verifyChainClockPolicy();
@@ -123,7 +126,8 @@ try
         const hypha::i18n::ScopedLanguage scoped (language);
         for (int width : { 300, 375, 450 })
         {
-            hypha::observatory::View view (hypha::observatory::Role::post); view.setVisible (true);
+            const std::unique_ptr<hypha::observatory::View> viewHeap (new hypha::observatory::View(hypha::observatory::Role::post));
+            auto& view = *viewHeap; view.setVisible (true);
             view.setSize (width, width * 2 / 3);
             hypha::live_compare::Status status;
             status.active = status.clockUnavailable = status.preSelected = status.preWaiting = true;

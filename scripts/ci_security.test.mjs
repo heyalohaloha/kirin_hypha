@@ -178,8 +178,26 @@ test('dependency updates cover only present ecosystems without automatic merge',
 // GitHub runs a Windows step under pwsh unless it names another shell, and pwsh
 // fails the step only on the last native command's exit code. An earlier native
 // command needs its own $LASTEXITCODE check, or its failure is hidden.
+// Treat semicolon-separated native calls like separate commands, but retain
+// quoted script arguments (e.g. python -c with a semicolon).
+function pwshStatements(source) {
+  const out = [];
+  let token = '', quote = '', escaped = false;
+  for (const ch of source) {
+    if (escaped) { token += ch; escaped = false; continue; }
+    if (ch === '`' && quote !== "'") { token += ch; escaped = true; continue; }
+    if (quote) { token += ch; if (ch === quote) quote = ''; continue; }
+    if (ch === '"' || ch === "'") { quote = ch; token += ch; continue; }
+    if (ch === ';' || ch === '\n') { out.push(token.trim()); token = ''; continue; }
+    token += ch;
+  }
+  if (token.trim()) out.push(token.trim());
+  return out;
+}
 function hiddenWindowsNativeFailures(source) {
-  const nativeCommand = /^(?:&\s*)?(?:cargo|node|npm|npx|cmake|ctest|python3?|bash|git|iscc|signtool|pluginval|choco|rustup)(?:\.exe|\.cmd)?\b/i;
+  // A captured native command still overwrites $LASTEXITCODE. A read/log is not a guard.
+  const nativeCommand = /^(?:\$[\w:]+\s*=\s*)?(?:&\s*)?(?:pwsh|powershell|cargo|node|npm|npx|cmake|ctest|python3?|bash|git|iscc|signtool|pluginval|choco|rustup)(?:\.exe|\.cmd)?\b/i;
+  const stopOnNonZero = /^if\s*\(\s*\$LASTEXITCODE\s*-ne\s*0\b[^)]*\)\s*\{\s*(?:throw\b|exit\s+(?!0\b)\S+)/i;
   const findings = [];
   const lines = source.split('\n');
   let windows = false;
@@ -187,10 +205,10 @@ function hiddenWindowsNativeFailures(source) {
   const finish = () => {
     if (!step || !windows || step.run === null || !/^(?:pwsh|powershell)$/.test(step.shell)) return;
     let pending = null;
-    for (const line of step.run.replace(/`\n/g, ' ').split('\n').map(value => value.trim())) {
+    for (const line of pwshStatements(step.run.replace(/`\n/g, ' '))) {
       if (!line || line.startsWith('#')) continue;
-      if (/\$LASTEXITCODE/.test(line)) pending = null;
-      if (nativeCommand.test(line)) {
+      if (stopOnNonZero.test(line)) pending = null;
+      if (nativeCommand.test(line) || /^(?:\$[\w:]+\s*=\s*)?&\s*\$[\w:]+\b/.test(line)) {
         if (pending) findings.push(`${step.name}: "${pending}" has no $LASTEXITCODE check before the next command`);
         pending = line.slice(0, 60);
       }
@@ -228,6 +246,15 @@ test('no Windows pwsh step hides an earlier native command failure', () => {
   assert.equal(hiddenWindowsNativeFailures(step('          cargo test a\n          cargo test b\n')).length, 1);
   assert.equal(hiddenWindowsNativeFailures(step('          cargo test a\n          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n          cargo test b\n')).length, 0);
   assert.equal(hiddenWindowsNativeFailures(step('          cargo test a\n          cargo test b\n').replace('        run: |', '        shell: bash\n        run: |')).length, 0);
+  assert.equal(hiddenWindowsNativeFailures(step('          $rows = ctest --show-only=json-v1\n          ctest -R smoke\n')).length, 1);
+  assert.equal(hiddenWindowsNativeFailures(step('          $rows = ctest --show-only=json-v1\n          Write-Host $LASTEXITCODE\n          ctest -R smoke\n')).length, 1);
+  assert.equal(hiddenWindowsNativeFailures(step('          $rows = ctest --show-only=json-v1\n          if ($LASTEXITCODE -ne 0) { throw "inventory failed" }\n          ctest -R smoke\n')).length, 0);
+  assert.equal(hiddenWindowsNativeFailures(step('          pwsh -File validate.ps1\n          ctest -R smoke\n')).length, 1);
+  assert.equal(hiddenWindowsNativeFailures(step('          cargo test a; cargo test b\\n')).length, 1);
+  assert.equal(hiddenWindowsNativeFailures(step('          & $probe; ctest -R smoke\\n')).length, 1);
+  assert.equal(hiddenWindowsNativeFailures(step('          python -c "import sys; print(sys.version)"\\n          if ($LASTEXITCODE -ne 0) { throw "python failed" }\\n          ctest -R smoke\\n')).length, 0);
+
+
 });
 
 

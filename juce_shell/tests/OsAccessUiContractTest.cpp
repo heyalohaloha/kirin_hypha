@@ -1,3 +1,5 @@
+#include <memory>
+#include <utility>
 #include "OsAccessUiContractTest.h"
 
 #include "../src/HyphaObservatoryView.h"
@@ -23,7 +25,8 @@ void require (bool condition, const char* expression, int line)
 
 void verifyOsAccessUiContract()
 {
-    observatory::View observatory (observatory::Role::post);
+    const std::unique_ptr<observatory::View> observatoryHeap (new observatory::View(observatory::Role::post));
+    auto& observatory = *observatoryHeap;
     observatory.setReferenceOwned (false);
     KIRIN_OS_ACCESS_REQUIRE (! observatory.isReferenceOwned());
     auto* reference = observatory.findChildWithID ("observatory-reference");
@@ -38,18 +41,28 @@ void verifyOsAccessUiContract()
     KIRIN_OS_ACCESS_REQUIRE (menu != nullptr && menu->isVisible());
     KIRIN_OS_ACCESS_REQUIRE (stop != nullptr && ! stop->isVisible());
     observatory.setSize (600, 400);
-    // INV-L5: greyed, never hidden, and a click says why.
-    observatory.setNoteAvailability (false, false);
-    KIRIN_OS_ACCESS_REQUIRE (! note->isEnabled() && note->isVisible()
-                             && hypha::unavailable::reasonAt (note) == "NOTE requires Kirin OS");
-    observatory.setNoteAvailability (true, false);
-    KIRIN_OS_ACCESS_REQUIRE (! note->isEnabled() && note->isVisible()
-                             && hypha::unavailable::reasonAt (note) == "NOTE requires an active Keep");
-    observatory.setNoteAvailability (true, true);
-    KIRIN_OS_ACCESS_REQUIRE (note->isEnabled() && note->isVisible());
-    observatory.setKeepActive (true);
+    {
+        const i18n::ScopedLanguage japanese (i18n::Language::japanese);
+        for (const auto& state : { std::pair{false, false}, std::pair{true, false}, std::pair{true, true} })
+        {
+            observatory.setNoteAvailability (state.first, state.second);
+            KIRIN_OS_ACCESS_REQUIRE (! note->isVisible()); // retired: never shown, so it has no unavailable state to explain
+            KIRIN_OS_ACCESS_REQUIRE (note->getTitle().isEmpty() && note->getDescription().isEmpty());
+        }
+    }
+    for (bool owned : { false, true })
+    {
+        observatory.setReferenceOwned (owned);
+        for (bool recording : { false, true, false })
+        {
+            observatory.setRecordActive (recording);
+            observatory.setNoteAvailability (owned, recording);
+            KIRIN_OS_ACCESS_REQUIRE (! note->isVisible());
+        }
+    }
+    observatory.setRecordActive (true);
     KIRIN_OS_ACCESS_REQUIRE (stop->isVisible());
-    observatory.setKeepActive (false);
+    observatory.setRecordActive (false);
     KIRIN_OS_ACCESS_REQUIRE (! stop->isVisible());
 }
 }

@@ -166,6 +166,23 @@ fn notarize_one(
     password: Option<&str>,
     keychain_profile: Option<&str>,
 ) -> Result<()> {
+    // Match the release identity and runtime options on the nested executable
+    // before sealing the outer AU/VST3 bundle.
+    let helper = bundle.join("Contents/Helpers/KirinReferenceDeviceReader");
+    match std::fs::symlink_metadata(&helper) {
+        Ok(metadata) if metadata.is_file() => {
+            macos_codesign::run_status(
+                macos_codesign::command()
+                    .args(["--sign", identity])
+                    .args(["--timestamp", "--options", "runtime", "--force"])
+                    .arg(&helper),
+                "codesign Reference device reader",
+            )?;
+        }
+        Ok(_) => anyhow::bail!("Invalid Reference device reader: {}", helper.display()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err).with_context(|| format!("inspect {}", helper.display())),
+    }
     // Step 1: codesign (hardened runtime, deep, timestamp).
     eprintln!("==> codesign --options runtime --timestamp --deep --force");
     macos_codesign::run_status(
@@ -259,6 +276,13 @@ fn dry_run_report(
             if exists { "FOUND" } else { "MISSING" }
         );
         eprintln!("  bundle: {}", b.path.display());
+        let helper = b.path.join("Contents/Helpers/KirinReferenceDeviceReader");
+        if helper.is_file() {
+            eprintln!(
+                "  1a. Sign nested Reference device reader first with the same identity, timestamp and runtime: {}",
+                helper.display()
+            );
+        }
         eprintln!(
             "  1. codesign --sign \"{identity}\" --timestamp --options runtime --deep --force \"{}\"",
             b.path.display()

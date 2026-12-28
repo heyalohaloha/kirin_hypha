@@ -1,0 +1,76 @@
+diff --git a/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h b/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h
+index 4523c68..59b7e6e 100644
+--- a/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h
++++ b/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h
+@@ -400,6 +400,10 @@ public:
+        #endif
+ 
+        #if KIRIN_HYPHA_PRESENTATION_CLOCK
++        bool getKirinVst3StopContextPresent() const { return getFlag (flagKirinVst3StopContextPresent); }
++        void setKirinVst3StopContextPresent (bool present) { setFlag (flagKirinVst3StopContextPresent, present); }
++        bool getKirinVst3TransportContextPresent() const { return getFlag (flagKirinVst3TransportContextPresent); }
++        void setKirinVst3TransportContextPresent (bool present) { setFlag (flagKirinVst3TransportContextPresent, present); }
+         int getKirinPresentationLatencySource() const { return kirinPresentationLatencySource; }
+         void setKirinPresentationLatencySource (int value) { kirinPresentationLatencySource = value; }
+         // AAX only: stop and project selection were reported, not defaulted.
+@@ -537,6 +541,8 @@ public:
+             flagKirinPlayingReported = 1 << 18,
+            #endif
+            #if KIRIN_HYPHA_PRESENTATION_CLOCK
++            flagKirinVst3StopContextPresent = 1 << 20,
++            flagKirinVst3TransportContextPresent = 1 << 21,
+             flagKirinInputPresentationLatency = 1 << 15,
+             flagKirinOutputPresentationLatency = 1 << 16,
+             flagKirinAaxStoppedSelection = 1 << 19,
+diff --git a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
+index 01ba5ba..c4b3e79 100644
+--- a/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
++++ b/modules/juce_audio_plugin_client/juce_audio_plugin_client_VST3.cpp
+@@ -3024,6 +3024,12 @@ public:
+     Optional<PositionInfo> getPosition() const override
+     {
+         PositionInfo info;
++       #if KIRIN_HYPHA_PRESENTATION_CLOCK
++        // Expose this block's native witness, not JUCE's zero-filled fallback or a remembered value.
++        const auto kirinContext = kirinProcessContextKind.load (std::memory_order_relaxed);
++        info.setKirinVst3StopContextPresent (kirinContext == 1);
++        info.setKirinVst3TransportContextPresent (kirinContext != 0);
++       #endif
+         info.setTimeInSamples (jmax ((Steinberg::int64) 0, processContext.projectTimeSamples));
+         info.setTimeInSeconds (static_cast<double> (*info.getTimeInSamples()) / processContext.sampleRate);
+         info.setIsRecording ((processContext.state & Vst::ProcessContext::kRecording) != 0);
+@@ -3647,6 +3653,23 @@ public:
+         };
+         const KirinModeScope modeScope { kirinBlockProcessMode,
+             kirinBlockProcessMode.exchange (data.processMode, std::memory_order_relaxed) };
++       #endif
++       #if KIRIN_HYPHA_PRESENTATION_CLOCK
++        struct KirinContextScope
++        {
++            std::atomic<int>& value;
++            int old;
++            ~KirinContextScope() { value.store (old, std::memory_order_relaxed); }
++        };
++        // Playback is reported by realtime and prefetch blocks: REAPER and Cubase (ASIO-Guard) play
++        // ordinary tracks as prefetch. Only a realtime block (1) witnesses a stop; offline is 0.
++        const auto* native = data.processContext;
++        const bool hasNativeContext = native != nullptr
++            && std::isfinite (native->sampleRate) && native->sampleRate > 0.0;
++        const int kirinKind = ! hasNativeContext ? 0 : data.processMode == Vst::kRealtime ? 1
++            : data.processMode == Vst::kPrefetch ? 2 : 0;
++        const KirinContextScope kirinContextScope { kirinProcessContextKind,
++            kirinProcessContextKind.exchange (kirinKind, std::memory_order_relaxed) };
+        #endif
+         if (data.processContext != nullptr)
+         {
+@@ -3936,6 +3959,10 @@ private:
+         Since VST3 does not provide a way of knowing the buffer size and sample rate at any point,
+         this object needs to be copied on every call to process() to be up-to-date...
+     */
++   #if KIRIN_HYPHA_PRESENTATION_CLOCK
++    static_assert (std::atomic<int>::is_always_lock_free);
++    std::atomic<int> kirinProcessContextKind { 0 };
++   #endif
+     Vst::ProcessContext processContext;
+     Vst::ProcessSetup processSetup;
+    #if JUCE_WINDOWS || JUCE_MAC

@@ -26,6 +26,7 @@ pub fn read_repo(path: &str) -> String {
             "juce_shell/src/PluginProcessorIdentity.cpp",
             "juce_shell/src/PluginProcessorPairReadback.cpp",
             "juce_shell/src/PluginProcessorAnalysis.cpp",
+            "juce_shell/src/PluginProcessorAnalysisTypedPart.h",
             "juce_shell/src/PluginProcessorMeter.cpp",
             "juce_shell/src/PluginProcessorSignal.cpp",
         ],

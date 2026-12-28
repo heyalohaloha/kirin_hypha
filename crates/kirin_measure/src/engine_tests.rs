@@ -127,7 +127,7 @@ fn short_term_window_remains_independent_when_momentary_tail_is_floored() {
     }
     assert!(last.lufs_m.is_none());
     assert!(last.lufs_s.is_some());
-    assert!(last.psr.is_none());
+    assert!(last.psr.is_some());
 }
 
 #[test]
@@ -242,6 +242,7 @@ fn content_grid_splits_do_not_change_canonical_engine_facts() {
                     input: None,
                     output: Some(4_096),
                 },
+                ..MeterClockStart::default()
             },
             |_, result, _, _, _| grid_points.push(result.clone()),
             |point| content_points.push(point),
@@ -276,4 +277,96 @@ fn add_frames_f64_errors_on_misaligned_frame_count_is_observable() {
     let mut ebu = EbuR128::new(2, 48_000, Mode::M).unwrap();
     assert!(ebu.add_frames_f64(&[0.0_f64; 3]).is_err());
     assert!(ebu.add_frames_f64(&[0.0_f64; 4]).is_ok());
+}
+
+#[test]
+fn n1852_unsupported_metric_rate_never_publishes_a_fallback_number() {
+    for rate in [
+        8_000, 11_025, 16_000, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000,
+    ] {
+        let mut engine = MeasureEngine::new(rate, ChannelLayout::stereo()).unwrap();
+        let mut last = None;
+        let n = (rate as usize + 5) / 10;
+        for cell in 0..42 {
+            let samples: Vec<_> = (0..n)
+                .flat_map(|i| {
+                    let v = 0.3
+                        * (std::f64::consts::TAU * 1000.0 * (cell * n + i) as f64
+                            / f64::from(rate))
+                        .sin();
+                    [v, v]
+                })
+                .collect();
+            last = engine.push(&samples);
+        }
+        let result = last.unwrap();
+        let summary = engine.finalize();
+        let cached = engine.cached_session_summary();
+        let tp = rate <= 192_000;
+        let loud = rate % 10 == 0;
+        assert_eq!(result.true_peak.is_some(), tp, "recent {rate}");
+        assert_eq!(summary.max_true_peak.is_some(), tp, "max {rate}");
+        assert_eq!(result.lufs_m.is_some(), loud, "M {rate}");
+        assert_eq!(result.lufs_s.is_some(), loud, "S {rate}");
+        assert_eq!(summary.lufs_i.is_some(), loud, "I {rate}");
+        if !loud {
+            assert!(summary.lra.is_none() && cached.lra.is_none());
+            assert!(
+                cached.lufs_i.is_none()
+                    && engine.max_lufs_m().is_none()
+                    && engine.max_lufs_s().is_none()
+            );
+        }
+        if !tp || !loud {
+            assert!(result.psr.is_none());
+        }
+        println!(
+            "N1852\t{rate}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}",
+            result.lufs_m.map(f64::to_bits),
+            result.lufs_s.map(f64::to_bits),
+            result.true_peak.map(f64::to_bits),
+            result.psr.map(f64::to_bits),
+            summary.lufs_i.map(f64::to_bits),
+            summary.max_true_peak.map(f64::to_bits)
+        );
+    }
+}
+
+/// Run this same test patch on old and new builds separately; compare lines
+/// beginning N1852BIT. Any bit or absence change is a failure, no tolerance.
+#[test]
+fn n1852_six_release_rates_bit_witness() {
+    for rate in [44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+        let mut e = MeasureEngine::new(rate, ChannelLayout::stereo()).unwrap();
+        for cell in 0..41 {
+            let n = rate as usize / 10;
+            let input: Vec<_> = (0..n)
+                .flat_map(|i| {
+                    let v = 0.25
+                        * (std::f64::consts::TAU * 997.0 * (cell * n + i) as f64 / f64::from(rate))
+                            .sin();
+                    [v, v * 0.8]
+                })
+                .collect();
+            let t = e.push(&input).unwrap();
+            println!(
+                "N1852BIT\t{rate}\t{cell}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}",
+                t.lufs_m.map(f64::to_bits),
+                t.lufs_s.map(f64::to_bits),
+                t.true_peak.map(f64::to_bits),
+                t.tp_session_max.map(f64::to_bits),
+                t.crest.map(f64::to_bits),
+                t.psr.map(f64::to_bits)
+            );
+        }
+        let end = e.finalize();
+        println!(
+            "N1852BIT\t{rate}\tend\t{:?}\t{:?}\t{:?}\t{:?}\t{:?}",
+            end.lufs_i.map(f64::to_bits),
+            end.lra.map(f64::to_bits),
+            end.max_true_peak.map(f64::to_bits),
+            e.max_lufs_m().map(f64::to_bits),
+            e.max_lufs_s().map(f64::to_bits)
+        );
+    }
 }

@@ -136,3 +136,13 @@ apply_patch_idempotent \
   "0015" \
   "0015-vst3-host-offered-escape.patch" \
   --ignore-whitespace
+
+apply_patch_idempotent "0016" "0016-au-transport-report-presence.patch" --ignore-whitespace
+apply_patch_idempotent "0017" "0017-au-host-identifier-observation.patch" --unidiff-zero --ignore-whitespace
+apply_patch_idempotent "0018" "0018-windows-dxgi-enumeration-failure.patch" --ignore-whitespace
+apply_patch_idempotent "0019" "0019-aax-stopped-selection-proof.patch" --ignore-whitespace
+apply_patch_idempotent "0020" "0020-vst3-native-stop-context.patch" --ignore-whitespace
+
+apply_patch_idempotent "0021" "0021-flac-refuse-declared-short-decode.patch" --ignore-whitespace
+
+apply_patch_idempotent "0022" "0022-platform-decoder-real-eof-length.patch" --ignore-whitespace

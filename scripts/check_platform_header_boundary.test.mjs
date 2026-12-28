@@ -36,10 +36,31 @@ test('indirect SDK use is rejected; comments, strings and only the documented po
     const dir = path.join(root, 'juce_shell/src/live_compare'); fs.mkdirSync(dir, { recursive: true });
     const timing = path.join(dir, 'LiveCompareChainTiming.h');
     fs.writeFileSync(timing, 'extern "C" unsigned long GetCurrentThreadId();');
+    fs.writeFileSync(path.join(root, 'juce_shell/src/HyphaThreadName.h'), 'extern "C" void* GetCurrentThread();');
     fs.writeFileSync(path.join(dir, 'safe.h'), '// HANDLE\nconst char* text = "FILETIME INVALID_HANDLE_VALUE";');
     assert.deepEqual(violations(root), []);
     fs.writeFileSync(path.join(dir, 'bad.h'), 'HANDLE h = INVALID_HANDLE_VALUE; GetThreadTimes();');
     fs.appendFileSync(timing, '\nFILETIME value;');
-    assert.deepEqual(violations(root), ['juce_shell/src/live_compare/LiveCompareChainTiming.h', 'juce_shell/src/live_compare/bad.h']);
+    fs.writeFileSync(path.join(root, 'juce_shell/src/other.h'), 'extern "C" void* GetCurrentThread();');
+    assert.deepEqual(violations(root), ['juce_shell/src/live_compare/LiveCompareChainTiming.h', 'juce_shell/src/live_compare/bad.h', 'juce_shell/src/other.h']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// <windows.h> (rpcndr.h, windef.h) defines these words as macros, so an identifier
+// of that name compiles on macOS and breaks every Windows translation unit it reaches.
+const windowsMacroWord = /\b(?:small|near|far|hyper|interface|pascal|cdecl|grp1)\b/;
+const codeOnly = (text) => text
+  .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"/g, (part) => part.replace(/[^\n]/g, ' '));
+test('no product identifier has the name of a Windows header macro', () => {
+  assert.match(codeOnly('const bool small = true; // near'), windowsMacroWord);
+  assert.doesNotMatch(codeOnly('g.drawText ("small"); // near\n/* far */'), windowsMacroWord);
+  const root = new URL('../juce_shell/src/', import.meta.url);
+  const found = [];
+  for (const name of fs.readdirSync(root, { recursive: true })) {
+    if (!/\.(?:h|cpp|inc)$/.test(name)) continue;
+    codeOnly(fs.readFileSync(new URL(name, root), 'utf8')).split('\n').forEach((line, i) => {
+      if (windowsMacroWord.test(line)) found.push(`${name}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(found, []);
 });

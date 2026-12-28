@@ -1,9 +1,9 @@
 //! Low-frequency coordination publications only; no real storage or audio worker.
-use super::*;
 use crate::atomic_file::durable::test_hook::syncs_during;
 use crate::capture_generation::{publish_current_generation, CaptureGeneration};
 use crate::capture_generation_lifecycle::{mark_generation_terminal, GenerationTerminalReason};
 use crate::record_signal::{self, RecordSignal};
+use std::fs;
 use std::path::PathBuf;
 
 fn generation() -> CaptureGeneration {
@@ -56,22 +56,6 @@ fn coordination_publications_sync_in_order_and_sync_failure_is_best_effort() {
             generation.capture_generation_id
         );
 
-        let events = syncs_during(fail, || {
-            write_broadcast_for_generation(
-                base,
-                "project",
-                "post",
-                "daw".into(),
-                std::process::id(),
-                &generation,
-            )
-            .unwrap();
-        });
-        let broadcast = signal_path(base, "project", "post");
-        let pointer = current_broadcast_path(base, "project");
-        assert_publications(&events, &[broadcast.clone(), pointer.clone()]);
-        assert_eq!(fs::read(broadcast).unwrap(), fs::read(pointer).unwrap());
-
         let signal = pending();
         let events = syncs_during(fail, || {
             record_signal::write_signal(base, "project", "post", &signal).unwrap()
@@ -116,31 +100,6 @@ fn record_inbox_failure_preserves_pending_rollback_contract() {
     assert!(!record_signal::signal_path(base, "project", "post").exists());
     assert!(inbox.is_dir());
     assert!(events.iter().any(|(kind, _)| *kind == "file"));
-}
-
-#[test]
-fn broadcast_second_write_failure_keeps_first_publication_and_reports_error() {
-    let root = tempfile::tempdir().unwrap();
-    let base = root.path();
-    let pointer = current_broadcast_path(base, "project");
-    fs::create_dir_all(&pointer).unwrap();
-    let generation = generation();
-    assert!(write_broadcast_for_generation(
-        base,
-        "project",
-        "post",
-        "daw".into(),
-        std::process::id(),
-        &generation
-    )
-    .is_err());
-    let first = fs::read(signal_path(base, "project", "post")).unwrap();
-    let parsed: AllKeepBroadcast = serde_json::from_slice(&first).unwrap();
-    assert_eq!(
-        parsed.capture_generation_id,
-        generation.capture_generation_id
-    );
-    assert!(pointer.is_dir());
 }
 
 #[test]

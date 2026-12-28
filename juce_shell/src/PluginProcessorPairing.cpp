@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include "HyphaMissingPairRepairChoice.h"
 #include "HyphaPluginFormat.h"
 
 #include "kirin_hypha_local_blind_capture_ffi.h"
@@ -39,37 +40,7 @@ KirinHyphaProcessorBase::localBlindCaptureSide (Role selectedRole) noexcept
                                      : hypha::local_blind::CaptureSide::post;
 }
 
-hypha::local_blind::CaptureServiceHooks
-KirinHyphaProcessorBase::localBlindCaptureHooks (KirinHyphaProcessorBase& processor)
-{
-    return {
-        [&processor] (hypha::local_blind::ExactCaptureRequest& request)
-            { return processor.pollLocalBlindCaptureRequest (request); },
-        [&processor] (const std::string& requestId)
-            { return processor.acknowledgeLocalBlindCaptureRequest (requestId); },
-        [&processor] (const std::string& requestId)
-            { return processor.localBlindCaptureIsArmed (requestId); },
-        [&processor] (hypha::local_blind::ExactPairBinding& pair)
-            { return processor.localBlindPairBinding (pair); },
-        [&processor] (const auto& request, const auto& receipt, const auto& pcm,
-                      std::string& sha256)
-            { return processor.publishLocalBlindPreCapture (request, receipt, pcm, sha256); },
-        [&processor] (const auto& request, auto failure)
-            { return processor.publishLocalBlindPreFailure (request, failure); },
-        [&processor] (const auto& request, auto& imported)
-            { return processor.readLocalBlindPreCapture (request, imported); },
-        [&processor] (const auto& request, auto& failure)
-            { return processor.readLocalBlindPreFailure (request, failure); },
-        [&processor] (const auto& request, const std::string& sha256)
-            { return processor.acknowledgeLocalBlindPreCapture (request, sha256); },
-        [&processor] (const auto& request, const std::string& sha256)
-            { return processor.localBlindPreCaptureWasConsumed (request, sha256); },
-        [&processor] (const auto& request)
-            { processor.retireLocalBlindPreCapture (request); },
-        [&processor] (const auto& request, const auto& post, const auto& pre)
-            { return processor.acceptLocalBlindProductPair (request, post, pre); }
-    };
-}
+#include "ProcessorLocalBlindCaptureHooks.h"
 
 hypha::local_blind::ProductSessionView
 KirinHyphaProcessorBase::localBlindProductView() const
@@ -133,10 +104,12 @@ hypha::local_blind::CaptureAdmission captureAdmissionFor (const hypha::output_ow
                                                                                           : Admission::returnFirst;
         case Reason::blindRunning:       return decision.cause == State::versionBlind ? Admission::referenceBusy
                                                                                       : Admission::recovery;
-        case Reason::recordRunning:      return Admission::keepBusy;
+        case Reason::recordRunning:      return Admission::recordBusy;
+        case Reason::offlineRender:       return Admission::offlineRender;
         case Reason::referenceReturning: return Admission::referenceReturning;
         case Reason::auditionRunning:    return Admission::referenceAudition;
         case Reason::restoring:
+        case Reason::signalMeasurement:
         case Reason::liveReturning:
         case Reason::liveComparison:
         case Reason::none:               break;
@@ -154,13 +127,13 @@ hypha::local_blind::CaptureAdmission KirinHyphaProcessorBase::localBlindCaptureA
     if (session.phase != Phase::idle && session.phase != Phase::returned && session.phase != Phase::failed)
         return Admission::recovery;
     if (session.phase == Phase::failed && ! session.canRecapture) return Admission::releasePending;
-    // 下げた A・live 比較・VERSION BLIND・Keep／Record・鳴っている B・C・V は、出力の持ち主の表で決める。
+    // 下げた A・live 比較・VERSION BLIND・Record・鳴っている B・C・V は、出力の持ち主の表で決める。
     const auto owner = outputDecision (hypha::output_owner::Activity::localBlind);
     if (owner.refused()) return captureAdmissionFor (owner);
     if (pairStatus() != KIRIN_PAIR_STATUS_PAIRED) return Admission::pairRequired;
     if (localBlindCapture.view().phase != hypha::local_blind::CaptureOwnerPhase::idle)
         return Admission::captureBusy;
-    if (! isPlaying() || ! heartbeatLive()) return Admission::playbackRequired;
+    if (! activelyProcessingPlayback()) return Admission::playbackRequired;
     hypha::local_blind::HostClockProbeSnapshot clock;
     if (! hostClockProbe.read (clock) || ! clock.playing || ! clock.hasPosition
         || ! std::isfinite (clock.rate) || clock.rate < 8'000.0 || clock.rate > 768'000.0)
@@ -286,24 +259,25 @@ void KirinHyphaProcessorBase::serviceLocalBlindProductSession()
     localBlindProductSession.service();
 }
 
-void KirinHyphaProcessorBase::stopLocalBlindCaptureForFormatChange (
+bool KirinHyphaProcessorBase::stopLocalBlindCaptureForFormatChange (
     double sampleRate, const std::vector<uint8_t>& channelRoles)
 {
-    bool shouldStop = false;
+    bool shouldStop = false, keptForRecord = false;
     {
         const juce::ScopedLock lock (handleLock);
         // B-961: roles, not a count. Ten channels are 7.1.2 or 5.1.4, and a capture started under
         // one is not a capture of the other.
         shouldStop = hyphaHandle == nullptr
                   || ! preparedFormat.matches (sampleRate, channelRoles);
-        if (shouldStop && hyphaHandle != nullptr && kirin_hypha_is_recording (hyphaHandle))
-            shouldStop = false;
+        keptForRecord = shouldStop && hyphaHandle != nullptr && kirin_hypha_is_recording (hyphaHandle);
+        shouldStop = shouldStop && ! keptForRecord;
     }
     if (shouldStop)
     {
         localBlindProductSession.invalidate();
         localBlindCapture.stop();
     }
+    return keptForRecord; // the old format's capture still runs: the new format must not be bound over it
 }
 
 void KirinHyphaProcessorBase::startLocalBlindCaptureForPreparedFormat()
@@ -429,53 +403,74 @@ juce::String KirinHyphaProcessorBase::pairDisplayName() const
 bool KirinHyphaProcessorBase::setPairCandidate (const juce::String& instanceId,
                                                 const juce::String& name)
 {
-    automaticPair.inhibited.store (true, std::memory_order_release);
     bool selected = false;
     {
         const juce::ScopedLock lock (automaticPair.lock);
-        selected = applyPairCandidate (instanceId, name);
-        if (selected) automaticPair.disconnected.store (false, std::memory_order_release);
+        selected = applyPairCandidate (instanceId, name, false) == KIRIN_PAIR_CANDIDATE_SELECTED;
+        automaticPair.failedManualId = selected ? juce::String() : instanceId;
+        if (selected) { automaticPair.inhibited.store (true, std::memory_order_release); automaticPair.disconnected.store (false, std::memory_order_release); }
     }
     if (selected) updateHostDisplay (ChangeDetails {}.withNonParameterStateChanged (true));
     return selected;
 }
+#include "PluginProcessorPairRepair.h"
 
-bool KirinHyphaProcessorBase::applyPairCandidate (const juce::String& instanceId,
-                                                  const juce::String& name)
+void KirinHyphaProcessorBase::noteFailedManualPair (const juce::String& instanceId)
 {
-    invalidateLiveComparePair();
+    if (instanceId.isEmpty()) return;
+    const juce::ScopedLock lock (automaticPair.lock);
+    automaticPair.failedManualId = instanceId;
+}
+
+KirinPairCandidateResult KirinHyphaProcessorBase::applyPairCandidate (const juce::String& instanceId,
+                                                                     const juce::String& name,
+                                                                     bool automatic)
+{
+    const juce::ScopedLock lock (handleLock);
+    if (hyphaHandle == nullptr) return KIRIN_PAIR_CANDIDATE_REJECTED;
+    const auto beforeCommit = [] (void* context) noexcept
     {
-        const juce::ScopedLock lock (handleLock);
-        if (hyphaHandle == nullptr
-            || ! kirin_hypha_select_pair_candidate (hyphaHandle, instanceId.toRawUTF8()))
-            return false;
-    }
+        auto& self = *static_cast<KirinHyphaProcessorBase*> (context);
+        self.invalidateLiveComparePair();
+        self.signalMeasureCallback.invalidateForNativeRelease (SignalEnd::pairChanged);
+    };
+    const auto result = kirin_hypha_select_pair_candidate_guarded (
+        hyphaHandle, instanceId.toRawUTF8(), automatic, this, beforeCommit);
+    if (result != KIRIN_PAIR_CANDIDATE_SELECTED)
+        return result == KIRIN_PAIR_CANDIDATE_CONTENDED ? KIRIN_PAIR_CANDIDATE_CONTENDED : KIRIN_PAIR_CANDIDATE_REJECTED;
     juce::String projectHash, selectedInstanceId;
-    if (! pairedPreLocator (projectHash, selectedInstanceId))
+    if (! pairedPreLocator (projectHash, selectedInstanceId) || selectedInstanceId != instanceId)
     {
-        const juce::ScopedLock lock (handleLock);
-        if (hyphaHandle != nullptr)
-            kirin_hypha_set_pair_target (hyphaHandle, "");
+        // A committed but unreadable locator is not a deliberate disconnect.
+        // Do not replace it with either the old persisted PRE or an empty selector.
         persistPairName.clear();
         persistPairProjectHash.clear();
         persistPairInstanceId.clear();
-        return false;
+        return KIRIN_PAIR_CANDIDATE_REJECTED;
     }
     persistPairName = name;
     persistPairProjectHash = projectHash;
     persistPairInstanceId = selectedInstanceId;
-    return true;
+    return KIRIN_PAIR_CANDIDATE_SELECTED;
 }
 
 void KirinHyphaProcessorBase::restorePersistedPairUnderHandleLock()
 {
     const bool exact = persistPairProjectHash.isNotEmpty() && persistPairInstanceId.isNotEmpty();
-    if (exact && kirin_hypha_restore_pair_candidate_v2 (
+    // A copied/preset/old chunk may carry both a remembered locator and an
+    // explicit disconnect. Disconnect is the user's command, not a label.
+    if (exact && ! automaticPair.disconnected.load (std::memory_order_acquire)
+        && kirin_hypha_restore_pair_candidate_v2 (
                      hyphaHandle,
                      persistPairProjectHash.toRawUTF8(),
                      persistPairInstanceId.toRawUTF8(),
                      persistPairName.toRawUTF8()))
         return;
+    // Names alone cannot identify the old route. Report loss of a saved choice,
+    // never infer a replacement and never override an explicit disconnect.
+    if (role == Role::Post && ! automaticPair.disconnected.load (std::memory_order_acquire)
+        && (persistPairName.isNotEmpty() || persistPairProjectHash.isNotEmpty() || persistPairInstanceId.isNotEmpty()))
+        legacyPairReplaced.store (true, std::memory_order_release);
     persistPairName.clear();
     persistPairProjectHash.clear();
     persistPairInstanceId.clear();

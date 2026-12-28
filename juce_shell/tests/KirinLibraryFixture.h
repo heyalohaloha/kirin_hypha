@@ -98,14 +98,21 @@ inline bool placeSources (const juce::File& root)
 }
 
 // sandbox の中に name で写し、場所を整える。できなければ空の File（呼ぶ側が require で止める）。
-inline juce::File copy (const juce::File& sandbox, const juce::String& name)
+inline juce::File copy (const juce::File& sandbox, const juce::String& name,
+                        void (*trace) (const char*) = nullptr)
 {
     const auto source = juce::File (KIRIN_REFERENCE_FIXTURE_DIR).getChildFile ("kirin_os_library_abcv");
     const auto root = sandbox.getChildFile (name);
-    if (! root.isAChildOf (sandbox) || ! source.isDirectory() || ! source.copyDirectoryTo (root) || ! placeSources (root))
-        return {};
+    const auto note = [trace] (const char* stage) { if (trace) trace (stage); };
+    note ("checking fixture paths");
+    if (! root.isAChildOf (sandbox) || ! source.isDirectory()) return {};
+    note ("copying fixture directory");
+    if (! source.copyDirectoryTo (root)) return {};
+    note ("rewriting fixture sources");
+    if (! placeSources (root)) return {};
     // The publication fixture contains metadata only. Materialise disposable audio for
     // existence checks; its silence is not evidence for the published measurement values.
+    note ("creating fixture audio");
     const auto audio = root.getChildFile ("fixture/source.wav");
     if (audio.getParentDirectory().createDirectory().failed()) return {};
     auto stream = audio.createOutputStream();
@@ -117,6 +124,7 @@ inline juce::File copy (const juce::File& sandbox, const juce::String& name)
     juce::AudioBuffer<float> silence (2, 96000);
     silence.clear();
     if (! writer->writeFromAudioSampleBuffer (silence, 0, silence.getNumSamples())) return {};
+    note ("fixture complete");
     return root;
 }
 }

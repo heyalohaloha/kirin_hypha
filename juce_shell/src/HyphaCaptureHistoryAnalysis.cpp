@@ -19,6 +19,19 @@ bool sameRun (const KirinMeterHistoryEntry& first,
         && first.generation == second.generation && first.run_id == second.run_id;
 }
 
+bool adjacentExactObservations (const KirinMeterHistoryEntry& previous,
+                                const KirinMeterHistoryEntry& current,
+                                double sampleRate) noexcept
+{
+    if (previous.resolution != KIRIN_METER_HISTORY_10_HZ
+        || current.resolution != KIRIN_METER_HISTORY_10_HZ
+        || ! std::isfinite (sampleRate) || sampleRate < 1.0 || sampleRate > 1.0e9)
+        return true; // No exact cadence can be inferred outside this contract.
+    const auto step = std::max<std::uint64_t> (1, static_cast<std::uint64_t> (sampleRate / 10.0 + 0.5));
+    return current.first_observed_frames >= previous.last_observed_frames
+        && current.first_observed_frames - previous.last_observed_frames == step;
+}
+
 double secondsBeforeEnd (const std::vector<KirinMeterHistoryEntry>& history,
                          std::size_t index,
                          double sampleRate) noexcept
@@ -81,7 +94,8 @@ TruePeakSummary analyseTruePeak (const std::vector<KirinMeterHistoryEntry>& hist
             continue;
         }
         if (excursionMaximum.has_value()
-            && ! sameRun (history[*excursionMaximum], history[index]))
+            && (! sameRun (history[*excursionMaximum], history[index])
+                || ! adjacentExactObservations (history[index - 1], history[index], sampleRate)))
             closeExcursion();
         if (! excursionMaximum.has_value()
             || value > history[*excursionMaximum].true_peak.max)

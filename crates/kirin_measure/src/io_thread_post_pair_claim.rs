@@ -10,9 +10,10 @@ const PAIR_CLAIM_PUBLISH_INTERVAL: Duration = Duration::from_secs(1);
 /// Revalidate the currently observed claim, then atomically publish the exact desired binding.
 ///
 /// `validate_binding` runs under the engine-owned pair transaction immediately before commit. It
-/// must compare the live selector state with the expected PRE and timestamp supplied here.
+/// must compare the live selector state with the expected PRE and timestamp supplied here, and
+/// return the selector guards it read: the last check keeps them until the claim is published.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn service_pair_claim(
+pub(super) fn service_pair_claim<G>(
     kirin_root: &Path,
     instance_dir: &Path,
     post_snapshot_written: bool,
@@ -23,7 +24,7 @@ pub(super) fn service_pair_claim(
     pair_owner: &PairOwnershipLease,
     owned_pair_claim: &mut Option<PairClaim>,
     next_pair_claim_publish: &mut Instant,
-    validate_binding: impl Fn(Option<&str>, f64) -> bool,
+    mut validate_binding: impl FnMut(Option<&str>, f64) -> Option<G>,
 ) {
     if let Some(owned) = owned_pair_claim.as_ref() {
         if Instant::now() >= *next_pair_claim_publish {
@@ -57,6 +58,12 @@ pub(super) fn service_pair_claim(
     }
 
     if owned_pair_claim.is_none() && Instant::now() >= *next_pair_claim_publish {
+        // A failed Watch write is not an explicit unpair: with a PRE still selected, keep the
+        // engine-owned claim (a restarted worker starts with no local copy) and retry later.
+        if !post_snapshot_written && current_pre.is_some() {
+            *next_pair_claim_publish = Instant::now() + PAIR_CLAIM_PUBLISH_INTERVAL;
+            return;
+        }
         let valid_binding = post_snapshot_written
             && current_pre.is_some()
             && current_claimed_at.is_finite()
@@ -70,7 +77,7 @@ pub(super) fn service_pair_claim(
         } else {
             0.0
         };
-        let committed = pair_owner.commit_claimed_binding_if(
+        let committed = pair_owner.commit_claimed_binding_guarded(
             kirin_root,
             Some(instance_dir),
             desired_pre.as_deref(),

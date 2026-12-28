@@ -33,6 +33,13 @@ Button::Button (juce::String text, bool tabIn, Mark markIn)
     setMouseClickGrabsKeyboardFocus (false); // Keep keyboard traversal, not mouse-driven focus theft.
 }
 
+std::unique_ptr<juce::AccessibilityHandler> Button::createAccessibilityHandler()
+{
+    if (statusOnly)
+        return std::make_unique<juce::AccessibilityHandler> (*this, juce::AccessibilityRole::staticText);
+    return juce::TextButton::createAccessibilityHandler();
+}
+
 void Button::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
     const key_light::Scope light (*this);
@@ -48,11 +55,28 @@ void Button::paintButton (juce::Graphics& g, bool highlighted, bool down)
         g.fillRoundedRectangle (area, 2.0f);
     }
 
+    const bool asked = primary && isEnabled() && ! statusOnly;
+    if (asked)
+    {
+        g.setColour (COL_FLORA_BR.withAlpha (highlighted ? 0.24f : 0.15f));
+        g.fillRoundedRectangle (area, 3.0f);
+        g.setColour (COL_FLORA_BR);
+        g.drawRoundedRectangle (area.reduced (0.75f), 3.0f, 1.5f);
+    }
+
+    const bool leads = lead && isEnabled() && ! statusOnly;
+    if (leads)
+    {
+        g.setColour (COL_FLORA_BR.withAlpha (down ? 0.80f : highlighted ? 1.0f : 0.92f));
+        g.fillRoundedRectangle (area, 3.0f);
+    }
+
     const auto textColour = statusOnly ? COL_NORMAL : ! isEnabled() ? COL_MUTED
-                          : selected ? COL_FLORA_BR
+                          : leads ? juce::Colour { 0xff1c1915 }
+                          : selected || asked ? COL_FLORA_BR
                           : isColourSpecified (juce::TextButton::textColourOffId)
                               ? findColour (juce::TextButton::textColourOffId)
-                          : highlighted ? COL_NORMAL.withAlpha (0.82f) : COL_TEXT_TERTIARY;
+                          : highlighted ? COL_NORMAL.withAlpha (0.82f) : COL_TEXT_SECONDARY;
     g.setColour (textColour);
     if (mark == Mark::menuArrow)
         paintMenuArrow (g, getLocalBounds().toFloat(), presentationContext);
@@ -66,12 +90,18 @@ void Button::paintButton (juce::Graphics& g, bool highlighted, bool down)
         g.setFont (labelFont (presentationContext, typography::TextRole::listenAction));
         text_style::drawEllipsized (g, getButtonText(), getLocalBounds().reduced (3, 1), juce::Justification::centred);
     }
+    else if (largeText > 0.0f)
+    {
+        g.setFont (minimumLabelFont (labelFont (presentationContext, typography::TextRole::action), largeText));
+        text_style::drawEllipsized (g, getButtonText(), getLocalBounds().reduced (6, 2), juce::Justification::centred);
+    }
     else
     {
         g.setFont (labelFont (presentationContext, typography::TextRole::action));
         text_style::draw (g, getButtonText(), getLocalBounds().reduced (3, 1),
                           presentationContext, typography::TextRole::action,
-                          juce::Justification::centred);
+                          juce::Justification::centred, 1, typography::Composition::shell,
+                          fixedName ? text_style::LabelPolicy::fixed : text_style::LabelPolicy::localized);
     }
     if (tab && selected)
     {

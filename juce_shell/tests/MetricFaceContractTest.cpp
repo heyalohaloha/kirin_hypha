@@ -1,7 +1,10 @@
+#include "MetricArtworkStartupContract.h"
+#include <memory>
 #include "BinaryData.h"
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaMetricFacePainter.h"
+#include "LevelDeltaZeroDisplayContract.h"
 #include "../src/HyphaPreSingleDialPreview.h"
 #include "../src/HyphaVuNeedlePainter.h"
 #include <cstdlib>
@@ -174,7 +177,8 @@ void verifyEmbeddedMidReference()
         const i18n::ScopedLanguage scoped (language);
         const bool pre = role == observatory::Role::pre;
         context = pre ? "embedded PRE PSR" : "embedded POST PSR";
-        observatory::View view (role, mid);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role, mid));
+        auto& view = *viewHeap;
         view.setSize (600, 400);
         view.setMeterSnapshot (meter(), true);
         view.setManualHybridVuVisible (true);
@@ -235,7 +239,8 @@ void verifyEmbeddedPreLabelOutsideNeedle()
         const auto v = observatory::displayViewport (physical, physical * 2 / 3);
         check (physical != 1350 || (v.width == 900 && v.height == 600 && v.scale == 1.5f), "450% uses actual magnification");
         context = "embedded PRE headline at " + juce::String (physical);
-        observatory::View view (observatory::Role::pre, mid);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::pre, mid));
+        auto& view = *viewHeap;
         view.setSize (v.width, v.height);
         view.setDisplayedEditorSize (physical, physical * 2 / 3);
         view.setMeterSnapshot (meter(), true); view.setManualHybridVuVisible (true);
@@ -279,6 +284,8 @@ void verifyEmbeddedPreLabelOutsideNeedle()
 }
 
 #include "MetricInstrumentTextContract.h"
+#include "MetricReferencePendingTextContract.h"
+#include "IvoryReferenceFactsContract.h"
 void controls (observatory::View& view)
 {
     check (view.lu().controlFontHeightForTest() >= 12, "control font floor");
@@ -297,7 +304,8 @@ void verify (observatory::Role role, int width, Face face)
     const bool pre = role == observatory::Role::pre;
     const int height = width * 2 / 3;
     context = juce::String (pre ? "PRE " : "POST ") + metric_needle::label (face) + " " + juce::String (width);
-    observatory::View view (role);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+    auto& view = *viewHeap;
     view.setSize (width,height);
     view.setConnection (pre ? "SOURCE PRE" : "PAIR MIX", COL_LED_BLUE,
                         pre ? observatory::ConnectionState::source : observatory::ConnectionState::paired);
@@ -371,6 +379,18 @@ void verify (observatory::Role role, int width, Face face)
         for (std::size_t j=i+1; j<trace.size(); ++j)
             check (!trace[i].area.intersects (trace[j].area), "metric text areas disjoint");
     }
+    for (auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
+        const i18n::ScopedLanguage scoped (language);
+        view.resized(); // 言語を替えた時と同じに、並べ直して字を作り直す。
+        auto out = frame; out.context.playbackRun += 1; // 保持中の数を新しい値に替える。
+        const auto over = metric_needle::extent (face) * 2.0;
+        out.own = frame.median + over; if (! pre) out.pre = frame.median - over;
+        view.setMetricFrame (out); log.clear(); const auto outImage = render (view);
+        check (log.texts().joinIntoString (" ").contains ("+" + juce::String (static_cast<int> (over))), "out of scale still tells the real number");
+        preview (outImage, previewName + "-range-out-" + (language == i18n::Language::english ? "en" : "ja"));
+    }
+    view.resized(); view.setMetricFrame (frame);
     for (const auto status : {Status::measuring, Status::unavailable})
     {
         auto pending = frame; pending.status = status; view.setMetricFrame (pending); log.clear();
@@ -388,14 +408,14 @@ void verify (observatory::Role role, int width, Face face)
     {
         auto failed = frame; failed.status = Status::unavailable; failed.reason = "source_changed";
         view.setMetricFrame (failed); log.clear(); render (view);
-        check (log.texts().joinIntoString (" ").contains ("Audio source changed"), "real View explains the concrete missing reason");
+        check (log.texts().joinIntoString (" ").contains ("Source changed. Prepare in Kirin OS"), "real View explains the concrete missing reason");
         check (!log.texts().joinIntoString (" ").contains ("source_changed"), "real View hides diagnostic code");
         failed.reason = "/private/user/music.wav"; view.setMetricFrame (failed); log.clear(); render (view);
         check (!log.texts().joinIntoString (" ").contains (failed.reason.c_str()), "real View never exposes unknown path reason");
     }
     if (!pre && face == Face::psr && (width == 300 || width == 900))
     {
-        const i18n::ScopedLanguage japanese (i18n::Language::japanese);
+        const i18n::ScopedLanguage japanese (i18n::Language::japanese); view.resized();
         auto failed = frame; failed.status = Status::unavailable; failed.reason = "read_failed";
         view.setMetricFrame (failed); log.clear();
         const auto japaneseImage = render (view);
@@ -405,12 +425,13 @@ void verify (observatory::Role role, int width, Face face)
     }
     if (pre && face == Face::psr && (width == 300 || width == 900))
     {
-        const i18n::ScopedLanguage japanese (i18n::Language::japanese);
+        const i18n::ScopedLanguage japanese (i18n::Language::japanese); view.resized();
         auto unavailable = frame; unavailable.status = Status::unavailable; unavailable.reason = "select_reference_post";
         view.setMetricFrame (unavailable); log.clear();
         const auto hintImage = render (view);
         check (log.texts().joinIntoString (" ").contains (i18n::tr ("Choose Reference in POST")),
                "PRE explains where its Reference is selected");
+        check (! log.texts().contains ("REF unmeasured"), "the Japanese screen keeps no English Reference badge");
         preview (hintImage, previewName + "-select-reference-ja");
     }
     view.setMetricFrame (frame);
@@ -454,7 +475,9 @@ void verify (observatory::Role role, int width, Face face)
 }
 void verifyMetricFaceContract()
 {
+    metric_art_start::verify();
     verifyChassisSelectionAndStaticCache();
+    level_delta_zero_display_contract::verify (check);
     verifyEmbeddedMidReference();
     const i18n::ScopedLanguage english (i18n::Language::english);
     verifyEmbeddedPreLabelOutsideNeedle();
@@ -462,29 +485,16 @@ void verifyMetricFaceContract()
     verifyCrestNeedleStyle (*embeddedMid(), check);
     metric_reference_state_contract::run (check);
     // Every UI render mode runs this file first; the words are checked once, in the metric face's own test.
-    if (std::getenv ("HYPHA_METRIC_FACE_ONLY") != nullptr) metric_text_contract::run (embeddedMid());
+    if (std::getenv ("HYPHA_METRIC_FACE_ONLY") != nullptr)
+    {
+        const auto bank = embeddedMid();
+        metric_pending_text_contract::run (bank);
+        ivory_reference_facts_contract::verify (bank);
+        metric_text_contract::run (bank);
+    }
     for (const auto role : {observatory::Role::pre, observatory::Role::post})
         for (const int width : {300,450,600,900})
             for (const auto face : {Face::psr,Face::crest,Face::sharp}) verify (role,width,face);
 }
 }
-#ifdef KIRIN_METRIC_FACE_STANDALONE
-int main (int argc, char** argv)
-{
-    try
-    {
-        const juce::ScopedJuceInitialiser_GUI initialise;
-        if (argc > 1)
-        {
-           #if JUCE_WINDOWS
-            ::_putenv_s ("KIRIN_HYPHA_COMPOSITE_PREVIEW_DIR",argv[1]);
-           #else
-            ::setenv ("KIRIN_HYPHA_COMPOSITE_PREVIEW_DIR",argv[1],1);
-           #endif
-        }
-        hypha::tests::verifyMetricFaceContract();
-        std::cout << "Metric real View contracts passed\n"; return 0;
-    }
-    catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
-}
-#endif
+#include "MetricFaceStandaloneFixture.h"

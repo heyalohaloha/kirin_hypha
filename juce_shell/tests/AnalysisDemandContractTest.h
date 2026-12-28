@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../src/HyphaAnalysisDemand.h"
+#include "../src/HyphaAnalysisPresentationGate.h"
 #include "../src/HyphaAnalysisFfiAdapter.h"
 #include <array>
 #include <cstdlib>
@@ -229,14 +230,17 @@ inline void verify()
 
     analysis::ApplicationState application;
     application.engineCreated();
+    require (application.presentationGeneration() == 0);
     require (application.generation() == 1 && ! application.isReady());
     require (! application.shouldApply ({ Kind::midSideSpectrum, 0u }));
     application.engineReady();
+    require (application.presentationGeneration() == 1);
     require (application.shouldApply ({ Kind::midSideSpectrum, 0u }));
     application.applicationSucceeded ({ Kind::midSideSpectrum, 0u });
     require (application.isApplied ({ Kind::midSideSpectrum, 0u }));
     require (! application.shouldApply ({ Kind::midSideSpectrum, 0u }));
     application.engineDestroyed();
+    require (application.presentationGeneration() == 0);
     application.engineCreated();
     require (application.generation() == 2 && ! application.isReady());
     application.engineReady();
@@ -248,6 +252,46 @@ inline void verify()
     require (application.shouldApply ({ Kind::midSideSpectrum, 0u }));
     application.requestChanged();
     require (application.shouldApply ({ Kind::liveAbsolute, 0u }));
+
+    {
+        using namespace hypha::analysis_presentation;
+        Gate<int> gate;
+        const Source a {1, 2, 3}, b {2, 2, 3};
+        require (gate.observe(a, Status::ready, true, 0, 8) == Decision::current);
+        for (int i = 1; i <= 5; ++i)
+            require (gate.observe(a, Status::busy, true, i * 16.0, 0) == Decision::held
+                && gate.value() == 8 && gate.acceptedAt() == 0);
+        require (gate.observe(a, Status::busy, true, 1001, 0) == Decision::unknown);
+        require (gate.observe(a, Status::ready, true, 1002, 0) == Decision::current);
+        require (gate.observe(a, Status::busy, true, 1010, 8) == Decision::held && gate.value() == 0);
+        require (gate.observe(b, Status::busy, true, 1011, 8) == Decision::unknown);
+        require (gate.observe(b, Status::ready, true, 1012, 8) == Decision::current);
+        require (gate.observe(b, Status::busy, false, 1013, 8) == Decision::empty);
+        require (gate.observe(b, Status::ready, true, 1014, 8) == Decision::current);
+        require (gate.observe(b, Status::missing, true, 1015, 8) == Decision::empty);
+        require (gate.observe(b, Status::ready, true, 1016, 8) == Decision::current);
+        require (gate.observe(b, Status::wrongShape, true, 1017, 8) == Decision::empty);
+        require (gate.observe(b, Status::ready, true, 1018, 8) == Decision::current);
+        const Source reset {2, 2, 3, 1};
+        require (gate.observe(reset, Status::busy, true, 1019, 8) == Decision::unknown);
+        // Same pure display gate at actual UI rate; no host or elapsed sleeps.
+        for (int mode = 0; mode < 5; ++mode)
+            for (int busyCount : { 1, 5 })
+            {
+                Gate<int> at60;
+                const Source source {1, 2, static_cast<std::uint64_t> (mode + 1)};
+                require (at60.observe (source, Status::ready, true, 0.0, 8) == Decision::current);
+                int gaps = 0;
+                for (int tick = 1; tick <= 180; ++tick)
+                {
+                    const bool busy = (tick - 1) % 60 < busyCount;
+                    const auto view = at60.observe (source, busy ? Status::busy : Status::ready,
+                        true, tick * 1000.0 / 60.0, 8);
+                    if (view == Decision::empty || view == Decision::unknown) ++gaps;
+                }
+                require (gaps == 0);
+            }
+    }
 
     using Page = analysis_navigation::Page;
     analysis::SurfaceState surface { true, Page::spectrum, false, true, false, false, 2u };

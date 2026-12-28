@@ -258,6 +258,7 @@ struct CandidateTransfer
 };
 #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
 inline void (*afterCandidateReceiverReadForTest)() = nullptr;
+inline void (*afterCandidateTokenForTest)() = nullptr;
 inline void (*afterLiveCompareServiceReadForTest)() = nullptr;
 inline void (*afterLiveBlindScopeAcquiredForTest)() = nullptr;
 inline void (*afterLiveBlindRestoreFenceForTest)() = nullptr;

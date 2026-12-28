@@ -53,3 +53,22 @@ New distribution holds are per material/use in the
 and CI binaries that contain held inputs. They do not remove historical evidence, change existing
 Releases or stop unrelated OSS development. Rights evidence or a reviewed replacement can resolve
 an individual hold. See the [actual distribution gate](docs/provenance/distribution_gate.md).
+
+## Reproducible lockfile completeness check
+
+For the 1.1.60 source-only review, the
+[lockfile/component review table](docs/provenance/lockfile_component_inventory.tsv)
+binds package names, versions, sources and checksums to the reviewed Cargo.lock;
+it also records license declarations, retained notices, conservative target-
+union scope, registry asset rights status, and source-header screening. It is a
+review aid, not a substitute for the release's generated exact-payload Legal
+inventory or actual link/source evidence. The source-only check rejects a
+missing, duplicate, extra or changed lock identity and unresolved license
+declarations, except an explicitly identified owned workspace package under
+the project LICENSE. It neither runs Cargo nor resolves online credentials.
+
+A whole-file embedded-material build-contract hash change remains a separate
+provenance checkpoint, even if the changed lines only register a test and the
+existing embedded asset hashes appear unchanged. No new rights or allowed
+uses follow from that observation; retain the original registry until the
+reviewed contract is explicitly approved.

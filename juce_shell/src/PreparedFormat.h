@@ -33,11 +33,19 @@ inline PreparedProductMode productModeForRoles (const std::vector<uint8_t>& role
     return PreparedProductMode::none;
 }
 
+/** A format Hypha measures. When no engine can be built for one of these, building it again later may succeed. */
+inline bool measurable (double sampleRate, const std::vector<uint8_t>& roles) noexcept
+{ return sampleRate > 0.0 && productModeForRoles (roles) != PreparedProductMode::none; }
+
 /** The audio format an engine is actually bound to. Empty roles means no engine. */
 struct PreparedFormat
 {
     double sampleRate = 0.0;
     std::vector<uint8_t> channelRoles;
+    // The prepare (liveCompare.formatGeneration) that last confirmed this rate, reused or held
+    // formats included, and the host callback count when it completed; written with the rate
+    // under handleLock, 0 when nothing is prepared. Readers take them under the same lock.
+    std::uint64_t generation = 0, callbackBoundary = 0;
 
     /** Same rate and the same channels in the same order.
 
@@ -79,14 +87,17 @@ struct HeldFormat
     bool held = false;
     double sampleRate = 0.0;
     int maxBlockFrames = 0;
+    double retryAtMs = 0.0; ///< An engine that could not be built is tried again, once a second.
 
     void hold (double rate, int frames) noexcept
     {
         held = true;
         sampleRate = rate;
         maxBlockFrames = frames;
+        retryAtMs = 0.0;
     }
 
+    void retryLater (double nowMs) noexcept { retryAtMs = nowMs + 1000.0; }
     void release() noexcept { held = false; }
 };
 

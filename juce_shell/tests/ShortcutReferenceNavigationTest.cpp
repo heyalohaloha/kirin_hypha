@@ -67,7 +67,6 @@ struct Spy
         component.onSelectCheck = [this] (const juce::String& id) { calls.add ("check " + id); };
         component.onSelectCue = [this] (const juce::String& id) { calls.add ("cue " + id); };
         component.onSelectPreset = [this] (const juce::String& id) { calls.add ("preset " + id); };
-        component.onOpenLarge = [this] (int slot) { calls.add ("open " + juce::String (slot)); };
         component.onSelectVisualSlot = [] (int) {};
         component.onExplain = [this] (const juce::String&) { calls.add ("explain"); };
     }
@@ -111,7 +110,7 @@ void verifyRolesFromKeys()
     rig.pressShift ('C'); spy.expect ("cue cue2", "Shift+C is the next Cue");
     rig.pressShift ('Q'); spy.expectNone ("the first CHECK SET stays");
     rig.press ('G'); spy.expect ("C", "G plays C matched");
-    state.bSelected = true; state.audibleComparisonSlot = 2;
+    state.bSelected = state.audibleHeard = true; state.audibleComparisonSlot = 2;
     reference.setState (state);
     rig.press ('G'); spy.expect ("match", "G matches a playing C again");
     state.comparisonSlot = 1;
@@ -120,12 +119,23 @@ void verifyRolesFromKeys()
     rig.pressShift ('A'); spy.expect ("version a1", "Shift+A is the Version before");
     rig.press ('D'); spy.expect ("version b1", "D is the next song's first Version");
 
-    // Small windows: C opens first; V plays at the selected size.
+    // Both roles play on the first shortcut at the selected size.
+    rig.editor->setSize (600, 400);
     state = readyState();
     state.blindLargeScreen = false;
     reference.setState (state);
-    rig.press ('3'); spy.expect ("open 2", "a small C opens and stays silent");
+    rig.press ('3'); spy.expect ("C", "a small C plays without resizing");
     rig.press ('4'); spy.expect ("V", "a small V plays without resizing");
+    state.comparisonSlot = 1;
+    state.versionArmable = true;
+    reference.setState (state);
+    reference.pageCurrent = [] (int slot) { return slot == 1; };
+    reference.onStartBlind = [&] { spy.calls.add ("Version Blind"); };
+    rig.press ('E'); spy.expect ("Version Blind", "E opens compact V details and requests Blind once");
+    const auto bounds = reference.getBounds();
+    reference.setBounds (juce::Rectangle<int>{});
+    rig.press ('E'); spy.expectNone ("E cannot start Blind through a covered V page");
+    reference.setBounds (bounds);
 
     // BLIND shuts all of it.
     auto& blindOpen = rig.editor.get()->*shortcutMember (ShortcutLiveBlindOpen {});
@@ -134,6 +144,32 @@ void verifyRolesFromKeys()
     rig.pressShift ('A'); rig.pressShift ('Q');
     spy.expectNone ("BLIND blocks Reference keys");
     blindOpen = false;
+}
+
+// APP over the whole body gives REFERENCE an empty rectangle and disables it.
+void verifyCoveredReferenceTakesNothing()
+{
+    Component component;
+    component.setPresentationContext (presentation::forEditor (900, 600));
+    component.setVisible (true);
+    component.setBounds (0, 0, 900, 600);
+    auto state = readyState();
+    state.comparisonSlot = 3;
+    state.targetsEnabled = true;
+    component.setState (state);
+    int drops = 0;
+    component.onTargetRequest = [&] (const auto&) { ++drops; };
+    const juce::StringArray files { "synthetic-fixture.wav" };
+    require (component.referenceInputPresented() && component.isInterestedInFileDrag (files), "a shown REFERENCE takes input");
+    component.setBounds (juce::Rectangle<int>{});
+    component.filesDropped (files, 0, 0);
+    require (! component.referenceInputPresented() && drops == 0, "a covered REFERENCE takes no keys or drops");
+    component.setBounds (0, 0, 450, 300);
+    component.setEnabled (false);
+    require (! component.referenceInputPresented() && ! component.isInterestedInFileDrag (files), "nor while disabled");
+    component.setEnabled (true);
+    component.filesDropped (files, 0, 0);
+    require (drops == 1, "and takes them again when uncovered");
 }
 
 void verifyMoves()
@@ -222,6 +258,7 @@ void verifyShortcutReferenceMoves()
 {
     verifyMoves();
     verifyRolesFromKeys();
+    verifyCoveredReferenceTakesNothing();
 }
 }
 #endif

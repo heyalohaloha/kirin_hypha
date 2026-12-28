@@ -295,7 +295,7 @@ void AttackComponent::paintBand (juce::Graphics& g, const attack_ui::Layout& sha
         auto now = rectangleOf (attack_ui::readoutCell (shape, shape.axis)).reduced (8, 0);
         g.setFont (monoFont (presentationContext, typography::TextRole::axis, typography::Composition::visualization));
         g.setColour (followLatest ? juce::Colour (attack_ui::selectionColour) : COL_TEXT_TERTIARY);
-        text_style::drawText (g, "NOW", now, juce::Justification::centredRight);
+        text_style::drawText (g, liveSignalActive ? "NOW" : "LAST", now, juce::Justification::centredRight);
         if (getWidth() < 470)
         {
             g.setColour (COL_NORMAL);

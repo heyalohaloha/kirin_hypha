@@ -1,27 +1,38 @@
 // Metadata-only local discovery. Does not decode audio, choose a holdout, or grant usage rights.
 // Usage: node audio_inventory.mjs OUTPUT_JSON ROOT [ROOT ...]
-import { spawnSync } from 'node:child_process';
-import { lstat, realpath, writeFile } from 'node:fs/promises';
+import { lstat, readdir, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+
+const audioName = /\.(wav|aif|aiff|flac|mp3|m4a)$/i;
+const skippedDirectories = new Set(['node_modules', '.git', 'target', 'build', 'build-universal',
+  'vendor', 'JUCE', '.Trash', '.Trashes', '.Spotlight-V100', '.fseventsd']);
+
+// Hidden files are counted and no ignore file is read. Symlinks are neither followed nor listed.
+// A folder that cannot be read is recorded instead of silently shrinking the corpus.
+async function discover(root, failures) {
+  const files = [], pending = [root];
+  while (pending.length) {
+    const directory = pending.pop();
+    let children;
+    try { children = await readdir(directory, { withFileTypes: true }); }
+    catch { failures.push({ path: directory, reason: 'directory_unreadable' }); continue; }
+    for (const child of children) {
+      const full = path.join(directory, child.name);
+      if (child.isDirectory()) { if (!skippedDirectories.has(child.name)) pending.push(full); }
+      else if (child.isFile() && audioName.test(child.name) && !child.name.startsWith('._'))
+        files.push(full);
+    }
+  }
+  return files;
+}
 
 export async function inventory(roots) {
   const entries = [], failures = [], seen = new Set();
   for (const requested of roots) {
     const root = await realpath(requested);
     if (!(await lstat(root)).isDirectory()) throw new Error('Input root must be a directory');
-    const result = spawnSync('rg', ['--files', '--hidden', '--no-ignore', '--null',
-      '-g', '*.[wW][aA][vV]', '-g', '*.[aA][iI][fF]', '-g', '*.[aA][iI][fF][fF]',
-      '-g', '*.[fF][lL][aA][cC]', '-g', '*.[mM][pP]3', '-g', '*.[mM]4[aA]',
-      '-g', '!**/node_modules/**', '-g', '!**/.git/**', '-g', '!**/target/**',
-      '-g', '!**/build/**', '-g', '!**/build-universal/**', '-g', '!**/vendor/**',
-      '-g', '!**/JUCE/**', '-g', '!**/.Trash/**', '-g', '!**/.Trashes/**',
-      '-g', '!**/.Spotlight-V100/**', '-g', '!**/.fseventsd/**', root],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-    if (result.error || ![0, 1].includes(result.status))
-      throw new Error(`File discovery failed for root: ${root}`);
-    for (const file of result.stdout.split('\0').filter(Boolean).sort()) {
-      if (path.basename(file).startsWith('._')) continue;
+    for (const file of (await discover(root, failures)).sort()) {
       if (seen.has(file)) continue;
       seen.add(file);
       try {

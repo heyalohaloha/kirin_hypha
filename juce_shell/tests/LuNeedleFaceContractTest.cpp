@@ -1,3 +1,4 @@
+#include <memory>
 #include "../src/HyphaFooterNoticeFont.h"
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaObservatoryView.h"
@@ -242,10 +243,10 @@ void verifyWaitingNoticeIsNeverCut()
             return std::pair { text, text_style::shownWidth (font, text) };
         };
         const auto whole = shown (2000);
-        KIRIN_LU_FACE_REQUIRE (whole.first == record_ui::wavWaiting);
-        KIRIN_LU_FACE_REQUIRE (shown (juce::roundToInt (std::ceil (whole.second))).first == record_ui::wavWaiting);
+        KIRIN_LU_FACE_REQUIRE (whole.first == record_ui::wavWaiting && shown (juce::roundToInt (std::ceil (whole.second))).first == whole.first);
         const auto cut = shown (juce::roundToInt (whole.second * 0.45f));
-        KIRIN_LU_FACE_REQUIRE (cut.first == record_ui::wavWaitingShort);
+        KIRIN_LU_FACE_REQUIRE (cut.first == record_ui::wavWaitingShort && i18n::tr (cut.first)
+            == juce::String::fromUTF8 (language == i18n::Language::english ? u8"Audio pending" : u8"音源待ち"));
         // The row the layout keeps for it, without the space around it (leastWidth).
         const auto least = footer_notice_font::leastWidth (context, record_ui::wavWaiting) - 10;
         KIRIN_LU_FACE_REQUIRE (shown (least).first == record_ui::wavWaitingShort && shown (least).second <= static_cast<float> (least));
@@ -276,7 +277,8 @@ void verifySelectedMetricReferenceBadge()
     for (const int width : { 300, 450, 600, 900 })
     {
         const i18n::ScopedLanguage scoped (language);
-        observatory::View view (observatory::Role::post);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap;
         view.setSize (width, width * 2 / 3);
         view.setManualHybridVuVisible (true);
         view.lu().setFacts (readyFacts (-4.0));
@@ -335,7 +337,10 @@ void verifyFace (observatory::Role role, observatory::SizePreset preset)
 {
     const bool post = role == observatory::Role::post;
     const bool compact = preset.width * 0.964f < 410.0f;
-    observatory::View plain (role), view (role);
+    const std::unique_ptr<observatory::View> plainHeap (new observatory::View(role));
+    auto& plain = *plainHeap;
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+    auto& view = *viewHeap;
     prepare (plain, preset, post);
     prepare (view, preset, post);
     const auto bounds = view.getLocalBounds();
@@ -378,7 +383,7 @@ void verifyFace (observatory::Role role, observatory::SizePreset preset)
         text_style::ShownTextLog log;
         render (view);
         KIRIN_LU_FACE_REQUIRE (log.texts().joinIntoString ({}).contains (juce::String::fromUTF8 (
-            post ? u8"BかCで曲を選ぶ" : u8"POSTのReferenceで曲を選ぶ")));
+            post ? u8"BかCで曲を選択" : u8"POSTのReferenceで選曲")));
         verifyText (view);
     }
 
@@ -434,7 +439,6 @@ void verifyFace (observatory::Role role, observatory::SizePreset preset)
     }
     else
         KIRIN_LU_FACE_REQUIRE (differentPixels (pairedImage, momentaryImage) == 0);
-
     // The set's band, p10 to p90, behind the needles.
     auto banded = readyFacts (-4.0);
     banded.band = { -7.0, -1.0 };
@@ -448,7 +452,6 @@ void verifyFace (observatory::Role role, observatory::SizePreset preset)
     KIRIN_LU_FACE_REQUIRE (bandImage.getPixelAt (juce::roundToInt (leftBandPoint.x), juce::roundToInt (leftBandPoint.y))
                            == pairedImage.getPixelAt (juce::roundToInt (leftBandPoint.x), juce::roundToInt (leftBandPoint.y)));
     verifyText (view);
-
     // The song at the same place (FOLLOW A): a third needle; where Kirin OS has no value, a short reason.
     auto following = banded;
     following.samePlace = SamePlace::shown;
@@ -465,14 +468,12 @@ void verifyFace (observatory::Role role, observatory::SizePreset preset)
     KIRIN_LU_FACE_REQUIRE (differentPixels (render (view), followImage) > 0 && ! shows (view, "REF"));
     KIRIN_LU_FACE_REQUIRE (shows (view, "REF: NO VALUE HERE") || compact);
     verifyText (view);
-
     following.playedOffsetLu = 3.01;
     view.lu().setFacts (following);
     const auto monoMissing = render (view);
     KIRIN_LU_FACE_REQUIRE (compact || (shows (view, "MONO +3.0") && shows (view, "REF: NO VALUE HERE")));
     verifyText (view);
     if (preset.width == 450) writePreview (monoMissing, role, "mono-no-ref", preset.width);
-
     // Back to the VU with the same control; Reference going away also returns the VU and keeps the choice.
     face.onClick();
     KIRIN_LU_FACE_REQUIRE (choices == 3 && ! chosenFace && ! view.luFaceShown() && face.isVisible() && ! window.isVisible());
@@ -485,7 +486,6 @@ void verifyFace (observatory::Role role, observatory::SizePreset preset)
     KIRIN_LU_FACE_REQUIRE (differentPixels (vuImage, render (view)) == 0);
 }
 }
-
 void verifyLuNeedleFace()
 {
     verifyWaitingNoticeIsNeverCut();

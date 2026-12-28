@@ -39,6 +39,18 @@ fn absolute_snapshot() -> SpectrumViewSnapshot {
 }
 
 #[test]
+fn absolute_batch_and_psb_identify_the_same_restarted_run() {
+    let mut snapshot = absolute_snapshot();
+    for run in [7, 8] {
+        snapshot.absolute_timeline.run_id = run;
+        let batch = to_c_absolute_batch(snapshot.clone());
+        assert_eq!(batch.reserved, run);
+        assert_eq!(batch.latest.generation, 7);
+        assert_eq!(to_c_psb(snapshot.clone()).reserved, run);
+    }
+}
+
+#[test]
 fn psb_absolute_export_rejects_stale_status_and_other_analysis_modes() {
     let snapshot = absolute_snapshot();
     let out = to_c_psb(snapshot.clone());
@@ -126,4 +138,77 @@ fn unavailable_output_latency_has_one_additive_status_for_sharp_live_and_psb() {
     );
     assert_eq!(super::to_c_psb(absolute).status, 6);
     assert_eq!(KIRIN_SPECTRUM_IN_USE, 5);
+}
+
+#[test]
+fn warming_laps_export_empty_absolute_and_psb_with_one_serial() {
+    let mut snapshot = SpectrumViewSnapshot {
+        status: SpectrumViewStatus::WarmingUp,
+        analysis_mode: AnalysisViewMode::Absolute,
+        channels: 2,
+        ..Default::default()
+    };
+    snapshot.absolute_timeline.run_id = 42;
+    let batch = to_c_absolute_batch(snapshot.clone());
+    let psb = to_c_psb(snapshot.clone());
+    assert_eq!((batch.count, batch.reserved), (0, 42));
+    assert_eq!((psb.has_data, psb.reserved), (0, 42));
+    assert!(psb.shares.iter().all(|v| v.is_nan()));
+    snapshot.analysis_mode = AnalysisViewMode::Perceptual;
+    assert_eq!(to_c_psb(snapshot).reserved, 0);
+}
+
+#[test]
+fn timed_absolute_poll_needs_exactly_one_output_and_never_writes_on_failure() {
+    use std::ptr::null_mut;
+    let mut batch = to_c_absolute_batch(absolute_snapshot());
+    let mut psb = to_c_psb(absolute_snapshot());
+    let mut timing = KirinAbsoluteHandoff {
+        age_ms: 51.0,
+        waiting_run: 45,
+    };
+    let size = std::mem::size_of_val(&batch) as u32;
+    unsafe {
+        assert_eq!(
+            kirin_hypha_poll_run_typed(null_mut(), size, &mut batch, &mut psb, &mut timing, false),
+            3
+        );
+        assert_eq!(
+            kirin_hypha_poll_run_typed(
+                null_mut(),
+                size - 1,
+                &mut batch,
+                null_mut(),
+                &mut timing,
+                false
+            ),
+            3
+        );
+        assert_eq!(
+            kirin_hypha_poll_run_typed(
+                null_mut(),
+                size,
+                &mut batch,
+                null_mut(),
+                &mut timing,
+                false
+            ),
+            2
+        );
+        assert_eq!(
+            kirin_hypha_poll_run_typed(
+                null_mut(),
+                std::mem::size_of_val(&psb) as u32,
+                null_mut(),
+                &mut psb,
+                &mut timing,
+                false
+            ),
+            2
+        );
+    }
+    assert_eq!(timing.waiting_run, 45);
+    assert_eq!(timing.age_ms, 51.0);
+    assert_eq!(batch.count, 1);
+    assert_eq!(psb.has_data, 1);
 }

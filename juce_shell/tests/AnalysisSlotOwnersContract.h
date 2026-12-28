@@ -10,9 +10,7 @@
 #include <cstdlib>
 #include <iostream>
 
-// 2026-10-18: a view that waits for one of the two analysis slots says who holds them and
-// how one frees, on the view itself in two lines at most, at every size and in both languages. A
-// holder whose name could not be read is "another Hypha", never left out or invented.
+// The waiting view fits in two lines at every supported size and does not display names.
 namespace hypha::tests
 {
 inline void verifyAnalysisSlotOwners()
@@ -23,31 +21,28 @@ inline void verifyAnalysisSlotOwners()
         std::cerr << "Analysis slot owners: " << message << '\n';
         std::exit (EXIT_FAILURE);
     };
-    require (analysis_ui::slotOwnerNames ({ "Mix", "Vocal" }) == "Mix, Vocal", "both holders by name");
-    require (analysis_ui::slotOwnerNames ({ "POST 3fa9c1d2", "" }) == "POST 3fa9c1d2, another Hypha",
-             "a holder that could not be named is still counted");
-    require (analysis_ui::slotOwnerNames ({ "", "" }) == "another Hypha, another Hypha", "two unnamed holders");
-    {
-        const i18n::ScopedLanguage japanese (i18n::Language::japanese);
-        const auto owners = analysis_ui::slotOwnerNames ({ "POST 3fa9c1d2", "" });
-        require (owners == juce::String::fromUTF8 (u8"POST 3fa9c1d2, 別のHypha")
-                     && ! text_style::shownText (analysis_ui::slotsInUseStatus (owners)).contains ("another"),
-                 "in Japanese the unnamed holder reads in Japanese and the name stays");
-    }
-    const auto named = analysis_ui::slotsInUseStatus ("Mix, POST 3fa9c1d2");
-    require (named == "ANALYSIS IN USE / Mix, POST 3fa9c1d2 / SET ONE TO LEVEL OR CLOSE IT",
-             "the status names the holders and how one frees");
-    require (analysis_ui::slotsInUseStatus ({}) == "ANALYSIS IN USE / SET ANOTHER VIEW TO LEVEL OR CLOSE IT",
-             "without names it still says how a slot frees");
+    const auto full = analysis_ui::slotsInUseStatus (analysis_ui::slotOccupancyLabel (8u));
+    const auto fallback = analysis_ui::slotsInUseStatus (analysis_ui::slotOccupancyLabel (7u));
+    require (full == "ANALYSIS IN USE / 8 SLOTS / CLOSE ONE OR SWITCH IT TO LEVEL",
+             "shows the verified count, not the owner names");
+    require (fallback == "ANALYSIS IN USE / SET ANOTHER VIEW TO LEVEL OR CLOSE IT",
+             "an incomplete lock observation gets no asserted count");
+    require (analysis_ui::slotOccupancyLabel (0u).isEmpty()
+                 && analysis_ui::slotOccupancyLabel (9u).isEmpty(),
+             "unavailable and out-of-range observations never fabricate fullness");
+
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
-        for (const auto& status : { named, analysis_ui::slotsInUseStatus ({}),
-                                    analysis_ui::slotsInUseStatus ("another Hypha, another Hypha") })
+        if (language == i18n::Language::japanese)
         {
-            const auto shown = text_style::shownText (status);
-            require (language == i18n::Language::english || (! shown.contains ("SET ") && shown.contains ("POST 3fa9c1d2") == status.contains ("POST 3fa9c1d2")),
-                     "the Japanese status translates the words and keeps the names");
+            const auto shown = text_style::shownText (full);
+            require (shown.contains (juce::String::fromUTF8 (u8"8枠を使用中"))
+                         && shown.contains (juce::String::fromUTF8 (u8"いずれかを閉じるかLEVELへ切替")),
+                     "the count and the next step are translated");
+        }
+        for (const auto& status : { full, fallback })
+        {
             for (const auto& size : ui_contract::spectrumSizePresets)
             {
                 const auto context = presentation::forEditor (size.width, size.height);

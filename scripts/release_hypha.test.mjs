@@ -8,7 +8,8 @@ import { STAGES, executeRelease, parseReleaseArgs, makeState, realActions, nativ
 import { HOST_TESTS, CI_ORACLES, assertState, hash, digest, fileFact, treeFact, checkFacts,
   validateReport, reportTemplate, safeStatePath, authorization, Checkpoint, acceptanceCriteria, atomicJson } from './ls_release/hypha_release_contract.mjs';
 import { CONDITIONAL_HOST_TESTS } from './ls_release/release_scope.mjs';
-import { verifyCi, verifyPackages, artifactPaths, ZIP_CLEAN_GIT_STATE, RELEASE_SOURCE_PHASES } from './ls_release/hypha_release_local.mjs';
+import { verifyCi, verifyMac, macBundles, verifyPackages, artifactPaths, ZIP_CLEAN_GIT_STATE, RELEASE_SOURCE_PHASES } from './ls_release/hypha_release_local.mjs';
+import { universalFixture } from './updates/update_binary_fixture.mjs';
 import { updateBinding } from './updates/update_key_binding.mjs';
 
 const SOURCE = { commit: 'a'.repeat(40), bNumber: 'B-1234', state: 'clean source', fingerprint: 'b'.repeat(64), juce: null };
@@ -48,6 +49,30 @@ function fixture(t, { delivery = false } = {}) {
   return { root, state, statePath, evidence, calls, actions, dependencies };
 }
 
+test('release verification rejects an arm64 JUCE export for both macOS producer manifests', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hypha-release-exports-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const state = { root, inputs: { updatePublicKey: '' } };
+  fs.mkdirSync(path.join(root, 'config'));
+  for (const aax of [false, true]) {
+    const manifest = `config/hypha_macos_${aax ? 'aax' : 'ship'}_bundles.json`;
+    fs.copyFileSync(new URL('../' + manifest, import.meta.url), path.join(root, manifest));
+    const [bundle] = macBundles(state, aax);
+    const binary = path.join(bundle.sourcePath, 'Contents/MacOS', bundle.executable_name);
+    fs.mkdirSync(path.dirname(binary), { recursive: true });
+    fs.writeFileSync(binary, universalFixture());
+    const run = async (tool, args) => {
+      if (tool === 'plutil') return JSON.stringify({ KirinHyphaUpdateKeySha256: '',
+        AudioComponents: [{ resourceUsage: { 'temporary-exception.files.all.read-write': true } }] });
+      if (tool === 'lipo') return 'x86_64 arm64';
+      assert.equal(tool, 'nm');
+      assert.deepEqual(args, ['-arch', 'arm64', '-gU', binary]);
+      return '0000000000001234 S __ZTSN4juce18URLConnectionStateE';
+    };
+    await assert.rejects(verifyMac(state, run, aax), new RegExp(bundle.label + ' .*arm64.*juce'));
+  }
+});
+
 test('release CLI is a plan by default; authorization, SDK and execution are separate', () => {
   assert.equal(parseReleaseArgs(['--state', 'release_state/a.json']).execute, false);
   assert.throws(() => parseReleaseArgs(['--state']), /requires a value/);
@@ -86,7 +111,7 @@ test('all stages through HP run in order; Released is not Release Complete', asy
   assert.equal(f.state.releaseState, 'RELEASED');
   assert.equal(f.state.stages.postrelease, undefined);
   await executeRelease(f.state, { ...options, until: 'complete' }, f.dependencies);
-  assert.equal(f.calls.length, STAGES.length); assert.equal(f.state.releaseState, 'RELEASE_COMPLETE');
+  assert.equal(f.calls.length, STAGES.length - 1); assert.equal(f.state.stages.ls.status, 'NOT_REQUIRED'); assert.equal(f.state.releaseState, 'RELEASE_COMPLETE');
 });
 
 test('successful resume verifies retained bytes and never rebuilds/signs/uploads again', async t => {
@@ -458,4 +483,31 @@ test('completion with reviewed publication requires retained HP preview evidence
  state.hpDeployment=deploymentReceipt(state,`Staged production deployment: https://fixture.vercel.app\nProduction deploy verified: https://kirinmastering.com (https://fixture.vercel.app, ${state.hpCommit})\n`);
  state.stages.hp.evidence.deploymentEvidence=structuredClone(state.hpDeployment);
  await assert.doesNotReject(executeRelease(state,{execute:false,until:'complete'},f.dependencies));
+});
+
+test('day-before dry-run logs stage bindings only, without producer calls or state writes', async t => {
+  const f=fixture(t);
+  f.state.inputs.ciRun='private-fixture-run-number';
+  f.state.inputs.hostsReport='private-fixture-report-path';
+  const logs=[];
+  await executeRelease(f.state,{execute:false,until:'complete'}, {...f.dependencies, log: line=>logs.push(line)});
+  assert.deepEqual(f.calls,[]);
+  assert.equal(fs.existsSync(f.statePath),false);
+  const rendered=logs.join('\n'), plan=JSON.parse(rendered);
+  assert.equal(plan.requirements.length, STAGES.length);
+  assert.equal(plan.requirements.find(r=>r.stage==='ci').inputBindings.ciRun,'bound-not-verified');
+  assert.equal(plan.requirements.find(r=>r.stage==='ls').channel,'not-required');
+  assert.doesNotMatch(rendered,/private-fixture-run-number|private-fixture-report-path/);
+});
+
+test('rehearsal with every release argument still calls no producer and writes no state', async t => {
+  const f=fixture(t);
+  const logs=[];
+  await executeRelease(f.state,{execute:false,until:'complete',publishApproved:'private-fixture-candidate',
+    publicationApproved:'private-fixture-publication',resumePkgStaple:true,ownerDecision:['private-fixture-decision']},
+  {...f.dependencies, log: line=>logs.push(line)});
+  assert.deepEqual(f.calls,[]);
+  assert.equal(fs.existsSync(f.statePath),false);
+  assert.equal(JSON.parse(logs.join('\n')).externalWrites,'none (plan only)');
+  assert.doesNotMatch(logs.join('\n'),/private-fixture-/);
 });

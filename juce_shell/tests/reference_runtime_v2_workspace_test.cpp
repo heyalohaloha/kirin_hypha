@@ -3,6 +3,7 @@
 #include "reference_runtime_v2_preset_test_support.h"
 #include "reference_runtime_v2_transaction_test_support.h"
 #include "ReferenceSourceFailureTest.h"
+#include "ReferencePeakRefreshTest.h"
 #include "ReferenceCrestBasisTest.h"
 namespace { bool authorityRenameDiagnostic = false; }
 #include "reference_runtime_test_entries.h"
@@ -25,6 +26,7 @@ void testRuntimeV2Workspace (const juce::File& sandbox)
 {
     namespace control = hypha::tests::reference_control;
     verifyGlobalPresetCatalogOrder();
+    verifyReferencePeakRefresh (sandbox.getChildFile ("peak-refresh").getChildFile ("plugin_data/reference/v2"));
     testCrestBasisFixtures (sandbox.getChildFile ("crest-fixtures").getChildFile ("plugin_data/reference/v2"));
     const auto source = sandbox.getChildFile ("version-a.wav");
     const auto v2Root = sandbox.getChildFile ("plugin_data").getChildFile ("reference").getChildFile ("v2");
@@ -264,6 +266,14 @@ void testRuntimeV2Workspace (const juce::File& sandbox)
             std::function<void()> beforeGateActivation;
             const auto callingThread = std::this_thread::get_id();
             const ref::RuntimeIdentity v2Identity { runtimeId, workId, 42 };
+            const auto published = v2Repository.refresh (workId);
+            require (published.usable() && published.workspace->manifest.revision == 4
+                     && published.workspace->presets.size() == 1,
+                     "source preparation uses the exact revision 4 Work projection");
+            const auto& workPreset = published.workspace->presets[0].sourcePresetArtifact;
+            const auto receipt = ref::PresetAdoptionTransport (v2Root).adoptionFile (v2Identity, 4, workPreset);
+            require (receipt != juce::File() && ! receipt.exists(),
+                     "publishing the source alone must not report Work adoption before configuration");
             LiveRuntimeAuthority liveAuthority (aBindingFile, v2Identity, recordingId,
                 authorityRenameDiagnostic ? std::function<bool()> ([&] {
                     const auto now = juce::Time::currentTimeMillis();
@@ -301,7 +311,7 @@ void testRuntimeV2Workspace (const juce::File& sandbox)
                      "active Preset, first Check, first comparison track, and default Cue must become ready without an open action");
             verifyRuntimeV2PresetSelection (
                 controller, v2Root, v2Identity, 4,
-                first.workspace->presets[0].sourcePresetArtifact,
+                workPreset,
                 runtimeTemplateRevisionId, revisionId, runtime);
             const auto v2RuntimeFiles = ref::runtimeFiles (v2Root, v2Identity);
             const auto v2Capability = juce::JSON::parse (v2RuntimeFiles.capability);

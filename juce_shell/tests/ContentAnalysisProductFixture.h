@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/PluginProcessor.h"
 #include "AnalysisProductTiming.h"
 #include "ProductTestClock.h"
@@ -104,6 +105,17 @@ struct Fixture
         owner = post->beginAnalysisUiSession();
         require (owner != 0, "analysis session");
     }
+    // A buffer change or an insert off/on: releaseResources, prepareToPlay, then callbacks again.
+    // The product re-reads the DAW's name at every prepare and keeps the same certificate; this
+    // runner has no DAW name, so the fixture states the certificate again as the constructor did.
+    void reprepare (Processor& processor, int maxFrames)
+    {
+        processor.releaseResources();
+        processor.prepareToPlay (rate, maxFrames);
+        if (! preClock.audioUnit) require (LiveTimingFixtureAccess::configureVst3Clock (processor,
+            reaper ? "REAPER" : "Studio Pro", reaper ? "7.71.0_ba637e1u" : "8.1.2.113407"), "host content certificate");
+        if (preClock.logic) LiveTimingFixtureAccess::configureLogicClock (processor);
+    }
     ~Fixture()
     {
         post->endAnalysisUiSession (owner);
@@ -207,7 +219,8 @@ struct Fixture
         latestEndpoint = 0; latestAperture = 0;
         if (spectrum)
         {
-            KirinSpectrumBatch batch {};
+            auto batchHeap = std::make_unique<KirinSpectrumBatch>();
+            auto& batch = *batchHeap;
             if (! post->pollSpectrumBatch (batch) || batch.latest.has_data == 0) return false;
             for (auto value : batch.latest.display_db) require (std::abs (value) < 1.0e-5f, "same-content FREQ delta");
             latestEndpoint = batch.latest.presentation_end_samples;
@@ -226,7 +239,8 @@ struct Fixture
     }
     void noDelta (bool spectrum)
     {
-        KirinSpectrumBatch freq {}; KirinPerceptualBatch sharp {}; KirinPsbView psb {};
+        auto freqHeap = std::make_unique<KirinSpectrumBatch>();
+        auto& freq = *freqHeap; KirinPerceptualBatch sharp {}; KirinPsbView psb {};
         if (spectrum) require (! post->pollSpectrumBatch (freq) || freq.latest.has_data == 0, "lost proof clears FREQ");
         else
         {

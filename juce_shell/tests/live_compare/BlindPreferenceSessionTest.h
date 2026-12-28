@@ -49,7 +49,12 @@ inline void runBlindPreferenceSessionTests()
     check (partial.acceptPreference (2, epoch).has_value(), "first completed round");
     check (partial.nextPreferenceWith (epoch, [] { return true; }) == BlindSession::NextPreference::started, "arm unanswered second round");
     check (!partial.reveal(), "legacy OFF reveal still requires both current sources");
-    check (partial.revealPreference (partial.command().epoch()), "preference reveal permits stopping after completed round");
+    const auto secondEpoch = partial.command().epoch();
+    check (!partial.revealPreference (secondEpoch), "earlier votes cannot replace listening to both current sources");
+    partial.select (1); partial.observe (partial.command(), true);
+    check (!partial.revealPreference (secondEpoch), "one current source is not a reveal receipt");
+    partial.select (2); partial.observe (partial.command(), true);
+    check (partial.revealPreference (secondEpoch), "both current sources permit early reveal after an accepted round");
     partial.reset(); partial.start (true);
     check (!partial.revealPreference (partial.command().epoch()), "reset cannot revive past answers");
     hearBoth (partial); epoch = partial.command().epoch();

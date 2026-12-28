@@ -7,7 +7,6 @@
 #include "../src/HyphaQueuedStartText.h"
 #include <set>
 #include <string>
-#include "../src/HyphaKeepPreWait.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -28,26 +27,26 @@ void require (bool condition, const std::string& what)
 static_assert (activityCount == 7 && stateCount == 17,
                "a new activity or state needs its column below (and the rule in OutputOwnership.h)");
 
-// 1 文字が 1 つの活動（並び：LISTEN, LIVE BLIND, PRE/POST Blind, VERSION BLIND, A を下げる承認, B・C・V, Keep）。
+// 1 文字が 1 つの活動（並び：LISTEN, LIVE BLIND, PRE/POST Blind, VERSION BLIND, A を下げる承認, B・C・V, Record）。
 // a 許す、t 取って代わる。大文字は断る理由：L 形式、R 確かめ直し、F live の戻り、H RETURN が先、C 今の live 比較、
-// B Blind、K Keep・Record、U Reference の戻り、P REF の B・C・V。
+// B Blind、K Record、U Reference の戻り、P REF の B・C・V。
 struct Column { State state; const char* cells; const char* why; };
 constexpr Column columns[] {
-    { State::layout,             "LLLLLLL", "INV-S33: every comparison and Keep are mono / stereo only" },
-    { State::offline,            "aaaaaaa", "R-12: in an offline block the audio thread keeps A / POST; no start is refused" },
+    { State::layout,             "LLLLLLL", "INV-S33: every comparison and Record are mono / stereo only" },
+    { State::offline,            "OOOOOOa", "R-12: offline A stays intact; refuse new comparison but preserve explicit Record" },
     { State::bypass,             "aaaaaaa", "R-12: in a bypassed block the audio thread keeps A / POST; no start is refused" },
-    { State::liveRestoring,      "RRRRRRa", "after a restore nothing takes POST until LISTEN is checked again; Keep is not an audition" },
+    { State::liveRestoring,      "RRRRRRa", "after a restore nothing takes POST until LISTEN is checked again; Record is not an audition" },
     { State::liveFinishing,      "FFFFFFa", "INV-LC14: no other audition while POST returns after END" },
     { State::liveSessionLowered, "HaHHCHa", "INV-LC14: a session's own approved MATCH carries only into LIVE BLIND" },
-    { State::liveHeld,           "HHHHHHa", "INV-LC14: held attenuation blocks auditions; Keep measures before the lowering" },
-    { State::liveBlind,          "CCCCCCB", "one comparison at a time; Keep waits for Blind" },
+    { State::liveHeld,           "HHHHHHa", "INV-LC14: held attenuation blocks auditions; Record measures before the lowering" },
+    { State::liveBlind,          "CCCCCCB", "one comparison at a time; Record waits for Blind" },
     { State::localBlind,         "BBBBBBB", "one Blind for a POST and its project" },
     { State::versionBlind,       "BBBBBBB", "one Blind for a POST and its project, until V has returned its output" },
-    { State::recordKeep,         "aKKKaKa", "Keep blocks every audition; LISTEN and the approval measure before them" },
-    { State::referenceLowered,   "HHHHaaa", "INV-S47: no LISTEN or Blind while A is lowered; B, C, V, a deeper approval and Keep go on" },
+    { State::record,         "aKKKaKa", "Record blocks every audition; LISTEN and the approval measure before them" },
+    { State::referenceLowered,   "HHHHaaa", "INV-S47: no LISTEN or Blind while A is lowered; B, C, V, a deeper approval and Record go on" },
     { State::referenceReturning, "UUUUaaa", "LISTEN and Blind wait for the RETURN rise; roles wait for A inside the controller" },
     { State::liveSession,        "aattCta", "INV-LC4: an audition or Blind takes the output; LISTEN keeps POST, so A is not lowered" },
-    { State::audition,           "aPPtaaP", "VERSION BLIND takes over B and C; other Blinds and Keep wait for A in REF" },
+    { State::audition,           "aPPtaaP", "VERSION BLIND takes over B and C; other Blinds and Record wait for A in REF" },
     { State::candidateSession,   "CaBBCCB", "A/B holds capture and other outputs, but can enter its own LIVE BLIND" },
     { State::auditionHeld,       "ttttaaa", "INV-S47: LISTEN and Blind forget the held resume" },
 };
@@ -66,6 +65,7 @@ Rule expected (char cell)
         case 'B': return { Verdict::refuse, Reason::blindRunning };
         case 'K': return { Verdict::refuse, Reason::recordRunning };
         case 'U': return { Verdict::refuse, Reason::referenceReturning };
+        case 'O': return { Verdict::refuse, Reason::offlineRender };
         case 'P': return { Verdict::refuse, Reason::auditionRunning };
         default: break;
     }
@@ -92,10 +92,56 @@ void everyCellIsStated()
     for (int s = 0; s < stateCount; ++s) require (stated[s], "state " + std::to_string (s) + " has no stated column");
 }
 
+void signalFenceTakesPrecedence()
+{
+    for (int a = 0; a < activityCount; ++a)
+    {
+        const auto action = static_cast<Activity> (a);
+        for (int i = 0; i < stateCount; ++i)
+        {
+            const auto other = static_cast<State> (i);
+            const auto withSignal = decide (action, bit (State::signalMeasure) | bit (other));
+            require (withSignal.refused() && withSignal.reason == Reason::signalMeasurement
+                         && withSignal.cause == State::signalMeasure && withSignal.yielding == 0,
+                     "SIGNAL keeps its safe release fence while every other activity waits");
+        }
+        require (rule (action, State::signalMeasure).reason == Reason::signalMeasurement,
+                 "the single-state SIGNAL entry also yields the explicit refusal");
+    }
+}
+
+// Every combination of the other output activity states, including pending returns.
+void n1735ExclusiveFenceAllCombinations()
+{
+    unsigned cases=0;
+    const auto held=bit(State::signalMeasure);
+    for(int a=0;a<activityCount;++a)
+        for(States others=0;others<held;++others)
+        {
+            const auto action=static_cast<Activity>(a);
+            const auto d=decide(action,others|held);
+            require(d.refused() && d.reason==Reason::signalMeasurement
+                && d.cause==State::signalMeasure && d.yielding==0,
+                "N1735 simultaneous request cannot acquire output during SIGNAL");
+            ++cases;
+        }
+    std::cout<<"N1735 exclusive ownership combinations "<<cases<<" checked\n";
+}
+
 void decisionsCombineStates()
 {
     require (decide (Activity::audition, 0).verdict == Verdict::allow && decide (Activity::audition, 0).yielding == 0,
              "nothing running allows every start");
+    for (int a = 0; a < activityCount; ++a)
+    {
+        const auto activity = static_cast<Activity> (a);
+        const auto blocked = decide (activity, bit (State::offline));
+        require (blocked.refused() == (activity != Activity::record), "offline admission keeps Record independent");
+        require (! decide (activity, 0).refused(), "new press may start once the host returns to realtime");
+    }
+    require (hypha::live_compare::startResultFor (decide (Activity::liveCompare, bit (State::offline)))
+        == hypha::live_compare::StartResult::offlineRender, "LISTEN reports offline, not an unrelated comparison");
+    require (std::string (refusalText (Reason::offlineRender)) == "Wait for render to end", "short retry guidance");
     // A を承認して下げたまま B を聴いている：VERSION BLIND は始めない（POST を二重に下げない）。
     const auto lowered = decide (Activity::versionBlind, bit (State::referenceLowered) | bit (State::audition));
     require (lowered.refused() && lowered.reason == Reason::returnFirst && lowered.cause == State::referenceLowered,
@@ -103,8 +149,8 @@ void decisionsCombineStates()
     // 断る状態が複数あれば、並びの先の理由を言う。断る状態は、取って代わる状態より強い。
     const auto first = decide (Activity::liveCompare, bit (State::liveRestoring) | bit (State::referenceLowered));
     require (first.refused() && first.reason == Reason::restoring, "the earlier state gives the reason");
-    const auto keep = decide (Activity::localBlind, bit (State::liveSession) | bit (State::recordKeep));
-    require (keep.refused() && keep.reason == Reason::recordRunning && keep.yielding == 0, "a refusal wins over a takeover");
+    const auto busy = decide (Activity::localBlind, bit (State::liveSession) | bit (State::record));
+    require (busy.refused() && busy.reason == Reason::recordRunning && busy.yielding == 0, "a refusal wins over a takeover");
     // 取って代わる相手は、まとめて返す。
     const auto over = decide (Activity::versionBlind, bit (State::liveSession) | bit (State::audition) | bit (State::auditionHeld));
     require (over.verdict == Verdict::takeOver
@@ -114,11 +160,11 @@ void decisionsCombineStates()
     require (liveStates ({ true, false, false, false, 0.5f, 0.5f }) == (bit (State::liveSessionLowered) | bit (State::liveSession)),
              "a lowered active session");
     require (liveStates ({ false, false, false, false, 1.0f, 0.5f }) == bit (State::liveHeld), "a lowering held after the session");
-    require (! decide (Activity::recordKeep, liveStates ({ false, false, false, false, 0.5f, 0.5f })).refused(),
-             "held named attenuation without Blind permits canonical Keep");
-    const auto endedBlind = decide (Activity::recordKeep, liveStates ({ false, false, false, true, 0.5f, 0.5f }));
+    require (! decide (Activity::record, liveStates ({ false, false, false, false, 0.5f, 0.5f })).refused(),
+             "held named attenuation without Blind permits canonical Record");
+    const auto endedBlind = decide (Activity::record, liveStates ({ false, false, false, true, 0.5f, 0.5f }));
     require (endedBlind.refused() && endedBlind.reason == Reason::blindRunning,
-             "a retained Blind scope blocks Keep until its fade releases it");
+             "a retained Blind scope blocks Record until its fade releases it");
     require (liveStates ({ false, true, true, true, 1.0f, 1.0f })
                  == (bit (State::liveRestoring) | bit (State::liveFinishing) | bit (State::liveBlind)),
              "restoring, finishing and LIVE BLIND");
@@ -159,32 +205,20 @@ void decisionsCombineStates()
             require (stopped.find ("up to 10 s") != std::string::npos && stopped.find ("Play to continue") == std::string::npos,
                      "a stopped tail also has a bounded automatic wait");
         }
-        for (const auto action : { AfterTail::keepPair, AfterTail::keepAll })
-            require (std::string (afterTailNotice (action, false)) == "Play to continue, then Keep",
-                     "a stopped Keep waits for playback: only ordinary audio through B clears the tail");
         struct FakeBypass { float v = 0.0f; float getValue() const { return v; } };
         struct FakeStatus { bool finishing = false; };
-        struct FakeHost { bool returning = false, offline = false, ownTail = false, otherTail = false, active = true; FakeBypass bypass;
+        struct FakeHost { bool returning = false, offline = false, ownTail = false, active = true; FakeBypass bypass;
             bool candidateReturning() const { return returning; } FakeStatus liveCompareStatus() const { return {}; }
             bool hostComponentIsActive() const { return active; }
             bool isNonRealtime() const { return offline; } const FakeBypass* getBypassParameter() const { return &bypass; }
-            bool candidateTailPending() const { return ownTail; } bool allKeepTailPending() const { return ownTail || otherTail; }
+            bool candidateTailPending() const { return ownTail; }
             bool isPlaying() const { return true; } };
         FakeHost host; host.bypass.v = 1.0f; // the return finished; only the tail is still unproven
         require (returnBlock (host) == ReturnBlock::none && returnBlock (host, true) == ReturnBlock::bypass,
-                 "a tail still pending under bypass is blocked for Keep, not for V/C/B's ten-second end");
+                 "bypass blocks the outstanding tail independently of a Reference request");
         host.offline = true;
-        require (returnBlock (host, true) == ReturnBlock::offline
-                     && std::string (afterTailNotice (AfterTail::keepAll, true, returnBlock (host, true))) == keepOfflineWaitNotice,
-                 "a Keep waiting for the tail during an offline render says so");
-        FakeHost other; other.bypass.v = 1.0f; other.otherTail = true; // this POST is clear; another POST's tail is pending
-        require (std::string (afterTailWaitNotice (AfterTail::keepAll, other)) == keepOtherTailNotice
-                     && std::string (afterTailWaitNotice (AfterTail::keepPair, other)) == "Clearing the A/B tail, then Keep",
-                 "All Keep waiting for another POST says so and does not blame this POST's bypass");
-        other.ownTail = true;
-        require (std::string (afterTailWaitNotice (AfterTail::keepAll, other)) == keepBypassWaitNotice,
-                 "this POST's own tail under bypass names the bypass");
-        FakeHost holding; holding.bypass.v = 1.0f; // no press waits here; an All Keep on another POST waits for this tail
+        require (returnBlock (host, true) == ReturnBlock::offline, "offline blocks tail evidence");
+        FakeHost holding; holding.bypass.v = 1.0f;
         require (std::string (heldTailNotice (holding)).empty(), "no tail pending says nothing");
         holding.ownTail = true;
         require (std::string (heldTailNotice (holding)) == tailBypassNotice, "a held tail names the bypass in its own window");
@@ -192,20 +226,12 @@ void decisionsCombineStates()
         require (std::string (heldTailNotice (holding)) == tailOfflineNotice, "a held tail names the offline render");
         FakeHost off; off.active = false; off.ownTail = true; // the host switched the insert off; the bypass parameter is untouched
         require (returnBlock (off) == ReturnBlock::none && returnBlock (off, true) == ReturnBlock::bypass
-                     && std::string (afterTailWaitNotice (AfterTail::keepPair, off)) == keepBypassWaitNotice
-                     && std::string (heldTailNotice (off)) == tailBypassNotice
-                     && std::string (keepWaitEndedNotice (off)) == bypassHoldsReturnNotice,
-                 "a host that switches the insert off is named as a bypass, and Keep's end says to turn it on again");
-        off.active = true;
-        require (std::string (keepWaitEndedNotice (off)) == keepTailEndedNotice
-                     && std::string (keepWaitEndedNotice (holding)) == offlineHoldsReturnNotice,
-                 "only an unproven tail asks for one A/B pass; an offline render says so");
+                     && std::string (heldTailNotice (off)) == tailBypassNotice, "host deactivation holds the tail");
         std::set<std::string> afterTail;
-        for (auto action : { AfterTail::referenceV, AfterTail::referenceC, AfterTail::referenceB, AfterTail::keepPair })
+        for (auto action : { AfterTail::referenceV, AfterTail::referenceC, AfterTail::referenceB })
             for (bool playing : { true, false }) afterTail.insert (afterTailNotice (action, playing));
-        require (afterTail.size() == 8 && std::string (afterTailNotice (AfterTail::keepAll, true))
-                     == afterTailNotice (AfterTail::keepPair, true) && std::string (afterTailNotice (AfterTail::none, true)).empty(),
-                 "V, C, B and Keep each say what waits for the A/B tail, playing or stopped");
+        require (afterTail.size() == 6 && std::string (afterTailNotice (AfterTail::none, true)).empty(),
+                 "each Reference selection distinguishes stopped and playing");
     }
     using hypha::live_compare_ui::StartAfterReturn;
     using hypha::live_compare_ui::onStartPressed;
@@ -237,20 +263,6 @@ void decisionsCombineStates()
     require (onStartPressed (StartResult::comparisonBusy) == StartAfterReturn::refuse
                  && onStartPressed (StartResult::noPair) == StartAfterReturn::refuse,
              "other refusals still say why");
-    // Keep（2026-10-31）：組んだ PRE がまだ応答しないだけなら、押した Keep を待たせ、上限まで応答しない時だけ選び直しを言う。
-    using hypha::keep_ui::KeepWait;
-    using hypha::keep_ui::keepWait;
-    // 2026-11-11: a PRE that answers after 8 s still starts the Keep; only two minutes ask to choose again.
-    require (keepWait (false, hypha::keep_ui::preUnavailableNotice, 9.0) == KeepWait::wait
-                 && hypha::keep_ui::preWaitSeconds >= 120.0, "a Keep past 8 s keeps waiting for its PRE");
-    require (keepWait (false, hypha::keep_ui::preUnavailableNotice, 0.0) == KeepWait::wait
-                 && keepWait (false, hypha::keep_ui::preUnavailableNotice, hypha::keep_ui::preWaitSeconds - 0.1) == KeepWait::wait,
-             "Keep waits for a paired PRE that has not answered yet");
-    require (keepWait (false, hypha::keep_ui::preUnavailableNotice, hypha::keep_ui::preWaitSeconds) == KeepWait::notify,
-             "a PRE that never answers asks to choose PRE again");
-    require (keepWait (true, {}, 0.0) == KeepWait::done && keepWait (false, "Keep storage is full. Free disk space.", 0.0) == KeepWait::notify
-                 && keepWait (false, "Choose a PRE before Keep.", 0.0) == KeepWait::notify,
-             "a started Keep and every other refusal answer at once");
 }
 }
 
@@ -258,6 +270,8 @@ int main()
 {
     everyCellIsStated();
     decisionsCombineStates();
+    signalFenceTakesPrecedence();
+    n1735ExclusiveFenceAllCombinations();
     if (failures != 0)
     {
         std::cerr << failures << " output ownership checks failed\n";

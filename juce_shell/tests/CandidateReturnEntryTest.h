@@ -119,7 +119,7 @@ template<class Require> void verifyCandidateOfflineReturnEntry (Require require)
     require (candidateEntryPending (*editor) && post.liveCompareStatus().finishing, "offline callbacks hold RETURN");
     expireCandidateEntryDeadline (*editor); candidateTick (*editor);
     require (! candidateEntryPending (*editor)
-                 && candidateToast (*editor) == "Rendering offline: press again after it finishes",
+                 && candidateToast (*editor) == "Offline export: wait for POST to return, then press again",
              "the expired press explains offline rendering and stops waiting");
     require (post.liveCompareStatus().finishing, "the RETURN itself remains requested");
     post.setNonRealtime (false);
@@ -156,36 +156,27 @@ template<class Require> void verifyAfterTailBlockedReturn (Require require)
         auto& waiting = actual.*candidateEditorTick (CandidateEditorTailState {});
         const auto pair = post.pairWaitSnapshot();
         require (pair.stable, "waiting press has a stable pair");
-        for (const auto action : { AfterTail::referenceV, AfterTail::referenceC, AfterTail::referenceB,
-                                   AfterTail::keepPair, AfterTail::keepAll })
+        for (const auto action : { AfterTail::referenceV, AfterTail::referenceC, AfterTail::referenceB })
         {
             const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
-            const auto activity = action == AfterTail::keepPair || action == AfterTail::keepAll
-                ? output_owner::Activity::recordKeep : output_owner::Activity::audition;
-            if (action == AfterTail::keepAll)
-                waiting = { action, pair.key, pair.ticket, now, 0.0, true }; // roster staging is covered separately
-            else
-                require ((actual.*candidateEditorTick (CandidateEditorWaitTail {})) (activity, action)
-                             && waiting.action == action, "the actual entry queues this press");
+            const auto activity = output_owner::Activity::audition;
+            if (offline)
+            {
+                // 書き出し中の新しい押下は待ちに入れずに断る（表の offline の列）。
+                // 待ちに入れてから書き出しが始まった押下は、下の 10 秒で理由を出して終わる。
+                require (post.outputDecision (activity).reason == output_owner::Reason::offlineRender
+                             && ! (actual.*candidateEditorTick (CandidateEditorWaitTail {})) (activity, action)
+                             && waiting.action == AfterTail::none, "a press during a render is refused, not queued");
+                post.setNonRealtime (false);
+            }
+            require ((actual.*candidateEditorTick (CandidateEditorWaitTail {})) (activity, action)
+                         && waiting.action == action, "the actual entry queues this press");
+            if (offline) post.setNonRealtime (true);
             waiting.since = now - 9.0;
             (actual.*candidateEditorTick (CandidateEditorServiceTail {}))();
             require (waiting.action == action, "press waits before ten seconds");
             waiting.since = now - 10.1;
             (actual.*candidateEditorTick (CandidateEditorServiceTail {}))();
-            if (action == AfterTail::keepPair || action == AfterTail::keepAll)
-            {
-                require (waiting.action == action, "a blocked Keep keeps waiting for the tail past ten seconds");
-                require (returnBlock (post) == (offline ? ReturnBlock::offline : ReturnBlock::bypass)
-                             && juce::String (afterTailNotice (action, true, returnBlock (post)))
-                                    == (offline ? keepOfflineWaitNotice : keepBypassWaitNotice),
-                         "a blocked Keep says what blocks it and that it still starts by itself");
-                waiting.since = now - 121.0;
-                (actual.*candidateEditorTick (CandidateEditorServiceTail {}))();
-                require (waiting.action == AfterTail::none
-                             && candidateToast (*editor) == (offline ? offlineHoldsReturnNotice : bypassHoldsReturnNotice),
-                         "a blocked Keep still ends at its two-minute deadline, saying what still holds it");
-                continue;
-            }
             const auto* expected = offline ? offlineHoldsReturnNotice : bypassHoldsReturnNotice;
             require (waiting.action == AfterTail::none && candidateToast (*editor) == expected,
                      "press ends at ten seconds with the blocked return reason");
@@ -195,31 +186,6 @@ template<class Require> void verifyAfterTailBlockedReturn (Require require)
                 require (text_style::shownText (expected) != expected, "the blocked reason is translated");
         }
         post.setNonRealtime (false); post.getBypassParameter()->setValue (0.0f);
-        for (const auto action : { AfterTail::keepPair, AfterTail::keepAll })
-        {
-            const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
-            waiting = { action, pair.key, pair.ticket, now - 121.0, 0.0, action == AfterTail::keepAll };
-            (actual.*candidateEditorTick (CandidateEditorServiceTail {}))();
-            require (waiting.action == AfterTail::none && candidateToast (*editor) == keepTailEndedNotice,
-                     "unproven tail keeps the two-minute Keep deadline");
-            // Presentation-only: the existing detail path carries recovery, not a deletion claim.
-            auto* view = const_cast<observatory::View*> (candidateView (*editor));
-            require (view != nullptr, "Keep guidance has the existing status view");
-            view->setFeedback (keepTailEndedNotice);
-            const auto story = actual.statusStory();
-            require (story.size() == 3 && story[0] == keepTailDetail
-                     && story[1] == keepTailRecovery && story[2] == keepTailRetry,
-                     "unverified clearance explains recovery in existing status details");
-            for (const auto* text : { keepTailEndedNotice, keepTailDetail, keepTailRecovery, keepTailRetry })
-                if (language == i18n::Language::japanese)
-                    require (i18n::translate (text, language) != text, "Keep guidance has Japanese text");
-            view->setFeedback (bypassHoldsReturnNotice);
-            require (actual.statusStory().isEmpty(), "a different notice cannot retain Keep recovery");
-            view->setFeedback ({});
-            require (actual.statusStory().isEmpty(), "dismissed guidance leaves no stale detail");
-            require (juce::String (afterTailNotice (action, false)) == "Play to continue, then Keep",
-                     "stopped Keep asks for playback");
-        }
         post.editorBeingDeleted (editor.get()); editor.reset();
     }
 }

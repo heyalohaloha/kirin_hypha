@@ -14,8 +14,14 @@ juce::Rectangle<float> overlayFor (juce::Rectangle<float> sharedPlot) noexcept;
 inline constexpr double axisBottom = -1.0;
 inline constexpr double axisTop = 3.0;
 float yFor (juce::Rectangle<float> overlay, double value) noexcept;
+// 上限（-1 dBTP）を超えた所の小さい印の中心の高さ。
+inline float markY (juce::Rectangle<float> sharedPlot) noexcept { return sharedPlot.getY() + 6.0f; }
 void paintEvents (juce::Graphics&, juce::Rectangle<float> sharedPlot,
                   const std::vector<KirinMeterHistoryEntry>&, const time_history::HistoryAxis&,
                   const TruePeakSummary&, double sampleRate);
 void paintAxis (juce::Graphics&, const Layout&, presentation::Context);
+inline constexpr float eventHit = 24.0f;
+std::optional<std::size_t> hitEvent (juce::Rectangle<float> sharedPlot,
+                                     const std::vector<KirinMeterHistoryEntry>&, const time_history::HistoryAxis&,
+                                     const TruePeakSummary&, double sampleRate, juce::Point<float>);
 }

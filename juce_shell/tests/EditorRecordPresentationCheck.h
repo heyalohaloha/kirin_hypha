@@ -39,12 +39,13 @@ void verifyRecordBodyOwnership()
     auto* attack = component<hypha::AttackComponent> (*editor);
     require (view && spectrum && absolute && attack, "Record uses the shipping component tree");
     struct Case { Domain domain; AnalysisPage page; juce::Component* expected; const char* name; };
-    const std::array<Case, 6> cases {{
+    const std::array<Case, 7> cases {{
         { Domain::frequency, AnalysisPage::spectrum, spectrum, "FREQ" },
         { Domain::time, AnalysisPage::perceptual, absolute, "SHARP" },
         { Domain::time, AnalysisPage::absolute, absolute, "LIVE" },
-        { Domain::time, AnalysisPage::attack, attack, "ATTACK" },
+        { Domain::time, AnalysisPage::attack, nullptr, "LEGACY ATTACK TO HISTORY" },
         { Domain::space, AnalysisPage::meters, nullptr, "SPACE" },
+        { Domain::measure, AnalysisPage::meters, nullptr, "MEASURE" },
         { Domain::level, AnalysisPage::meters, nullptr, "LEVEL" },
     }};
     for (const auto& test : cases)
@@ -54,6 +55,11 @@ void verifyRecordBodyOwnership()
         {
             (editor.get()->*testMember (SetAnalysisPage {})) (test.page);
             require (test.expected->isVisible(), "selected analysis owns its body");
+        }
+        else if (test.page == AnalysisPage::attack)
+        {
+            (editor.get()->*testMember (SetAnalysisPage {})) (test.page);
+            require (! attack->isVisible(), "the legacy DRUM view cannot own the Record or Capture body");
         }
         const auto domainBefore = view->domain();
         const auto editorBody = editor->getLocalArea (view, view->analysisBodyBounds());
@@ -97,7 +103,7 @@ void verifyRecordBodyOwnership()
                             require (stream != nullptr && juce::PNGImageFormat().writeImageToStream (pair.second, *stream), "debug image");
                         }
                 }
-                require (outsideFooter == 0, "Keep does not overlay selected body, tabs or VU calibration");
+                require (outsideFooter == 0, "Record does not overlay selected body, tabs or VU calibration");
             }
             record.measure.lufs_m = -37.2; record.measure.lufs_s = -36.8;
             record.session.lufs_i = -36.1;

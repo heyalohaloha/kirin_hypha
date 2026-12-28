@@ -1,6 +1,6 @@
 #pragma once
 #include "reference_runtime_v2_analysis_test_support.h"
-#include "ReferenceManualService.h"
+#include "ReferencePageWaitTestAccess.h"
 #include "ReferenceWholeSongAudioFixture.h"
 #include "reference_library_manifest_fixture.h"
 #include "reference_rt_probe.h"
@@ -28,7 +28,7 @@ template struct VersionStopPinAccess<&Runtime::mappingWriteLock, &Runtime::mappi
     &Runtime::bHostAnchor, &Runtime::bSourceAnchor, &Runtime::mappedSourcePosition>;
 }
 
-inline void testReferenceVersionPosition (const juce::File& sandbox)
+inline void testReferenceVersionPosition (const juce::File& sandbox, bool laterCopy = false)
 {
     namespace control = hypha::tests::reference_control;
     const auto root = sandbox.getChildFile ("version-position");
@@ -84,14 +84,37 @@ inline void testReferenceVersionPosition (const juce::File& sandbox)
     };
     const auto calibrate = [&] (int source, int host)
     {
-        for (int frame = 0; frame < 192000; frame += 256) feed (source + frame, host + frame, false);
-        require (c.snapshot().versionReady, "four seconds of actual PCM establishes the map");
+        for (int frame = 0; frame < 192000; frame += 256)
+        {   // Synchronous blocks outrun the workers that read and locate the Version: let each finish.
+            feed (source + frame, host + frame, false);
+            control::waitBehindWorkerFor (control::roleFor (c, {1}), {});
+        }
+        require (control::settledVersionSnapshot (c).versionReady, "four seconds of actual PCM establishes the map");
     };
     calibrate (0, 0);
     require (c.requestAudition (1, -22, -6), "V starts with its matched registered PCM");
     require (feed (192000, 192000, true), "positive control: V really renders before relocation");
     const auto chosen = c.snapshot().selectedVersionId;
     const auto gain = c.snapshot().versionSelection->appliedGainDb;
+    if (laterCopy)
+    {
+        auto& runtime = control::roleFor (c, {1});
+        c.observeTransport (192256, true, false);
+        c.observeAInput (input, 192256, true, false, true);
+        c.renderSelectedB (input, 192256, true, true, true);
+        control::service (c);
+        c.servicePendingAudition (-22, -6, true);
+        const auto later = fixture.audio.getNumSamples() + 48000;
+        require (control::mappedVersionPosition (runtime, later, {}) >= fixture.audio.getNumSamples(),
+                 "the earlier map alone puts the later copy outside V");
+        require (!feed (0, later, true) && c.snapshot().pendingAudition.waiting()
+            && c.snapshot().pendingAudition.reasonCode != "reference_resume_outside_version",
+                 "hold V and do not claim outside while the later copy is being confirmed");
+        calibrate (256, later + 256);
+        require (feed (192256, later + 192256, true) && c.snapshot().selectedVersionId == chosen
+            && c.snapshot().versionSelection->appliedGainDb == gain, "the confirmed later copy resumes the same V");
+        return;
+    }
     // A contiguous DAW clock can cross the end of a repeated media item. The old
     // map points four seconds ahead; that block must stay A, not play future V.
     require (! feed (0, 192256, true), "a media splice never plays the old map ahead of A");

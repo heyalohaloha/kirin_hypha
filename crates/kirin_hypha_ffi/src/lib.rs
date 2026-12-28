@@ -10,8 +10,7 @@
 //! - plugin_data IO: `enable_pre_writes`（PRE: Watch pre.json + Record frames/PSB）/
 //!   `enable_post_writes`（POST: post.json の生メトリクス + Δ を select_target_pre 経由で算出）。
 //!   filesystem 書込は kirin_measure の io_thread 内に閉じる（FFI は spawn と識別子注入のみ）。
-//! - PRE-POST ペアリング: `set_pair_target` / `keep` / `stop` / `poll_delta` / `enumerate_post_pair_claims`
-//!   （POST Keep → PRE が record_signal を ack して自律的に Record に入る）。
+//! - PRE-POST ペアリング: set_pair_target / stop / poll_delta / enumerate_post_pair_claims
 //! - Mark: `add_mark`（Record中のproducer sample位置へ Good/Fix/Hold を記録）。
 //!
 //! # スレッドモデル（本番 hypha_pre/post と同一の入口を使う）
@@ -19,11 +18,43 @@
 //! - `push_samples`: **Audio Thread 単独**。rtrb Producer への lock-free push + heartbeat++。
 //!   アロケーション/lock/syscall なし（RT-safe）。Record 中も読むだけ（R-12）。
 //! - `poll_result` / `poll_session` : **UI Thread**。`try_lock`（非ブロッキング）。
-//!
 //! ## heartbeat（必須配線）
 //! Measure Threadはheartbeatが約3秒止まるとInactiveへ移して結果をclearする。本FFIでは
 //! **`push_samples` が heartbeat を進める**。
-
+use kirin_measure::channel_layout::ChannelLayout;
+use kirin_measure::engine::SessionSummary;
+use kirin_measure::mono_sum::MONO_SUM_BAND_COUNT;
+use kirin_measure::reservation; // B-127 (G-115-364): per-pairing O_EXCL reservation
+#[cfg(test)]
+use kirin_measure::SpectrumFrame;
+use kirin_measure::{
+    add_watch_ring_cursor_samples, publish_watch_playback_pass_boundary, reset_watch_ring_cursor,
+};
+use kirin_measure::{
+    current_host_process_id, identity_instance_attach, identity_instance_detach,
+    latch_selected_pre, live_window, load_license_safe, mark_generation_terminal,
+    mark_released_if_current, mark_released_with_reason, mark_released_with_reason_if_current,
+    new_record_mark_queue, new_record_take_tracker, new_record_trace_queue,
+    pair_owner_instance_dir, pair_status_for_pre, pair_status_from_owned_binding_with_intent,
+    pair_status_or_last_known, read_signal, record_ring_capacity_samples, sanitize_name,
+    set_daw_session_id, set_project_uuid, spawn_io_thread_post, spawn_io_thread_pre,
+    spawn_measure_thread, spawn_watchdog, watch_ring_capacity_samples, write_stop_broadcast,
+    write_stop_broadcast_for_generation, AnalysisViewMode, AuxiliaryClockSamples,
+    AuxiliaryClockSource, CaptureClockSource, DeltaResult, GenerationTerminalReason,
+    IoThreadHandle, LatchedPre, License, LiveLicense, LivenessEvaluator, MeasureResult,
+    MeterDeltaHistoryExchange, MeterHistoryEntry, MeterHistoryRange, MeterHistoryResolution,
+    MeterSession, MeterSessionPublication, MeterSessionSnapshot, MeterSessionState,
+    PairOwnershipBinding, PairOwnershipLease, PairStatus, PlatformPaths, PluginDataRole,
+    PrePairStatusObserver, PresentationLatencySamples, PresentationLatencySource, PsbSummary,
+    RecordDisplaySnapshot, RecordDisplayStatus, RecordIngress, RecordMarkQueue, RecordStateMachine,
+    RecordTakeBlock, RecordTakeTracker, RecordTraceQueue, ReleaseReason, RestartIoFn, SignalState,
+    SpectrumChannelMode, SpectrumCoordinator, SpectrumRuntime, SpectrumRuntimeStats,
+    SpectrumViewSnapshot, SpectrumViewStatus, StoragePaths, WatchMaxTracker, WatchProducerHandoff,
+    WatchdogIo, WatchdogParams, ABSOLUTE_TIMELINE_CAPACITY, HISTORY_0_1_HZ_CAPACITY,
+    HISTORY_10_HZ_CAPACITY, HISTORY_1_HZ_CAPACITY, MAX_AUDIO_BLOCK_FRAMES,
+    PERCEPTUAL_DIFFERENCE_TIMELINE_CAPACITY, SPECTRUM_BAND_COUNT, STEREO_FIELD_BINS,
+    STEREO_FIELD_SIZE,
+};
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -32,66 +63,34 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, AtomicU8, O
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use kirin_measure::channel_layout::ChannelLayout;
-use kirin_measure::engine::SessionSummary;
-use kirin_measure::mono_sum::MONO_SUM_BAND_COUNT;
-use kirin_measure::reservation; // B-127 (G-115-364): per-pairing O_EXCL reservation
-use kirin_measure::{
-    add_watch_ring_cursor_samples, publish_watch_playback_pass_boundary, reset_watch_ring_cursor,
-};
-use kirin_measure::{
-    count_distinct_pairings, current_host_process_id,
-    enumerate_ready_post_pair_candidates_for_operation_group, identity_instance_attach,
-    identity_instance_detach, latch_selected_pre, live_window, load_license_safe,
-    mark_generation_terminal, mark_released_if_current, mark_released_with_reason,
-    mark_released_with_reason_if_current, new_record_mark_queue, new_record_take_tracker,
-    new_record_trace_queue, pair_owner_instance_dir, pair_status_for_pre,
-    pair_status_from_owned_binding_with_intent, pair_status_or_last_known, read_signal,
-    record_ring_capacity_samples, resolve_arm_target_for_post_project_in_session, sanitize_name,
-    select_live_pre_pair_choice_by_instance_for_post_project_in_session, set_daw_session_id,
-    set_project_uuid, spawn_io_thread_post, spawn_io_thread_pre, spawn_measure_thread,
-    spawn_watchdog, watch_ring_capacity_samples, write_broadcast_for_generation,
-    write_pending_claiming_expected_and_clock_for_generation, write_stop_broadcast,
-    write_stop_broadcast_for_generation, AnalysisViewMode, AuxiliaryClockSamples,
-    AuxiliaryClockSource, CaptureClockSource, CaptureGeneration, CaptureGenerationMember,
-    CaptureGenerationTransaction, DeltaResult, GenerationTerminalReason, IoThreadHandle,
-    LatchedPre, License, LiveLicense, LivenessEvaluator, MeasureResult, MeterDeltaHistoryExchange,
-    MeterHistoryEntry, MeterHistoryRange, MeterHistoryResolution, MeterSession,
-    MeterSessionPublication, MeterSessionSnapshot, MeterSessionState, PairOwnershipBinding,
-    PairOwnershipLease, PairStatus, PlatformPaths, PluginDataRole, PrePairStatusObserver,
-    PresentationLatencySamples, PresentationLatencySource, PsbSummary, RecordDisplaySnapshot,
-    RecordDisplayStatus, RecordIngress, RecordMarkQueue, RecordStateMachine, RecordTakeBlock,
-    RecordTakeTracker, RecordTraceQueue, ReleaseReason, RestartIoFn, SignalState,
-    SpectrumChannelMode, SpectrumCoordinator, SpectrumFrame, SpectrumRuntime, SpectrumRuntimeStats,
-    SpectrumViewSnapshot, SpectrumViewStatus, StoragePaths, WatchMaxTracker, WatchProducerHandoff,
-    WatchdogIo, WatchdogParams, ABSOLUTE_TIMELINE_CAPACITY, CAPTURE_PRODUCER_READY_TIMEOUT,
-    HISTORY_0_1_HZ_CAPACITY, HISTORY_10_HZ_CAPACITY, HISTORY_1_HZ_CAPACITY, MAX_ACTIVE_PER_PROJECT,
-    MAX_AUDIO_BLOCK_FRAMES, MAX_CAPTURE_GENERATION_MEMBERS,
-    PERCEPTUAL_DIFFERENCE_TIMELINE_CAPACITY, SPECTRUM_BAND_COUNT,
-    SPECTRUM_DIFFERENCE_TIMELINE_CAPACITY, STEREO_FIELD_BINS, STEREO_FIELD_SIZE,
-};
-
 pub mod abi_contract;
 mod analysis_display_ffi;
 mod attack_ffi;
 mod audition_admission_ffi;
 pub mod channel_abi;
 mod comparison_abi;
+pub mod measure_display_ffi;
+pub mod measure_export_ffi;
+#[cfg(all(debug_assertions, feature = "measure-dev-boundary"))]
+pub mod measure_probe_dev;
 pub use comparison_abi::*;
 mod capture_window_ffi;
-mod keep_all;
-mod keep_control;
-mod keep_entry;
-mod keep_preparation;
+#[cfg(test)]
+mod pair_action_notice_tests;
+#[cfg(test)]
+mod record_close_tests;
+mod record_diagnostics;
+#[cfg(feature = "native-test-support")]
+mod record_test_session;
+mod stop_control;
 pub use capture_window_ffi::{kirin_hypha_note_capture_loop_wrap, kirin_hypha_note_capture_window};
-use keep_entry::*;
 mod identity_ffi;
 mod identity_registry;
 mod legacy_nih_state;
 mod meter_observation_ffi;
 mod meter_session_ffi;
 mod observatory_progress;
+mod playback_ingress_ffi;
 pub use meter_observation_ffi::*;
 mod pair_binding;
 mod pair_candidates_ffi;
@@ -103,17 +102,19 @@ mod pre_write_runtime;
 mod record_display_ffi;
 mod record_layout_gate;
 mod record_note_ffi;
-use record_display_ffi::to_c_record_display;
+pub use record_display_ffi::kirin_hypha_poll_record_display;
 #[path = "audio_push_transaction.rs"]
 mod audio_push_transaction;
 mod live_match_span_ffi;
 mod reference_audition_ffi;
+mod reference_board_ffi;
 mod reference_gain_ffi;
 mod signal_state_ffi;
 mod spectrum_mid_side_ffi;
 mod spectrum_view_abi;
 mod transport_block_ffi;
 mod watch_display_ffi;
+mod watch_reference_projection_ffi;
 use analysis_display_ffi::{to_c_absolute_batch, to_c_perceptual, to_c_perceptual_batch};
 pub use attack_ffi::*;
 pub use audition_admission_ffi::{kirin_hypha_begin_local_blind, kirin_hypha_end_local_blind};
@@ -136,76 +137,14 @@ pub use signal_state_ffi::{
     kirin_hypha_set_signal_state,
 };
 pub use spectrum_mid_side_ffi::*;
-use spectrum_view_abi::c_spectrum_from_timeline;
+#[cfg(test)]
+use spectrum_view_abi::empty_c_spectrum;
+use spectrum_view_abi::{to_c_spectrum, to_c_spectrum_batch};
 pub use spectrum_view_abi::{KirinSpectrumBatch, KirinSpectrumView};
 pub use watch_display_ffi::kirin_hypha_poll_watch_display;
 pub const KIRIN_SIGNAL_STATE_INACTIVE: u8 = 0;
 pub const KIRIN_SIGNAL_STATE_ACTIVE: u8 = 1;
 pub const KIRIN_SIGNAL_STATE_BYPASSED: u8 = 2;
-pub const KIRIN_KEEP_PHASE_IDLE: u8 = 0;
-pub const KIRIN_KEEP_PHASE_PREPARING: u8 = 1;
-pub const KIRIN_KEEP_PHASE_ARMED: u8 = 2;
-#[inline]
-fn keep_phase_is_closed(
-    phase: u8,
-    expected_record_generation: u64,
-    observed_record_generation: u64,
-    recording: bool,
-) -> bool {
-    phase == KIRIN_KEEP_PHASE_ARMED
-        && expected_record_generation != 0
-        && observed_record_generation >= expected_record_generation
-        && !recording
-}
-#[cfg(test)]
-mod keep_phase_contract_tests {
-    use super::*;
-
-    #[test]
-    fn armed_survives_ui_poll_before_first_record_ack() {
-        assert!(!keep_phase_is_closed(KIRIN_KEEP_PHASE_ARMED, 4, 3, false));
-    }
-
-    #[test]
-    fn armed_survives_while_its_exact_record_generation_is_open() {
-        assert!(!keep_phase_is_closed(KIRIN_KEEP_PHASE_ARMED, 4, 4, true));
-    }
-
-    #[test]
-    fn armed_retires_only_after_its_exact_record_generation_closed() {
-        assert!(keep_phase_is_closed(KIRIN_KEEP_PHASE_ARMED, 4, 4, false));
-        assert!(keep_phase_is_closed(KIRIN_KEEP_PHASE_ARMED, 4, 5, false));
-        assert!(!keep_phase_is_closed(
-            KIRIN_KEEP_PHASE_PREPARING,
-            4,
-            4,
-            false
-        ));
-    }
-
-    #[test]
-    fn stop_closes_record_but_preserves_exact_pre_for_post_stop_drop() {
-        let record_sm = RecordStateMachine::new();
-        record_sm.try_enter_record(License::Os).unwrap();
-        let paired_pre_target = Mutex::new(Some("pre-exact".to_string()));
-
-        resolve_and_exit_stop(
-            &record_sm,
-            &RecordIngress::new(32),
-            &paired_pre_target,
-            "",
-            "",
-            Some(ReleaseReason::ManualStop),
-        );
-
-        assert!(!record_sm.is_recording());
-        assert_eq!(
-            paired_pre_target.lock().unwrap().as_deref(),
-            Some("pre-exact"),
-            "closed-session Drop polling must retain its deterministic PRE address"
-        );
-    }
-}
 
 /// C ABI 識別子バッファ長（UUID 36 + null に十分）。
 /// Δ の mode は ABI 変換（`delta_abi`）と試験だけが直接使う（B-976）。
@@ -234,7 +173,6 @@ unsafe fn read_c_str(p: *const c_char) -> String {
     }
     unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
 }
-
 // B-118: IoThreadHandle は kirin_measure に移動（watchdog の Lazy slot 共有型）。FFI は import する。
 
 // `set_license` の C ABI コード。identity.rs:46 の enum 宣言順に一致させる:
@@ -327,9 +265,9 @@ pub struct KirinHyphaEngine {
     /// Record 中、Measure Thread が毎ループ `engine.finalize()` を書き込む
     /// （measure_thread.rs:290-295）。Watch では未更新（Record→Watch で直近値を保持）。
     session_summary: Arc<Mutex<Option<SessionSummary>>>,
-    /// Record/Keep・Watch pass・pairing・editorから独立した常設メーターセッション。worker再起動でも残す。
+    /// Record・Watch pass・pairing・editorから独立した常設メーターセッション。worker再起動でも残す。
     meter_session: Option<Arc<Mutex<MeterSession>>>,
-    /// UI polling shelf for completed observations. It is never held while EBU processing runs.
+    watch_share: Arc<kirin_measure::watch_link::WatchMetadata>,
     meter_session_publication: Option<Arc<MeterSessionPublication>>,
     /// Exact sample-time POST−PRE TIME join. Filesystem work stays on the existing IO worker.
     meter_delta_history: Option<Arc<MeterDeltaHistoryExchange>>,
@@ -371,12 +309,12 @@ pub struct KirinHyphaEngine {
     pending_record_clock_end_valid: AtomicBool,
     pending_record_clock_end_samples: AtomicI64,
     /// Last fully admitted callback's host render mode. The FFI, rather than the JUCE wrapper,
-    /// owns this edge so a Watch callback can establish the offline epoch before Keep ACK.
+    /// owns this edge so a Watch callback can establish the offline epoch before Record ACK.
     capture_last_offline: AtomicBool,
     /// UI Thread → POST IO writer. PRE engines keep the queue empty.
     record_mark_queue: RecordMarkQueue,
     /// Audio Thread が宣言する信号状態（Measure Thread が読む）。
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<kirin_measure::SignalStateWord>,
     /// Measure Thread 停止フラグ（destroy でセット → join）。
     shutdown: Arc<AtomicBool>,
     /// process() 相当の heartbeat（push_samples が進める）。
@@ -386,6 +324,7 @@ pub struct KirinHyphaEngine {
     watch_playback_pass_cutover_samples: Arc<AtomicU64>,
     watch_max: Mutex<WatchMaxTracker>,
     comparison_wait: Mutex<observatory_progress::ComparisonWait>,
+    post_transport_busy_or_unknown: Arc<AtomicBool>,
     transport_previous_playing: AtomicBool,
     transport_previous_position_valid: AtomicBool,
     transport_previous_position_samples: AtomicI64,
@@ -404,22 +343,16 @@ pub struct KirinHyphaEngine {
     /// Record 状態機械。`enter_record`/`exit_record` で flip し、Measure Thread が
     /// `is_recording()` を見て自律 finalize する（Phase 3a で実配線）。
     record_sm: Arc<RecordStateMachine>,
+    #[cfg(feature = "native-test-support")]
+    fixture_ready: Arc<AtomicBool>,
     /// Serializes control/worker generation changes and feedback; never used by audio callbacks.
-    keep_control: Arc<Mutex<()>>,
-    /// User-facing Keep control state. Record capture may enter before all 1–12 members are ready;
-    /// only `Armed` authorizes the user to start an offline bounce.
-    keep_phase: Arc<AtomicU8>,
-    keep_phase_generation_started_at_ms: Arc<AtomicI64>,
-    /// State-machine generation reserved by the current Keep. ARMED may precede the first ACK,
-    /// therefore a UI read can retire it only after this exact generation entered and closed.
-    keep_record_generation: Arc<AtomicU64>,
-    /// JUCE shell が最後に通知した host transport sample position。Keep 時に
-    /// record_signal の native start barrier を作るために読む。
+    record_control: Arc<Mutex<()>>,
+    /// Last host transport position supplied by the shell.
+    /// Independent of Record ownership.
     latest_position_valid: Arc<AtomicBool>,
     latest_position_samples: Arc<AtomicI64>,
     /// 現ライセンス（C ABI コード: 0=Os 1=Sense 2=Unknown）。`enter_record` の
     /// 二重 gate（E-21）に使う。既定は Unknown（Record 不可）。
-    /// B-102: `Arc<AtomicU8>` 化（broadcast 受信 closure が live に読むため / keep と同一 gate）。
     license: LiveLicense,
     /// `spawn_io_thread_pre` に渡す入力サンプルレート（create 時に保持）。
     sample_rate: u32,
@@ -446,9 +379,9 @@ pub struct KirinHyphaEngine {
     /// enable_*_writes で io と Arc 共有し、`record_error_message()` getter（JUCE status label）が読む。
     record_error_message: Arc<RwLock<Option<String>>>,
     /// Direct user-action feedback is a consumable edge, never persistent producer state.
-    /// Keep conflicts, capacity limits, and pair-readiness failures are drained once by the shell
+    /// Pair-selection failures are drained once by the shell
     /// and rendered as a bounded toast. Only real IO/producer faults use `record_error_message`.
-    keep_action_notice: Arc<RwLock<Option<String>>>,
+    pair_action_notice: Arc<RwLock<Option<String>>>,
     /// state chunk 往復する識別子（B-058 3c / 方式A）。`set_identity` で復元値を入れ、
     /// 未設定なら `enable_pre_writes` が生成する。`get_identity` で JUCE が読み戻す。
     identity: Mutex<IdentityState>,
@@ -459,7 +392,7 @@ pub struct KirinHyphaEngine {
     daw_session_id_cell: Arc<RwLock<String>>,
     /// POST の対 PRE 名（B-061 3d-b）。`set_pair_target` で設定（identity.name 結合を解く）。
     /// `enable_post_writes` 時に空なら identity.name で seed し、io_thread と Arc 共有する
-    /// （run_tick の select / keep() の write_pending target 解決に使う・live 反映）。
+    /// （run_tick の selectに使う・live 反映）。
     /// Human-readable selection + exact PRE instance state. Name changes clear
     /// every exact-instance field as one transition.
     pair_binding: Arc<PairBinding>,
@@ -491,7 +424,7 @@ pub struct KirinHyphaEngine {
     /// editor の name 欄と POST 側 format_pair_label のレンダリングが担う。POST engine では未使用。
     pre_name: Arc<RwLock<String>>,
     /// PRE が POST の record_signal を discover→ack 済みか（B-054 LED poller）。`enable_pre_writes`
-    /// で io_thread_pre と Arc 共有する。PRE の Keeping バナー（false→true エッジ）と RecordActive
+    /// で io_thread_pre と Arc 共有する。PRE の Record バナー（false→true エッジ）と RecordActive
     /// LED の判定に使う。POST engine では io_thread に渡らないため常に false（egui POST と一致）。
     record_acknowledged: Arc<AtomicBool>,
     /// POST に pair 可能な PRE preset（record_signal）が居るか（B-054 LED poller）。
@@ -599,8 +532,8 @@ mod restored_pair_latch_tests {
 mod record_stop_ffi;
 use record_stop_ffi::resolve_and_exit_stop;
 
-fn clear_keep_action_notice(keep_action_notice: &RwLock<Option<String>>) {
-    if let Ok(mut message) = keep_action_notice.write() {
+fn clear_pair_action_notice(pair_action_notice: &RwLock<Option<String>>) {
+    if let Ok(mut message) = pair_action_notice.write() {
         *message = None;
     }
 }
@@ -612,10 +545,18 @@ impl KirinHyphaEngine {
     /// 既存どおり担う（新規変換コードは書かない / measure_thread.rs:82-101）。
     /// `layout` は mono / stereo / exact 5.1。mono は 1ch として計測し +3.01 dB バイアスを入れない。
     pub fn new(sample_rate: u32, layout: ChannelLayout) -> Self {
+        Self::new_with_initial_measure(sample_rate, layout, None)
+    }
+
+    fn new_with_initial_measure(
+        sample_rate: u32,
+        layout: ChannelLayout,
+        initial_measure: Option<std::thread::JoinHandle<()>>,
+    ) -> Self {
         let num_channels = layout.channel_count();
         let capacity = watch_ring_capacity_samples(num_channels);
-        let (producer, consumer) = rtrb::RingBuffer::new(capacity);
-        let producer_handoff = Arc::new(WatchProducerHandoff::new(producer));
+        let (producer_handoff, consumer) =
+            audio_push_transaction::new_watch_ingress(capacity, num_channels);
         let record_ingress = Arc::new(RecordIngress::new(record_ring_capacity_samples(
             num_channels,
         )));
@@ -642,7 +583,7 @@ impl KirinHyphaEngine {
         let record_trace_queue = new_record_trace_queue();
         let record_take_tracker = new_record_take_tracker();
         let record_mark_queue = new_record_mark_queue();
-        let signal_state = Arc::new(AtomicU8::new(SignalState::Inactive as u8));
+        let signal_state = Arc::new(kirin_measure::SignalStateWord::new(SignalState::Inactive));
         let shutdown = Arc::new(AtomicBool::new(false));
         let heartbeat = Arc::new(AtomicU32::new(0));
         let watch_playback_pass_id = Arc::new(AtomicU64::new(1));
@@ -659,10 +600,8 @@ impl KirinHyphaEngine {
         ));
         // 実 RecordStateMachine（既定 Watch）。FFI が enter/exit で flip する。
         let record_sm = Arc::new(RecordStateMachine::new());
-        let keep_control = Arc::new(Mutex::new(()));
-        let keep_phase = Arc::new(AtomicU8::new(KIRIN_KEEP_PHASE_IDLE));
-        let keep_phase_generation_started_at_ms = Arc::new(AtomicI64::new(0));
-        let keep_record_generation = Arc::new(AtomicU64::new(0));
+        let record_control = Arc::new(Mutex::new(()));
+        let pair_binding = Arc::new(PairBinding::new());
 
         // B-118: watchdog（Lazy）と共有する slot / フラグ群。
         let io_thread: Arc<Mutex<Option<IoThreadHandle>>> = Arc::new(Mutex::new(None));
@@ -671,27 +610,29 @@ impl KirinHyphaEngine {
         let measure_worker_generation = Arc::new(AtomicU64::new(1));
         let watchdog_shutdown = Arc::new(AtomicBool::new(false));
 
-        let measure_handle = spawn_measure_thread(
-            consumer,
-            sample_rate,
-            layout,
-            Arc::clone(&measure_result),
-            meter_session.as_ref().map(Arc::clone),
-            meter_session_publication.as_ref().map(Arc::clone),
-            Arc::clone(&watch_playback_pass_id),
-            Arc::clone(&watch_playback_pass_cutover_samples),
-            Arc::clone(&watch_ring_cursor_epoch),
-            Arc::clone(&watch_ring_cursor_pass_id),
-            Arc::clone(&watch_ring_cursor_samples),
-            Arc::clone(&signal_state),
-            Arc::clone(&shutdown),
-            Arc::clone(&liveness),
-            Arc::clone(&record_sm),
-            Arc::clone(&session_summary),
-            Arc::clone(&record_trace_queue),
-            Arc::clone(&record_take_tracker),
-            Arc::clone(&record_ingress),
-        );
+        let measure_handle = initial_measure.unwrap_or_else(|| {
+            spawn_measure_thread(
+                consumer,
+                sample_rate,
+                layout,
+                Arc::clone(&measure_result),
+                meter_session.as_ref().map(Arc::clone),
+                meter_session_publication.as_ref().map(Arc::clone),
+                Arc::clone(&watch_playback_pass_id),
+                Arc::clone(&watch_playback_pass_cutover_samples),
+                Arc::clone(&watch_ring_cursor_epoch),
+                Arc::clone(&watch_ring_cursor_pass_id),
+                Arc::clone(&watch_ring_cursor_samples),
+                Arc::clone(&signal_state),
+                Arc::clone(&shutdown),
+                Arc::clone(&liveness),
+                Arc::clone(&record_sm),
+                Arc::clone(&session_summary),
+                Arc::clone(&record_trace_queue),
+                Arc::clone(&record_take_tracker),
+                Arc::clone(&record_ingress),
+            )
+        });
 
         // B-118: T-8 watchdog 再採用（B-056 opt-out 撤回）。Measure Thread crash を再起動し、io は
         // Lazy（enable で後発 spawn → 共有 slot）で監視・再起動する。FFI は free 前に全 thread を
@@ -745,6 +686,7 @@ impl KirinHyphaEngine {
             session_summary,
             meter_session,
             meter_session_publication,
+            watch_share: Arc::default(),
             reference_pair_hold: Default::default(),
             meter_delta_history,
             record_trace_queue,
@@ -783,6 +725,7 @@ impl KirinHyphaEngine {
             watch_playback_pass_cutover_samples,
             watch_max: Mutex::new(WatchMaxTracker::default()),
             comparison_wait: Mutex::default(),
+            post_transport_busy_or_unknown: Arc::new(AtomicBool::new(true)),
             transport_previous_playing: AtomicBool::new(false),
             transport_previous_position_valid: AtomicBool::new(false),
             transport_previous_position_samples: AtomicI64::new(0),
@@ -793,10 +736,9 @@ impl KirinHyphaEngine {
             watch_ring_replacing,
             liveness,
             record_sm,
-            keep_control,
-            keep_phase,
-            keep_phase_generation_started_at_ms,
-            keep_record_generation,
+            record_control,
+            #[cfg(feature = "native-test-support")]
+            fixture_ready: Arc::default(),
             latest_position_valid: Arc::new(AtomicBool::new(false)),
             latest_position_samples: Arc::new(AtomicI64::new(i64::MIN)),
             // 既定 Unknown（set_license(Os) されるまで Record 不可・安全側）。
@@ -811,15 +753,15 @@ impl KirinHyphaEngine {
             watchdog_shutdown,
             watchdog_handle: Mutex::new(Some(watchdog_handle)),
             record_error_message: Arc::new(RwLock::new(None)),
-            keep_action_notice: Arc::new(RwLock::new(None)),
+            pair_action_notice: Arc::new(RwLock::new(None)),
             identity: Mutex::new(IdentityState::default()),
             project_hash_cell: Arc::new(RwLock::new(String::new())),
             daw_session_id_cell: Arc::new(RwLock::new(String::new())),
-            pair_binding: Arc::new(PairBinding::new()),
+            pair_binding: Arc::clone(&pair_binding),
             pair_owner: Arc::new(PairOwnershipLease::new()),
             last_post_pair_status: Mutex::new(None),
             pre_pair_status: PrePairStatusObserver::new(),
-            pair_claimed_at: Arc::new(RwLock::new(0.0)),
+            pair_claimed_at: pair_binding.claim_metadata(),
             write_role: Mutex::new(None),
             push_overflow: Arc::new(AtomicU64::new(0)),
             oversized_drop: Arc::new(AtomicU64::new(0)), // B-125: JUCE oversized block drop 専用
@@ -845,9 +787,7 @@ impl KirinHyphaEngine {
     /// （record_writer.rs: run_record_tick_with_pair_names_require_session）が
     /// session なしで起動を拒む＝TRACE が出ない状態を、B-322 が閉じたはずの経路とは別の
     /// 入口から再び作れてしまうため。Rust 側テストが状態機械を直接検証する用途にのみ残す。
-    /// 本番の Record 開始は `keep()` 経由の `try_enter_record_started_at_clock_transaction`
-    /// （session 必須）だけを通る。`pub` のままなのは `tests/parity.rs`（別クレート扱いの
-    /// integration test）が状態機械を直接検証するために呼ぶため。C ABI 経由でこの crate の
+    /// integration test が状態機械を直接検証する。C ABI 経由でこの crate の
     /// 外（JUCE 側）から呼べる経路は存在しない。
     pub fn enter_record(&self) -> bool {
         if !self.supports_record_workflow() || self.audition.blocks_record() {
@@ -898,34 +838,9 @@ impl KirinHyphaEngine {
         self.record_sm.is_recording()
     }
 
-    /// Control-thread getter; retiring a closed generation shares the Keep/Stop lock.
-    pub fn keep_phase(&self) -> u8 {
-        let _control = self
-            .keep_control
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let phase = self.keep_phase.load(Ordering::Acquire);
-        let expected_record_generation = self.keep_record_generation.load(Ordering::Acquire);
-        if keep_phase_is_closed(
-            phase,
-            expected_record_generation,
-            self.record_sm.generation(),
-            self.record_sm.is_recording(),
-        ) {
-            self.keep_phase_generation_started_at_ms
-                .store(0, Ordering::Release);
-            self.keep_record_generation.store(0, Ordering::Release);
-            self.keep_phase
-                .store(KIRIN_KEEP_PHASE_IDLE, Ordering::Release);
-            KIRIN_KEEP_PHASE_IDLE
-        } else {
-            phase
-        }
-    }
-
     /// Audio Thread から Record take の実レンダー長を通知する。
     ///
-    /// 計測 ring とは独立した sample-count clock で、手動 Keep/Stop の余白を
+    /// 計測 ring とは独立した sample-count clock で、手動 Record/Stop の余白を
     /// `bounce_take` に混ぜないための正本。内部は atomic 操作のみ。
     pub fn note_record_block(&self, block: RecordTakeBlock) {
         let mut block = RecordTakeBlock {
@@ -1036,10 +951,7 @@ impl KirinHyphaEngine {
     /// だが全 Δ None / B-059 で NoPre は last_active クリア）。`post.json` には Δ でなく POST
     /// 生メトリクスが入る（serialize_post_json）。Δ はこの in-memory 経路で公開する。
     pub fn poll_delta(&self) -> Option<DeltaResult> {
-        match self.delta_result.try_lock() {
-            Ok(g) => Some(g.clone()),
-            Err(_) => None,
-        }
+        self.delta_result.try_lock().ok().as_deref().cloned()
     }
 
     /// POST editor visibility edge. PRE has no public Spectrum page and therefore rejects it.
@@ -1146,18 +1058,12 @@ impl KirinHyphaEngine {
         self.spectrum.try_view()
     }
 
-    pub fn poll_analysis_owner_names(
-        &self,
-    ) -> Option<[String; kirin_measure::ANALYSIS_SLOT_COUNT]> {
-        self.spectrum.try_analysis_owner_names()
-    }
-
     /// Read-only performance counters used by regression tests and validation builds.
     pub fn spectrum_stats(&self) -> SpectrumRuntimeStats {
         self.spectrum_runtime.stats()
     }
 
-    /// Keep/Record専用の世代付き表示スナップショット。
+    /// Record専用の世代付き表示スナップショット。
     /// 計測・writer・pairingの正本とは独立し、UI Threadから非ブロッキングで読む。
     pub fn poll_record_display(&self) -> Option<RecordDisplaySnapshot> {
         self.record_sm.try_record_display_snapshot()
@@ -1172,11 +1078,9 @@ impl KirinHyphaEngine {
                     .lock()
                     .map(|identity| (identity.project_hash.clone(), identity.instance_id.clone()))
                     .unwrap_or_default();
-                let pair_claimed_at = self
-                    .pair_claimed_at
-                    .read()
-                    .map(|value| *value)
-                    .unwrap_or(0.0);
+                let pair_claimed_at = kirin_measure::pair_claim_index::read_pair_claimed_at_now(
+                    &self.pair_claimed_at,
+                );
                 let kirin_root = PlatformPaths::current_kirin_tmp_root();
                 let observed = self.pair_owner.observe_binding_if_stable(|| {
                     let (selection_intent, pre_instance_id) = self.pair_binding.status_snapshot();
@@ -1254,10 +1158,10 @@ impl KirinHyphaEngine {
     }
 
     /// Compatibility advisory for older shells. This getter is deliberately memory-only: UI
-    /// polling must never enumerate reservation files. The authoritative Keep attempt publishes
-    /// a one-shot action result when it cannot obtain the 13th slot.
+    /// polling must never enumerate reservation files.
+    /// Read the most recent pair admission result only.
     pub fn record_exclusion_conflict(&self) -> bool {
-        self.keep_action_notice
+        self.pair_action_notice
             .read()
             .ok()
             .and_then(|message| message.clone())
@@ -1275,9 +1179,9 @@ impl KirinHyphaEngine {
     }
 
     /// Drain exactly one direct user-action result. This channel has edge semantics: polling it
-    /// cannot recreate Keep authority and a consumed notice never becomes persistent UI state.
-    pub fn drain_keep_action_notice(&self) -> Option<String> {
-        self.keep_action_notice
+    /// cannot recreate an action and a consumed notice never becomes persistent UI state.
+    pub fn drain_pair_action_notice(&self) -> Option<String> {
+        self.pair_action_notice
             .write()
             .ok()
             .and_then(|mut notice| notice.take())
@@ -1304,7 +1208,6 @@ impl KirinHyphaEngine {
     }
 
     /// テスト専用: paired_pre_target（POST Record linkage）の現在値スナップショット。
-    /// B-071 double-keep 検証で「2 回目 keep が linkage を None 化しない」ことを assert する。
     #[doc(hidden)]
     pub fn paired_pre_target_snapshot(&self) -> Option<String> {
         self.pair_binding
@@ -1366,12 +1269,6 @@ impl KirinHyphaEngine {
         self.push_overflow.load(Ordering::Relaxed)
     }
 
-    /// B-125: oversized block drop count; Audio Thread remains fetch_add-only.
-    pub fn note_oversized_drop(&self, dropped_samples: u64) {
-        self.oversized_drop
-            .fetch_add(dropped_samples, Ordering::Relaxed);
-    }
-
     /// B-125: oversized block で drop した累積 interleaved sample 数（読み取り専用）。
     pub fn oversized_drop_count(&self) -> u64 {
         self.oversized_drop.load(Ordering::Relaxed)
@@ -1397,9 +1294,6 @@ impl KirinHyphaEngine {
 
 impl Drop for KirinHyphaEngine {
     fn drop(&mut self) {
-        // Stop renewing the exact PRE request before either IO generation is signalled. Runtime
-        // join happens after the watchdog has joined IO/measure, so no worker can observe freed
-        // engine state and no request survives a closed POST editor/instance.
         self.spectrum.shutdown();
         let is_post = self.write_role.lock().ok().and_then(|g| *g) == Some(PluginDataRole::Post);
         if is_post {
@@ -1444,7 +1338,6 @@ impl Drop for KirinHyphaEngine {
         identity_instance_detach(clear_role_scoped_cells);
     }
 }
-
 // ─────────────────────────────────────────────────────────────────────────────
 // C ABI（§3 の契約。Option<f64> は NaN sentinel で表す）
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1510,7 +1403,7 @@ pub const KIRIN_LRA_WARMING: u8 = 1;
 pub const KIRIN_LRA_READY: u8 = 2;
 
 mod meter_session_abi;
-pub use meter_session_abi::KirinMeterSession;
+pub use meter_session_abi::{KirinMeterRunExtra, KirinMeterSession, KIRIN_METER_RUN_EXTRAS};
 
 mod meter_history_abi;
 pub use meter_history_abi::{KirinMeterHistoryEntry, KirinMeterHistoryRange};
@@ -1549,7 +1442,8 @@ pub const KIRIN_ANALYSIS_OWNER_NAME_CAPACITY: usize =
 #[repr(C)]
 pub struct KirinAnalysisOwners {
     pub count: u8,
-    pub reserved: [u8; 7],
+    pub occupied: u8,
+    pub reserved: [u8; 6],
     pub names: [[u8; KIRIN_ANALYSIS_OWNER_NAME_CAPACITY]; KIRIN_ANALYSIS_SLOT_COUNT],
 }
 
@@ -1621,7 +1515,7 @@ pub struct KirinSpectrumStats {
     pub analyzed_frames: u64,
 }
 
-/// `KirinRecordDisplay` — Keep/Record専用の世代付き表示スナップショット。
+/// `KirinRecordDisplay` — Record専用の世代付き表示スナップショット。
 #[repr(C)]
 pub struct KirinRecordDisplay {
     pub phase: u8,
@@ -1632,8 +1526,8 @@ pub struct KirinRecordDisplay {
     pub measure: KirinMeasureResult,
     pub session: KirinSessionSummary,
     pub delta: KirinDelta,
-    /// 保持差分のPREと現在選択中のPREが同一なら1。表示分岐専用。
     pub pair_matches_current: u8,
+    pub close_artifact: u8,
 }
 
 pub const KIRIN_RECORD_DISPLAY_WATCH: u8 = 0;
@@ -1724,156 +1618,9 @@ mod spectrum_status_abi;
 use spectrum_status_abi::spectrum_status_to_abi;
 pub use spectrum_status_abi::KIRIN_SPECTRUM_OUTPUT_LATENCY_UNAVAILABLE;
 
-fn to_c_analysis_owners(
-    owner_names: [String; kirin_measure::ANALYSIS_SLOT_COUNT],
-) -> KirinAnalysisOwners {
-    let mut out = KirinAnalysisOwners {
-        count: 0,
-        reserved: [0; 7],
-        names: [[0; KIRIN_ANALYSIS_OWNER_NAME_CAPACITY]; KIRIN_ANALYSIS_SLOT_COUNT],
-    };
-    for owner_name in owner_names.into_iter().filter(|name| !name.is_empty()) {
-        if out.count as usize >= KIRIN_ANALYSIS_SLOT_COUNT {
-            break;
-        }
-        let bytes = owner_name.as_bytes();
-        if bytes.len() >= KIRIN_ANALYSIS_OWNER_NAME_CAPACITY {
-            continue;
-        }
-        let index = out.count as usize;
-        out.names[index][..bytes.len()].copy_from_slice(bytes);
-        out.count += 1;
-    }
-    out
-}
-
-fn to_c_spectrum(snapshot: SpectrumViewSnapshot) -> KirinSpectrumView {
-    let status = spectrum_status_to_abi(snapshot.status);
-    if snapshot.analysis_mode == AnalysisViewMode::Spectrum {
-        if let Some(difference) = snapshot.difference {
-            return c_spectrum_from_difference(status, &difference);
-        }
-        if let Some(post) = snapshot.post_spectrum {
-            return c_spectrum_from_post(status, &post);
-        }
-    }
-    let mut empty = empty_c_spectrum();
-    empty.status = status;
-    empty.channel_mode = snapshot.channel_mode as u8;
-    empty.channels = snapshot.channels;
-    empty
-}
-
-fn c_spectrum_from_difference(
-    status: u8,
-    difference: &kirin_measure::SpectrumDifference,
-) -> KirinSpectrumView {
-    KirinSpectrumView {
-        status,
-        has_data: 1,
-        channel_mode: difference.channel_mode as u8,
-        channels: difference.channels,
-        sample_rate: difference.sample_rate,
-        min_hz: difference.min_hz,
-        max_hz: difference.max_hz,
-        pre_dbfs: difference.pre_dbfs,
-        post_dbfs: difference.post_dbfs,
-        display_db: difference.display_db,
-        presentation_end_samples: difference.presentation_end_samples,
-        aperture_samples: difference.aperture_samples,
-        fft_size: difference.fft_size,
-        approximate_below_hz: difference.approximate_below_hz,
-        post_has_data: 1,
-        post_reserved: [0; 3],
-        shape_has_energy: u8::from(difference.energy_delta_db.is_some()),
-        analysis_view: difference.view,
-        shape_reserved: [0; 2],
-        shape_energy_delta_db: difference.energy_delta_db.unwrap_or(0.0),
-        shape_db: difference.shape_db,
-        shape_valid: difference.shape_valid.map(u8::from),
-    }
-}
-
-fn c_spectrum_from_post(status: u8, post: &SpectrumFrame) -> KirinSpectrumView {
-    KirinSpectrumView {
-        status,
-        has_data: 0,
-        channel_mode: post.channel_mode as u8,
-        channels: post.channels,
-        sample_rate: post.sample_rate,
-        min_hz: post.min_hz,
-        max_hz: post.max_hz,
-        pre_dbfs: [0.0; SPECTRUM_BAND_COUNT],
-        post_dbfs: post.dbfs,
-        display_db: [0.0; SPECTRUM_BAND_COUNT],
-        presentation_end_samples: post.presentation_end_samples,
-        aperture_samples: post.aperture_samples,
-        fft_size: post.fft_size,
-        approximate_below_hz: 3.0 * post.sample_rate as f32 / post.aperture_samples as f32,
-        post_has_data: 1,
-        post_reserved: [0; 3],
-        shape_has_energy: 0,
-        analysis_view: post.view,
-        shape_reserved: [0; 2],
-        shape_energy_delta_db: 0.0,
-        shape_db: [0.0; SPECTRUM_BAND_COUNT],
-        shape_valid: [0; SPECTRUM_BAND_COUNT],
-    }
-}
-
-fn empty_c_spectrum() -> KirinSpectrumView {
-    KirinSpectrumView {
-        status: KIRIN_SPECTRUM_HIDDEN,
-        has_data: 0,
-        channel_mode: KIRIN_SPECTRUM_CHANNEL_LR,
-        channels: 0,
-        sample_rate: 0,
-        min_hz: 0.0,
-        max_hz: 0.0,
-        pre_dbfs: [0.0; SPECTRUM_BAND_COUNT],
-        post_dbfs: [0.0; SPECTRUM_BAND_COUNT],
-        display_db: [0.0; SPECTRUM_BAND_COUNT],
-        presentation_end_samples: 0,
-        aperture_samples: 0,
-        fft_size: 0,
-        approximate_below_hz: 0.0,
-        post_has_data: 0,
-        post_reserved: [0; 3],
-        shape_has_energy: 0,
-        analysis_view: 0,
-        shape_reserved: [0; 2],
-        shape_energy_delta_db: 0.0,
-        shape_db: [0.0; SPECTRUM_BAND_COUNT],
-        shape_valid: [0; SPECTRUM_BAND_COUNT],
-    }
-}
-
-fn to_c_spectrum_batch(snapshot: SpectrumViewSnapshot) -> KirinSpectrumBatch {
-    let latest = to_c_spectrum(snapshot.clone());
-    let mut frames = [empty_c_spectrum(); SPECTRUM_DIFFERENCE_TIMELINE_CAPACITY];
-    let mut count = 0usize;
-    if snapshot.analysis_mode == AnalysisViewMode::Spectrum {
-        if snapshot.status == SpectrumViewStatus::Active {
-            for difference in snapshot.spectrum_timeline.frames() {
-                frames[count] = c_spectrum_from_timeline(KIRIN_SPECTRUM_ACTIVE, difference);
-                count += 1;
-            }
-        }
-        if count == 0 {
-            let status = spectrum_status_to_abi(snapshot.status);
-            for post in snapshot.post_spectrum_history.frames() {
-                frames[count] = c_spectrum_from_post(status, post);
-                count += 1;
-            }
-        }
-    }
-    KirinSpectrumBatch {
-        latest,
-        count: count as u32,
-        reserved: 0,
-        frames,
-    }
-}
+#[path = "analysis_slot_owners_abi.rs"]
+mod analysis_slot_owners_abi;
+use analysis_slot_owners_abi::to_c_analysis_owners;
 
 fn to_c_spectrum_stats(stats: SpectrumRuntimeStats) -> KirinSpectrumStats {
     KirinSpectrumStats {
@@ -1953,67 +1700,6 @@ mod record_display_abi_tests {
     }
 
     #[test]
-    fn record_display_marshalling_keeps_presence_flags_and_short_term_values() {
-        let snapshot = RecordDisplaySnapshot {
-            generation: 19,
-            status: RecordDisplayStatus::Finalized,
-            measure: Some(MeasureResult {
-                lufs_m: Some(-14.0),
-                lufs_s: Some(-13.5),
-                ..MeasureResult::default()
-            }),
-            summary: Some(SessionSummary {
-                lufs_i: Some(-14.2),
-                lra: Some(3.0),
-                max_true_peak: Some(-0.7),
-                layout: None,
-            }),
-            delta: Some(DeltaResult {
-                lufs: Some(0.2),
-                lufs_s: Some(0.4),
-                ..DeltaResult::default()
-            }),
-            pair_pre_instance_id: Some("pre-19".to_string()),
-            measure_started: true,
-        };
-        let out = to_c_record_display(snapshot, Some("pre-19"));
-        assert_eq!(out.phase, KIRIN_RECORD_DISPLAY_RESULT_HOLD);
-        assert_eq!(out.generation, 19);
-        assert_eq!((out.has_measure, out.has_session, out.has_delta), (1, 1, 1));
-        assert_eq!(out.pair_matches_current, 1);
-        assert_eq!((out.measure.lufs_s, out.delta.lufs_s), (-13.5, 0.4));
-        assert_eq!(out.session.lufs_i, -14.2);
-    }
-
-    #[test]
-    fn absent_record_values_are_flagged_and_marshaled_as_nan() {
-        let out = to_c_record_display(RecordDisplaySnapshot::default(), None);
-        assert_eq!(out.phase, KIRIN_RECORD_DISPLAY_WATCH);
-        assert_eq!((out.has_measure, out.has_session, out.has_delta), (0, 0, 0));
-        assert_eq!(out.pair_matches_current, 0);
-        assert!(out.measure.lufs_m.is_nan());
-        assert!(out.measure.lufs_s.is_nan());
-        assert!(out.session.lufs_i.is_nan());
-        assert!(out.delta.lufs_s.is_nan());
-    }
-
-    #[test]
-    fn changed_pair_cannot_claim_a_held_delta() {
-        let snapshot = RecordDisplaySnapshot {
-            pair_pre_instance_id: Some("pre-original".to_string()),
-            ..RecordDisplaySnapshot::default()
-        };
-        assert_eq!(
-            to_c_record_display(snapshot.clone(), Some("pre-other")).pair_matches_current,
-            0
-        );
-        assert_eq!(
-            to_c_record_display(snapshot, Some("pre-original")).pair_matches_current,
-            1
-        );
-    }
-
-    #[test]
     fn additive_lufs_s_fields_follow_the_preexisting_abi_tail() {
         assert!(
             std::mem::offset_of!(KirinMeasureResult, lufs_s)
@@ -2035,7 +1721,7 @@ pub extern "C" fn kirin_hypha_load_license() -> u8 {
 }
 
 /// ライセンスを設定（0=Os 1=Sense 2=Unknown / 未知値は安全側 Unknown）。
-/// 次回 Keep の開始 gate にだけ反映し、開始済み Keep は停止しない。
+/// An entitlement refresh never stops an active Record.
 ///
 /// # Safety
 /// `handle` は `kirin_hypha_create` の戻り値（非 null・未解放）であること。
@@ -2082,7 +1768,7 @@ pub unsafe extern "C" fn kirin_hypha_enable_pre_writes(handle: *mut KirinHyphaEn
 
 /// POST のランタイム（post.json の Δ を select_target_pre 経由＝厳格選定で書く）を有効化する
 /// （3d-a）。`enable_pre_writes` と対・同一 engine では排他（片方のみ・冪等）。
-/// Keep/ack（write_pending）は配線しない（3d-b）。set_license / set_identity の後に呼ぶ。
+/// set_license / set_identity の後に呼ぶ。
 ///
 /// # Safety
 /// `handle` は `kirin_hypha_create` の戻り値（非 null・未解放）であること。
@@ -2231,7 +1917,7 @@ pub unsafe extern "C" fn kirin_hypha_heartbeat_live(handle: *mut KirinHyphaEngin
 }
 
 /// B-118 Phase 3 (②): 現プロジェクトが Record 排他上限（12）に達しているか（advisory poller / UI Thread）。
-/// keep 経路は `resolve_and_enter_keep` の reserve→count>MAX を正本にする。
+/// This compatibility query reads the cached advisory only.
 /// null / panic は false。
 ///
 /// # Safety
@@ -2279,13 +1965,13 @@ pub unsafe extern "C" fn kirin_hypha_record_error_message(
     .unwrap_or(false)
 }
 
-/// Drain one direct Keep/All Keep user-action notice. Unlike `record_error_message`, this is an
+/// Drain a single pair-selection notice independently of persistent I/O errors.
 /// edge and therefore cannot remain visible after the shell has acknowledged it.
 ///
 /// # Safety
 /// `handle` は有効なハンドル。`out` は `out_len` バイト以上の有効バッファ。
 #[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_drain_keep_action_notice(
+pub unsafe extern "C" fn kirin_hypha_drain_pair_action_notice(
     handle: *mut KirinHyphaEngine,
     out: *mut c_char,
     out_len: usize,
@@ -2294,7 +1980,7 @@ pub unsafe extern "C" fn kirin_hypha_drain_keep_action_notice(
         if handle.is_null() || out.is_null() || out_len == 0 {
             return false;
         }
-        match unsafe { (*handle).drain_keep_action_notice() } {
+        match unsafe { (*handle).drain_pair_action_notice() } {
             Some(message) => {
                 let bytes = message.as_bytes();
                 let n = bytes.len().min(out_len - 1);
@@ -2309,7 +1995,7 @@ pub unsafe extern "C" fn kirin_hypha_drain_keep_action_notice(
     .unwrap_or(false)
 }
 
-/// PRE が POST の record_signal を ack 済みか（B-054 LED / Keeping バナー poller / UI Thread）。
+/// PRE が POST の record_signal を ack 済みか（B-054 LED / Record バナー poller / UI Thread）。
 /// enable_pre_writes 前 / POST engine / null は false。
 ///
 /// # Safety
@@ -2341,23 +2027,7 @@ pub unsafe extern "C" fn kirin_hypha_preset_available(handle: *mut KirinHyphaEng
     .unwrap_or(false)
 }
 
-/// POST「Keep」: 厳格選定で対 PRE を一意決定し record_signal(pending) を書く（3d-b）。
-/// Os かつ一意 PRE のとき true / 選定 None・非 Os・AlreadyRecording は false。
-///
-/// # Safety
-/// `handle` は有効なハンドル。
-#[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_keep(handle: *mut KirinHyphaEngine) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
-        if handle.is_null() {
-            return false;
-        }
-        unsafe { (*handle).keep() }
-    }))
-    .unwrap_or(false)
-}
-
-/// POST が Record 中か（true=Record / false=Watch）。pairing UI が Keep(Watch)/Stop(Record)
+/// POST が Record 中か（true=Record / false=Watch）。
 /// を出し分けるための読み取り（3d-b）。null は false。
 ///
 /// # Safety
@@ -2371,22 +2041,6 @@ pub unsafe extern "C" fn kirin_hypha_is_recording(handle: *mut KirinHyphaEngine)
         unsafe { (*handle).is_recording() }
     }))
     .unwrap_or(false)
-}
-
-/// Keep control phase. `PREPARING` is not yet safe to bounce; `ARMED` means every exact 1–12
-/// member crossed the same writer/measure barrier.
-///
-/// # Safety
-/// `handle` は有効なハンドル。null は `KIRIN_KEEP_PHASE_IDLE` として扱う。
-#[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_keep_phase(handle: *mut KirinHyphaEngine) -> u8 {
-    catch_unwind(AssertUnwindSafe(|| {
-        if handle.is_null() {
-            return KIRIN_KEEP_PHASE_IDLE;
-        }
-        unsafe { (*handle).keep_phase() }
-    }))
-    .unwrap_or(KIRIN_KEEP_PHASE_IDLE)
 }
 
 /// Record take の実レンダー長を通知する（Audio Thread 単独・RT-safe）。
@@ -2505,22 +2159,6 @@ pub unsafe extern "C" fn kirin_hypha_stop(handle: *mut KirinHyphaEngine) {
         }
         unsafe { (*handle).stop() };
     }));
-}
-
-/// POST「All Keep」: all_keep broadcast を書いてから自身の keep を発火する（B-102 / 新↔新）。
-/// 同一 DAW セッションの他 POST が自分の pair を keep する。自 keep 成功（有効ペアあり）で true。
-///
-/// # Safety
-/// `handle` は有効なハンドル。
-#[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_keep_all(handle: *mut KirinHyphaEngine) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
-        if handle.is_null() {
-            return false;
-        }
-        unsafe { (*handle).keep_all() }
-    }))
-    .unwrap_or(false)
 }
 
 /// POST「All Stop」: all_stop broadcast を書いてから自身の stop を発火する（B-102 / 新↔新）。
@@ -2730,6 +2368,32 @@ pub unsafe extern "C" fn kirin_hypha_poll_perceptual_batch(
     .unwrap_or(false)
 }
 
+/// Typed UI read: 0 ready, 1 busy, 2 missing, 3 wrong shape. Output only on ready.
+///
+/// # Safety
+/// `handle` is a live engine and `out` has room for `out_size` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_poll_perceptual_batch_typed(
+    handle: *mut KirinHyphaEngine,
+    out_size: u32,
+    out: *mut KirinPerceptualBatch,
+) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out.is_null() || out_size as usize != std::mem::size_of::<KirinPerceptualBatch>() {
+            return 3;
+        }
+        if handle.is_null() {
+            return 2;
+        }
+        let Some(snapshot) = (unsafe { &*handle }).poll_perceptual_batch() else {
+            return 1;
+        };
+        unsafe { *out = to_c_perceptual_batch(snapshot) };
+        0
+    }))
+    .unwrap_or(2)
+}
+
 /// Poll the retained six-second POST-only absolute observation timeline.
 ///
 /// # Safety
@@ -2752,7 +2416,33 @@ pub unsafe extern "C" fn kirin_hypha_poll_absolute_batch(
     .unwrap_or(false)
 }
 
-/// Poll the factual pair names that currently own the two optional Analysis kernel leases.
+/// Typed UI read: 0 ready, 1 busy, 2 missing, 3 wrong shape. Output only on ready.
+///
+/// # Safety
+/// `handle` is a live engine and `out` has room for `out_size` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_poll_absolute_batch_typed(
+    handle: *mut KirinHyphaEngine,
+    out_size: u32,
+    out: *mut KirinAbsoluteBatch,
+) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if out.is_null() || out_size as usize != std::mem::size_of::<KirinAbsoluteBatch>() {
+            return 3;
+        }
+        if handle.is_null() {
+            return 2;
+        }
+        let Some(snapshot) = (unsafe { &*handle }).poll_absolute_batch() else {
+            return 1;
+        };
+        unsafe { *out = to_c_absolute_batch(snapshot) };
+        0
+    }))
+    .unwrap_or(2)
+}
+
+/// Poll observed Analysis kernel occupancy and the available names, independently.
 ///
 /// # Safety
 /// `handle` and `out` must be live writable pointers. UI Thread only.
@@ -2765,13 +2455,47 @@ pub unsafe extern "C" fn kirin_hypha_poll_analysis_owners(
         if handle.is_null() || out.is_null() {
             return false;
         }
-        let Some(owner_names) = (unsafe { &*handle }).poll_analysis_owner_names() else {
+        let Some((owner_names, occupied)) =
+            (unsafe { &*handle }).spectrum.try_analysis_slot_owners()
+        else {
             return false;
         };
-        unsafe { *out = to_c_analysis_owners(owner_names) };
+        unsafe { *out = to_c_analysis_owners(owner_names, occupied) };
         true
     }))
     .unwrap_or(false)
+}
+
+/// UI-only typed Analysis owner observation. The historical bool function is unchanged.
+/// # Safety
+/// A live or null handle, and writable output of exactly out_size bytes, are required.
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_poll_analysis_owners_typed(
+    handle: *mut KirinHyphaEngine,
+    out_size: u32,
+    out: *mut KirinAnalysisOwners,
+) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        const READY: u8 = 0;
+        const BUSY: u8 = 1;
+        const MISSING: u8 = 2;
+        const WRONG_SHAPE: u8 = 3;
+        if out.is_null() || out_size as usize != std::mem::size_of::<KirinAnalysisOwners>() {
+            return WRONG_SHAPE;
+        }
+        let Some(engine) = (unsafe { handle.as_ref() }) else {
+            return MISSING;
+        };
+        let Some((names, occupied)) = engine.spectrum.try_analysis_slot_owners() else {
+            return BUSY;
+        };
+        if usize::from(occupied) > KIRIN_ANALYSIS_SLOT_COUNT {
+            return WRONG_SHAPE;
+        }
+        unsafe { *out = to_c_analysis_owners(names, occupied) };
+        READY
+    }))
+    .unwrap_or(2)
 }
 
 /// Read optional Spectrum worker counters for performance/regression validation.
@@ -2788,29 +2512,6 @@ pub unsafe extern "C" fn kirin_hypha_spectrum_stats(
             return false;
         }
         unsafe { *out = to_c_spectrum_stats((*handle).spectrum_stats()) };
-        true
-    }))
-    .unwrap_or(false)
-}
-
-/// Keep/Record表示スナップショットを`out`へ書く。UI Thread専用。
-///
-/// # Safety
-/// `handle`/`out`は有効。`out`は書込可能な`KirinRecordDisplay`。
-#[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_poll_record_display(
-    handle: *mut KirinHyphaEngine,
-    out: *mut KirinRecordDisplay,
-) -> bool {
-    catch_unwind(AssertUnwindSafe(|| {
-        if handle.is_null() || out.is_null() {
-            return false;
-        }
-        let Some(snapshot) = (unsafe { &*handle }).poll_record_display() else {
-            return false;
-        };
-        let current_pair = (unsafe { &*handle }).paired_pre_instance_id();
-        unsafe { *out = to_c_record_display(snapshot, current_pair.as_deref()) };
         true
     }))
     .unwrap_or(false)
@@ -2859,34 +2560,8 @@ pub unsafe extern "C" fn kirin_hypha_drain_path_event(
     .unwrap_or(false)
 }
 
-/// interleaved f32 サンプルを供給（Audio Thread 単独・RT-safe）。
-///
-/// # Safety
-/// `handle` は有効なハンドル。`interleaved` は `num_frames * num_channels` 個の f32 を指す
-/// （`num_frames == 0` のときは null 可＝keepalive）。Audio Thread からのみ呼ぶこと。
-#[no_mangle]
-pub unsafe extern "C" fn kirin_hypha_push_samples(
-    handle: *mut KirinHyphaEngine,
-    interleaved: *const f32,
-    num_frames: usize,
-    num_channels: u32,
-) -> bool {
-    // panic 捕捉時は no-op（Audio Thread / 音声素通しに影響させない）。
-    catch_unwind(AssertUnwindSafe(|| {
-        if handle.is_null() {
-            return false;
-        }
-        let engine = unsafe { &*handle };
-        let len = num_frames.saturating_mul(num_channels as usize);
-        if len == 0 || interleaved.is_null() {
-            // 0-frame keepalive（heartbeat のみ進める）。
-            return engine.push_samples_transaction(&[], num_channels);
-        }
-        let slice = unsafe { std::slice::from_raw_parts(interleaved, len) };
-        engine.push_samples_transaction(slice, num_channels)
-    }))
-    .unwrap_or(false)
-}
+mod pcm_push_ffi;
+pub use pcm_push_ffi::kirin_hypha_push_samples;
 
 /// B-125: prealloc-max 超の病的 block を drop した interleaved sample 数を計上（Audio Thread 単独）。
 /// JUCE 殻が oversized 分岐（scratch 容量超）で push_samples(null,0) keepalive と並べて呼ぶ。
@@ -3040,209 +2715,8 @@ mod record_start_latch_tests {
     }
 }
 
-#[cfg(test)]
-mod admission_contract_tests {
-    use super::{ChannelLayout, KirinHyphaEngine, RecordTakeBlock, MAX_AUDIO_BLOCK_FRAMES};
-    use kirin_measure::{
-        AuxiliaryClockSamples, AuxiliaryClockSource, CaptureClockSource,
-        PresentationLatencySamples, PresentationLatencySource,
-    };
-
-    #[test]
-    fn shipping_transaction_rejects_channel_remainder_without_advancing_clock() {
-        let engine = KirinHyphaEngine::new(48_000, ChannelLayout::stereo());
-        assert!(!engine.push_samples_transaction(&[0.0, 1.0, 2.0], 2));
-        assert_eq!(engine.overflow_count(), 3);
-        assert_eq!(engine.record_take_tracker.captured_frames_total(), 0);
-    }
-
-    #[test]
-    fn shipping_transaction_reports_success_only_after_audio_and_clock_commit() {
-        let engine = KirinHyphaEngine::new(48_000, ChannelLayout::stereo());
-        engine.note_capture_window(
-            true,
-            42,
-            1,
-            kirin_measure::CaptureClockSource::ProjectTimeline,
-        );
-        assert!(engine.push_samples_transaction(&[0.25, -0.25], 2));
-        assert_eq!(engine.record_take_tracker.captured_frames_total(), 1);
-
-        assert!(!engine.push_samples_transaction(&[0.0, 0.0], 2));
-        assert_eq!(engine.record_take_tracker.captured_frames_total(), 1);
-    }
-
-    #[test]
-    fn shipping_transaction_commits_auxiliary_clock_and_pdc_with_the_same_audio() {
-        let engine = KirinHyphaEngine::new(48_000, ChannelLayout::stereo());
-        engine.note_capture_window_with_clocks(
-            true,
-            20_000,
-            2,
-            CaptureClockSource::ProjectTimeline,
-            PresentationLatencySamples {
-                source: PresentationLatencySource::Vst3,
-                input: Some(0),
-                output: Some(4_096),
-            },
-            AuxiliaryClockSamples {
-                source: AuxiliaryClockSource::Vst3Continuous,
-                samples: Some(20_000),
-            },
-            false,
-        );
-        let staged = engine
-            .take_pending_capture_window(2)
-            .expect("one coherent staged descriptor");
-        assert_eq!(staged.auxiliary.samples, Some(20_000));
-        assert_eq!(
-            staged.auxiliary.source,
-            AuxiliaryClockSource::Vst3Continuous
-        );
-        assert_eq!(
-            staged.presentation_latency.source,
-            PresentationLatencySource::Vst3
-        );
-        assert_eq!(staged.presentation_latency.output, Some(4_096));
-        engine.note_capture_window_with_clocks(
-            true,
-            20_000,
-            2,
-            CaptureClockSource::ProjectTimeline,
-            staged.presentation_latency,
-            staged.auxiliary,
-            false,
-        );
-        assert!(engine.push_samples_transaction(&[0.25, -0.25, 0.5, -0.5], 2));
-        assert_eq!(engine.record_take_tracker.captured_frames_total(), 2);
-    }
-
-    #[test]
-    fn shipping_transaction_rejects_nonempty_unclocked_watch_and_record() {
-        let watch = KirinHyphaEngine::new(48_000, ChannelLayout::stereo());
-        assert!(!watch.push_samples_transaction(&[0.0, 0.0], 2));
-        assert_eq!(watch.overflow_count(), 2);
-        assert_eq!(watch.record_take_tracker.captured_frames_total(), 0);
-
-        let record = KirinHyphaEngine::new(48_000, ChannelLayout::stereo());
-        record.set_license(super::LICENSE_OS);
-        assert!(record.enter_record());
-        record.stage_record_block(RecordTakeBlock {
-            generation: 0,
-            recording: true,
-            rendered: true,
-            playing: true,
-            offline: true,
-            position_valid: true,
-            position_samples: 0,
-            num_frames: 1,
-            clock_start_samples: 0,
-            clock_end_samples: None,
-        });
-        assert!(!record.push_samples_transaction(&[0.0, 0.0], 2));
-        assert_eq!(record.overflow_count(), 2);
-        assert_eq!(record.record_take_tracker.captured_frames_total(), 0);
-        assert_eq!(record.record_sm.record_started_at_position_samples(), None);
-    }
-
-    #[test]
-    fn shipping_transaction_rejects_frames_above_declared_host_maximum() {
-        let engine = KirinHyphaEngine::new(48_000, ChannelLayout::stereo());
-        let frames = MAX_AUDIO_BLOCK_FRAMES + 1;
-        let block = vec![0.0; frames * 2];
-        engine.note_capture_window(
-            true,
-            0,
-            frames as u64,
-            kirin_measure::CaptureClockSource::ProjectTimeline,
-        );
-        assert!(!engine.push_samples_transaction(&block, 2));
-        assert_eq!(engine.overflow_count(), block.len() as u64);
-        assert_eq!(engine.record_take_tracker.captured_frames_total(), 0);
-    }
-}
+include!("ffi_admission_contract_tests_part.rs");
 
 #[cfg(test)]
-mod post_controls_parity_tests {
-    use super::*;
-    use kirin_measure::license::{show_note_button, show_save_button};
-
-    /// Legacy editor-control state replica retained for the non-shipping prototype editors.
-    struct PostVis {
-        keep_visible: bool,
-        keep_enabled: bool,
-        os_info: bool,
-        stop: bool,
-        mark: bool,
-    }
-
-    fn cpp_post_controls_update(
-        recording: bool,
-        license_code: u8,
-        pair_non_empty: bool,
-        mark_picker_open: bool,
-    ) -> PostVis {
-        let os = license_code == 0;
-        PostVis {
-            keep_visible: !recording,
-            keep_enabled: !recording && os && pair_non_empty,
-            os_info: !recording && !os,
-            stop: recording && !mark_picker_open,
-            mark: recording && os && !mark_picker_open,
-        }
-    }
-
-    #[test]
-    fn post_controls_visibility_matches_rust_license_helpers() {
-        for license in [License::Os, License::Sense, License::Unknown] {
-            let code = license_to_abi(license);
-            for &recording in &[false, true] {
-                for &pair in &[false, true] {
-                    for &picker_open in &[false, true] {
-                        let v = cpp_post_controls_update(recording, code, pair, picker_open);
-                        assert_eq!(v.keep_visible, !recording);
-                        assert_eq!(
-                            v.keep_enabled,
-                            !recording && show_save_button(license) && pair,
-                            "keep parity: {license:?} rec={recording} pair={pair}"
-                        );
-                        assert_eq!(
-                            v.stop,
-                            recording && !picker_open,
-                            "stop parity: {license:?} rec={recording} picker={picker_open}"
-                        );
-                        assert_eq!(
-                            v.mark,
-                            recording && show_note_button(license) && !picker_open,
-                            "mark parity: {license:?} rec={recording} picker={picker_open}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn os_information_is_visible_for_every_unowned_license() {
-        for license in [License::Os, License::Sense, License::Unknown] {
-            let code = license_to_abi(license);
-            let v = cpp_post_controls_update(false, code, true, false);
-            assert_eq!(
-                v.os_info,
-                license != License::Os,
-                "OS information visibility: {license:?}"
-            );
-            assert!(
-                !(v.keep_enabled && v.os_info),
-                "enabled Keep and OS requirement must be exclusive: {license:?}"
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-#[path = "keep_action_notice_tests.rs"]
-mod keep_action_notice_tests;
-
-#[path = "keep_arm_diagnostics.rs"]
-mod keep_arm_diagnostics;
+#[path = "ffi_worker_fault_tests.rs"]
+mod ffi_worker_fault_tests;

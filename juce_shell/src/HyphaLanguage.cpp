@@ -247,7 +247,7 @@ juce::String translateParts (const Catalog& catalog, const juce::String& text, i
         auto translated = juce::String();
         // A status the catalog has as one exact "PART / PART" sentence keeps its single-spaced " / " inside a longer
         // line whose facts are joined by "  /  " (the B page adds a publication notice to the audition line). Only
-        // exact entries: a pattern such as "A %1 / %2 S" would take two separate facts ("A LAST 18 S / C LOUDEST 30 S").
+        // exact entries: a pattern such as "A %1 / %2 s" would take two separate facts ("A LAST 18 s / C LOUDEST 30 s").
         if (i + 1 < parts.size() && separators[i] == " / ")
             if (const auto joined = catalog.exact.find (parts[i] + " / " + parts[i + 1]); joined != catalog.exact.end())
             {
@@ -290,10 +290,37 @@ juce::String translateStateWord (const Catalog& catalog, const juce::String& tex
     if (split <= 0) return {};
     const auto word = text.substring (split + 3);
     if (word != "NOT FOUND" && word != "PREPARING" && word != "NOT SENT TO HYPHA"
-        && word != "ADOPTED" && word != "ADOPTED / AUTO")
+        && word != "ANALYSIS FAILED" && word != "ADOPTED" && word != "ADOPTED / AUTO")
         return {};
     const auto entry = catalog.exact.find (word);
     return entry != catalog.exact.end() ? text.substring (0, split + 3) + entry->second : juce::String {};
+}
+
+// Compose the two independently catalogued pieces of LEVEL value help
+// before the broad "PRE. %1"/"POST. %1" patterns are allowed to take the
+// entire line. Constrain this to known help bodies plus known Session notes;
+// arbitrary file names and unknown English prose keep their old path.
+juce::String translateLevelSessionHelp (const Catalog& catalog, const juce::String& text)
+{
+    for (const auto& prefix : { juce::String ("PRE. "), juce::String ("POST. "), juce::String ("POST minus PRE. ") })
+    {
+        if (! text.startsWith (prefix)) continue;
+        for (const auto& note : {
+                 juce::String ("Latest Session input coverage is not confirmed; MAX TP is a confirmed lower bound and PLR is unavailable."),
+                 juce::String ("Session values cover processed audio. The final analysis chunk is pending; MAX TP is a confirmed lower bound and PLR is unavailable.") })
+        {
+            if (! text.endsWith (" " + note)) continue;
+            const auto helpEnd = text.length() - note.length() - 1;
+            if (helpEnd <= prefix.length()
+                || catalog.exact.find (text.substring (prefix.length(), helpEnd)) == catalog.exact.end())
+                continue;
+            const auto translatedNote = catalog.exact.find (note);
+            bool found = false;
+            const auto translatedHelp = exactOrPattern (catalog, text.substring (0, helpEnd), found);
+            if (found && translatedNote != catalog.exact.end()) return translatedHelp + translatedNote->second;
+        }
+    }
+    return {};
 }
 
 juce::String translateLine (const Catalog& catalog, const juce::String& line)
@@ -347,6 +374,7 @@ juce::String translate (const juce::String& english, Language language)
     if (language == Language::english || english.isEmpty())
         return english;
     const auto& catalog = japaneseCatalog();
+    if (const auto help = translateLevelSessionHelp (catalog, english); help.isNotEmpty()) return help;
     bool found = false;
     const auto whole = exactOrPattern (catalog, english, found);
     if (found)

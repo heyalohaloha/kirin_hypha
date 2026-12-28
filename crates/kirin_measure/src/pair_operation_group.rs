@@ -1,62 +1,76 @@
 //! AU and VST3 are separate binaries and may publish different project/session identities for
 //! instances in the same DAW document. Pair selection already treats an explicit PRE instance in
 //! the same host process as authoritative. This module applies that same evidence to POST-only
-//! operations (All Keep, All Stop, ready counts, and pair-ownership display) without weakening
+//! operations (All Stop and pair-ownership display) without weakening
 //! automatic PRE selection.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::pairing_scope::{
     enumerate_live_pre_pair_choices_for_post_project_in_session,
-    resolve_published_pair_claim_for_arm, SelectedPre,
+    live_pre_choices_from_inventory_with_scope, resolve_owned_claim_from_pair_inventory,
+    PairScopeEvidence, SelectedPre,
 };
 use crate::post_candidates::{
-    enumerate_active_post_pair_candidates,
-    enumerate_active_post_pair_candidates_for_broadcast_scope, enumerate_live_post_pair_candidates,
-    enumerate_live_post_pair_candidates_for_broadcast_scope, PostCandidate,
+    broadcast_scope_from_candidates, enumerate_active_post_pair_candidates,
+    enumerate_post_pair_inventory, PostCandidate, PostPairInventory,
 };
-use crate::pre_candidates::{enumerate_live_pre_pair_choices, PreCandidate};
+use crate::pre_candidates::{
+    enumerate_live_pre_pair_choices, enumerate_pre_pair_inventory, PreCandidate, PrePairInventory,
+};
 
-fn claims_visible_pre(
-    candidate: &PostCandidate,
-    visible_pre: &[PreCandidate],
-    _all_live_pre: &[PreCandidate],
-) -> bool {
-    if let Some(instance_id) = candidate.paired_pre_instance_id.as_deref() {
-        return visible_pre.iter().any(|pre| pre.instance_id == instance_id);
+// Invocation-local membership only; no change to the final, authoritative claim resolver.
+struct VisiblePreIndex<'a> {
+    ids: BTreeSet<&'a str>,
+    names: BTreeMap<&'a str, usize>,
+}
+impl<'a> VisiblePreIndex<'a> {
+    fn new(visible: &'a [PreCandidate]) -> Self {
+        let mut out = Self {
+            ids: BTreeSet::new(),
+            names: BTreeMap::new(),
+        };
+        for pre in visible {
+            out.ids.insert(pre.instance_id.as_str());
+            if let Some(name) = pre.name.as_deref() {
+                // Old .take(2).count() == 1 was deliberately not unique by identity.
+                let count = out.names.entry(name).or_default();
+                *count = (*count + 1).min(2);
+            }
+        }
+        out
     }
-
-    // Legacy name-only claims have no exact identity and retain the bounded unique-name bridge.
-    let Some(name) = candidate.pair_pre_name.as_deref() else {
-        return false;
-    };
-    visible_pre
-        .iter()
-        .filter(|pre| pre.name.as_deref() == Some(name))
-        .take(2)
-        .count()
-        == 1
+    fn claims_visible_pre(&self, candidate: &PostCandidate) -> bool {
+        if let Some(instance_id) = candidate.paired_pre_instance_id.as_deref() {
+            return self.ids.contains(instance_id);
+        }
+        // An exact ID never falls back to a name; a legacy name must still be unique.
+        candidate
+            .pair_pre_name
+            .as_deref()
+            .is_some_and(|name| self.names.get(name) == Some(&1))
+    }
 }
 
 fn merge_operation_group(
     strict_scope: Vec<PostCandidate>,
     all_candidates: Vec<PostCandidate>,
     visible_pre: &[PreCandidate],
-    all_live_pre: &[PreCandidate],
     host_process_id: u32,
 ) -> Vec<PostCandidate> {
     let strict_paths: BTreeSet<PathBuf> = strict_scope
         .iter()
         .map(|candidate| candidate.path.clone())
         .collect();
+    let visible = VisiblePreIndex::new(visible_pre);
     let mut grouped: Vec<PostCandidate> = all_candidates
         .into_iter()
         .filter(|candidate| {
             strict_paths.contains(&candidate.path)
                 || (host_process_id != 0
                     && candidate.host_process_id == Some(host_process_id)
-                    && claims_visible_pre(candidate, visible_pre, all_live_pre))
+                    && visible.claims_visible_pre(candidate))
         })
         .collect();
     grouped.sort_by(|a, b| a.instance_id.cmp(&b.instance_id));
@@ -102,25 +116,14 @@ pub fn enumerate_active_post_pair_candidates_for_operation_group(
         current_project_uuid,
         current_daw_session_id,
     );
-    let all_live_pre = enumerate_live_pre_pair_choices(kirin_root);
     let all_candidates = enumerate_active_post_pair_candidates(kirin_root);
     let strict_scope = strict_scope_with_current_project(
-        enumerate_active_post_pair_candidates_for_broadcast_scope(
-            kirin_root,
-            current_daw_session_id,
-            host_process_id,
-        ),
+        broadcast_scope_from_candidates(&all_candidates, current_daw_session_id, host_process_id),
         &all_candidates,
         current_project_uuid,
         host_process_id,
     );
-    merge_operation_group(
-        strict_scope,
-        all_candidates,
-        &visible_pre,
-        &all_live_pre,
-        host_process_id,
-    )
+    merge_operation_group(strict_scope, all_candidates, &visible_pre, host_process_id)
 }
 
 /// Live POST pair claims participating in the current explicit-pair operation group.
@@ -133,62 +136,57 @@ pub fn enumerate_live_post_pair_candidates_for_operation_group(
     current_daw_session_id: &str,
     host_process_id: u32,
 ) -> Vec<PostCandidate> {
-    let visible_pre = enumerate_live_pre_pair_choices_for_post_project_in_session(
-        kirin_root,
+    let all_pre = enumerate_live_pre_pair_choices(kirin_root);
+    let post: PostPairInventory = enumerate_post_pair_inventory(kirin_root);
+    let scope = PairScopeEvidence::with_active_posts(kirin_root, post.active);
+    live_post_candidates_from_pre_inventory(
+        &scope,
+        &all_pre,
+        post.live,
         current_project_uuid,
         current_daw_session_id,
-    );
-    let all_live_pre = enumerate_live_pre_pair_choices(kirin_root);
-    let all_candidates = enumerate_live_post_pair_candidates(kirin_root);
-    let strict_scope = strict_scope_with_current_project(
-        enumerate_live_post_pair_candidates_for_broadcast_scope(
-            kirin_root,
-            current_daw_session_id,
-            host_process_id,
-        ),
-        &all_candidates,
-        current_project_uuid,
-        host_process_id,
-    );
-    merge_operation_group(
-        strict_scope,
-        all_candidates,
-        &visible_pre,
-        &all_live_pre,
         host_process_id,
     )
 }
 
-fn resolve_claim(kirin_root: &Path, candidate: &PostCandidate) -> Option<SelectedPre> {
-    resolve_published_pair_claim_for_arm(
-        kirin_root,
+fn live_post_candidates_from_pre_inventory(
+    scope: &PairScopeEvidence<'_>,
+    all_pre: &[PreCandidate],
+    all_candidates: Vec<PostCandidate>,
+    current_project_uuid: &str,
+    current_daw_session_id: &str,
+    host_process_id: u32,
+) -> Vec<PostCandidate> {
+    let visible_pre = live_pre_choices_from_inventory_with_scope(
+        scope,
+        all_pre,
+        current_project_uuid,
+        current_daw_session_id,
+    );
+    let strict_scope = strict_scope_with_current_project(
+        broadcast_scope_from_candidates(&all_candidates, current_daw_session_id, host_process_id),
+        &all_candidates,
+        current_project_uuid,
+        host_process_id,
+    );
+    merge_operation_group(strict_scope, all_candidates, &visible_pre, host_process_id)
+}
+
+fn resolve_claim(
+    scope: &PairScopeEvidence<'_>,
+    all_pre: &PrePairInventory,
+    non_bypassed_post: &[PostCandidate],
+    candidate: &PostCandidate,
+) -> Option<SelectedPre> {
+    resolve_owned_claim_from_pair_inventory(
+        scope,
+        all_pre,
+        non_bypassed_post,
         candidate.pair_pre_name.as_deref(),
         candidate.paired_pre_instance_id.as_deref(),
         &candidate.project_uuid,
         candidate.daw_session_id.as_deref().unwrap_or(""),
     )
-}
-
-/// Keep-ready POSTs in the current operation group.
-pub fn enumerate_ready_post_pair_candidates_for_operation_group(
-    kirin_root: &Path,
-    current_project_uuid: &str,
-    current_daw_session_id: &str,
-    host_process_id: u32,
-) -> Vec<PostCandidate> {
-    enumerate_active_post_pair_candidates_for_operation_group(
-        kirin_root,
-        current_project_uuid,
-        current_daw_session_id,
-        host_process_id,
-    )
-    .into_iter()
-    .filter_map(|mut candidate| {
-        let selected = resolve_claim(kirin_root, &candidate)?;
-        candidate.paired_pre_instance_id = Some(selected.instance_id);
-        Some(candidate)
-    })
-    .collect()
 }
 
 /// Live, resolved pair owners in the current operation group, including bypassed POSTs.
@@ -198,38 +196,23 @@ pub fn enumerate_owned_post_pair_candidates_for_operation_group(
     current_daw_session_id: &str,
     host_process_id: u32,
 ) -> Vec<PostCandidate> {
-    enumerate_live_post_pair_candidates_for_operation_group(
-        kirin_root,
+    let all_pre = enumerate_pre_pair_inventory(kirin_root);
+    let post: PostPairInventory = enumerate_post_pair_inventory(kirin_root);
+    let scope = PairScopeEvidence::with_active_posts(kirin_root, post.active);
+    live_post_candidates_from_pre_inventory(
+        &scope,
+        &all_pre.live,
+        post.live,
         current_project_uuid,
         current_daw_session_id,
         host_process_id,
     )
     .into_iter()
     .filter_map(|mut candidate| {
-        let selected = resolve_claim(kirin_root, &candidate)?;
+        let selected = resolve_claim(&scope, &all_pre, &post.non_bypassed, &candidate)?;
         candidate.paired_pre_instance_id = Some(selected.instance_id);
         Some(candidate)
     })
-    .collect()
-}
-
-/// Project shelves that must receive an All Keep file for this operation group.
-pub fn active_post_project_uuids_for_operation_group(
-    kirin_root: &Path,
-    current_project_uuid: &str,
-    current_daw_session_id: &str,
-    host_process_id: u32,
-) -> Vec<String> {
-    enumerate_ready_post_pair_candidates_for_operation_group(
-        kirin_root,
-        current_project_uuid,
-        current_daw_session_id,
-        host_process_id,
-    )
-    .into_iter()
-    .map(|candidate| candidate.project_uuid)
-    .collect::<BTreeSet<_>>()
-    .into_iter()
     .collect()
 }
 
@@ -327,11 +310,6 @@ mod tests {
                 pre("pre-drum", "Drum"),
                 pre("pre-music", "Music"),
             ],
-            &[
-                pre("pre-2mix", "2Mix"),
-                pre("pre-drum", "Drum"),
-                pre("pre-music", "Music"),
-            ],
             host,
         );
         assert_eq!(
@@ -380,7 +358,6 @@ mod tests {
             strict,
             vec![au, other_host, hidden],
             &[pre("pre-2mix", "2Mix"), pre("pre-drum", "Drum")],
-            &[pre("pre-2mix", "2Mix"), pre("pre-drum", "Drum")],
             host,
         );
         assert_eq!(grouped.len(), 1);
@@ -403,7 +380,6 @@ mod tests {
                 Vec::new(),
                 vec![legacy.clone()],
                 &[pre("pre-drum", "Drum")],
-                &[pre("pre-drum", "Drum")],
                 host
             )
             .len(),
@@ -412,7 +388,6 @@ mod tests {
         assert!(merge_operation_group(
             Vec::new(),
             vec![legacy],
-            &[pre("pre-drum-a", "Drum"), pre("pre-drum-b", "Drum")],
             &[pre("pre-drum-a", "Drum"), pre("pre-drum-b", "Drum")],
             host,
         )
@@ -433,6 +408,45 @@ mod tests {
     }
 
     #[test]
+    fn recreated_pre_does_not_inherit_ownership_or_all_stop() {
+        let root = tempfile::tempdir().unwrap();
+        let host = crate::post_candidates::current_host_process_id();
+        let publish = |project: &str, id: &str, role: &str| {
+            let dir = root.path().join(project).join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut lease = crate::watch_snapshot_lease::WatchSnapshotLease::new();
+            lease.bind(&dir).unwrap();
+            let row = serde_json::json!({
+                "instance_id": id, "name": "Drum", "signal_state": "active",
+                "host_process_id": host, "daw_session_id": project,
+                "watch_owner_id": lease.owner_id(), "pair_pre_name": "Drum",
+                "paired_pre_instance_id": "gone", "t": chrono::Utc::now().to_rfc3339()
+            });
+            std::fs::write(dir.join(format!("{role}.json")), row.to_string()).unwrap();
+            lease
+        };
+        let _post = publish("vst", "post-a", "post");
+        let old = publish("au", "gone", "pre");
+        let owners = || {
+            enumerate_owned_post_pair_candidates_for_operation_group(root.path(), "au", "au", host)
+        };
+        let targets = || live_post_project_uuids_for_operation_group(root.path(), "au", "au", host);
+        let before = owners();
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].instance_id, "post-a");
+        assert_eq!(before[0].paired_pre_instance_id.as_deref(), Some("gone"));
+        assert_eq!(targets(), vec!["vst".to_string()]);
+        drop(old);
+        std::fs::remove_file(root.path().join("au/gone/pre.json")).unwrap();
+        let _new = publish("au", "new", "pre");
+        assert!(owners().is_empty());
+        assert!(targets().is_empty());
+        let _restored = publish("au", "gone", "pre");
+        assert_eq!(owners().len(), 1);
+        assert_eq!(targets(), vec!["vst".to_string()]);
+    }
+
+    #[test]
     fn unavailable_exact_claim_never_retargets_by_visible_name() {
         let host = 42;
         let stale_exact = post(
@@ -447,17 +461,12 @@ mod tests {
             Vec::new(),
             vec![stale_exact.clone()],
             &[pre("pre-recreated", "Drum")],
-            &[pre("pre-recreated", "Drum")],
             host,
         )
         .is_empty());
         assert!(merge_operation_group(
             Vec::new(),
             vec![stale_exact],
-            &[
-                pre("pre-recreated-a", "Drum"),
-                pre("pre-recreated-b", "Drum")
-            ],
             &[
                 pre("pre-recreated-a", "Drum"),
                 pre("pre-recreated-b", "Drum")
@@ -477,10 +486,6 @@ mod tests {
                 Some("Drum"),
             )],
             &[pre("pre-recreated", "Drum")],
-            &[
-                pre("pre-recreated", "Drum"),
-                pre("pre-exact-outside", "Drum")
-            ],
             host,
         )
         .is_empty());

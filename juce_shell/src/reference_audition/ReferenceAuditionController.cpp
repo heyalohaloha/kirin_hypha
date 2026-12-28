@@ -1,4 +1,5 @@
 #include "ReferenceAuditionController.h"
+#include "../HyphaThreadName.h"
 #include "ReferenceTestCommitObserver.h"
 
 #include <cmath>
@@ -412,7 +413,7 @@ namespace hypha::reference_audition
     }
 
     void Controller::run()
-    {
+    { ::hypha::nameThisThread ("hypha-ref-old");
         int untilPreparationPoll = 0;
         bool monitoringAudio = false;
         auto previousAudioSequence = audioCallbackSequence.load (std::memory_order_acquire);

@@ -1,5 +1,8 @@
 #include "FiniteComparison.h"
 #include "ProductTestClock.h"
+#include "FixtureAudioProgress.h"
+#include "LoopStallFixtureBudget.h"
+#include "FixtureEngineClock.h"
 #include "../src/PluginProcessor.h"
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaObservatoryView.h"
@@ -8,6 +11,7 @@
 #include "LiveBlindLoopFixture.h"
 #include "TestProcessorStorage.h"
 #include "CandidateProductTest.h"
+#include "MaximumPeakResumeProductContract.h"
 #include <atomic>
 #include <array>
 #include <chrono>
@@ -34,11 +38,8 @@ namespace
 {
 using Processor = KirinHyphaProcessorBase;
 using Phase = hypha::local_blind::ProductSessionPhase;
-
 #include "LiveBlindEndContractTest.h"
-
 #include "LiveBlindProductClock.h"
-
 class BlindContract final : private juce::Timer
 {
 public:
@@ -78,29 +79,26 @@ public:
         audio = std::thread ([this] { processAudio(); });
         startTimer (20);
     }
-
     ~BlindContract() override
     {
         stopTimer();
         running.store (false);
+        audioProgress.changed();
         if (audio.joinable()) audio.join();
         if (editor != nullptr) post->editorBeingDeleted (editor.get());
         editor.reset();
         pre->releaseResources();
         post->releaseResources();
     }
-
     bool passed = false;
     juce::String listenFooter; // the footer as LISTEN started (requireBounceSaidOnce)
     bool loopStall = false; // --loop-stall: LiveBlindLoopStallStep.h
-
 private:
     juce::String footer() const
     {
         const auto* view = findView (*editor);
         return view != nullptr ? view->feedback() : juce::String();
     }
-
     bool click (const char* id)
     {
         auto* button = dynamic_cast<juce::Button*> (find (*editor, id));
@@ -109,28 +107,14 @@ private:
         button->onClick();
         return true;
     }
-
-    // What a failure on a slow test machine needs to explain itself: where the round trip stood,
-    // the session's state and reasons, and the longest stall of the fixture's own audio thread.
-    void requireWithState (bool ok, const char* message) const
-    {
-        if (ok) return;
-        const auto compare = post->liveCompareStatus();
-        const auto blind = post->liveBlindStatus();
-        std::cerr << "Live Blind product state: stage " << stage << ", blind stage " << static_cast<int> (blind.stage)
-                  << ", blind reason " << static_cast<int> (blind.reason) << "/" << static_cast<int> (blind.observation)
-                  << ", active " << compare.active << ", matched " << compare.matched << ", finishing " << compare.finishing
-                  << ", gain " << compare.gain << ", reason " << static_cast<int> (compare.reason) << "/"
-                  << static_cast<int> (compare.observation) << ", laps " << clock.loop.laps.load()
-                  << ", longest callback interval " << longestCallbackMicros.load() / 1000.0 << " ms\n";
-        require (false, message);
-    }
-
+    #include "LiveBlindProgressStatus.h"
     void timerCallback() override
     {
+        if (loopStall) checkLoopStallCompletedBlocks();
         requireWithState (std::chrono::steady_clock::now() - started
                               < std::chrono::seconds ((loopMode ? 145 : 60) + 45 * stallRestarts),
-                          "Blind round trip timed out");
+                          loopStall ? "Loop-stall test runner wall deadline; state undecided"
+                                    : "Blind round trip timed out");
         // A stall of this machine past the callback-gap rule (2.5 blocks, 427 ms) rightly ends the
         // Blind preparation with a callback gap. Press BLIND again as a user would, at most twice;
         // a gap without such a stall is a product fault and fails here.
@@ -336,7 +320,7 @@ private:
                 if (!click ("live-blind-end")) break;
                 stage = 6; break;
             case 6:
-                if (! stoppedEnd.resume (*post, *editor, suspendAudio)) break;
+                if (! stoppedEnd.resume (*post, *editor, suspendAudio, audioProgress)) break;
                 post->serviceLiveCompare(); // consume the RT receipt before asserting non-RT cleanup
                 if (post->liveCompareStatus().active || post->liveCompareStatus().finishing) break;
                 if (find (*editor, "live-blind-screen")->isVisible()) break;
@@ -370,8 +354,8 @@ private:
             case 8:
                 if (hypha::live_compare::callbackWallNanos() - listenedAt < 450000000ULL) break;
                 require (std::abs (post->liveCompareStatus().postActual - held) <= 0.0f, "window close holds approved attenuation");
-                require (post->outputDecision (hypha::output_owner::Activity::recordKeep).reason
-                             != hypha::output_owner::Reason::blindRunning, "closed Blind no longer owns the Keep exclusion");
+                require (post->outputDecision (hypha::output_owner::Activity::record).reason
+                             != hypha::output_owner::Reason::blindRunning, "closed Blind no longer owns the Record exclusion");
                 suspendAudio.store (true);
                 ++stage;
                 break;
@@ -389,6 +373,7 @@ private:
                          "a quiet under half a second keeps END pending and never claims unity");
                 offline.store (true);
                 suspendAudio.store (false);
+                audioProgress.changed();
                 observedBlock = audioBlocks.load();
                 stage = 12;
                 break;
@@ -417,12 +402,10 @@ private:
                 break;
         }
     }
-
     float processedInput (float input) const
     {
         return approval ? -std::max (-0.8f, std::min (0.8f, input * 8.0f)) : input * -0.5f;
     }
-
    #include "LiveBlindAudioFixture.h"
    #include "LiveBlindLoopStallStep.h"
     // Retain the 8192-frame host block; the synthetic clock defines callback cadence.
@@ -432,6 +415,7 @@ private:
     std::unique_ptr<Processor> pre, post;
     std::unique_ptr<juce::AudioProcessorEditor> editor;
     std::thread audio;
+    hypha::tests::FixtureAudioProgress audioProgress;
     std::atomic<bool> running { true }, play { false };
     std::chrono::steady_clock::time_point started, requestedAt, revealReadyAt, pendingAt;
     std::uint64_t listenedAt = 0;
@@ -468,14 +452,16 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     hypha::i18n::holdLanguage (true);
     if (argc == 3 && std::string (argv[2]) == "--cubase-cycle-only") { hypha::tests::verifyCubaseCycleProduct (require); return 0; }
+    if (argc == 3 && std::string (argv[2]) == "--candidate-post-prepare-start-only") { hypha::tests::verifyCandidateStartAcrossPostPrepare (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--candidate-stopped-return-only") { hypha::tests::verifyCandidateStoppedSourceReturn (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--candidate-return-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyCandidateGenericLoopReturn (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--return-entry-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyCandidateReturnEntry (require); hypha::tests::verifyCandidateBypassedReturnEntry (require); hypha::tests::verifyCandidateOfflineReturnEntry (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--after-tail-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyAfterTailBlockedReturn (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--candidate-blind-start-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyCandidateBlindStart (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--candidate-tail-loop-only") { hypha::tests::verifyCandidateShortLoopTail (require); return 0; }
-    if (argc == 3 && std::string (argv[2]) == "--candidate-tail-pair-only") { hypha::tests::verifyCandidateTailAfterBusyStart (require); hypha::tests::verifyCandidateTailWithdrawalReceipt (require, false); hypha::tests::verifyCandidateTailWithdrawalReceipt (require, true); hypha::tests::verifyCandidateExpiredSourceTail (require, false); hypha::tests::verifyCandidateExpiredSourceTail (require, true); hypha::tests::verifyTailSurvivesPairChange (require); hypha::tests::verifyCandidatePostOnlyReturn (require); return 0; }
-    if (argc == 3 && std::string (argv[2]) == "--candidate-tail-all-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyCandidateTailOwnership (require); hypha::tests::verifyAllKeepWaitsForOtherTail (require); return 0; }
+    if (argc == 3 && std::string (argv[2]) == "--candidate-tail-pair-only") { hypha::tests::verifyCandidateTailPairWithDiagnostics (require); return 0; }
+    if (argc == 3 && std::string (argv[2]) == "--maximum-peak-resume-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyMaximumPeakResumeProduct (require); return 0; }
+    if (argc == 3 && std::string (argv[2]) == "--candidate-tail-all-only") { hypha::tests::writeCandidateFixtureIdentity (require, sandbox->directory()); hypha::tests::verifyCandidateTailOwnership (require); return 0; }
     if (argc == 3 && std::string (argv[2]) == "--blind-deadline-only") { hypha::tests::verifyLiveBlindPreparationDeadline (require); hypha::tests::verifyLiveBlindDeadlineReturnsPost (require); return 0; }
     if (argc == 3 && hypha::tests::runWholeMatchSpanProductMode (argv[2], require, sandbox->directory())) return 0;
     if (argc == 3 && std::string (argv[2]) == "--candidate-only") { hypha::tests::verifyCandidateProduct (require, sandbox->directory()); std::cout << "Candidate product: PASS\n"; return 0; }
@@ -492,8 +478,8 @@ int main (int argc, char** argv)
     const auto fault = mode == "--fault" ? Reason::compensationOff
         : mode == "--fault-gap" ? Reason::callbackGap : mode == "--fault-content" ? Reason::contentChanged
         : mode == "--fault-stop" ? Reason::stopped : Reason::none;
-    const bool loop = mode == "--loop" || mode == "--loop-stall";
-    BlindContract contract (std::move (signal), mode == "--reuse" || loop, fault, mode == "--approval", loop,
+    const bool loop = mode == "--loop" || mode == "--loop-stall"; hypha::tests::FixtureEngineClock::prefetchHost = mode == "--reuse-prefetch";
+    BlindContract contract (std::move (signal), mode == "--reuse" || mode == "--reuse-prefetch" || loop, fault, mode == "--approval", loop,
                             mode == "--loop-stall");
     juce::MessageManager::getInstance()->runDispatchLoop();
     return contract.passed ? EXIT_SUCCESS : EXIT_FAILURE;

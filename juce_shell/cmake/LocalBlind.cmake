@@ -1,4 +1,6 @@
 # Standalone CPU/ownership tests, also included by the existing UI-test CI configuration.
+# The runtime and ordinary resize suites already cover these cases in the regular inventory.
+option(KIRIN_HYPHA_FOCUSED_WAIT_TESTS "Also expose individual Reference waiting cases" OFF)
 option(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS "Build local PRE/POST Blind runtime contracts" OFF)
 option(KIRIN_HYPHA_TIMING_PRODUCT_DIAGNOSTIC "Trace RT-owned clocks in the non-shipping timing fixture (Clang/macOS only)" OFF)
 if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
@@ -78,6 +80,10 @@ if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --aax)
     add_test(NAME kirin_local_blind_product_aax_track COMMAND KirinLocalBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --aax --track-mono)
+    # REAPER and Cubase (ASIO-Guard) play ordinary VST3 tracks as prefetch: capture and BLIND must start.
+    add_test(NAME kirin_local_blind_product_prefetch COMMAND KirinLocalBlindProductTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --prefetch)
+    set_tests_properties(kirin_local_blind_product_prefetch PROPERTIES TIMEOUT 90)
     set_tests_properties(kirin_local_blind_product kirin_local_blind_product_track
         kirin_local_blind_product_aax kirin_local_blind_product_aax_track PROPERTIES TIMEOUT 90)
 
@@ -181,6 +187,12 @@ if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_link_libraries(KirinLiveBlindProductTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
     add_test(NAME kirin_live_blind_product COMMAND KirinLiveBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav")
+    add_test(NAME kirin_maximum_peak_resume_product COMMAND KirinLiveBlindProductTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --maximum-peak-resume-only)
+    set_tests_properties(kirin_maximum_peak_resume_product PROPERTIES TIMEOUT 90)
+    add_test(NAME kirin_candidate_post_prepare_start_product COMMAND KirinLiveBlindProductTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --candidate-post-prepare-start-only)
+    set_tests_properties(kirin_candidate_post_prepare_start_product PROPERTIES TIMEOUT 60)
     add_test(NAME kirin_candidate_tail_all_product COMMAND KirinLiveBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --candidate-tail-all-only)
     set_tests_properties(kirin_candidate_tail_all_product PROPERTIES TIMEOUT 90)
@@ -193,9 +205,18 @@ if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     add_test(NAME kirin_live_blind_reuse_product COMMAND KirinLiveBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --reuse)
     set_tests_properties(kirin_live_blind_reuse_product PROPERTIES TIMEOUT 170)
-    # The full run also walks thirty REAPER loops sample by sample through every wrap.
-    # The hosted Windows runner (two cores) needs more than the 420 s a desktop needs.
-    set_tests_properties(kirin_live_blind_product PROPERTIES TIMEOUT 900)
+    # The same LIVE listen, MATCH and BLIND on a prefetch VST3 host.
+    add_test(NAME kirin_live_blind_reuse_prefetch_product COMMAND KirinLiveBlindProductTests
+        "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --reuse-prefetch)
+    set_tests_properties(kirin_live_blind_reuse_prefetch_product PROPERTIES TIMEOUT 170)
+    # An Intel Mac reached the end of the Cubase cases at the 900 s cutoff.
+    # The 35 remaining loop cases alone cover 2190 s of simulated playback
+    # before setup, seeks and the final BLIND. Keep all scenario deadlines.
+    if(APPLE)
+        set_tests_properties(kirin_live_blind_product PROPERTIES TIMEOUT 3600)
+    else()
+        set_tests_properties(kirin_live_blind_product PROPERTIES TIMEOUT 900)
+    endif()
     add_test(NAME kirin_live_blind_loop_product COMMAND KirinLiveBlindProductTests
         "${CMAKE_CURRENT_SOURCE_DIR}/../test_signals/S-1_1kHz_sine_m6dBFS_10s.wav" --loop)
     # 100 real-time named PRE laps + 100 real-time Blind laps, plus setup/END assertions.
@@ -323,9 +344,43 @@ if(KIRIN_HYPHA_BUILD_LOCAL_BLIND_TESTS OR KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
     target_link_libraries(KirinEditorSurfaceProductTests PRIVATE KirinHyphaPOST
         juce::juce_recommended_warning_flags)
+    if(MSVC)
+        # Same reason as KirinUiRenderContractTests: the product checks keep processor and editor
+        # fixtures as automatic objects, while DAW editors are heap-owned. Windows CI overflowed the
+        # default 1 MiB main stack right after "Editor reach: PASS" (0xc00000fd, 12-17 and 12-18).
+        target_link_options(KirinEditorSurfaceProductTests PRIVATE "/STACK:8388608")
+    endif()
     add_test(NAME kirin_editor_surface_product COMMAND KirinEditorSurfaceProductTests)
-    add_test(NAME kirin_editor_keep_tail_timeout_product COMMAND KirinEditorSurfaceProductTests --keep-tail-timeout-only)
-    set_tests_properties(kirin_editor_keep_tail_timeout_product PROPERTIES TIMEOUT 90)
+    if(KIRIN_HYPHA_FOCUSED_WAIT_TESTS)
+        add_test(NAME kirin_editor_reference_room_size COMMAND KirinEditorSurfaceProductTests --reference-room-size-only)
+    endif()
+    # The language switch (3 sizes x 5 pages) and the two size checks are too long for the
+    # surface test's limit, so they always run as five tests of the same program.
+    foreach(slice language-small language-middle language-large-meters language-large-analysis resize)
+        add_test(NAME kirin_editor_ordinary_${slice}
+            COMMAND KirinEditorSurfaceProductTests --ordinary-editor-${slice})
+        # The same limit as the surface test; they share the review picture folder.
+        set_tests_properties(kirin_editor_ordinary_${slice} PROPERTIES
+            TIMEOUT 360 RESOURCE_LOCK kirin_editor_layout_review)
+    endforeach()
+    # Every language x size cell belongs to exactly one of the tests above.
+    add_executable(KirinLayoutSliceCoverage tests/isolated/N1697LayoutSliceCoverage.cpp)
+    target_compile_features(KirinLayoutSliceCoverage PRIVATE cxx_std_17)
+    add_test(NAME kirin_editor_layout_slice_coverage COMMAND KirinLayoutSliceCoverage)
+    set(path2_full22_tsv "${CMAKE_CURRENT_SOURCE_DIR}/../crates/kirin_measure/tests/fixtures/path2_full22.tsv")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path2_full22_tsv}")
+    file(READ "${path2_full22_tsv}" KIRIN_PATH2_FULL22_ROWS)
+    configure_file(tests/Path2Full22Rows.h.in "${CMAKE_CURRENT_BINARY_DIR}/generated/KirinPath2Full22Rows.h" @ONLY)
+    target_include_directories(KirinEditorSurfaceProductTests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+    add_test(NAME kirin_path2_full_post_stopped_ui
+        COMMAND KirinEditorSurfaceProductTests --path2-full-stop-only)
+    set_tests_properties(kirin_path2_full_post_stopped_ui PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+    add_test(NAME kirin_path2_quick_post_stopped_ui
+        COMMAND KirinEditorSurfaceProductTests --path2-quick-stop-only)
+    set_tests_properties(kirin_path2_quick_post_stopped_ui PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
+    add_test(NAME kirin_watch_transient_editor COMMAND KirinEditorSurfaceProductTests --watch-transient-only)
+    add_test(NAME kirin_editor_queued_start_restore_product COMMAND KirinEditorSurfaceProductTests --queued-start-restore-only)
+    set_tests_properties(kirin_editor_queued_start_restore_product PROPERTIES TIMEOUT 90)
     # A passing run on a virtual macOS runner has taken 239 seconds, and one a little slower was cut
     # at 240 with 46 of the 48 surface cases done. The limit is for a hang, so it leaves that room.
     set_tests_properties(kirin_editor_surface_product PROPERTIES TIMEOUT 360)
@@ -343,6 +398,17 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_link_libraries(KirinAutomaticPairProductTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
     add_test(NAME kirin_automatic_pair_product COMMAND KirinAutomaticPairProductTests)
     set_tests_properties(kirin_automatic_pair_product PROPERTIES TIMEOUT 45)
+    add_executable(KirinAutomaticPairContentionTests tests/automatic_pair_product_test.cpp)
+    if(APPLE)
+        target_sources(KirinAutomaticPairContentionTests PRIVATE tests/BlindProductMacRunLoop.mm)
+    endif()
+    target_compile_features(KirinAutomaticPairContentionTests PRIVATE cxx_std_17)
+    target_compile_options(KirinAutomaticPairContentionTests PRIVATE ${KIRIN_SOURCE_ENCODING_ARGS})
+    target_compile_definitions(KirinAutomaticPairContentionTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,COMPILE_DEFINITIONS>" KIRIN_HYPHA_AUTO_PAIR_CONTENTION_FIXTURE=1)
+    target_include_directories(KirinAutomaticPairContentionTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
+    target_link_libraries(KirinAutomaticPairContentionTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
+    add_test(NAME kirin_automatic_pair_contention COMMAND KirinAutomaticPairContentionTests)
+    set_tests_properties(kirin_automatic_pair_contention PROPERTIES TIMEOUT 45)
 endif()
 
 if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
@@ -355,9 +421,22 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
     target_compile_definitions(KirinAutomaticPairGuardTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,COMPILE_DEFINITIONS>")
     target_include_directories(KirinAutomaticPairGuardTests PRIVATE "$<TARGET_PROPERTY:KirinHyphaPOST,INCLUDE_DIRECTORIES>")
     target_link_libraries(KirinAutomaticPairGuardTests PRIVATE KirinHyphaPOST juce::juce_recommended_warning_flags)
-    foreach(scenario multiple manual disconnect restore owned playing listen blind record stale late menu_disconnect)
+    add_test(NAME kirin_metric_try_read_format_lock COMMAND KirinAutomaticPairGuardTests metric-try-read-format-lock)
+    set_tests_properties(kirin_metric_try_read_format_lock PROPERTIES TIMEOUT 40)
+    add_test(NAME kirin_headless_watch_context_restore COMMAND KirinAutomaticPairGuardTests headless-watch-context-restore)
+    set_tests_properties(kirin_headless_watch_context_restore PROPERTIES TIMEOUT 40)
+    add_test(NAME kirin_restore_without_host_dirty COMMAND KirinAutomaticPairGuardTests restore-without-host-dirty)
+    set_tests_properties(kirin_restore_without_host_dirty PROPERTIES TIMEOUT 40)
+    add_test(NAME kirin_freq_project_state COMMAND KirinAutomaticPairGuardTests freq-project-state)
+    add_test(NAME kirin_freq_mono_transition COMMAND KirinAutomaticPairGuardTests freq-mono-transition)
+    set_tests_properties(kirin_freq_project_state PROPERTIES TIMEOUT 40)
+    foreach(scenario multiple manual manual_retry disconnect restore owned playing listen blind record stale late menu_disconnect badge_expired badge_refresh badge_focus)
         add_test(NAME kirin_automatic_pair_${scenario} COMMAND KirinAutomaticPairGuardTests ${scenario})
         set_tests_properties(kirin_automatic_pair_${scenario} PROPERTIES TIMEOUT 40)
+    endforeach()
+    foreach(ordinal RANGE 33 40)
+        add_test(NAME kirin_automatic_pair_many_${ordinal} COMMAND KirinAutomaticPairGuardTests many-${ordinal})
+        set_tests_properties(kirin_automatic_pair_many_${ordinal} PROPERTIES TIMEOUT 120)
     endforeach()
 endif()
 
@@ -375,4 +454,6 @@ if(KIRIN_HYPHA_BUILD_UI_RENDER_TESTS)
         add_test(NAME kirin_automatic_pair_order_${visibility} COMMAND KirinAutomaticPairOrderTests ${visibility})
         set_tests_properties(kirin_automatic_pair_order_${visibility} PROPERTIES TIMEOUT 45)
     endforeach()
+    add_test(NAME kirin_pre_track_name_list COMMAND KirinAutomaticPairOrderTests names)
+    set_tests_properties(kirin_pre_track_name_list PROPERTIES TIMEOUT 90)
 endif()

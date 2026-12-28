@@ -29,7 +29,7 @@ void KirinHyphaEditor::chooseLiveCompareFollow()
     if (liveCompareAuto.on)
         menu.addItem (2, "Stop AUTO");
     else if (liveCompareLimited)
-        menu.addItem (3, "AUTO needs a MATCH without TP LIMIT", false);
+        menu.addItem (3, "AUTO is off after a MATCH that reached the TP limit", false);
     else if (processorRef.liveCompareStatus().matchOff)
         menu.addItem (3, "AUTO needs MATCH on", false);
     else
@@ -39,9 +39,17 @@ void KirinHyphaEditor::chooseLiveCompareFollow()
         .withMinimumWidth (juce::jlimit (300, 520, getWidth()))
         .withMaximumNumColumns (1).withStandardItemHeight (ui::pairMenuItemHeight);
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
-    menu.showMenuAsync (options, [safe] (int result)
+    const auto listen = processorRef.liveCompareListenSession(), pair = processorRef.restoreOrPairTicket();
+    menu.showMenuAsync (options, [safe, listen, pair] (int result)
     {
-        if (safe != nullptr) safe->handleLiveCompareFollowChoice (result);
+        if (safe == nullptr || result < 1 || result > 3 || safe->informationBlockedByBlind()) return;
+        if (! hypha::live_compare_ui::sameListenMenu (listen, safe->processorRef.liveCompareListenSession(),
+                                                     pair, safe->processorRef.restoreOrPairTicket()))
+        {
+            safe->showRefusal ("The choice changed. Press again.");
+            return;
+        }
+        safe->handleLiveCompareFollowChoice (result);
     });
 }
 
@@ -51,7 +59,7 @@ void KirinHyphaEditor::handleLiveCompareFollowChoice (int result)
     const auto opening = processorRef.liveCompareStatus();
     if (! opening.active || opening.finishing) return;
     if (result == 1) { matchLiveCompare(); return; }
-    if (result == 2) { stopLiveCompareAuto ({}); showToast ("AUTO off"); return; }
+    if (result == 2) { stopLiveCompareAuto ({}); showFollowupNotice ("AUTO off"); return; }
     juce::String refusal;
     const auto completion = hypha::live_compare_ui::performAction (
         hypha::live_compare_ui::ActionFaultScope::includingOpeningRefresh,
@@ -74,14 +82,14 @@ void KirinHyphaEditor::handleLiveCompareFollowChoice (int result)
             showToast ("AUTO on: within 0.5 dB");
         });
     if (completion == hypha::live_compare_ui::ActionCompletion::ineligible && refusal.isNotEmpty())
-        showToast (refusal);
+        showRefusal (refusal);
 }
 
 void KirinHyphaEditor::stopLiveCompareAuto (const juce::String& notice)
 {
     liveCompareAuto.on = false;
     if (notice.isNotEmpty())
-        showToast (notice);
+        showFollowupNotice (notice);
 }
 
 // Message thread, from the refresh. A held content offset, a block that is not proven or a window

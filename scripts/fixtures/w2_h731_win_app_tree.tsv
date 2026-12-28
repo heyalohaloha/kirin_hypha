@@ -1,0 +1,11 @@
+app	window/audio process public evidence	exact current Windows renderer	decision	source
+Chrome	Main browser + renderer/utility multi-process; OS capture includes target tree	UNTESTED	only chosen root and positively observed child; no shared root expansion	https://developer.chrome.com/blog/inside-browser-part1
+Edge	Chromium process group; derivatives not necessarily exact private ownership	UNTESTED	same exact root; test isolated profile/control tone	https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/process-model
+Firefox	launcher/parent/content/helper processes documented	UNTESTED	exact current chosen root plus child ancestry; no sibling	https://source.firefox.dev/docs/dom/ipc/process_model.html
+Spotify Store	App-specific current source tree not verified	PERMISSION DECLINED	no access or test; not marketed as supported	none verified
+Spotify desktop	App-specific current source tree not verified	PERMISSION DECLINED	no access or test	none verified
+Apple Music	Current packaged/desktop tree not verified	UNTESTED	approved unprotected TEST ONLY source and exact root; no DRM workaround	none verified
+Amazon Music	Current app audio tree not verified	UNTESTED	same	none verified
+Media Player	Packaged app may be listed via distinct CoreWindow owner, code condition only	UNTESTED	never common ApplicationFrameHost; ambiguous child excluded	PostAppWinRunningApps.cpp.inc:65-94
+WebView2 app	Browser/renderer/GPU/utility groups; multiple apps may share a user data folder	UNTESTED	shared process not exclusive owner; no silent expansion	https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/process-model
+Other DAW	Excluded by current picker intentionally	DESIGN EXCLUDED	no capture or alternate entry	PostAppWinRunningApps.cpp.inc:143-161

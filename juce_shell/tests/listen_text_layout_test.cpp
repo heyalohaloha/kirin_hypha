@@ -1,6 +1,6 @@
 #include "ValidationStorageSandbox.h"
 #include "ListenTextLayoutTest.h"
-#include "KeepTailNoticeLayoutTest.h"
+#include "ReturnTailNoticeLayoutTest.h"
 #include "RecoveryGuidanceTest.h"
 #include "LiveCompareFooterContractTest.h"
 #include "LiveBlindUiContractTest.h"
@@ -10,6 +10,7 @@
 #include "BlindGuessImageTest.h"
 #include "ListenAccessibleNamesTest.h"
 #include "BlindImageNameEditingTest.h"
+#include "RefBadgeWidthContract.h"
 #include <charconv>
 #include <stdexcept>
 #include <string_view>
@@ -48,9 +49,10 @@ try
     juce::ScopedJuceInitialiser_GUI initialise;
     hypha::i18n::holdLanguage (true);
     const auto require = [] (bool ok, const char* why) { if (!ok) throw std::runtime_error (why); };
-    if (mode == "--keep-tail-notice-only") verifyKeepTailNoticeLayout (require);
+    if (mode == "--return-tail-notice-only") verifyReturnTailNoticeLayout (require);
     else if (all || mode == "--recovery-only")
     {
+        verifyRefBadgeWidth (require);
         verifyBlindImageNameEditing();
         verifyListenAccessibleNames();
         verifyRecoveryGuidance (require);
@@ -63,7 +65,7 @@ try
     if (all || mode == "--blind-image-only") verifyBlindGuessAndImage (require);
     if (all || mode == "--footer-restoration-only") verifyFooterSurfaceRestoration (require);
     if (all || mode == "--paint-only") verifyAllListenText (require, shard);
-    if (!all && !layout && mode != "--keep-tail-notice-only" && mode != "--recovery-only"
+    if (!all && !layout && mode != "--return-tail-notice-only" && mode != "--recovery-only"
         && mode != "--footer-only" && mode != "--blind-ui-only" && mode != "--blind-image-only"
         && mode != "--footer-restoration-only")
         throw std::runtime_error ("unknown layout test mode");

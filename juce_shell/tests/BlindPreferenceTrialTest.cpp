@@ -51,7 +51,7 @@ void rounds (int target)
         require (!trial.observePlayed (41, 100+i, 3) && !trial.observePlayed (42, 99+i, 3), "reject stale generation and epoch");
         require (trial.observePlayed (42,100+i,1) && !trial.canAnswer(), "one actual side insufficient");
         require (!trial.observePlayed (42,100+i,4) && !trial.observePlayed (42,100+i,-1), "reject malformed receipt");
-        require (trial.observePlayed (42,100+i,2) && trial.canAnswer(), "both actual sides enable answer");
+        require (trial.observePlayed (42,100+i,3) && trial.canAnswer(), "the current two-sided mask enables answer");
         require (!trial.answer (0, true) && !trial.answer (3, true) && trial.canAnswer(), "invalid answer does not consume round");
         const int source = i % 3 == 0 ? 2 : 1;
         expectedA += (source == 1) == mapping[i];
@@ -74,6 +74,19 @@ void rounds (int target)
     require (trial.phase() == bp::Phase::off && trial.summary().total() == 0 && !trial.answerAt(0)
              && trial.planned() == 0 && trial.playedMask() == 0, "END or restore clears all in-memory history");
 }
+void positionReceiptCanRevokeAnUnansweredVote()
+{
+    bp::Trial trial;
+    require (trial.begin (5, 7, 10), "prepare a five-round trial");
+    require (trial.observePlayed (7, 10, 3) && trial.canAnswer(), "both old receipts permit a vote");
+    require (trial.observePlayed (7, 10, 0) && !trial.canAnswer() && !trial.answer (1, true),
+             "a fresh empty snapshot revokes the old vote indication");
+    require (trial.observePlayed (7, 10, 1) && !trial.canAnswer()
+             && !trial.observePlayed (7, 9, 3), "one current side and a stale scope cannot enable answering");
+    require (trial.observePlayed (7, 10, 3) && trial.answer (1, true) && !trial.answer (1, true)
+             && trial.answered() == 1, "both current sides earn exactly one vote");
+}
+
 void interruption()
 {
     bp::Trial trial;
@@ -101,7 +114,7 @@ void interruption()
 }
 int main()
 {
-    try { statistics(); rounds(5); rounds(10); interruption(); }
+    try { statistics(); rounds(5); rounds(10); positionReceiptCanRevokeAnUnansweredVote(); interruption(); }
     catch (const std::exception& e) { std::cerr << "Blind preference FAIL: " << e.what() << '\n'; return 1; }
-    std::cout << "Blind preference PASS: statistics, 5 rounds, 10 rounds, interruption (4 groups)\n";
+    std::cout << "Blind preference PASS: statistics, 5 rounds, 10 rounds, revoked position, interruption (5 groups)\n";
 }

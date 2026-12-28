@@ -2,6 +2,7 @@
 
 #include <BinaryData.h>
 
+#include "HyphaKeptArt.h"
 #include "HyphaTheme.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaJungleMaterial.h"
@@ -13,35 +14,32 @@ namespace hypha::observatory_world
 {
 namespace
 {
-const juce::Image& sharedBackdropImage()
+juce::Image sharedBackdropImage()
 {
-    static const juce::Image shared = juce::ImageFileFormat::loadFrom (
-        BinaryData::observatory_understory_png,
-        static_cast<size_t> (BinaryData::observatory_understory_pngSize));
-    return shared;
+    return kept_art::picture (kept_art::Item::understory, BinaryData::observatory_understory_png,
+                              static_cast<size_t> (BinaryData::observatory_understory_pngSize));
 }
 
-const juce::Image& sharedHyphaSpecimenImage()
+juce::Image sharedHyphaSpecimenImage()
 {
-    static const juce::Image shared = juce::ImageFileFormat::loadFrom (
-        BinaryData::bg_mycelium_png,
-        static_cast<size_t> (BinaryData::bg_mycelium_pngSize));
-    return shared;
+    return kept_art::picture (kept_art::Item::mycelium, BinaryData::bg_mycelium_png,
+                              static_cast<size_t> (BinaryData::bg_mycelium_pngSize));
 }
 
-const std::array<juce::Image, 4>& sharedHyphaSpecimenVariants()
+juce::Image sharedHyphaSpecimenVariant (size_t index)
 {
-    static const std::array<juce::Image, 4> variants = []
+    using Variants = std::array<juce::Image, 4>;
+    const auto variants = kept_art::Store::get<Variants> (kept_art::Item::myceliumSizes, []
     {
-        const auto& source = sharedHyphaSpecimenImage();
-        return std::array<juce::Image, 4> {
+        const auto source = sharedHyphaSpecimenImage();
+        return Variants {
             source.rescaled (174, 116, juce::Graphics::mediumResamplingQuality),
             source.rescaled (240, 160, juce::Graphics::mediumResamplingQuality),
             source.rescaled (270, 180, juce::Graphics::mediumResamplingQuality),
             source,
         };
-    }();
-    return variants;
+    });
+    return (*variants)[index];
 }
 
 size_t densityIndex (observatory::Density density) noexcept
@@ -289,7 +287,7 @@ void Backdrop::drawHyphaSpecimen (juce::Graphics& g,
         return;
 
     const auto index = densityIndex (state.density);
-    const auto& specimen = sharedHyphaSpecimenVariants()[index];
+    const auto specimen = sharedHyphaSpecimenVariant (index);
     const int x = area.getCentreX() - specimen.getWidth() / 2;
     const int y = area.getBottom() - specimen.getHeight();
     const float roleOpacity = state.role == observatory::Role::pre ? 0.72f : 1.0f;

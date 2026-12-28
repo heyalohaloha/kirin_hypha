@@ -9,8 +9,10 @@
 namespace hypha::live_compare
 {
 class OwnerClaim;
+std::uint32_t w5ProcessId() noexcept;
 // The pair key both roles derive from the PRE instance identity without talking to each other.
 std::uint64_t pairKeyForPreInstance (const std::string& preInstanceId) noexcept;
+std::uint64_t runtimePairKey (const std::string& preInstanceId, std::uint32_t processId) noexcept;
 
 // macOS maps the ring with POSIX shared memory, Windows with a pagefile-backed named section.
 constexpr bool sharedRingAvailable() noexcept { return true; }
@@ -33,7 +35,10 @@ public:
     SharedRingMapping& operator= (const SharedRingMapping&) = delete;
 
     bool create (std::uint64_t pairKey, std::uint32_t sampleRate, std::uint32_t source = 0); // PRE
-    bool open (std::uint64_t pairKey, std::uint32_t sampleRate, bool ownsDemand = true); // POST
+    enum class OpenResult { opened, unavailable, rateMismatch };
+    OpenResult openForListen (std::uint64_t pairKey, std::uint32_t sampleRate, bool ownsDemand = false);
+    bool open (std::uint64_t pairKey, std::uint32_t sampleRate, bool ownsDemand = true) // POST
+    { return openForListen (pairKey, sampleRate, ownsDemand) == OpenResult::opened; }
     void close() noexcept;
     void requestPcm() noexcept
     {

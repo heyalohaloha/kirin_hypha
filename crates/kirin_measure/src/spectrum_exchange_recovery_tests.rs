@@ -171,6 +171,7 @@ fn failed_pre_snapshot_write_is_not_reported_as_exchange_progress() {
 #[test]
 fn transient_exchange_gap_holds_freq_and_sharp_presentations_until_the_lease_boundary() {
     let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
+    runtime.observe_legacy_presentation_for_test();
     let coordinator = SpectrumCoordinator::new(48_000, Arc::clone(&runtime));
     let mut session = PostSession {
         request_id: Uuid::new_v4(),
@@ -182,6 +183,11 @@ fn transient_exchange_gap_holds_freq_and_sharp_presentations_until_the_lease_bou
         started_at: None,
         last_presented_at: None,
         last_presented_end_samples: None,
+        post_spectrum_receipt: None,
+        spectrum_pair_clock_seen: false,
+        perceptual_clock_wait: None,
+        spectrum_wrap: None,
+        spectrum_first_lap: None,
         analysis_mode: AnalysisViewMode::Spectrum,
         channel_mode: SpectrumChannelMode::Lr,
         spectrum_scope: SpectrumScope::Full,
@@ -207,7 +213,7 @@ fn transient_exchange_gap_holds_freq_and_sharp_presentations_until_the_lease_bou
     store_joined_spectrum(
         &coordinator,
         &mut session,
-        now + PRESENTATION_HOLD / 2,
+        now + PRESENTATION_HOLD - Duration::from_millis(1),
         Some(&post_spectrum),
         None,
     );
@@ -215,13 +221,23 @@ fn transient_exchange_gap_holds_freq_and_sharp_presentations_until_the_lease_bou
     store_joined_spectrum(
         &coordinator,
         &mut session,
-        now + PRESENTATION_HOLD + Duration::from_millis(1),
+        now + PRESENTATION_HOLD,
         Some(&post_spectrum),
         None,
     );
     assert_eq!(
         coordinator.try_view().unwrap().status,
         SpectrumViewStatus::Unavailable
+    );
+    assert!(coordinator.try_view().unwrap().difference.is_none());
+    assert_eq!(
+        coordinator
+            .try_view()
+            .unwrap()
+            .spectrum_timeline
+            .frames()
+            .count(),
+        0
     );
 
     let mut pre_perceptual = crate::PerceptualHistory::with_capacity();
@@ -239,6 +255,7 @@ fn transient_exchange_gap_holds_freq_and_sharp_presentations_until_the_lease_bou
         sharp_now,
         Some(&post_perceptual),
         Some(&pre_perceptual),
+        runtime.analysis_clock_token(),
     );
     let active_sharp = coordinator.try_view().unwrap();
     assert_eq!(active_sharp.status, SpectrumViewStatus::Active);
@@ -249,6 +266,7 @@ fn transient_exchange_gap_holds_freq_and_sharp_presentations_until_the_lease_bou
         sharp_now + PRESENTATION_HOLD / 2,
         Some(&post_perceptual),
         None,
+        runtime.analysis_clock_token(),
     );
     assert_eq!(coordinator.try_view().unwrap(), active_sharp);
 
@@ -259,6 +277,7 @@ fn transient_exchange_gap_holds_freq_and_sharp_presentations_until_the_lease_bou
 #[test]
 fn repeated_stale_exact_endpoint_does_not_extend_the_gap_hold() {
     let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
+    runtime.observe_legacy_presentation_for_test();
     let coordinator = SpectrumCoordinator::new(48_000, Arc::clone(&runtime));
     let mut session = PostSession {
         request_id: Uuid::new_v4(),
@@ -270,6 +289,11 @@ fn repeated_stale_exact_endpoint_does_not_extend_the_gap_hold() {
         started_at: Some(Instant::now() - WARMUP_LIMIT),
         last_presented_at: None,
         last_presented_end_samples: None,
+        post_spectrum_receipt: None,
+        spectrum_pair_clock_seen: false,
+        perceptual_clock_wait: None,
+        spectrum_wrap: None,
+        spectrum_first_lap: None,
         analysis_mode: AnalysisViewMode::Spectrum,
         channel_mode: SpectrumChannelMode::Lr,
         spectrum_scope: SpectrumScope::Full,
@@ -317,6 +341,7 @@ fn repeated_stale_exact_endpoint_does_not_extend_the_gap_hold() {
 #[test]
 fn stationary_exact_endpoint_remains_visible_when_both_sides_stop() {
     let runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
+    runtime.observe_legacy_presentation_for_test();
     let coordinator = SpectrumCoordinator::new(48_000, Arc::clone(&runtime));
     let mut session = PostSession {
         request_id: Uuid::new_v4(),
@@ -328,6 +353,11 @@ fn stationary_exact_endpoint_remains_visible_when_both_sides_stop() {
         started_at: Some(Instant::now() - WARMUP_LIMIT),
         last_presented_at: None,
         last_presented_end_samples: None,
+        post_spectrum_receipt: None,
+        spectrum_pair_clock_seen: false,
+        perceptual_clock_wait: None,
+        spectrum_wrap: None,
+        spectrum_first_lap: None,
         analysis_mode: AnalysisViewMode::Spectrum,
         channel_mode: SpectrumChannelMode::Lr,
         spectrum_scope: SpectrumScope::Full,
@@ -340,6 +370,8 @@ fn stationary_exact_endpoint_remains_visible_when_both_sides_stop() {
     post.push(frame(4_800, -14.0));
     store_joined_spectrum(&coordinator, &mut session, now, Some(&post), Some(&pre));
     let held = coordinator.try_view().unwrap();
+    assert_eq!(held.status, SpectrumViewStatus::Active);
+    assert!(held.difference.is_some());
     store_joined_spectrum(
         &coordinator,
         &mut session,
@@ -355,3 +387,9 @@ fn stationary_exact_endpoint_remains_visible_when_both_sides_stop() {
 
 #[path = "spectrum_exchange_transport_recovery_tests.rs"]
 mod transport_recovery;
+
+#[path = "spectrum_exchange_first_pair_loop_tests.rs"]
+mod first_pair_loop;
+
+#[path = "spectrum_exchange_first_pair_heard_tests.rs"]
+mod first_pair_heard_tests;

@@ -149,7 +149,7 @@ FFIの製品sourceは変更しておらず、ignored parity／pairingの25件は
 
 ## 製品接続前の未完了条件
 
-- Blind: 同一passのPRE／POST取得、PDCの証拠、短いTrackの固定Gain Match、同一DAW参加scope、既存2枠と単一Blind所有、Keep／All Keepとの相互排他、下流の正本保護、RT receipt後の解放、減衰保持と明示復帰。
+- Blind: 同一passのPRE／POST取得、PDCの証拠、短いTrackの固定Gain Match、同一DAW参加scope、既存2枠と単一Blind所有、Recordとの相互排他、下流の正本保護、RT receipt後の解放、減衰保持と明示復帰。
 - ATTACK: 同一曲と別版を含む台帳確認、二人の独立した人の注釈、開発用での定義凍結、隔離した評価集合のprecision／recallと表示時刻の検証。
 - SPACE: 独立した区間注釈、候補検出と区間選択の見直し、採用条件と観測可能な割合の評価、定義凍結後の別集合評価。
 - 共通: 描画性能の切分け、全workspace、負荷、エラーパス、再起動、旧版混在、実ホスト、macOS AU／VST3とWindows VST3の必須試験。

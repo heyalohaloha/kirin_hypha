@@ -322,7 +322,7 @@ fn pass(tracker: &RecordTakeTracker, generation: u64, offline: bool, position: i
 }
 
 #[test]
-fn realtime_keep_passes_are_distinct_from_a_pass_after_an_offline_take() {
+fn realtime_record_passes_are_distinct_from_a_pass_after_an_offline_take() {
     let realtime = RecordTakeTracker::new();
     let first = pass(&realtime, 3, false, 90_000);
     let wrap = pass(&realtime, 3, false, 0);

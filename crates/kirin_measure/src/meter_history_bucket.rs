@@ -4,32 +4,33 @@ use super::*;
 struct RangeAccumulator {
     min: Option<f64>,
     max: Option<f64>,
-    sum: f64,
+    mean: Mean,
     count: u16,
 }
 
 impl RangeAccumulator {
-    fn push(&mut self, value: Option<f64>) {
+    fn push(&mut self, value: Option<f64>, kind: MeanKind) {
         let Some(value) = value.filter(|value| value.is_finite()) else {
             return;
         };
         self.min = Some(self.min.map_or(value, |current| current.min(value)));
         self.max = Some(self.max.map_or(value, |current| current.max(value)));
-        self.sum += value;
+        self.mean.push(value, 1, kind);
         self.count = self.count.saturating_add(1);
     }
 
-    fn finish(self) -> MeterHistoryRange {
+    fn finish(self, kind: MeanKind) -> MeterHistoryRange {
         MeterHistoryRange {
             min: self.min,
             max: self.max,
-            mean: (self.count > 0).then(|| self.sum / f64::from(self.count)),
+            mean: self.mean.finish(kind),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct BucketAccumulator {
+    mode: MetricMode,
     pub(super) measurement_epoch: u64,
     pub(super) generation: u64,
     pub(super) run_id: u64,
@@ -51,8 +52,9 @@ pub(super) struct BucketAccumulator {
 }
 
 impl BucketAccumulator {
-    pub(super) fn new(point: MeterHistoryEntry) -> Self {
+    pub(super) fn new(point: MeterHistoryEntry, mode: MetricMode) -> Self {
         let mut bucket = Self {
+            mode,
             measurement_epoch: point.measurement_epoch,
             generation: point.generation,
             run_id: point.run_id,
@@ -91,11 +93,13 @@ impl BucketAccumulator {
         for (total, count) in self.clip_event_count.iter_mut().zip(point.clip_event_count) {
             *total = total.saturating_add(count);
         }
-        self.lufs_m.push(point.lufs_m.mean);
-        self.lufs_s.push(point.lufs_s.mean);
-        self.true_peak.push(point.true_peak.mean);
-        self.correlation.push(point.correlation.mean);
-        self.psr.push(point.psr.mean);
+        self.lufs_m.push(point.lufs_m.mean, self.mode.kinds()[0]);
+        self.lufs_s.push(point.lufs_s.mean, self.mode.kinds()[1]);
+        self.true_peak
+            .push(point.true_peak.mean, self.mode.kinds()[2]);
+        self.correlation
+            .push(point.correlation.mean, self.mode.kinds()[3]);
+        self.psr.push(point.psr.mean, self.mode.kinds()[4]);
     }
 
     pub(super) fn finish(self, resolution: MeterHistoryResolution) -> MeterHistoryEntry {
@@ -126,11 +130,11 @@ impl BucketAccumulator {
                 .flatten(),
             timeline_source: self.timeline_source,
             clip_event_count: self.clip_event_count,
-            lufs_m: self.lufs_m.finish(),
-            lufs_s: self.lufs_s.finish(),
-            true_peak: self.true_peak.finish(),
-            correlation: self.correlation.finish(),
-            psr: self.psr.finish(),
+            lufs_m: self.lufs_m.finish(self.mode.kinds()[0]),
+            lufs_s: self.lufs_s.finish(self.mode.kinds()[1]),
+            true_peak: self.true_peak.finish(self.mode.kinds()[2]),
+            correlation: self.correlation.finish(self.mode.kinds()[3]),
+            psr: self.psr.finish(self.mode.kinds()[4]),
         }
     }
 }

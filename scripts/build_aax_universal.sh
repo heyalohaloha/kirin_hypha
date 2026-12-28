@@ -65,7 +65,7 @@ run() {
       if [[ "$redact_next" == 1 ]]; then
         printf ' %q' '<redacted>'
         redact_next=0
-      elif [[ "$arg" == "--account" || "$arg" == "--customernumber" || "$arg" == "--customername" || "$arg" == "--signid" ]]; then
+      elif [[ "$arg" == "--account" || "$arg" == "--customernumber" || "$arg" == "--customername" || "$arg" == "--signid" || "$arg" == "--sign" ]]; then
         printf ' %q' "$arg"
         redact_next=1
       else
@@ -236,6 +236,7 @@ cmake_args=(
   "-DKIRIN_HYPHA_AAX_SDK_PATH=$AAX_SDK_PATH" \
   -DKIRIN_HYPHA_AAX_SDK_LICENSE_CONFIRMED=ON \
   -DKIRIN_HYPHA_REQUIRE_AAX=ON \
+  -DKIRIN_HYPHA_APP_REF_TRIAL=ON \
   "-DKIRIN_HYPHA_AAX_DISTRIBUTION_BUILD=$([[ "$SIGN_OUTPUT" == 1 ]] && echo ON || echo OFF)")
 if [[ -n "$KIMERA_FONT_FILE" ]]; then
   cmake_args+=(
@@ -276,6 +277,10 @@ if [[ "$SIGN_OUTPUT" == 1 || "$DIAGNOSTIC_SIGN_OUTPUT" == 1 ]]; then
   for role in PRE POST; do
     lower="$(printf '%s' "$role" | tr '[:upper:]' '[:lower:]')"
     bundle="build-aax-universal/KirinHypha${role}_artefacts/Release/AAX/Kirin Hypha ${role}.aaxplugin"
+    if [[ "$role" == POST ]]; then
+      run_sensitive /usr/bin/codesign --force --options runtime --timestamp --sign "$KIRIN_AAX_APPLE_SIGN_IDENTITY" \
+        "$bundle/Contents/Helpers/KirinReferenceDeviceReader"
+    fi
     run_sensitive "$WRAPTOOL" "${WRAPTOOL_SIGN_ARGS[@]}" \
       --in "$bundle" \
       --customernumber "$KIRIN_AAX_PACE_CUSTOMER_NUMBER" \

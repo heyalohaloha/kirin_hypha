@@ -1,0 +1,3 @@
+#pragma once
+// Generated directly from the shared Rust/C++ fixture data.
+inline constexpr auto kirin_path2_full22_rows = R"PATH2(@KIRIN_PATH2_FULL22_ROWS@)PATH2";

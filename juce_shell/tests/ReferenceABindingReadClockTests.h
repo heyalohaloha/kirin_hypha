@@ -9,7 +9,9 @@ namespace
 {
 void verifyABindingReadClockContract()
 {
-    const auto root = hypha::tests::temporaryParent().getNonexistentChildFile ("binding-read-clock", {}, false);
+    // Every Reference runtime case runs this first, and ctest runs several at once: one name per process.
+    const auto root = hypha::tests::temporaryParent().getNonexistentChildFile (
+        "read-clock-" + juce::Uuid().toString().substring (0, 8), {}, false);
     require (root.createDirectory(), "read-clock fixture directory exists");
     const ref::RuntimeIdentity identity { "read-clock-runtime", workId, 42 };
     const juce::String recording = "55555555-5555-4555-8555-555555555555";

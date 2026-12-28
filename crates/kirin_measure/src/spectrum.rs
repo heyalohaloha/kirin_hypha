@@ -11,6 +11,8 @@ use crate::log_bands::log_band_edges;
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 
+#[path = "spectrum_low_bands.rs"]
+mod low_bands;
 #[path = "spectrum_scope.rs"]
 mod scope;
 pub use scope::{SpectrumScope, SPECTRUM_LOW_MAX_HZ, SPECTRUM_LOW_MIN_HZ};
@@ -409,18 +411,11 @@ impl SpectrumAnalyzer {
             }
         } / self.window_energy_normalizer;
         let floor_power = 10.0_f32.powf(SPECTRUM_FLOOR_DBFS / 10.0);
-        let dbfs = std::array::from_fn(|index| {
-            let power = match self.bands[index] {
-                BandPlan::Interpolate { lower, upper, mix } => {
-                    self.left_power[lower] * (1.0 - mix) + self.left_power[upper] * mix
-                }
-                BandPlan::Average { first, last } => {
-                    let values = &self.left_power[first..=last];
-                    values.iter().sum::<f32>() / values.len() as f32
-                }
-            };
-            10.0 * power.max(floor_power).log10()
-        });
+        let dbfs = if self.layout.scope == SpectrumScope::Low {
+            low_bands::read(&self.left_power, self.layout, floor_power)
+        } else {
+            low_bands::read_full(&self.left_power, &self.bands, floor_power)
+        };
         Ok(SpectrumFrame {
             schema_version: SPECTRUM_SCHEMA_VERSION,
             sample_rate: self.layout.sample_rate,

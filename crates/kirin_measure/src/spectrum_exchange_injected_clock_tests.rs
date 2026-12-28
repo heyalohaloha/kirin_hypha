@@ -1,4 +1,5 @@
 //! Lease boundaries use fixture time while filesystem transactions use real synchronization.
+#[cfg(not(windows))]
 use super::*;
 
 #[test]

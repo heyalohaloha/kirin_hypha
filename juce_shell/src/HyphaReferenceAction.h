@@ -38,7 +38,7 @@ inline std::optional<LowerAOffer> lowerAOfferFor (const reference_audition::Snap
 {
     const auto& role = slot == 1 ? runtime.versionSelection : slot == 3 ? runtime.referenceSelection
                      : slot == 2 ? runtime.checkSelection : nullptr;
-    if (role == nullptr || role->matchFailure != reference_audition::MatchFailure::ceilingExceeded
+    if (role == nullptr || role->sourceRefused || role->matchFailure != reference_audition::MatchFailure::ceilingExceeded
         || ! (role->neededAttenuationDb < 0.0) || role->playbackIdentity.isEmpty()
         || ! runtime.bSelected || runtime.audibleComparisonSlot != slot)
         return std::nullopt;
@@ -52,6 +52,8 @@ inline bool opensKirinOsPreset (const reference_audition::Snapshot& runtime)
 {
     return runtime.libraryReceived && runtime.comparisonSlot == 2 && runtime.presetId.isNotEmpty()
         && runtime.rejectionCode != "reference_selection_unavailable"
+        && runtime.rejectionCode != reference_audition::sourceReadBlocked // the way out is macOS's settings
+        && !runtime.initialSourceDeferred
         && (runtime.state == reference_audition::RuntimeState::rejected || runtime.state == reference_audition::RuntimeState::waiting);
 }
 }

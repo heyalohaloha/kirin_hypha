@@ -103,6 +103,49 @@ manifestにはsource commit / B / modified state、JUCEのcommitと実bytesを�
 - 既存の署名済みoutputは上書きしない。旧正規build directory、installed plug-in、公開pkgを触らない。
 - 完了manifestがあるだけでは足りない。`--verify-only`はhashと現在のsourceを再照合する。
 
+### macOS で JUCE の公開名を確認する
+
+通常ビルド、`--verify-only`、公開工程の `verifyMac` は、PRE・POST の各形式で
+`nm -arch <CPU> -gU` を実行する。定義済みの外部名に小文字の `juce` が一つでもあれば失敗する。
+AU の入口 `_JuceAUFactory` は大文字の J で始まるため対象外。型情報以外の名前が大量に出たら、
+まず shell 内で `OBJCXX` を有効にしていないか調べる。
+
+JUCE 7.0.12 では、次の三つの多相型に限って x86_64 で型情報（`__ZTI`）と型名（`__ZTS`）が
+弱い外部定義として残った。行番号は `juce_shell/JUCE/` の固定コミット `4f43011b9` に対するもの。
+
+- `modules/juce_core/native/juce_Network_mac.mm:394,400,602` の `URLConnectionState` は
+  `API_AVAILABLE(macos(10.9))` 付きで、内部の `DelegateClass` も同じ可視性になる。
+- `modules/juce_gui_basics/native/accessibility/juce_Accessibility_mac.mm:52,59` の
+  `AccessibilityElement` は `API_AVAILABLE(macos(10.10))` 付き。
+
+`juce_shell/CMakeLists.txt:21,270` は C・CXX で JUCE のプラグインを作り、
+`extras/Build/CMake/JUCEUtils.cmake:1312-1314,1463-1465` は各形式と共通コードの可視性を hidden にする。
+Apple Clang 17 でこの設定のまま三つの型を模した最小例のアセンブリを比較すると、
+availability 属性の有無で x86_64 の公開 RTTI は 6 件から 0 件に変わり、arm64 はどちらも 0 件だった。
+Apple arm64 の ABI は、通常なら既定可視性の弱い RTTI を hidden にして型名ポインタの最上位ビットに
+非一意の印を付ける（macOS SDK の `usr/include/c++/v1/typeinfo:143-165,175-181`）。
+
+`juce_shell/CMakeLists.txt:584-586` の既存の非公開指定は Rust 側の二つの名前だけを対象にする。
+そこで `juce_shell/cmake/U07Q.cmake` 冒頭の製品用分岐で、Apple の各形式の最終リンクに
+`-unexported_symbol` を加え、JUCE の型情報と型名を各バンドル内に留める。
+JUCE 本体の宣言、プラグインの入口、Windows、単一 CPU で試す U07Q は変更しない。
+
+各実行ファイルを手で再確認する場合は、`root` を対象のビルド先に合わせる。
+各行の末尾が 0 で、AAX なしなら 8 行、ありなら 12 行になることを確かめる。
+
+```bash
+(
+  set -eo pipefail
+  root=target/hypha-build/macos-universal-no-aax
+  for file in "$root"/KirinHypha{PRE,POST}_artefacts/Release/*/*/Contents/MacOS/"Kirin Hypha "*; do
+    for arch in x86_64 arm64; do
+      count=$(nm -arch "$arch" -gU "$file" | awk '/juce/ {n++} END {print n+0}')
+      printf '%s %s %s\n' "$file" "$arch" "$count"
+    done
+  done
+)
+```
+
 ## Native試験の保存先と監視
 
 ### 共通ビルドとrelease-sourceの分割

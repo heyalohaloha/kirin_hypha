@@ -135,3 +135,29 @@ fn non_decile_sample_rate_uses_the_same_rounded_step_as_the_engine() {
             && (rows[0].valid_count != rows[1].valid_count || rows[1].connects_previous)
     }));
 }
+
+#[test]
+fn time_observation_requires_nonzero_rate_and_full_aperture_across_common_blocks() {
+    let mut session = MeterSession::new_in_epoch(48_000, ChannelLayout::stereo(), 19).unwrap();
+    assert!(session.push_active_at(&audio(1), clock(0)));
+    let raw = session.time_raw_tail(1)[0].wire;
+    for rate in [0, 44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+        for (metric, ms) in [(0, 400u64), (2, 400), (1, 3000), (3, 3000), (5, 3000)] {
+            let n = (u64::from(rate) * ms).div_ceil(1000);
+            for block in [1u64, 63, 64, 127, 128, 256, 512, 1024, 2048, 4096] {
+                let mut point = raw;
+                point.span.sample_rate = rate;
+                let last_whole_block = n.saturating_sub(1) / block * block;
+                for available in [
+                    last_whole_block,
+                    n.saturating_sub(1),
+                    n,
+                    n.saturating_add(1),
+                ] {
+                    point.continuous_frames = available;
+                    assert_eq!(point.window_proven(metric), rate != 0 && available >= n);
+                }
+            }
+        }
+    }
+}

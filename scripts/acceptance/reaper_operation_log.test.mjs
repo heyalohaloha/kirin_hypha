@@ -2,7 +2,31 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+
+function scriptPath(name, base = import.meta.url, options) {
+  return fileURLToPath(new URL('./' + name, base), options);
+}
+
+test('converts a file URL with spaces, a literal percent and Unicode before spawning node', t => {
+  const { file } = fixture(t);
+  const dir = path.join(path.dirname(file), 'space 100% 試験');
+  fs.mkdirSync(dir);
+  const script = path.join(dir, 'cli.mjs');
+  const base = pathToFileURL(path.join(dir, 'spec.mjs'));
+  fs.writeFileSync(script, "console.log('isolated CLI');");
+  assert.equal(scriptPath('cli.mjs', base), script);
+  assert.notEqual(new URL('./cli.mjs', base).pathname, script);
+  const winURL = new URL('file:///D:/space%20100%25%20%E8%A9%A6%E9%A8%93/spec.mjs');
+  const winPath = ['D:', 'space 100% 試験', 'cli.mjs'].join(String.fromCharCode(92));
+  assert.equal(scriptPath('cli.mjs', winURL, { windows: true }), winPath);
+  return import('node:child_process').then(({ spawnSync }) => {
+    const result = spawnSync(process.execPath, [scriptPath('cli.mjs', base)], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), 'isolated CLI');
+  });
+});
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'hypha-operation-'));
@@ -36,7 +60,7 @@ test('operator CLI initializes a private log and records only the next event', a
   const { spawnSync } = await import('node:child_process');
   const f = fixture(t), config = path.join(path.dirname(f.file), 'private-config.json');
   fs.writeFileSync(config, JSON.stringify({ candidate: f.candidate, bindingSha256: f.binding, operationsLog: f.file }), { mode: 0o600 });
-  const script = new URL('./reaper_run.mjs', import.meta.url).pathname;
+  const script = scriptPath('reaper_run.mjs');
   const run = args => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
   assert.equal(run(['--init-operations', config]).status, 0);
   assert.equal(run(['--event', config, 'start']).status, 0);
@@ -49,7 +73,7 @@ test('guided operation recording stays incomplete on early EOF and completes onl
   const { spawnSync } = await import('node:child_process');
   const f = fixture(t), root = path.dirname(f.file), config = path.join(root, 'private-config.json');
   fs.writeFileSync(config, JSON.stringify({ candidate: f.candidate, bindingSha256: f.binding, operationsLog: f.file }), { mode: 0o600 });
-  const script = new URL('./reaper_run.mjs', import.meta.url).pathname;
+  const script = scriptPath('reaper_run.mjs');
   const run = input => spawnSync(process.execPath, [script, '--record-operations', config], { encoding: 'utf8', input, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
   assert.notEqual(run('\n\n').status, 0);
   const partial = JSON.parse(fs.readFileSync(f.file, 'utf8')); assert.equal(partial.events.length, 2);
@@ -75,4 +99,18 @@ test('operation logs reject a symlinked path and non-private file modes', async 
   }
   fs.chmodSync(f.file, 0o644);
   assert.throws(() => appendOperation(f.file, f.candidate, f.binding, 'start'), /private/i);
+});
+
+test('1.1.60 host guidance stops before requesting a new Record', async t => {
+  const { spawnSync } = await import('node:child_process');
+  const f = fixture(t), config = path.join(path.dirname(f.file), 'host.json');
+  for (const [action, identity] of [['--record-operations', { version: '1.1.60' }],
+    ['--init-operations', { id: 'B-1-1.1.60-aaaaaaaaaaaa' }]]) {
+    fs.writeFileSync(config, JSON.stringify({ scope: 'host', candidate: { ...f.candidate, ...identity },
+      bindingSha256: f.binding, operationsLog: f.file }), { mode: 0o600 });
+    const run = spawnSync(process.execPath, [scriptPath('reaper_run.mjs'), action, config], { encoding: 'utf8', input: '' });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /presign_smoke.md/);
+    assert.equal(fs.existsSync(f.file), false);
+  }
 });

@@ -33,6 +33,8 @@ struct Host
     bool playing = true;
     std::array<std::array<float, 128>, 2> input {};
 
+    W5Published* observed = nullptr;
+
     Host() { ring->initialise (0x20261005, static_cast<std::uint32_t> (rate)); }
 
     BlockClock block (std::int64_t project, std::int32_t length, std::uint64_t wall,
@@ -56,7 +58,7 @@ struct Host
         clock.clock = preClock;
         preClock += clock.frames;
         const float* const channels[] { input[0].data(), input[1].data() };
-        feeder.feed (*ring, clock, channels, 2);
+        feeder.feed (*ring, clock, channels, 2, observed);
     }
     void post (std::int64_t project, std::uint64_t elapsed, std::uint64_t thread = thisThread)
     {
@@ -101,7 +103,18 @@ inline void countsTheChainOfOneThread()
 {
     Host host;
     for (int i = 0; i < cycles; ++i) host.cycle (i == 200 ? 900'000u : 400'000u);
+    Host tapped;
+    W5Published observed;
+    tapped.observed = &observed;
+    for (int i = 0; i < cycles; ++i) {
+        const auto stamp = tapped.now;
+        tapped.cycle (i == 200 ? 900'000u : 400'000u);
+        require (observed.sequence == 2u * static_cast<unsigned> (i + 1)
+            && tapped.ring->header.timing.wallNanos.load() == stamp, "one publication at PRE's clock");
+    }
     const auto report = host.report();
+    require (report.elapsedNanos == tapped.report().elapsedNanos && report.blocks == tapped.report().blocks,
+             "observation preserves the chain time and callback count");
     require (report.serial >= 1 && report.blocks > 300, "windows close about twice a second");
     require (report.rejected[static_cast<std::size_t> (ChainTimingReason::unevenCalls)] == 1
                  && report.blocks + 1 == report.callbacks,

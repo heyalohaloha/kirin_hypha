@@ -64,6 +64,9 @@ void verifyScale()
             const auto packed = lu_needle::packChoice (face, window);
             KIRIN_LU_REQUIRE (lu_needle::packedLuFace (packed) == face && lu_needle::packedWindow (packed) == window);
         }
+    KIRIN_LU_REQUIRE (lu_needle::restoredChoiceDigit ('5') == 1); // legacy I on LU face -> LU/M
+    KIRIN_LU_REQUIRE (lu_needle::restoredChoiceDigit ('6') == 0);
+    KIRIN_LU_REQUIRE (lu_needle::restoredChoiceDigit (0xff15) == 0);
     KIRIN_LU_REQUIRE (lu_needle::packChoice (false, Window::momentary) == 0);
     KIRIN_LU_REQUIRE (lu_needle::packedWindow (5) == Window::momentary);
     KIRIN_LU_REQUIRE (lu_needle::nextWindow (Window::shortTerm) == Window::momentary);

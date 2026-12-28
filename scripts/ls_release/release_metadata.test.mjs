@@ -128,6 +128,35 @@ test('macOS ship manifest rejects a preinstall path outside approved plug-in fol
   );
 });
 
+test('macOS plug-in upgrades keep the user data folder outside the package removal scope', () => {
+  const manifest = loadMacShipBundleManifest({ root: repoRoot });
+  const entries = manifest.bundles.flatMap((bundle) =>
+    [bundle.install_relative, ...bundle.legacy_install_relative]);
+  assert.deepEqual(entries.sort(), [
+    'Library/Audio/Plug-Ins/Components/Kirin Hypha POST.component',
+    'Library/Audio/Plug-Ins/Components/Kirin Hypha PRE.component',
+    'Library/Audio/Plug-Ins/VST3/Kirin Hypha POST.vst3',
+    'Library/Audio/Plug-Ins/VST3/Kirin Hypha PRE.vst3',
+    'Library/Audio/Plug-Ins/VST3/POST Kirin Hypha.vst3',
+    'Library/Audio/Plug-Ins/VST3/PRE Kirin Hypha.vst3',
+  ]);
+  const read = (name) => fs.readFileSync(path.join(repoRoot, 'scripts/ls_release', name), 'utf8');
+  assert.match(read('pkg_app_helper.mjs'),
+    /installRelative: 'Library\/Application Support\/Kirin Hypha\/APP\/HyphaAppHelper\.app'/);
+  const builder = read('build_kirin_hypha_pkg.mjs');
+  const start = builder.indexOf('function writeRecoveryScripts(');
+  const end = builder.indexOf('function sha512Base64(', start);
+  assert.ok(start >= 0 && end > start);
+  const preinstall = builder.slice(start, end);
+  assert.match(preinstall, /packageBundles.flatMap/);
+  assert.match(preinstall, /bundle.install_relative, \.\.\.bundle.legacy_install_relative/);
+  assert.match(preinstall, /APP_HELPER.installRelative/);
+  const recovery = read('pkg_recovery_scripts.mjs');
+  assert.doesNotMatch(recovery, /Preferences|Documents|Kirin OS/);
+  assert.match(recovery, /unknown path in transaction/);
+  assert.match(recovery, /same|cross-volume move refused/);
+});
+
 test('release_state boundary rejects each reinsertion path', () => {
   const clean = { trackedPathBytes: 0, ignoreProbePasses: true, publicHistory: '' };
   assert.throws(
@@ -155,6 +184,7 @@ test('README opens with current analysis, exact pairing, and supported Windows f
 
   assert.ok(designIndex > 0, 'README must keep the technical Design contract after the entrance');
   assert.doesNotMatch(entrance, /^#{1,3}\s+New in\s+\d+\.\d+/im);
+  assert.doesNotMatch(entrance, /\bDRUM\b/, 'the 1.1.60 entrance does not advertise the retired page');
   for (const name of ['vu.jpg', 'tour.gif', 'level.jpg', 'blind.jpg', 'ref_c.jpg', 'listen.jpg', 'freq.jpg']) {
     assert.match(entrance, new RegExp(`docs/media/readme/${name.replace('.', '\\.')}`));
   }
@@ -165,9 +195,11 @@ test('README opens with current analysis, exact pairing, and supported Windows f
   );
   assert.match(entrance, /choose that exact PRE under \*\*PRE connection\*\*/);
   assert.match(entrance, /Names are optional labels/);
-  assert.match(readme, /Windows 10\/11 x64 release is one signed installer EXE containing PRE and POST in VST3 and AAX/);
-  assert.match(readme, /VST3 and AAX payloads, installer, and generated\s+uninstaller must pass their signature and acceptance gates/);
-  assert.match(readme, /delivers PRE\/POST VST3 and AAX x64 in an Authenticode-signed installer/);
+  assert.match(readme, /The Windows 10\/11 x64 installer includes the PRE and POST VST3 plug-ins/);
+  assert.match(readme, /If the release lists\s+an AAX Native variant, that installer also includes AAX PRE and POST and installs for all users/);
+  assert.match(readme, /Only the VST3-only variant offers a current-user installation/);
+  assert.match(readme, /Release qualification checks the exact included plug-ins and installer for real DAW use, same-version repair,\s+upgrade from the preceding public release and isolated uninstall/);
+  assert.doesNotMatch(readme, /one signed installer EXE containing PRE and POST in VST3 and AAX/);
   assert.doesNotMatch(readme, /supported release is currently macOS-only/);
   assert.doesNotMatch(readme, /Windows validation candidate/);
   assert.doesNotMatch(readme, /External validation is pending/);
@@ -183,11 +215,11 @@ test('README states the product facts first and links every manual page', () => 
   for (const row of [
     /\| Price \| Free \|/,
     /\| License \| GPLv3 /,
-    /\| Latest version \| \d+\.\d+\.\d+ /,
-    /\| macOS \| macOS 12 or later, Universal \(Apple Silicon and Intel\): AU, VST3 and AAX Native/,
-    /\| Windows \| Windows 10 or 11, x64: VST3 and AAX Native/,
+    /\| Latest release \| \[Current public release\]\(https:\/\/github\.com\/heyalohaloha\/kirin_hypha\/releases\/latest\) · \[Changelog\]\(CHANGELOG\.md\) \|/,
+    /\| macOS \| macOS 12 or later, Universal \(Apple Silicon and Intel\): AU and VST3\. Check the release notes for signed AAX Native availability\./,
+    /\| Windows \| Windows 10 or 11, x64: VST3\. Check the release notes for signed AAX Native availability\./,
     /\| DAWs \| /,
-    /\| Kirin OS \| Not required\./,
+    /\| Kirin OS \| Not required for Watch or local comparison\. Reference needs a Kirin OS license /,
   ]) assert.match(facts, row);
   assert.match(facts, /PRE Kirin Hypha {2}→ {2}your processors {2}→ {2}POST Kirin Hypha/);
 
@@ -228,18 +260,23 @@ test('README and docs/manual links and anchors resolve', () => {
   ]);
 });
 
-test('README names one release version wherever it states the current release', () => {
+test('README points to published Latest without asserting a pending source version is available', () => {
   const readme = fs.readFileSync(path.join(repoRoot, 'README.md'), 'utf8');
-  const found = [
-    /Download (\d+\.\d+\.\d+)<\/b>/g,
-    /\| Latest version \| (\d+\.\d+\.\d+) /g,
-    /Hypha (\d+\.\d+\.\d+) is available/g,
-    /releases\/(?:download|tag)\/v(\d+\.\d+\.\d+)/g,
-    /Kirin-Hypha-(\d+\.\d+\.\d+)-(?:macOS|Windows)/g,
-    /Update information in (\d+\.\d+\.\d+)/g,
-  ].map((pattern) => [...readme.matchAll(pattern)].map((match) => match[1]));
-  for (const versions of found) assert.ok(versions.length > 0, 'each release statement is present');
-  assert.equal(new Set(found.flat()).size, 1, `one version: ${[...new Set(found.flat())].join(', ')}`);
+  const publicSections = ['Download', 'Update information', '更新情報'].map(name => {
+    const heading = '## ' + name + '\n';
+    const start = readme.indexOf(heading);
+    assert.ok(start >= 0, 'missing heading: ' + name);
+    const rest = readme.slice(start + heading.length);
+    return rest.split(/\n## /, 1)[0];
+  });
+  for (const section of publicSections) {
+    assert.match(section, /\]\(https:\/\/github\.com\/heyalohaloha\/kirin_hypha\/releases\/latest\)/);
+    assert.doesNotMatch(section, /releases\/(?:download\/v|tag\/v|latest\/download\/)/);
+    assert.doesNotMatch(section, /Kirin-Hypha-\d+\.\d+\.\d+-(?:macOS|Windows)/);
+  }
+  assert.doesNotMatch(readme, /(?:Download|Update information in|Hypha) \d+\.\d+\.\d+(?:<\/b>| is available|\r?$)/m);
+  assert.match(publicSections[0], /included INSTALL\.txt identifies its version/);
+  assert.match(publicSections[0], /companion manifest and checksums to verify the ZIP and source commit/);
 });
 
 test('published release commit rewrites retain verifiable immutable provenance', () => {

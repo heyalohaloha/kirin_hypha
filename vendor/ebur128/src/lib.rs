@@ -35,6 +35,8 @@
 //!   * Supports all samplerates by recalculation of the filter coefficients
 
 mod ebur128;
+mod lowpass;
+pub use self::lowpass::loudness_lowpass_coefficients;
 pub use self::ebur128::*;
 pub use self::utils::energy_to_loudness;
 

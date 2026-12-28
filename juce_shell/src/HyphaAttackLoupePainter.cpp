@@ -1,4 +1,5 @@
 #include "HyphaAttackLoupePainter.h"
+#include "HyphaMonotoneCurve.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,20 +19,16 @@ const auto preColour = juce::Colour (attack_ui::preTraceColour); // the HISTORY 
 constexpr float preThickness = 1.8f;
 constexpr float postThickness = 2.6f;
 
-// An ivory dashed PRE over a broader gold POST remains identifiable even at identical levels.
+// A thin PRE over a broader gold POST remains identifiable even at identical levels.
 void paintPreTrace (juce::Graphics& g, const juce::Path& path)
 {
-    constexpr float dashes[] { 6.0f, 4.0f };
-    juce::Path outline;
-    juce::PathStrokeType (preThickness, juce::PathStrokeType::curved).createDashedStroke (
-        outline, path, dashes, 2, {}, g.getInternalContext().getPhysicalPixelScaleFactor());
     g.setColour (preColour);
-    g.fillPath (outline);
+    g.strokePath (path, juce::PathStrokeType (preThickness, juce::PathStrokeType::curved));
 }
 
 void paintLegend (juce::Graphics& g, juce::Rectangle<int>& title, bool pre, bool post)
 {
-    const auto label = [&] (const char* name, juce::Colour colour, bool dashed) {
+    const auto label = [&] (const char* name, juce::Colour colour, float thickness) {
         auto cell = title.removeFromRight (juce::roundToInt (std::ceil (
             text_style::shownWidth (g.getCurrentFont(), name))) + 17);
         const auto line = cell.removeFromLeft (14).toFloat();
@@ -39,14 +36,13 @@ void paintLegend (juce::Graphics& g, juce::Rectangle<int>& title, bool pre, bool
         juce::Path path;
         path.startNewSubPath (line.getX(), line.getCentreY());
         path.lineTo (line.getRight(), line.getCentreY());
-        if (dashed) paintPreTrace (g, path);
-        else { g.setColour (colour); g.strokePath (path, juce::PathStrokeType (postThickness)); }
         g.setColour (colour);
+        g.strokePath (path, juce::PathStrokeType (thickness, juce::PathStrokeType::curved));
         text_style::drawText (g, name, cell, juce::Justification::centredRight, false);
         title.removeFromRight (4);
     };
-    if (post) label ("POST", juce::Colour (attack_ui::waveformColour), false);
-    if (pre) label ("PRE", preColour, true);
+    if (post) label ("POST", juce::Colour (attack_ui::waveformColour), postThickness);
+    if (pre) label ("PRE", preColour, preThickness);
 }
 
 bool usable (const KirinAttackDetail* detail) noexcept
@@ -112,24 +108,24 @@ float peakDb (float linear) noexcept
 juce::Path shapePath (const KirinAttackDetail& detail, const Axis& axis, bool closed)
 {
     juce::Path path;
+    std::vector<juce::Point<float>> points;
     const auto span = static_cast<long double> (detail.shape_end_sample - detail.shape_start_sample);
     for (std::uint32_t point = 0; point < detail.shape_count; ++point)
     {
         const auto sample = detail.shape_start_sample + static_cast<std::int64_t> (
             span * (static_cast<long double> (point) + 0.5L) / detail.shape_count);
-        const juce::Point<float> at { axis.x (sample), axis.y (peakDb (detail.shape[point])) };
-        if (point == 0)
+        points.push_back ({ axis.x (sample), axis.y (peakDb (detail.shape[point])) });
+    }
+    if (! points.empty())
+    {
+        if (closed)
         {
-            if (closed)
-            {
-                path.startNewSubPath (axis.x (detail.shape_start_sample), axis.plot.getBottom());
-                path.lineTo (at);
-            }
-            else
-                path.startNewSubPath (at);
+            path.startNewSubPath (axis.x (detail.shape_start_sample), axis.plot.getBottom());
+            path.lineTo (points.front());
         }
         else
-            path.lineTo (at);
+            path.startNewSubPath (points.front());
+        monotone_curve::appendThrough (path, points);
     }
     if (closed)
     {

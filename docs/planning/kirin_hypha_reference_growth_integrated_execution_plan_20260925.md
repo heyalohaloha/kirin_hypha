@@ -128,7 +128,7 @@ download、評価注文、activation、画面を開いたことを、それぞ�
 | LEVEL / TIME / FREQ / SPACE、通常Watch | Hypha | TRACK / STEMと2MIXの両方で使う無料計測 |
 | ローカルPRE/POST Blind | Hypha | 選択したPRE/POST間の同じ4秒区間から取得したcopyの比較。Preference Listening Trialであり、改善証明ではない |
 | Reference A/B/C、Version Blind | Hypha + Kirin OS権利 | OSで管理したVersion/Checkを、POSTから明示的に比較する |
-| Keep / Record / plugin_data | Hypha + Kirin OS権利 | 制作中の測定をWorkへ残す |
+| Record / plugin_data | Hypha + Kirin OS権利 | 制作中の測定をWorkへ残す |
 
 Referenceは単独販売の追加licenseではない。購入するのはKirin OSのlicenseである。Kirin Senseの購入を中間条件にしない。
 

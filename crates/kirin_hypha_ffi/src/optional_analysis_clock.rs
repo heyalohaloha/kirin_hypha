@@ -237,6 +237,7 @@ pub unsafe extern "C" fn kirin_hypha_push_paired_analysis(
             || revision == 0
             || revision >= revision_limit
             || interleaved.is_null()
+            || !interleaved.is_aligned()
             || num_frames == 0
             || num_frames > MAX_AUDIO_BLOCK_FRAMES
             || start.checked_add(num_frames as i64).is_none()

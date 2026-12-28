@@ -20,8 +20,8 @@ VUの構図は維持する。破線・点線、新しい装飾アニメーショ
 - FREQ Δの大きい表示は、Focus未選択でもTrail用の下部領域を予約する。
 - TIME HISTORYはsubview navigationに加えてrange/scale用の行を使う。
 - サイズボタンは5サイズの循環選択。拡大の都度ボタン位置も動く。
-- PAIRメニューに表示設定、Keep操作、ペア選択が同居する。
-- 旧PostControlsはB-982で削除済み。Keep／StopはObservatoryの操作状態として扱う。
+- PAIRメニューに表示設定、ペア選択が同居する。
+- 旧PostControlsはB-982で削除済み。StopはObservatoryの操作状態として扱う。
 
 参照: `HyphaObservatoryContract.h`、`HyphaObservatoryViewLayout.cpp`、
 `HyphaObservatoryViewFooter.cpp`、`HyphaObservatoryViewState.cpp`、
@@ -49,9 +49,9 @@ DAW実機の今回の撮影ではない。View単体fixtureに含まれないedi
    versionのための専用行は作らない。利用者操作の失敗通知は削除せず、同じFooterで提示し、
    長文は押して全文を読める。通知の出現でグラフの高さを変えない。
    通知よりSTOPなどの中断操作を優先し、通知が操作を覆わないよう領域を分ける。
-3. PAIRメニューは接続先の選択に集中させる。Keep/All Keep/All Stopは操作メニューへ。
-   Keep準備中・実行中は状態slotに状態と明示的Stopを出す。
-   NOTEはKeep中だけ直接操作候補にし、普段は操作メニューで条件を説明する。
+3. PAIRメニューは接続先の選択に集中させる。All Stopは操作メニューへ。
+   収録中は状態slotに状態と明示的Stopを出す。
+   NOTEは収録中だけ直接操作候補にし、普段は操作メニューで条件を説明する。
    STOP、ReferenceのA/B・再生中の音源、Blindの中断は隠さない。
 4. 表示メニューへhover help、Record時VU、Jungleの既存設定をまとめる。
    Jungle項目は現在と同じ初回解放条件を守る。
@@ -131,7 +131,7 @@ Hyphaでは、専用行を減らしながら「Guideの存在・現在の観測�
 - CaptureのGuide包含は既存の明示opt-inを維持する。ボタンが見えるだけで画像へ含めない。
   表示整理はJungleの初回発動条件・利用者の選択・永続化に影響させない。
 
-ボタンの横幅は全5サイズの実フォントで測り、特に300/375でKeep/Stopと同居させて確認する。
+ボタンの横幅は全5サイズの実フォントで測り、特に300/375でStopと同居させて確認する。
 位置と短縮ラベルはこの確認後に確定する。外部資料だけで「全サイズに収まる」とは断定しない。
 
 ## 実装後の面積（Footer 1行化、Guide contextをFooterへ統合）
@@ -157,7 +157,7 @@ Headerをさらに1行へ押し込む案は、PAIR名と操作幅の競合が大
 - Guide表示の正本であるproduct contract、OS Guide integration plan、CE2226 visual systemも
   実装と同時に更新する。通信protocol・Rust計測coreは今回の変更対象にしない。
 - 全5サイズと自由リサイズ境界、PRE/POST、Guide有無、通常/Jungle、
-  無音・停止・warming、Keep中、VU復帰を同じgeometry設計で扱う。
+  無音・停止・warming、収録中、VU復帰を同じgeometry設計で扱う。
 - Captureは操作UIを整理しても出所・version・測定条件を残す独立出力。
 - popupはクリック時のみ生成し、既存JUCE非同期menuとSafePointerを利用する。
   timer、FFT、背景poll、texture、常時animationは追加しない。
@@ -168,7 +168,7 @@ Headerをさらに1行へ押し込む案は、PAIR名と操作幅の競合が大
 
 ## 実施順序と採用条件
 
-1. 操作配置の静止案を全5サイズで比較する。Guideあり/なし、Keep/Stop、長いPAIR名を含め、
+1. 操作配置の静止案を全5サイズで比較する。Guideあり/なし、Stop、長いPAIR名を含め、
    フッター1行化とMASKING要約ボタンを一つの設計として確認する。
    使用頻度の分類は実測analyticsではなく既存動線からの仮説なので、頻用操作の隠し過ぎを確認する。
 2. 文字幅・クリック領域・重なりを確定してから共通レイアウトとmenu責務を実装する。

@@ -1,5 +1,6 @@
 // This elapsed-time integration oracle intentionally uses steady_clock: it measures actual
 // work between callbacks against an independent host timer. It is not a gap/analysis fixture.
+#include "FixtureEngineClock.h"
 #include "../src/PluginProcessor.h"
 #include "../src/HyphaLanguage.h"
 #include "ReferenceValidationStorageSandbox.h"
@@ -49,10 +50,12 @@ struct Clock final : juce::AudioPlayHead
             value.setTimeInSamples (position);
             value.setTimeInSeconds (static_cast<double> (position) / 48000.0);
         }
+        engine.name (value);
         return value;
     }
     std::int64_t position = 0;
     bool playing = false;
+    hypha::tests::FixtureEngineClock engine;
 };
 
 double nanos (Steady::duration value)
@@ -163,7 +166,10 @@ private:
                           << static_cast<double> (postNanos.load()) / count / 1000.0 << " us per callback\n";
                 require (view.typicalMs >= oracleMs - 0.01 && view.typicalMs <= oracleMs + 0.05,
                          "the typical time is the host's own gap, within the two callbacks' edges");
-                require (view.peakMs <= oraclePeakMs + 0.05, "the peak is no more than the host's longest gap");
+                // The machine may stop this thread between a callback's own last look at the clock and the
+                // host's: only the time around both callbacks bounds every block.
+                require (view.peakMs <= static_cast<double> (outerPeakNanos.load()) / 1.0e6 + 0.05,
+                         "the peak is no more than the host's longest time around both callbacks");
                 if (emptyChain)
                 {
                     std::cout << "chain timing floor: the reading above is the two callbacks' own edges\n";
@@ -277,6 +283,8 @@ private:
                     const auto gap = static_cast<std::uint64_t> (nanos (postBegin - preEnd));
                     oracleNanos.fetch_add (gap);
                     if (gap > oraclePeakNanos.load()) oraclePeakNanos.store (gap);
+                    const auto around = static_cast<std::uint64_t> (nanos (postEnd - preBegin));
+                    if (around > outerPeakNanos.load()) outerPeakNanos.store (around);
                     preNanos.fetch_add (static_cast<std::uint64_t> (nanos (preEnd - preBegin)));
                     postNanos.fetch_add (static_cast<std::uint64_t> (nanos (postEnd - postBegin)));
                     oracleBlocks.fetch_add (1);
@@ -287,6 +295,7 @@ private:
                                  sizeof (float) * blockFrames) != 0)
                     transparencyErrors.fetch_add (1);
             if (clock.playing) emitted += blockFrames;
+            clock.engine.advance (blockFrames);
             ++block;
             next += std::chrono::nanoseconds (static_cast<long long> (blockFrames) * 1'000'000'000 / 48000);
             std::this_thread::sleep_until (next);
@@ -304,7 +313,7 @@ private:
     Steady::time_point started, checkpoint;
     std::atomic<bool> running { true }, play { false };
     std::atomic<int> mode { static_cast<int> (Mode::serial) }, elsewhere { 0 }, transparencyErrors { 0 };
-    std::atomic<std::uint64_t> oracleNanos { 0 }, oraclePeakNanos { 0 }, oracleBlocks { 0 };
+    std::atomic<std::uint64_t> oracleNanos { 0 }, oraclePeakNanos { 0 }, outerPeakNanos { 0 }, oracleBlocks { 0 };
     std::atomic<std::uint64_t> preNanos { 0 }, postNanos { 0 };
 };
 }

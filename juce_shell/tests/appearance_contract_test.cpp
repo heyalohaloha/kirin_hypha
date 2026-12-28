@@ -64,6 +64,22 @@ void writeActivation (hypha::appearance::Storage& storage,
 void verifyDecoding()
 {
     using namespace hypha::appearance;
+
+    const auto proof = activationJson();
+    const auto reversed = proof.replace ("04:04:00", "04:05:06")
+                               .replace ("\"masking_sent_at\": \"2026-09-11T04:05:06",
+                                         "\"masking_sent_at\": \"2026-09-11T04:04:00");
+    const auto otherOrder = decodeActivation (reversed);
+    KIRIN_APPEARANCE_REQUIRE (otherOrder.state == DecodeState::valid
+                              && otherOrder.value->jungleActivatedAt > otherOrder.value->maskingSentAt);
+    for (const auto* field : { "jungle_activated_at", "masking_guide_id", "masking_sent_at" })
+    {
+        auto partial = juce::JSON::parse (proof);
+        partial.getDynamicObject()->removeProperty (juce::Identifier (field));
+        KIRIN_APPEARANCE_REQUIRE (decodeActivation (juce::JSON::toString (partial)).state != DecodeState::valid);
+    }
+    KIRIN_APPEARANCE_REQUIRE (decodeActivation (proof.replace ("masking_guide_id", "inspect_guide_id")).state
+                              != DecodeState::valid);
     const auto activation = decodeActivation (activationJson());
     KIRIN_APPEARANCE_REQUIRE (activation.state == DecodeState::valid);
     KIRIN_APPEARANCE_REQUIRE (activation.value->id == activationId);

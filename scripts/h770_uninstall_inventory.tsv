@@ -1,0 +1,33 @@
+id	platform	item	scope/relative location	fixed source:line	removal claim	user measurement/data	remaining check
+1	Mac	AU PRE	/Library/Audio/Plug-Ins/Components/Kirin Hypha PRE.component	config/hypha_macos_ship_bundles.json:9	package definition includes; no standalone uninstall verified	no	official format-specific removal + loaded version
+2	Mac	AU POST	/Library/Audio/Plug-Ins/Components/Kirin Hypha POST.component	same:20	same	no	same
+3	Mac	VST3 PRE	/Library/Audio/Plug-Ins/VST3/PRE Kirin Hypha.vst3	same:31	same	no	same
+4	Mac	VST3 POST	/Library/Audio/Plug-Ins/VST3/POST Kirin Hypha.vst3	same:44	same	no	same
+5	Mac	optional AAX PRE	/Library/Application Support/Avid/Audio/Plug-Ins/Kirin Hypha PRE.aaxplugin	config/hypha_macos_aax_bundles.json:8	only AAX package; no generic removal	no	confirm exact AAX bundle
+6	Mac	optional AAX POST	same parent/Kirin Hypha POST.aaxplugin	same:16	same	no	same
+7	Mac	APP audio helper	/Library/Application Support/Kirin Hypha/APP/HyphaAppHelper.app	scripts/ls_release/pkg_app_helper.mjs:5–7,62–70	package installs; remove only via official package decision	no	normal comparison END/DAW quit and confirm process retired
+8	Mac	legal delivery	/Library/Application Support/Kirin Hypha/Legal	scripts/ls_release/build_kirin_hypha_pkg.mjs:54,369	optional payload, no standalone uninstall	no	document exact ownership; never parent wipe
+9	Mac	package receipt	Installer component identifier	scripts/ls_release/build_kirin_hypha_pkg.mjs:410–414	receipt exists is not proof removal	no	verify package/actual format
+10	Mac	legacy PRE VST3	Kirin Hypha PRE.vst3 system and supported user locations	config/hypha_macos_ship_bundles.json:36; pkg_recovery_scripts.mjs:4–9	update recovery allowlist only; not uninstall	no	1.1.59 source same family; extra or unsupported paths remain possible
+11	Mac	legacy POST VST3	Kirin Hypha POST.vst3 system and supported user locations	same:49	update recovery only	no	same
+12	Mac	user-level legacy AU/VST3/AAX	user Library standard supported per package	scripts/ls_release/pkg_recovery_scripts.mjs:22,39–49	update supported candidate only; no broad other-user cleanup	no	actual ownership and format required
+13	Mac	installer recovery	System Application Support/Kirin Hypha/installer-previous	same:27,305–333	preserve until restore/verification; not user deletion target	recovery originals	keep log and backup
+14	Mac	helper process	lifetime attached authenticated parent not same as hidden window	HelperProductControlLifetime.h:51–84; HelperProductAppReceiver.h:140–169	parent loss/control close stops and returns source; actual process termination unmeasured	no	normal quit, if helper still running stop removing and ask support
+15	Mac	autostart service	package payload and helper app	scripts/ls_release/build_kirin_hypha_pkg.mjs:364–414	no LaunchAgent/LaunchDaemon writer located in package source; no blanket runtime claim	no	check actual launched helper after host close
+16	Windows	VST3 PRE current-user	%LOCALAPPDATA%/Programs/Common/VST3/Kirin Hypha PRE.vst3	scripts/windows/kirin-hypha-installer.iss:85; installation.md current-user scope	tracked matching scope uninstall, no other account	no	read actual installed formats
+17	Windows	VST3 POST current-user	same/Kirin Hypha POST.vst3	installer.iss:86	same	no	same
+18	Windows	VST3 PRE all-users	%ProgramFiles%/Common Files/VST3/Kirin Hypha PRE.vst3	installer.iss:85	tracked matching scope	no	verify scope
+19	Windows	VST3 POST all-users	same/Kirin Hypha POST.vst3	installer.iss:86	same	no	same
+20	Windows	AAX PRE all-users	Common Files/Avid/Audio/Plug-Ins/Kirin Hypha PRE.aaxplugin	installer.iss:88	only combined installer tracked; same AppId means actual log not inferred	no	independent AAX untouched by VST3 install; actual uninstall log unknown
+21	Windows	AAX POST all-users	same/Kirin Hypha POST.aaxplugin	installer.iss:89	same	no	same
+22	Windows	uninstaller files/autopc record	{autopf}/Kirin Mastering/Kirin Hypha	installer.iss:30,47–49	matching installed apps entry; actual cumulative log unverified	no	confirm exact formats and prior installs
+23	Windows	optional legal	{autopf}/Kirin Mastering/Kirin Hypha/Legal	installer.iss:83	installer-owned optional payload	no	avoid shared parent deletion
+24	Windows	current-user migration recovery	Kirin Hypha Setup Recovery / Same Scope Recovery	installer_user_cleanup.ps1; installer.iss [Code]	upgrade transaction, not standard uninstall proof	recovery originals	keep incomplete copies/log
+25	Windows	volume restoration journal	per-user Kirin Hypha/app-direct-mute.json	app_compare/PostAppWinDirectJournal.cpp.inc:68,87–94; PostAppWinDirectWorker.cpp.inc:196	not installer [Files]; preserve until resolved	user recovery state	END/DAW output confirmation; no real registry or journal access
+26	Both	user settings/calibration	user ApplicationData/Hypha paths	HyphaUiPreferences.cpp:42–54; HyphaVuCalibrationPreference.h:52	not standard installed program payload; retain	user data	reinstall actual reading unverified
+27	Both	saved Measure and CSV	user chosen destination	HyphaMeasureLocalFile.h:9–23,90–199	not product uninstall target	user measured results	preserve exact file
+28	Both	automatic backup	user ApplicationData separate owned recovery folder	MeasureBackupWorker.h:104–110,183–205	not package-owned; retain	user measurement backup	original backup recoverability still separate
+29	Both	Record/audio/project	DAW project and user-selected data folders	measure_export_local_io.rs; record_writer.rs; manual installation	scope not enumerated by installer files; retain	user records	reinstall verify copy, not real data
+30	Both	DAW caches/extra scan directories	host-owned search and preferences	pkg_recovery_scripts.mjs allowlist; installer.iss [Files]	not automatically infer deletion from absent DAW row	user/host data	no cleanup by candidate
+31	Both	1.1.59 source comparison	68af3ee6f0223db2b1fbd2b64ee0f20c1a9f6f3b manifest/installer	config/hypha_macos_ship_bundles.json; scripts/windows/kirin-hypha-installer.iss	standard names and Windows AppId same; old source had no Mac APP helper tool; actual earlier release uninstall log unverified	no blanket deletion	legacy update vs uninstall distinct
+32	Both	DAW open/close/reinstall	dedicated QA test plan only	installer.iss:62,63; pkg_recovery_scripts.mjs:196–198	setup detects in-use / helper. Actual uninstall open-host behavior not confirmed	user project save first	normal quit then verify installed/loading format; no forced close here

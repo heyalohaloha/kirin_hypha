@@ -1,6 +1,7 @@
 //! Claim identity retained by the IO caller only. No Audio/Measure/Stop access.
 use super::RecordStateMachine;
 impl RecordStateMachine {
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn remember_io_entry_owner(&self, session: &str, generation: u64, owner: String) {
         if let Ok(mut slot) = self.io_entry_owner.try_lock() {
             *slot = Some((session.to_owned(), generation, owner));

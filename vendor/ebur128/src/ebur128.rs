@@ -150,6 +150,8 @@ pub enum Channel {
 
 #[path = "cached_window.rs"]
 mod cached_window;
+#[path = "gating_sums.rs"]
+mod gating_sums;
 #[path = "cached_summary.rs"]
 mod cached_summary;
 
@@ -168,6 +170,9 @@ pub struct EbuR128 {
     audio_data_index: usize,
     // Hypha: opt-in readout cache, not a replacement for canonical I/LRA history.
     energy_cache: Option<cached_window::EnergyCache>,
+    gating_sums: gating_sums::GatingSums,
+    #[cfg(test)]
+    gate_watch: Option<(usize, usize)>,
     summary_cache: Option<cached_summary::SummaryCache>,
 
     /// How many frames are needed for a gating block. Will correspond to 400ms
@@ -263,6 +268,15 @@ pub(crate) fn default_channel_map(channels: u32) -> Vec<Channel> {
     }
 }
 
+// A 3 s analysis window and a 100 ms hop (2.9 s overlap at standard rates).
+const LRA_WINDOW_100MS: usize = 30;
+const LRA_HOP_100MS: usize = 1;
+
+fn lra_history_slots(history_ms: usize) -> usize {
+    if history_ms == usize::MAX { return usize::MAX; }
+    history_ms.saturating_sub(LRA_WINDOW_100MS * 100) / (LRA_HOP_100MS * 100) + 1
+}
+
 const MAX_RATE: u32 = 2822400;
 pub(super) const MAX_CHANNELS: u32 = 64;
 
@@ -324,7 +338,7 @@ impl EbuR128 {
             crate::history::History::new(mode.contains(Mode::HISTOGRAM), history / 100);
 
         let short_term_block_energy_history =
-            crate::history::History::new(mode.contains(Mode::HISTOGRAM), history / 3000);
+            crate::history::History::new(mode.contains(Mode::HISTOGRAM), lra_history_slots(history));
         let short_term_frame_counter = 0;
 
         let filter = crate::filter::Filter::new(
@@ -346,6 +360,9 @@ impl EbuR128 {
             audio_data,
             audio_data_index,
             energy_cache: None,
+            gating_sums: gating_sums::GatingSums::new(channels, samples_in_100ms),
+            #[cfg(test)]
+            gate_watch: None,
             summary_cache: None,
             needed_frames,
             channel_map: channel_map.into_boxed_slice(),
@@ -441,6 +458,20 @@ impl EbuR128 {
         Ok(())
     }
 
+    /// Hypha: measure as Kirin OS's stored hop values do: upstream's RLB numerator (no rate
+    /// normalisation) and no low-pass above 48 kHz. Call before any audio. Only for values
+    /// compared with numbers that were made with that formula.
+    pub fn use_kirin_os_hop_formula(&mut self) {
+        self.filter.use_kirin_os_hop_formula(self.rate);
+    }
+
+    /// Hypha: for a meter whose loudness is never read (True Peak or sample peak only): skip
+    /// the BS.1770-6 low-pass above 48 kHz. Call before any audio. Loudness values of such a
+    /// meter would be wrong at those rates.
+    pub fn drop_loudness_lowpass(&mut self) {
+        self.filter.drop_loudness_lowpass();
+    }
+
     /// Change library parameters.
     ///
     /// Note that the channel map will be reset when setting a different number of channels. The
@@ -473,12 +504,22 @@ impl EbuR128 {
             self.samples_in_100ms = (rate as usize + 5) / 10;
         }
 
+        let kirin_os = self.filter.kirin_os_hop_formula();
+        let dropped = self.filter.loudness_lowpass_dropped();
         self.filter = crate::filter::Filter::new(
             rate,
             channels,
             self.mode.contains(Mode::SAMPLE_PEAK),
             self.mode.contains(Mode::TRUE_PEAK),
         );
+        if kirin_os {
+            self.filter.use_kirin_os_hop_formula(rate);
+        }
+        if dropped {
+            self.filter.drop_loudness_lowpass();
+        }
+
+        self.gating_sums = gating_sums::GatingSums::new(self.channels, self.samples_in_100ms);
 
         // the first block needs 400ms of audio data
         self.needed_frames = self.samples_in_100ms * 4;
@@ -511,6 +552,8 @@ impl EbuR128 {
         self.audio_data = Self::allocate_audio_data(self.channels, self.rate, window as usize)?;
         self.rebuild_energy_cache(self.channels);
         self.window = window as usize;
+
+        self.gating_sums = gating_sums::GatingSums::new(self.channels, self.samples_in_100ms);
 
         // the first block needs 400ms of audio data
         self.needed_frames = self.samples_in_100ms * 4;
@@ -552,7 +595,7 @@ impl EbuR128 {
 
         self.block_energy_history.set_max_size(self.history / 100);
         self.short_term_block_energy_history
-            .set_max_size(self.history / 3000);
+            .set_range_max_size(lra_history_slots(self.history));
 
         Ok(())
     }
@@ -577,6 +620,7 @@ impl EbuR128 {
     fn reset_stream(&mut self) {
         self.audio_data.fill(0.0);
         if let Some(cache) = self.energy_cache.as_mut() { cache.clear(); }
+        self.gating_sums.clear();
         self.needed_frames = self.samples_in_100ms * 4;
         self.audio_data_index = 0;
         self.short_term_frame_counter = 0;
@@ -601,6 +645,7 @@ impl EbuR128 {
 
         while src.frames() > 0 {
             let num_frames = src.frames();
+            self.gating_sums.touched(self.audio_data_index);
 
             if num_frames >= self.needed_frames {
                 let (current, next) = src.split_at(self.needed_frames);
@@ -619,23 +664,30 @@ impl EbuR128 {
                 self.audio_data_index += self.needed_frames;
 
                 if self.mode.contains(Mode::I) {
-                    let energy = crate::filter::Filter::calc_gating_block(
+                    let energy = gating_sums::block_energy(
                         self.samples_in_100ms * 4,
                         &self.audio_data,
                         self.audio_data_index,
                         &self.channel_map,
                     );
+                    #[cfg(test)]
+                    self.watch_gate(self.samples_in_100ms * 4, energy);
                     self.block_energy_history.add(energy);
                     if let Some(cache) = self.summary_cache.as_mut() { cache.add_integrated(energy); }
                 }
 
                 if self.mode.contains(Mode::LRA) {
                     self.short_term_frame_counter += self.needed_frames;
-                    if self.short_term_frame_counter == self.samples_in_100ms * 30 {
-                        let energy = self.energy_shortterm()?;
+                    if self.short_term_frame_counter == self.samples_in_100ms * LRA_WINDOW_100MS {
+                        let energy = match self.gating_sums.whole_buffer(&self.audio_data, &self.channel_map) {
+                            Some(energy) => energy,
+                            None => self.energy_shortterm()?,
+                        };
+                        #[cfg(test)]
+                        self.watch_gate(self.samples_in_100ms * LRA_WINDOW_100MS, energy);
                         self.short_term_block_energy_history.add(energy);
                         if let Some(cache) = self.summary_cache.as_mut() { cache.add_range(energy); }
-                        self.short_term_frame_counter = self.samples_in_100ms * 20;
+                        self.short_term_frame_counter = self.samples_in_100ms * (LRA_WINDOW_100MS - LRA_HOP_100MS);
                     }
                 }
 
@@ -825,6 +877,26 @@ impl EbuR128 {
         Ok(crate::history::History::gated_loudness_multiple(&h))
     }
 
+    /// Test builds only: compare every gate energy with the plain summation.
+    #[cfg(test)]
+    fn watch_gates(&mut self) {
+        self.gate_watch = Some((0, 0));
+    }
+
+    #[cfg(test)]
+    fn watched_gates(&self) -> (usize, usize) {
+        self.gate_watch.unwrap()
+    }
+
+    #[cfg(test)]
+    fn watch_gate(&mut self, frames: usize, energy: f64) {
+        if let Some((gates, different)) = self.gate_watch {
+            let plain = self.energy_in_interval(frames).unwrap();
+            let changed = usize::from(plain.to_bits() != energy.to_bits());
+            self.gate_watch = Some((gates + 1, different + changed));
+        }
+    }
+
     fn energy_in_interval(&self, interval_frames: usize) -> Result<f64, Error> {
         if interval_frames > self.audio_data.len() / self.channels as usize {
             return Err(Error::InvalidMode);
@@ -880,6 +952,13 @@ impl EbuR128 {
         }
 
         Ok(energy_to_loudness(energy))
+    }
+
+    /// Whether at least one complete three-second observation passed the
+    /// absolute LRA gate. A measured zero range is not an empty distribution.
+    /// The numeric loudness_range API retains its upstream-compatible behavior.
+    pub fn has_loudness_range(&self) -> bool {
+        self.mode.contains(Mode::LRA) && !self.short_term_block_energy_history.is_empty()
     }
 
     /// Get loudness range (LRA) of programme in LU.
@@ -987,6 +1066,31 @@ impl EbuR128 {
         Ok(maxima.iter().chain(self.sample_peak.iter()).copied().fold(0.0, f64::max))
     }
 
+    /// Whether a real tail cannot complete a new integrated or short-term gating step.
+    ///
+    /// In add_frames both history updates are inside the needed_frames branch. The
+    /// equality case is not safe: it may add a whole overlapping gating window.
+    /// This says nothing about the transport or true peak and never mutates the stream.
+    pub fn pending_loudness_gates_unchanged(&self, pending_frames: usize) -> bool {
+        self.mode.contains(Mode::I | Mode::LRA) && pending_frames < self.needed_frames
+    }
+
+    /// Extend the peak-only read-only cutoff with real input that has not reached add_frames.
+    /// Never mutates K weighting, the gates, record counters or the running peak.
+    pub fn true_peak_at_cutoff_with_pending_f64(&self, pending: &[f64]) -> Option<f64> {
+        let n = self.channels as usize;
+        if n == 0 || !self.mode.contains(Mode::TRUE_PEAK)
+            || !pending.len().is_multiple_of(n) || pending.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        let mut copy = [0.0; MAX_CHANNELS as usize];
+        let maxima = &mut copy[..n];
+        maxima.copy_from_slice(&self.true_peak);
+        self.filter.finish_true_peak_snapshot_with_f64(pending, maxima);
+        Some(maxima.iter().chain(self.sample_peak.iter()).copied()
+            .chain(pending.iter().map(|s| s.abs())).fold(0.0, f64::max))
+    }
+
     /// Get maximum true peak from the last call to
     /// [`EbuR128::add_frames`](struct.EbuR128.html#method.add_frames_i16).
     ///
@@ -1051,6 +1155,62 @@ mod tests {
             }
         }
         Some(v)
+    }
+
+    #[test]
+    fn lra_has_100ms_sliding_windows_at_two_transients() {
+        for rate in [44_100u32, 48_000, 96_000] {
+            let sr = rate as usize;
+            let hop = sr / 10;
+            let mut range = EbuR128::new(1, rate, Mode::I | Mode::LRA).unwrap();
+            let mut histogram = EbuR128::new(1, rate, Mode::LRA | Mode::HISTOGRAM).unwrap();
+            // The oracle feeds exactly one 100 ms segment at a time and queries
+            // the full last 3 s directly, without enabling LRA collection.
+            let mut oracle = EbuR128::new(1, rate, Mode::S | Mode::I).unwrap();
+            let audio: Vec<f64> = (0..32 * hop).map(|i| {
+                let amplitude = if (hop / 5..4 * hop / 5).contains(&i) { 0.28 }
+                    else if (31 * hop + hop / 5..32 * hop - hop / 5).contains(&i) { 0.10 }
+                    else { 0.01 };
+                amplitude * (std::f64::consts::TAU * 1000.0 * i as f64 / sr as f64).sin()
+            }).collect();
+            let mut expected = Vec::new();
+            for (n, block) in audio.chunks_exact(hop).enumerate() {
+                oracle.add_frames_f64(block).unwrap();
+                if n >= 29 { expected.push(oracle.energy_shortterm().unwrap()); }
+            }
+            // Positive early/late pulses shift the two sums by distinct amounts.
+            assert_eq!(expected.len(), 3);
+            assert!((expected[0] - expected[1]).abs() > 1.0e-5);
+            assert!((expected[1] - expected[2]).abs() > 1.0e-5);
+            // Ragged input cases must line up with exact frame-indexed windows.
+            for block in audio.chunks(137) {
+                range.add_frames_f64(block).unwrap();
+                histogram.add_frames_f64(block).unwrap();
+            }
+            let actual = range.short_term_block_energy_history.queue_energies_for_test();
+            assert_eq!(actual.len(), 3);
+            assert_eq!(histogram.short_term_block_energy_history.energy_count_for_test(), 3);
+            for (measured, reference) in actual.iter().zip(expected.iter()) {
+                assert!((measured - reference).abs() <= 1.0e-10);
+            }
+            assert!((range.loudness_global().unwrap() - oracle.loudness_global().unwrap()).abs()
+                    <= 1.0e-9);
+        }
+    }
+
+    #[test]
+    fn lra_bounded_history_does_not_create_or_keep_phantom_entries() {
+        let mut range = EbuR128::new(1, 48_000, Mode::LRA).unwrap();
+        let audio: Vec<f64> = (0..48_000 * 4).map(|i|
+            0.1 * (std::f64::consts::TAU * 1000.0 * i as f64 / 48_000.0).sin()).collect();
+        range.set_max_history(3200).unwrap();
+        assert_eq!(range.short_term_block_energy_history.energy_count_for_test(), 0);
+        range.add_frames_f64(&audio).unwrap();
+        assert_eq!(range.short_term_block_energy_history.energy_count_for_test(), 3);
+        range.set_max_history(3000).unwrap();
+        assert_eq!(range.short_term_block_energy_history.energy_count_for_test(), 1);
+        range.set_max_history(3200).unwrap();
+        assert_eq!(range.short_term_block_energy_history.energy_count_for_test(), 1);
     }
 
     #[test]
@@ -1422,7 +1582,7 @@ mod tests {
         );
         assert_float_eq!(
             ebu.loudness_range().unwrap(),
-            0.00006950793233284625,
+            0.00007137761645592544,
             abs <= 0.000001
         );
 
@@ -1512,7 +1672,7 @@ mod tests {
         );
         assert_float_eq!(
             ebu.loudness_range().unwrap(),
-            0.00006921150165073442,
+            0.00007150549334200562,
             abs <= 0.000001
         );
 
@@ -1586,7 +1746,7 @@ mod tests {
         );
         assert_float_eq!(
             ebu.loudness_range().unwrap(),
-            0.00006921150169403312,
+            0.00007150549317747057,
             abs <= 0.000001
         );
 
@@ -1660,7 +1820,7 @@ mod tests {
         );
         assert_float_eq!(
             ebu.loudness_range().unwrap(),
-            0.00006921150169403312,
+            0.00007150549317747057,
             abs <= 0.000001
         );
 
@@ -1735,7 +1895,7 @@ mod tests {
         );
         assert_float_eq!(
             ebu.loudness_range().unwrap(),
-            0.00006950793233284625,
+            0.00007137761645592544,
             abs <= 0.000001
         );
 
@@ -1826,7 +1986,7 @@ mod tests {
         );
         assert_float_eq!(
             ebu.loudness_range().unwrap(),
-            0.00006921150165073442,
+            0.00007150549334200562,
             abs <= 0.000001
         );
 
@@ -1901,7 +2061,7 @@ mod tests {
         );
         assert_float_eq!(
             ebu.loudness_range().unwrap(),
-            0.00006921150169403312,
+            0.00007150549317747057,
             abs <= 0.000001
         );
 
@@ -1976,7 +2136,7 @@ mod tests {
         );
         assert_float_eq!(
             ebu.loudness_range().unwrap(),
-            0.00006921150169403312,
+            0.00007150549317747057,
             abs <= 0.000001
         );
 
@@ -2090,7 +2250,7 @@ mod tests {
 
         assert_float_eq!(
             EbuR128::loudness_range_multiple([&ebu1, &ebu2].iter().copied()).unwrap(),
-            5.571749801957784,
+            5.571828023861806,
             abs <= 0.000001
         );
     }
@@ -2216,11 +2376,9 @@ mod tests {
             ebu_c.loudness_window(1).unwrap(),
             ulps <= 2
         );
-        assert_float_eq!(
-            ebu.loudness_range().unwrap(),
-            ebu_c.loudness_range().unwrap(),
-            ulps <= 2
-        );
+        // The legacy C implementation does not collect the same LRA time grid.
+        // LRA comparison uses the frame-indexed independent window test above
+        // and the six official Tech 3342 intervals, not legacy per-bit parity.
 
         for c in 0..channels {
             assert_float_eq!(
@@ -2259,6 +2417,7 @@ mod tests {
     #[quickcheck]
     fn compare_c_impl_i16(signal: Signal<i16>) {
         let mut ebu = EbuR128::new(signal.channels, signal.rate, Mode::all()).unwrap();
+        ebu.drop_loudness_lowpass(); // the C reference has none
         ebu.add_frames_i16(&signal.data).unwrap();
 
         let mut ebu_c =
@@ -2272,6 +2431,7 @@ mod tests {
     #[quickcheck]
     fn compare_c_impl_i32(signal: Signal<i32>) {
         let mut ebu = EbuR128::new(signal.channels, signal.rate, Mode::all()).unwrap();
+        ebu.drop_loudness_lowpass(); // the C reference has none
         ebu.add_frames_i32(&signal.data).unwrap();
 
         let mut ebu_c =
@@ -2285,6 +2445,7 @@ mod tests {
     #[quickcheck]
     fn compare_c_impl_f32(signal: Signal<f32>) {
         let mut ebu = EbuR128::new(signal.channels, signal.rate, Mode::all()).unwrap();
+        ebu.drop_loudness_lowpass(); // the C reference has none
         ebu.add_frames_f32(&signal.data).unwrap();
 
         let mut ebu_c =
@@ -2298,6 +2459,7 @@ mod tests {
     #[quickcheck]
     fn compare_c_impl_f64(signal: Signal<f64>) {
         let mut ebu = EbuR128::new(signal.channels, signal.rate, Mode::all()).unwrap();
+        ebu.drop_loudness_lowpass(); // the C reference has none
         ebu.add_frames_f64(&signal.data).unwrap();
 
         let mut ebu_c =
@@ -2312,6 +2474,7 @@ mod tests {
     fn compare_c_impl_i16_no_histogram(signal: Signal<i16>) {
         let mut ebu =
             EbuR128::new(signal.channels, signal.rate, Mode::all() & !Mode::HISTOGRAM).unwrap();
+        ebu.drop_loudness_lowpass(); // the C reference has none
         ebu.add_frames_i16(&signal.data).unwrap();
 
         let mut ebu_c = ebur128_c::EbuR128::new(
@@ -2330,6 +2493,7 @@ mod tests {
     fn compare_c_impl_i32_no_histogram(signal: Signal<i32>) {
         let mut ebu =
             EbuR128::new(signal.channels, signal.rate, Mode::all() & !Mode::HISTOGRAM).unwrap();
+        ebu.drop_loudness_lowpass(); // the C reference has none
         ebu.add_frames_i32(&signal.data).unwrap();
 
         let mut ebu_c = ebur128_c::EbuR128::new(
@@ -2348,6 +2512,7 @@ mod tests {
     fn compare_c_impl_f32_no_histogram(signal: Signal<f32>) {
         let mut ebu =
             EbuR128::new(signal.channels, signal.rate, Mode::all() & !Mode::HISTOGRAM).unwrap();
+        ebu.drop_loudness_lowpass(); // the C reference has none
         ebu.add_frames_f32(&signal.data).unwrap();
 
         let mut ebu_c = ebur128_c::EbuR128::new(
@@ -2366,6 +2531,7 @@ mod tests {
     fn compare_c_impl_f64_no_histogram(signal: Signal<f64>) {
         let mut ebu =
             EbuR128::new(signal.channels, signal.rate, Mode::all() & !Mode::HISTOGRAM).unwrap();
+        ebu.drop_loudness_lowpass(); // the C reference has none
         ebu.add_frames_f64(&signal.data).unwrap();
 
         let mut ebu_c = ebur128_c::EbuR128::new(

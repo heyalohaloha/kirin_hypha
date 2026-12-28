@@ -43,7 +43,7 @@ function Assert-HyphaSignatureRecords($records, [bool]$withAax, [string]$Signing
 
 function Write-HyphaInstallerQualification {
   param($manifestData, [string]$manifestPath, [string]$Signing, $records, [bool]$withAax,
-    [AllowNull()]$upgradeMatrix)
+    [AllowNull()]$upgradeMatrix, [string[]]$freshScopes)
   Assert-HyphaSignatureRecords $records $withAax $Signing
   # The matrix carries the SHA-256 of the fixture it ran; the release reader compares it with the
   # tracked fixture, so a result can never be reused for a different set of previous installers.
@@ -61,6 +61,11 @@ function Write-HyphaInstallerQualification {
   foreach ($scenario in $scenarios) {
     if ($scenario.status -cne "passed") { throw "Upgrade scenario $($scenario.id) did not pass" }
   }
+  $expectedScopes = if ($withAax) { @("all-users") } else { @("current-user", "all-users") }
+  if (@($freshScopes).Count -ne $expectedScopes.Count -or
+      @($expectedScopes | Where-Object { $_ -cnotin @($freshScopes) }).Count -ne 0) {
+    throw "Fresh lifecycle results must cover exactly the installer variant's scopes"
+  }
   $manifestData.signing.status = if ($Signing -eq "signed") { "valid" } else { "verified_unsigned_ci_candidate" }
   $manifestData.signing | Add-Member -NotePropertyName verification -NotePropertyValue ([ordered]@{
     method = "Get-AuthenticodeSignature after repeat install"
@@ -69,7 +74,8 @@ function Write-HyphaInstallerQualification {
   $manifestData.ci_validation.status = "passed"
   $manifestData.ci_validation | Add-Member -NotePropertyName verified_at -NotePropertyValue ((Get-Date).ToUniversalTime().ToString("o")) -Force
   $facts = @(
-    $(if ($withAax) { "all-users silent install passed" } else { "per-user silent install passed" }),
+    $(if ("all-users" -cin $freshScopes) { "all-users silent install passed" }),
+    $(if ("current-user" -cin $freshScopes) { "per-user silent install passed" }),
     "same-version repeat install passed",
     "installed PRE/POST hashes match packaged payload",
     $(if ($withAax) { "installed PRE/POST AAX passed Authenticode and PACE verification" }),
@@ -78,6 +84,7 @@ function Write-HyphaInstallerQualification {
     $(if ($withAax) { "unrelated AAX sentinel survived uninstall" }),
     "uninstall registry entry was removed"
   ) + @($scenarios | ForEach-Object { "upgrade scenario $($_.id) passed" }) | Where-Object { $null -ne $_ }
+  $manifestData.ci_validation | Add-Member -NotePropertyName fresh_lifecycle_scopes -NotePropertyValue @($freshScopes) -Force
   $manifestData.ci_validation | Add-Member -NotePropertyName facts -NotePropertyValue @($facts) -Force
   if ($scenarios.Count -gt 0) {
     $manifestData.ci_validation | Add-Member -NotePropertyName prior_public_upgrade -NotePropertyValue ([ordered]@{

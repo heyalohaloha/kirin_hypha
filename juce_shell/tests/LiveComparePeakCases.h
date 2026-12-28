@@ -4,7 +4,7 @@
                 {
                     pause.store (true); waitWithoutMessageService ([this] { return paused.load(); });
                     const auto evidence = post->measureLiveCompare();
-                    if (! evidence.ok()) { pause.store (false); break; }
+                    if (! evidence.ok()) { resumeFixture(); break; }
                     const auto on = post->setLiveCompareMatchOn (true);
                     const auto now = post->liveCompareStatus();
                     const auto sampleDb = 20.0 * std::log10 (0.63095734448 / std::sqrt (2.0));
@@ -16,7 +16,7 @@
                         && std::abs (on.shortDb - (20.0 * std::log10 (2.0) - expected)) < 0.05
                         && std::abs (20.0 * std::log10 (now.gain) - expected) < 0.05,
                              "MATCH on caps at the current true peak and reports the short amount");
-                    captureRamp.store (true); pause.store (false); stage = 17;
+                    captureRamp.store (true); resumeFixture(); stage = 17;
                 }
                 break;
             case 17:

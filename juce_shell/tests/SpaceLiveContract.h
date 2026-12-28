@@ -1,5 +1,16 @@
 #pragma once
+#include "../src/HyphaSpacePresentationGuard.h"
+static_assert (! hypha::space_guard::showLiveTrace (1, true));
+static_assert (! hypha::space_guard::showStereoMetrics (1, true));
+static_assert (hypha::space_guard::showLiveTrace (0, false));
+static_assert (! hypha::space_guard::showStereoMetrics (0, false));
+static_assert (hypha::space_guard::showLiveTrace (0, true)); // publication does not name a layout yet
+static_assert (! hypha::space_guard::showStereoMetrics (2, false)); // known stereo without a current value
+static_assert (! hypha::space_guard::showLiveTrace (6, true));
+static_assert (hypha::space_guard::showStereoMetrics (2, true));
+#include <memory>
 #include "../src/HyphaSpaceLiveDisplay.h"
+#include "../src/HyphaSpaceAppearance.h"
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaLanguage.h"
 #include "../src/HyphaMaterialCache.h"
@@ -232,7 +243,12 @@ inline void verifyTap()
              "seek starts with only fresh PCM");
     tap.setEnabled (false); tap.setEnabled (true);
     require (tap.read (frame, 0) == space_live::Read::empty, "off/on cannot revive an old publication before a callback");
+    require (! tap.stillCurrent (frame, 0), "new demand cannot reuse old PCM");
     tap.push (data.data(), 512, 2, true, false, 0, 1'100'000'000);
+    require (tap.read (frame, 1'100'000'000) == space_live::Read::ready && tap.stillCurrent (frame, 1'100'000'001),
+             "unchanged fresh revision needs no second full ring read");
+    require (! tap.stillCurrent (frame, 1'230'000'001), "unchanged revision still expires");
+
     require (tap.read (frame, 1'230'000'001) == space_live::Read::empty, "host callback loss expires the trace");
     tap.push (data.data(), 512, 2, true, false, 0, 2'000'000'000);
     require (tap.read (frame, 0) == space_live::Read::ready && frame.samples.size() == 512, "callback gap discards the old tail");
@@ -298,20 +314,49 @@ inline void verifyClockBoundaries()
 inline void verifyFineCoordinates()
 {
     space_live::LiveTap tap; tap.prepare (48'000);
-    observatory::View view (observatory::Role::pre); view.setVisible (true);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::pre));
+    auto& view = *viewHeap; view.setVisible (true);
     view.setSpaceLiveTap (&tap); view.setDomain (observatory::Domain::space);
     juce::Image a (juce::Image::ARGB, 500, 500, true), b (juce::Image::ARGB, 500, 500, true);
     float sample[2] { 0.25f, 0.25f };
+    const auto started = juce::Time::getMillisecondCounterHiRes();
     tap.push (sample, 1, 2, true, false, 0, 0); display (view).refresh (0);
     { juce::Graphics g (a); display (view).paint (g, a.getBounds().toFloat()); }
+    const auto cost = juce::Time::getMillisecondCounterHiRes() - started;
     sample[0] = sample[1] = 0.251f; // same old 25x25 cell; still a visible subpixel movement
     tap.interrupt(); tap.push (sample, 1, 2, true, false, 0, 0); display (view).refresh (0);
     { juce::Graphics g (b); display (view).paint (g, b.getBounds().toFloat()); }
-    int changed = 0, lit = 0;
+    int changed = 0; double painted = 0.0;
     for (int y = 0; y < 500; ++y) for (int x = 0; x < 500; ++x)
-    { changed += a.getPixelAt (x, y) != b.getPixelAt (x, y); lit += a.getPixelAt (x, y).getAlpha() != 0; }
-    require (changed > 0 && lit <= 4, "one fine point occupies at most four partial pixels and moves inside an old cell");
+    { changed += a.getPixelAt (x, y) != b.getPixelAt (x, y); painted += a.getPixelAt (x, y).getFloatAlpha(); }
+    std::cout << "SPACE one sample: painted=" << painted << " px-equivalent, " << cost << " ms\n";
+    require (changed > 0, "one fine point moves inside an old cell");
+    require (painted > 0.0 && painted <= 500.0 * 500.0 / 200.0, "one sample paints no more than 0.5% of the field");
+    require (cost < 16.0, "one refresh and paint fit the 16 ms frame");
 }
+inline void verifyLiveTraceOwnOpacity (space_live::Display& trace, int plotSize)
+{
+    const auto paintLayer = [&] (float opacity)
+    {
+        juce::Image image (juce::Image::ARGB, plotSize, plotSize, true);
+        juce::Graphics g (image);
+        g.setColour (juce::Colours::black.withAlpha (opacity));
+        trace.paint (g, image.getBounds().toFloat()); // actual 80 ms path, not the static density raster
+        return image;
+    };
+    const auto full = paintLayer (1.0f);
+    const auto afterAxes = paintLayer (space_appearance::physicalOutlineOpacity);
+    bool visibleTrace = false;
+    for (int y = 0; y < plotSize; ++y)
+        for (int x = 0; x < plotSize; ++x)
+        {
+            const auto ink = full.getPixelAt (x, y);
+            visibleTrace = visibleTrace || ink.getAlpha() >= 100;
+            require (ink == afterAxes.getPixelAt (x, y), "80 ms trace keeps its own alpha after drawing the outline");
+        }
+    require (visibleTrace, "opacity invariance must compare a real visible 80 ms trace, not two empty images");
+}
+
 inline void verifyRendering (const KirinMeterSession& meter)
 {
     using namespace observatory;
@@ -323,7 +368,8 @@ inline void verifyRendering (const KirinMeterSession& meter)
             for (const auto size : { std::pair { 300, 200 }, { 375, 250 }, { 450, 300 }, { 600, 400 }, { 900, 600 } })
             {
                 i18n::ScopedLanguage locale (language);
-                View view (role); view.setSize (size.first, size.second); view.setVisible (true);
+                const auto viewHeap = std::make_unique<View> (role);
+                auto& view = *viewHeap; view.setSize (size.first, size.second); view.setVisible (true);
                 view.setSpaceLiveTap (&tap); view.setDomain (Domain::space);
                 KirinObservatoryFrame published {}; published.version = KIRIN_OBSERVATORY_FRAME_VERSION;
                 published.meter = meter; published.signal_state = KIRIN_SIGNAL_STATE_ACTIVE;
@@ -331,6 +377,7 @@ inline void verifyRendering (const KirinMeterSession& meter)
                 auto samples = signal (3840); tap.push (samples.data(), 3840, 2, true, true, 0, 0);
                 require (display (view).refresh (0), "frame refresh uses the production reader");
                 require (display (view).frame().samples.size() == 3840, "no 1024-point observation cap in live view");
+                verifyLiveTraceOwnOpacity (display (view), view.spaceTraceBounds().getWidth() - 4);
                 juce::Image image (juce::Image::ARGB, size.first, size.second, true);
                 const auto paint = [&] { juce::Graphics g (image); view.paintEntireComponent (g, true); };
                 // The first material use is vector paint, the second builds its retained raster.
@@ -398,6 +445,26 @@ inline void verifyRendering (const KirinMeterSession& meter)
                     auto file = juce::File (out).getChildFile ("mono-" + juce::String (int (role)) + "-" + juce::String (int (language))
                         + "-" + juce::String (size.first) + ".png").createOutputStream();
                     require (file && juce::PNGImageFormat().writeImageToStream (image, *file), "mono image");
+                }
+                auto surround = mono; surround.meter.channels = 6;
+                view.setObservatoryFrame (surround, true);
+                tap.push (samples.data(), 3840, 1, true, false, 0, 0); display (view).refresh (0);
+                {
+                    text_style::ShownTextLog shown;
+                    shown.enableNativeMetrics();
+                    paint();
+                    const bool says = shown.texts().contains (i18n::tr ("Stereo only"))
+                                   || shown.texts().contains (i18n::tr ("Stereo input required"))
+                                   || shown.texts().contains (i18n::tr ("Stereo input only"));
+                    if (! says) std::cerr << "SPACE 5.1 shows: " << shown.texts().joinIntoString (" | ") << '\n';
+                    require (says,
+                             "5.1 is not labelled mono; a complete stereo condition is visible");
+                    require (! shown.texts().contains (i18n::tr ("MONO INPUT")),
+                             "5.1 never claims mono input; a separate mono-sum chart may be titled MONO");
+                    for (const auto& row : shown.nativeMetrics())
+                        if (row.requested == i18n::tr ("Stereo only") || row.requested == i18n::tr ("Stereo input required"))
+                            require (row.required <= row.area.getWidth() && row.sentToPaint == row.requested,
+                                     "stereo condition fits its actual native font without ellipsis");
                 }
                 view.setDomain (Domain::level);
                 require (! tap.enabled() && ! display (view).running(), "page switch stops capture and frame timer");

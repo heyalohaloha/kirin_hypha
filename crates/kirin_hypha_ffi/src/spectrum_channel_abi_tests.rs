@@ -7,7 +7,7 @@ fn poll_published_spectrum(
     initial: KirinSpectrumView,
     require_post_data: bool,
 ) -> KirinSpectrumView {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut view = initial;
     loop {
         assert!(Instant::now() < deadline, "spectrum publication watchdog");

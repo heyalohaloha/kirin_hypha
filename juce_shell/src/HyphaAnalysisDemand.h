@@ -173,12 +173,13 @@ private:
 
 // Processor-side application truth. The editor owns only the requested Demand; an equal request
 // is not proof that a newly-created engine has accepted it. All methods are called under the
-// processor handle lock, so this state deliberately contains no second set of atomics.
+// processor handle lock except the read-only presentation generation used to reject stale UI.
 class ApplicationState
 {
 public:
     void engineCreated() noexcept
     {
+        presentationEngine.store (0, std::memory_order_release);
         ++engineGeneration;
         if (engineGeneration == 0) ++engineGeneration;
         ready = false;
@@ -189,6 +190,7 @@ public:
 
     void engineDestroyed() noexcept
     {
+        presentationEngine.store (0, std::memory_order_release);
         ready = false;
         appliedGeneration = 0;
         appliedDemand = {};
@@ -198,6 +200,7 @@ public:
     void engineReady() noexcept
     {
         ready = engineGeneration != 0;
+        presentationEngine.store (ready ? engineGeneration : 0, std::memory_order_release);
         retryCountdown = 0;
     }
 
@@ -239,12 +242,15 @@ public:
 
     std::uint64_t generation() const noexcept { return engineGeneration; }
     bool isReady() const noexcept { return ready; }
+    std::uint64_t presentationGeneration() const noexcept
+    { return presentationEngine.load (std::memory_order_acquire); }
     bool isApplied (Demand demand) const noexcept
     {
         return ready && appliedGeneration == engineGeneration && appliedDemand == demand;
     }
 
 private:
+    std::atomic<std::uint64_t> presentationEngine { 0 };
     std::uint64_t engineGeneration = 0;
     std::uint64_t appliedGeneration = 0;
     Demand appliedDemand {};

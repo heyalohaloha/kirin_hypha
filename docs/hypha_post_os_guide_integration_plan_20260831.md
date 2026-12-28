@@ -228,7 +228,7 @@ Kirin OSとHyphaの両repositoryで同じfixture bytes、hash、semantic validat
 
 PRE専用compile boundaryからtransport controllerを切り出し、POSTでも同じworkerを起動できるようにする。
 
-receiver起動と終了がWatch、Record、Keep、Pairing、Analysisへ依存しないことを検証する。
+receiver起動と終了がWatch、Record、Pairing、Analysisへ依存しないことを検証する。
 
 ### Phase 3: Structured presentation snapshot
 

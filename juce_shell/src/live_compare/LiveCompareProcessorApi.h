@@ -14,7 +14,7 @@ bool takeRealtimeBounceNotice() noexcept { return ! std::exchange (liveCompare.r
 std::uint64_t liveCompareListenSession() const noexcept { return liveCompare.listenSession.load (std::memory_order_acquire); }
 void stopLiveCompare (hypha::live_compare::RecoveryReason reason = hypha::live_compare::RecoveryReason::none);
 void invalidateLiveComparePair() noexcept;
-// A restore or a pair change moves this ticket. A press that waits (Keep, LISTEN after RETURN) keeps the
+// A restore or a pair change moves this ticket. A press that waits (LISTEN after RETURN) keeps the
 // ticket of its press and never starts across a change of it, even back to the same PRE id and name.
 std::uint64_t restoreOrPairTicket() const noexcept { return liveCompare.authority.ticket(); }
 void selectLiveComparePre (bool pre) noexcept;
@@ -24,7 +24,7 @@ void serviceLiveMatchSpan();
 hypha::live_compare::MatchResult measureWholeLiveMatch(const hypha::live_compare::Ring& ring, std::uint32_t rate);
 bool wholeMatchPreferred() const noexcept { return liveCompare.wholeMatchPreferred.load(std::memory_order_acquire); }
 void setWholeMatchPreferred(bool enabled) noexcept;
-void requestLiveCompareMatch();
+void requestLiveCompareMatch (bool confirmEveryPlan = false);
 void serviceLiveCompareMatch();
 bool takeLiveCompareMatch (hypha::live_compare::MatchPlan&, bool& applied);
 hypha::live_compare::MatchApplication applyLiveCompareMatch (const hypha::live_compare::MatchPlan&, hypha::live_compare::MatchChoice);
@@ -53,13 +53,16 @@ hypha::live_compare::OffsetMonitor::Step liveContentTimingObservation() const no
 bool noticeLiveCompareContentTiming (const hypha::live_compare::OffsetEstimate&) noexcept;
 void kirinHostTimelineReset (bool transportKnown, bool playing) override;
 std::uint32_t liveComparePlaybackRun() const noexcept;
+#ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
 hypha::live_compare::LivePinResult pinLiveCompareForBlind (hypha::meter_context::MeterContext);
+#endif
 hypha::live_compare::Status liveCompareStatus() const noexcept;
 bool analysisPairingLoopBlocked() const noexcept;
 hypha::live_compare::LoopPairingBlock analysisPairingLoopBlock() const noexcept;
 bool liveCompareSupported() const noexcept;
 hypha::live_compare::ChainTimingView chainTimingView() const noexcept; // POST, display only
 bool aaxMultiMonoMember() const noexcept;
+const char* aaxPostMonoComparisonReason() const noexcept; // display only
 bool takeLiveComparePreWait() noexcept;
 bool serviceLiveCompare();
 void finishLiveCompare();
@@ -92,7 +95,7 @@ bool candidateHostInactive() const noexcept;
 bool hostComponentIsActive() const noexcept { return liveCompare.candidate.hostActive.load (std::memory_order_acquire); }
 bool candidateMeasurementIsolated() const noexcept { return liveCompare.candidate.isolated.load (std::memory_order_acquire); }
 // INV-AB6: the return ended at its deadline alone and B may still carry the comparison's audio.
-// LISTEN, BLIND and measurement go on; Record and Keep accept nothing until the ordinary path is proven.
+// LISTEN, BLIND and measurement go on; Record accept nothing until the ordinary path is proven.
 bool candidateTailPending() const noexcept { return liveCompare.candidate.tail.load (std::memory_order_acquire) != 0; }
 bool candidateTrackMismatch() const noexcept { return liveCompare.candidate.trackMismatch; }
 void serviceCandidateCompare();
@@ -107,4 +110,4 @@ void processCandidateReceiver (hypha::live_compare::Ring&, const hypha::live_com
 // The scope belongs to this ended LIVE trial, not an unrelated capture or comparison.
 std::uint64_t liveCompareReturningScope() const noexcept
 { return candidateReturning() ? liveCompare.candidate.scope
-    : !liveCompare.sessionActive.load() ? liveCompare.blindScope : 0; }
+    : !liveCompare.sessionActive.load() ? liveCompare.blindScope.load (std::memory_order_acquire) : 0; }

@@ -9,7 +9,7 @@
 //! plugin_data/{project_hash}/all_stop_signal/{originator_post_instance_id}.json
 //! ```
 //!
-//! # スキーマ (all_keep_signal と同型)
+//! # スキーマ
 //! - `v`: schema version (現行 2)
 //! - `originator_post_instance_id`: filename stem と同値
 //! - `daw_session_id`: 別 DAW process からの誤受信防止
@@ -27,9 +27,12 @@
 //! # originator 側ライフサイクル
 //! 1. All Stop ボタン押下 → [`write_stop_broadcast`] 配置
 //! 2. originator 自身の `trigger_stop_internal` も同 frame で発火
-//! 3. `Drop` / IO Thread shutdown で [`delete_stop_broadcast`] 呼出
+//! 3. Originator終了で取り消さない。受信側が世代／旧版の期限を検証する。
 //! 4. generation-addressed broadcast は永続 terminal fact で判定し、30秒では失効しない。
 //!    generation を持たない旧版 broadcast だけ30秒 stale fallbackでignoreする。
+
+#[path = "poll_gate.rs"]
+pub(crate) mod poll_gate;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -51,7 +54,7 @@ pub const ALL_STOP_BROADCAST_STALE_SECS: i64 = 30;
 
 // ── スキーマ ─────────────────────────────────────────────────────────────────
 
-/// all_stop_signal.json ルート構造 (`AllKeepBroadcast` と同型)。
+/// all_stop_signal.json ルート構造。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AllStopBroadcast {
     pub v: u32,
@@ -286,7 +289,7 @@ pub fn read_current_stop_broadcast(
     base_dir: &Path,
     project_hash: &str,
 ) -> Option<(String, AllStopBroadcast)> {
-    let bytes = fs::read(current_stop_path(base_dir, project_hash)).ok()?;
+    let bytes = poll_gate::read(&current_stop_path(base_dir, project_hash))?;
     let broadcast: AllStopBroadcast = serde_json::from_slice(&bytes).ok()?;
     let originator = broadcast.originator_post_instance_id.trim();
     if originator.is_empty() {
@@ -297,7 +300,7 @@ pub fn read_current_stop_broadcast(
 
 /// broadcast file を削除。不在は成功扱い (R-28 機能的沈黙)。
 ///
-/// 統合点: trigger_stop / HyphaPost::drop / IO Thread shutdown の 3 site で並列呼出。
+/// 明示的な保守用。発信元のDrop／I/O終了からは呼ばない。
 pub fn delete_stop_broadcast(
     base_dir: &Path,
     project_hash: &str,
@@ -426,3 +429,7 @@ fn now_iso8601() -> String {
 #[cfg(test)]
 #[path = "all_stop_signal_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "coordination_durable_tests.rs"]
+mod coordination_durable_tests;

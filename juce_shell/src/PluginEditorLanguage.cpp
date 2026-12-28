@@ -1,12 +1,6 @@
 #include "PluginEditor.h"
-
+#include "HyphaFaultTriggers.h"
 #include <functional>
-
-namespace
-{
-    constexpr int languageEnglishAction = 30;
-    constexpr int languageJapaneseAction = 31;
-}
 
 void KirinHyphaEditor::syncLanguage (bool layOutOnChange)
 {
@@ -34,6 +28,7 @@ void KirinHyphaEditor::applyLanguage()
         for (auto* child : component.getChildren())
             layOut (*child);
     };
+    observatoryView.refreshFeedbackLanguage();
     layOut (*this);
     repaint();
 }
@@ -54,12 +49,25 @@ bool KirinHyphaEditor::handleLanguageMenu (int result)
         return false;
     const auto language = result == languageJapaneseAction ? hypha::i18n::Language::japanese
                                                            : hypha::i18n::Language::english;
-    const auto persisted = hypha::i18n::languageHeld()
-        || hypha::LanguagePreference::shared().setLanguage (language);
+    if (!hypha::i18n::languageHeld())
+        pendingLanguageWrite = hypha::LanguagePreference::shared().setLanguageDeferred(language);
     hypha::i18n::setCurrent (language);
     syncLanguage();
-    // An explicit choice that could not be saved still holds until Hypha closes; say so (R-28).
-    if (! persisted)
-        showToast ("Language changed for this session only");
     return true;
+}
+
+void KirinHyphaEditor::reportPreferenceWrites()
+{
+    const auto reportPreference = [this](hypha::ui_write::Receipt& receipt, const char* failure)
+    {
+        if (!hypha::ui_write::Queue::finished(receipt)) return;
+        if (receipt->load() == hypha::ui_write::Queue::Result::failed
+            || receipt->load() == hypha::ui_write::Queue::Result::cancelled)
+            showRefusal(failure);
+        else feedbackStrip.faults.resolved (hypha::fault::trigger (failure));
+        receipt.reset();
+    };
+    reportPreference(pendingLanguageWrite, "Language changed for this session only");
+    reportPreference(pendingHoverHelpWrite, "Hover help changed for this session only");
+    reportPreference(pendingVuWrite, "VU calibration could not be saved. Previous setting retained.");
 }

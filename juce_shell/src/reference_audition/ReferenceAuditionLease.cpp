@@ -1,3 +1,4 @@
+#include "../HyphaJsonText.h"
 #include "ReferenceAuditionLease.h"
 #include "../AtomicFile.h"
 #include "ReferenceAuditionProtocol.h"
@@ -22,7 +23,7 @@ namespace hypha::reference_audition
             {
                 auto stream = temporary.getFile().createOutputStream();
                 if (stream == nullptr || ! stream->openedOk()
-                    || ! stream->writeText (juce::JSON::toString (value, true) + "\n",
+                    || ! stream->writeText (hypha::json_text::toString (value, true) + "\n",
                                             false, false, "\n"))
                     return false;
                 stream->flush();

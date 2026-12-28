@@ -9,7 +9,7 @@
 
 1. SPACE は広帯域 EARLY と 20 dB 相当減衰時間を扱う。奥行きや RT60 と呼ばない。DEPTH、REPEAT、帯域別は今回の実装範囲に含めない。
 2. PRE/POST Blind は同じ再生区間の不変コピーと固定 Gain Match を使う。通常計測と正本 Record は変更しない。必要な基準側減衰は開始前に明示承認を受け、中断後に急な音量復帰を行わず、減衰保持からの復帰を別操作にする。
-3. 利用者が候補から明示選択したexact PREとPOSTをBlindのsetとし、Hypha自身の共有leaseでBlindとKeep / All Keepを相互排他にする。既存Recordを自動停止しない。名前は任意の表示ラベルであり、同名一致やtrack位置からpairを推測しない。
+3. 利用者が候補から明示選択したexact PREとPOSTをBlindのsetとし、Hypha自身の共有leaseでBlindとRecordを相互排他にする。既存Recordを自動停止しない。名前は任意の表示ラベルであり、同名一致やtrack位置からpairを推測しない。
 4. ローカル PRE/POST Blind は Hypha 単体で使用できる。2MIX と TRACK/STEM、mono と stereo を含む。登録 Reference の Kirin OS 権限は変更しない。
 5. 今回は共通情報メニューから公式更新情報とダウンロードへ進む手動導線を作る。自動通信、最新版の自動検知、自動インストールは追加しない。
 6. Reference押下時にKirin OSの説明と公式製品ページへの入口を設ける。購入は利用者が外部ページで判断する。権限を確認できない所有者のために接続案内と明示再確認を用意し、PRE/POST Blindの権限とは分離する。

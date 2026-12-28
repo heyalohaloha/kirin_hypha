@@ -5,7 +5,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use kirin_measure::{current_host_process_id, sanitize_name, PlatformPaths};
 
-use super::{epoch_secs_now, read_c_str, restored_pair_latch, KirinHyphaEngine};
+use super::{read_c_str, restored_pair_latch, KirinHyphaEngine};
 
 impl KirinHyphaEngine {
     pub(crate) fn restore_pair_candidate_v2(
@@ -14,6 +14,9 @@ impl KirinHyphaEngine {
         instance_id: &str,
         display_name: &str,
     ) -> bool {
+        if self.identity_registration_pending() {
+            return false;
+        }
         let display_name = sanitize_name(display_name);
         let daw_session_id = self
             .identity
@@ -35,7 +38,7 @@ impl KirinHyphaEngine {
         }
         let (project_hash, post_iid) = self.begin_pair_reselection();
         let transition = self.pair_binding.replace_exact(display_name, latch);
-        self.finish_pair_reselection(transition, &project_hash, &post_iid, epoch_secs_now());
+        self.finish_pair_reselection(transition, &project_hash, &post_iid);
         true
     }
 }

@@ -1,0 +1,161 @@
+condition	lang	press reason	hover reason	AX title/description	300width	300budget	600width	600budget	900width	900budget	900footerFlat	900footerBudget	model
+BLOCKED AAX MAC OUTPUT BUFFER	EN	Output device unconfirmed.\nOpen Playback Engine.	Output device unconfirmed.\nOpen Playback Engine.	Output device unconfirmed.\nOpen Playback Engine.	178	280	242	430	291	696	426	856	fit
+BLOCKED AAX MAC OUTPUT BUFFER	JA	出力機器を確認できません。\nPlayback Engineを開いてください。	出力機器を確認できません。\nPlayback Engineを開いてください。	出力機器を確認できません。\nPlayback Engineを開いてください。	189	280	257	430	308	696	431	856	fit
+BLOCKED AAX NO RECENT PROCESSING	EN	No stopped processing.\nCheck Dynamic Plug-In Processing.	No stopped processing.\nCheck Dynamic Plug-In Processing.	No stopped processing.\nCheck Dynamic Plug-In Processing.	226	280	307	430	369	696	495	856	fit
+BLOCKED AAX NO RECENT PROCESSING	JA	停止中の処理が届きません\nDynamic Plug-In Processingを確認	停止中の処理が届きません\nDynamic Plug-In Processingを確認	停止中の処理が届きません\nDynamic Plug-In Processingを確認	186	280	253	430	303	696	413	856	fit
+BLOCKED AAX PLAYBACK ENGINE	EN	Buffer unconfirmed.\nOpen Playback Engine.	Buffer unconfirmed.\nOpen Playback Engine.	Buffer unconfirmed.\nOpen Playback Engine.	144	280	196	430	235	696	365	856	fit
+BLOCKED AAX PLAYBACK ENGINE	JA	オーディオのバッファを確認していません。\nPlayback Engineを開いてください。	オーディオのバッファを確認していません。\nPlayback Engineを開いてください。	オーディオのバッファを確認していません。\nPlayback Engineを開いてください。	219	280	298	430	358	696	526	856	fit
+BLOCKED AAX RECORDING OR BYPASS	EN	Recording, render or bypass active.\nCheck recording and bypass.	Recording, render or bypass active.\nCheck recording and bypass.	Recording, render or bypass active.\nCheck recording and bypass.	239	280	326	430	391	696	555	856	fit
+BLOCKED AAX RECORDING OR BYPASS	JA	録音・レンダー・バイパス中\n録音とバイパスを確認してください	録音・レンダー・バイパス中\n録音とバイパスを確認してください	録音・レンダー・バイパス中\n録音とバイパスを確認してください	175	280	238	430	286	696	410	856	fit
+BLOCKED AAX TRANSPORT UNCONFIRMED	EN	Playback state unconfirmed.\nPlay, then stop once.	Playback state unconfirmed.\nPlay, then stop once.	Playback state unconfirmed.\nPlay, then stop once.	185	280	252	430	302	696	434	856	fit
+BLOCKED AAX TRANSPORT UNCONFIRMED	JA	停止状態は未確認\n一度再生して停止	停止状態は未確認\n一度再生して停止	停止状態は未確認\n一度再生して停止	89	280	121	430	145	696	234	856	fit
+BLOCKED ADMISSION	EN	Preparing to measure.\nKeep playback stopped.	Preparing to measure.\nKeep playback stopped.	Preparing to measure.\nKeep playback stopped.	151	280	205	430	246	696	391	856	fit
+BLOCKED ADMISSION	JA	測定を準備しています。\n再生は停止したまま。	測定を準備しています。\n再生は停止したまま。	測定を準備しています。\n再生は停止したまま。	121	280	164	430	197	696	289	856	fit
+BLOCKED AMBIGUOUS PAIR	EN	Multiple measurement pairs.\nKeep only the test pair.	Multiple measurement pairs.\nKeep only the test pair.	Multiple measurement pairs.\nKeep only the test pair.	185	280	252	430	302	696	460	856	fit
+BLOCKED AMBIGUOUS PAIR	JA	測定の組が複数あります\n試験用の組だけを残してください	測定の組が複数あります\n試験用の組だけを残してください	測定の組が複数あります\n試験用の組だけを残してください	166	280	225	430	270	696	374	856	fit
+BLOCKED AU CLOCK PENDING	EN	Timing is being checked.\nKeep playback stopped.	Timing is being checked.\nKeep playback stopped.	Timing is being checked.\nKeep playback stopped.	165	280	224	430	268	696	417	856	fit
+BLOCKED AU CLOCK PENDING	JA	処理時刻を確認中\n再生は停止したままにしてください	処理時刻を確認中\n再生は停止したままにしてください	処理時刻を確認中\n再生は停止したままにしてください	177	280	240	430	288	696	346	856	fit
+BLOCKED AU FORMAT	EN	Plug-in format mismatch.\nCheck rate and channels.	Plug-in format mismatch.\nCheck rate and channels.	Plug-in format mismatch.\nCheck rate and channels.	165	280	224	430	268	696	434	856	fit
+BLOCKED AU FORMAT	JA	プラグイン形式が一致していません\nレートとチャンネルを確認してください	プラグイン形式が一致していません\nレートとチャンネルを確認してください	プラグイン形式が一致していません\nレートとチャンネルを確認してください	198	280	270	430	323	696	483	856	fit
+BLOCKED AU HOST IDENTITY	EN	DAW identity unconfirmed.\nCheck the AU plug-in.	DAW identity unconfirmed.\nCheck the AU plug-in.	DAW identity unconfirmed.\nCheck the AU plug-in.	171	280	233	430	280	696	417	856	fit
+BLOCKED AU HOST IDENTITY	JA	DAWを特定できない\nAUプラグインを確認	DAWを特定できない\nAUプラグインを確認	DAWを特定できない\nAUプラグインを確認	105	280	143	430	172	696	275	856	fit
+BLOCKED AU INITIALISING	EN	AU measurement preparing.\nWait with playback stopped.	AU measurement preparing.\nWait with playback stopped.	AU measurement preparing.\nWait with playback stopped.	185	280	252	430	302	696	469	856	fit
+BLOCKED AU INITIALISING	JA	AU測定を準備中\n再生は停止したままお待ちください	AU測定を準備中\n再生は停止したままお待ちください	AU測定を準備中\n再生は停止したままお待ちください	177	280	241	430	289	696	340	856	fit
+BLOCKED AU LOGIC BUFFER	EN	Logic buffer unverified.\nCheck Logic audio output.	Logic buffer unverified.\nCheck Logic audio output.	Logic buffer unverified.\nCheck Logic audio output.	171	280	233	430	280	696	443	856	fit
+BLOCKED AU LOGIC BUFFER	JA	Logicのバッファを確認していません。\nLogicの音声出力を確認してください。	Logicのバッファを確認していません。\nLogicの音声出力を確認してください。	Logicのバッファを確認していません。\nLogicの音声出力を確認してください。	195	280	265	430	318	696	503	856	fit
+BLOCKED AU LOGIC PLAYING	EN	Logic is playing.\nStop playback.	Logic is playing.\nStop playback.	Logic is playing.\nStop playback.	117	280	159	430	191	696	287	856	fit
+BLOCKED AU LOGIC PLAYING	JA	Logicは再生中です\n再生を停止してください	Logicは再生中です\n再生を停止してください	Logicは再生中です\n再生を停止してください	122	280	165	430	198	696	285	856	fit
+BLOCKED AU LOGIC STOPPED CALLBACK	EN	No stopped audio from Logic.\nEmpty instrument; not Stereo Out.	No stopped audio from Logic.\nEmpty instrument; not Stereo Out.	No stopped audio from Logic.\nEmpty instrument; not Stereo Out.	226	280	307	430	369	696	547	856	fit
+BLOCKED AU LOGIC STOPPED CALLBACK	JA	Logicの停止中処理が未着\n空の音源トラック（Stereo Out以外）	Logicの停止中処理が未着\n空の音源トラック（Stereo Out以外）	Logicの停止中処理が未着\n空の音源トラック（Stereo Out以外）	193	280	263	430	315	696	418	856	fit
+BLOCKED AU NO CALLBACK	EN	No stopped audio processing.\nSelect the empty measurement track.	No stopped audio processing.\nSelect the empty measurement track.	No stopped audio processing.\nSelect the empty measurement track.	239	280	326	430	391	696	564	856	fit
+BLOCKED AU NO CALLBACK	JA	停止中の処理が届きません\n空の測定トラックを選択してください	停止中の処理が届きません\n空の測定トラックを選択してください	停止中の処理が届きません\n空の測定トラックを選択してください	188	280	255	430	306	696	416	856	fit
+BLOCKED AU POSITION	EN	Stopped position unverified.\nReselect the measurement track.	Stopped position unverified.\nReselect the measurement track.	Stopped position unverified.\nReselect the measurement track.	212	280	289	430	346	696	530	856	fit
+BLOCKED AU POSITION	JA	停止位置は未確認です\n測定トラックを選び直してください	停止位置は未確認です\n測定トラックを選び直してください	停止位置は未確認です\n測定トラックを選び直してください	177	280	240	430	288	696	374	856	fit
+BLOCKED AU RECORDING OR BYPASS	EN	Recording, render or bypass active.\nCheck recording and bypass.	Recording, render or bypass active.\nCheck recording and bypass.	Recording, render or bypass active.\nCheck recording and bypass.	239	280	326	430	391	696	555	856	fit
+BLOCKED AU RECORDING OR BYPASS	JA	録音・レンダー・バイパス中\n録音とバイパスを確認してください	録音・レンダー・バイパス中\n録音とバイパスを確認してください	録音・レンダー・バイパス中\n録音とバイパスを確認してください	175	280	238	430	286	696	410	856	fit
+BLOCKED AU RENDER CLOCK	EN	DAW timing unavailable.\nReselect the measurement track.	DAW timing unavailable.\nReselect the measurement track.	DAW timing unavailable.\nReselect the measurement track.	212	280	289	430	346	696	486	856	fit
+BLOCKED AU RENDER CLOCK	JA	DAWの処理時刻が未取得です\n測定トラックを選び直してください	DAWの処理時刻が未取得です\n測定トラックを選び直してください	DAWの処理時刻が未取得です\n測定トラックを選び直してください	177	280	240	430	288	696	422	856	fit
+BLOCKED AU SEPARATE PROCESS	EN	PRE and POST run apart.\nCheck PRE and POST.	PRE and POST run apart.\nCheck PRE and POST.	PRE and POST run apart.\nCheck PRE and POST.	158	280	215	430	257	696	382	856	fit
+BLOCKED AU SEPARATE PROCESS	JA	PREとPOSTが別プロセスです。\nPREとPOSTの位置を確認。	PREとPOSTが別プロセスです。\nPREとPOSTの位置を確認。	PREとPOSTが別プロセスです。\nPREとPOSTの位置を確認。	163	280	222	430	266	696	396	856	fit
+BLOCKED AU TRANSPORT	EN	Stopped state unverified.\nSelect the measurement track.	Stopped state unverified.\nSelect the measurement track.	Stopped state unverified.\nSelect the measurement track.	199	280	270	430	324	696	486	856	fit
+BLOCKED AU TRANSPORT	JA	停止状態は未確認です\n測定トラックを選択してください	停止状態は未確認です\n測定トラックを選択してください	停止状態は未確認です\n測定トラックを選択してください	166	280	225	430	270	696	360	856	fit
+BLOCKED BUFFER	EN	I/O buffer unconfirmed.\nCheck DAW audio settings.	I/O buffer unconfirmed.\nCheck DAW audio settings.	I/O buffer unconfirmed.\nCheck DAW audio settings.	171	280	233	430	280	696	434	856	fit
+BLOCKED BUFFER	JA	オーディオのバッファを確認していません。\nDAWの音声設定を確認してください。	オーディオのバッファを確認していません。\nDAWの音声設定を確認してください。	オーディオのバッファを確認していません。\nDAWの音声設定を確認してください。	219	280	298	430	358	696	531	856	fit
+BLOCKED BUFFER SOURCE	EN	Buffer unconfirmed.\nCheck the device buffer.	Buffer unconfirmed.\nCheck the device buffer.	Buffer unconfirmed.\nCheck the device buffer.	165	280	224	430	268	696	391	856	fit
+BLOCKED BUFFER SOURCE	JA	オーディオのバッファを確認していません。\nオーディオのバッファを確認してください。	オーディオのバッファを確認していません。\nオーディオのバッファを確認してください。	オーディオのバッファを確認していません。\nオーディオのバッファを確認してください。	219	280	298	430	358	696	564	856	fit
+BLOCKED CLOCK	EN	DAW timing unverified.\nCheck the stopped measurement track.	DAW timing unverified.\nCheck the stopped measurement track.	DAW timing unverified.\nCheck the stopped measurement track.	246	280	335	430	402	696	521	856	fit
+BLOCKED CLOCK	JA	DAWの処理時刻は未確認です\n停止中の測定トラックを確認してください	DAWの処理時刻は未確認です\n停止中の測定トラックを確認してください	DAWの処理時刻は未確認です\n停止中の測定トラックを確認してください	210	280	285	430	342	696	464	856	fit
+BLOCKED CONTROL	EN	Test signal path unconfirmed.\nSelect PRE in POST.	Test signal path unconfirmed.\nSelect PRE in POST.	Test signal path unconfirmed.\nSelect PRE in POST.	199	280	270	430	324	696	434	856	fit
+BLOCKED CONTROL	JA	試験信号の経路を確認できません。\nPOSTでPREを選択。	試験信号の経路を確認できません。\nPOSTでPREを選択。	試験信号の経路を確認できません。\nPOSTでPREを選択。	177	280	241	430	289	696	372	856	fit
+BLOCKED CUBASE DEVICE BUFFER	EN	Cubase buffer unverified.\nCheck Studio Setup.	Cubase buffer unverified.\nCheck Studio Setup.	Cubase buffer unverified.\nCheck Studio Setup.	171	280	233	430	280	696	400	856	fit
+BLOCKED CUBASE DEVICE BUFFER	JA	オーディオのバッファを確認していません。\nStudio Setupを確認してください。	オーディオのバッファを確認していません。\nStudio Setupを確認してください。	オーディオのバッファを確認していません。\nStudio Setupを確認してください。	219	280	298	430	358	696	517	856	fit
+BLOCKED CUBASE GEOMETRY ONLY	EN	Stopped audio received.\nCheck Studio Setup.	Stopped audio received.\nCheck Studio Setup.	Stopped audio received.\nCheck Studio Setup.	158	280	215	430	257	696	382	856	fit
+BLOCKED CUBASE GEOMETRY ONLY	JA	停止中の処理は届いています。\nStudio Setupを確認。	停止中の処理は届いています。\nStudio Setupを確認。	停止中の処理は届いています。\nStudio Setupを確認。	154	280	209	430	251	696	351	856	fit
+BLOCKED CUBASE MAC OUTPUT ONLY	EN	Cubase processing unverified.\nCheck the PRE/POST signal path.	Cubase processing unverified.\nCheck the PRE/POST signal path.	Cubase processing unverified.\nCheck the PRE/POST signal path.	212	280	289	430	346	696	538	856	fit
+BLOCKED CUBASE MAC OUTPUT ONLY	JA	Cubaseの処理は未確認です\nPRE・POSTの経路を確認してください	Cubaseの処理は未確認です\nPRE・POSTの経路を確認してください	Cubaseの処理は未確認です\nPRE・POSTの経路を確認してください	196	280	267	430	320	696	437	856	fit
+BLOCKED CUBASE NATIVE CLOCK UNVERIFIED	EN	Shared timing unverified.\nCheck PRE and POST.	Shared timing unverified.\nCheck PRE and POST.	Shared timing unverified.\nCheck PRE and POST.	171	280	233	430	280	696	400	856	fit
+BLOCKED CUBASE NATIVE CLOCK UNVERIFIED	JA	PRE・POSTの時刻の一致は未確認\nPREとPOSTを確認	PRE・POSTの時刻の一致は未確認\nPREとPOSTを確認	PRE・POSTの時刻の一致は未確認\nPREとPOSTを確認	175	280	239	430	286	696	355	856	fit
+BLOCKED CUBASE NO RECENT PROCESSING	EN	No stopped processing.\nTurn on track Monitor.	No stopped processing.\nTurn on track Monitor.	No stopped processing.\nTurn on track Monitor.	158	280	215	430	257	696	408	856	fit
+BLOCKED CUBASE NO RECENT PROCESSING	JA	停止中の処理が届きません\n「モニタリング」をオンに	停止中の処理が届きません\n「モニタリング」をオンに	停止中の処理が届きません\n「モニタリング」をオンに	133	280	181	430	217	696	305	856	fit
+BLOCKED CUBASE OBSERVATION CHANGED	EN	Cubase stopped timing changed.\nCheck the current PRE/POST pair.	Cubase stopped timing changed.\nCheck the current PRE/POST pair.	Cubase stopped timing changed.\nCheck the current PRE/POST pair.	219	280	298	430	357	696	555	856	fit
+BLOCKED CUBASE OBSERVATION CHANGED	JA	Cubaseの停止中処理時刻が変わりました\n現在のPRE・POSTを確認してください	Cubaseの停止中処理時刻が変わりました\n現在のPRE・POSTを確認してください	Cubaseの停止中処理時刻が変わりました\n現在のPRE・POSTを確認してください	207	280	282	430	338	696	521	856	fit
+BLOCKED CUBASE READING PAIR	EN	Checking PRE and POST.\nKeep playback stopped.	Checking PRE and POST.\nKeep playback stopped.	Checking PRE and POST.\nKeep playback stopped.	151	280	205	430	246	696	400	856	fit
+BLOCKED CUBASE READING PAIR	JA	PREとPOSTを確認中\n再生は停止したまま	PREとPOSTを確認中\n再生は停止したまま	PREとPOSTを確認中\n再生は停止したまま	109	280	149	430	178	696	274	856	fit
+BLOCKED CUBASE STOPPED TIMING	EN	Cubase timing unverified.\nCheck PRE and POST.	Cubase timing unverified.\nCheck PRE and POST.	Cubase timing unverified.\nCheck PRE and POST.	171	280	233	430	280	696	400	856	fit
+BLOCKED CUBASE STOPPED TIMING	JA	Cubaseの時刻は未確認です\nPRE・POSTを確認してください	Cubaseの時刻は未確認です\nPRE・POSTを確認してください	Cubaseの時刻は未確認です\nPRE・POSTを確認してください	163	280	222	430	266	696	395	856	fit
+BLOCKED DAW PROCESSING STOPPED	EN	DAW processing has stopped.\nBring the DAW window to the front.	DAW processing has stopped.\nBring the DAW window to the front.	DAW processing has stopped.\nBring the DAW window to the front.	233	280	317	430	380	696	547	856	fit
+BLOCKED DAW PROCESSING STOPPED	JA	DAWからの処理が止まっています\nDAWの窓を前に出してください	DAWからの処理が止まっています\nDAWの窓を前に出してください	DAWからの処理が止まっています\nDAWの窓を前に出してください	171	280	233	430	279	696	428	856	fit
+BLOCKED HOST	EN	Stopped route unconfirmed.\nCheck the PRE/POST pair.	Stopped route unconfirmed.\nCheck the PRE/POST pair.	Stopped route unconfirmed.\nCheck the PRE/POST pair.	178	280	242	430	291	696	452	856	fit
+BLOCKED HOST	JA	停止中の経路を確認できません。\nPREとPOSTの組を確認。	停止中の経路を確認できません。\nPREとPOSTの組を確認。	停止中の経路を確認できません。\nPREとPOSTの組を確認。	166	280	226	430	271	696	386	856	fit
+BLOCKED IDENTITY	EN	PRE/POST pair unverified.\nCheck their versions.	PRE/POST pair unverified.\nCheck their versions.	PRE/POST pair unverified.\nCheck their versions.	171	280	233	430	280	696	417	856	fit
+BLOCKED IDENTITY	JA	PRE・POSTの組は未確認です\n両方の版を確認してください	PRE・POSTの組は未確認です\n両方の版を確認してください	PRE・POSTの組は未確認です\n両方の版を確認してください	153	280	209	430	250	696	385	856	fit
+BLOCKED LOGIC DUPLICATE POST	EN	Duplicate POST identity.\nUse a new POST instance.	Duplicate POST identity.\nUse a new POST instance.	Duplicate POST identity.\nUse a new POST instance.	165	280	224	430	268	696	434	856	fit
+BLOCKED LOGIC DUPLICATE POST	JA	POSTの識別が重複しています\nPOSTを挿し直してください	POSTの識別が重複しています\nPOSTを挿し直してください	POSTの識別が重複しています\nPOSTを挿し直してください	152	280	207	430	248	696	380	856	fit
+BLOCKED LOGIC DUPLICATE PRE	EN	Duplicate PRE identity.\nUse a new PRE instance.	Duplicate PRE identity.\nUse a new PRE instance.	Duplicate PRE identity.\nUse a new PRE instance.	158	280	215	430	257	696	417	856	fit
+BLOCKED LOGIC DUPLICATE PRE	JA	PREの識別が重複しています\nPREを挿し直してください	PREの識別が重複しています\nPREを挿し直してください	PREの識別が重複しています\nPREを挿し直してください	144	280	196	430	235	696	360	856	fit
+BLOCKED LOGIC PRE	EN	PRE is not ready.\nSelect PRE on this track.	PRE is not ready.\nSelect PRE on this track.	PRE is not ready.\nSelect PRE on this track.	171	280	233	430	280	696	382	856	fit
+BLOCKED LOGIC PRE	JA	PREは準備できていません\n同じトラックのPREを選択してください	PREは準備できていません\n同じトラックのPREを選択してください	PREは準備できていません\n同じトラックのPREを選択してください	199	280	271	430	324	696	430	856	fit
+BLOCKED LOGIC PRE CHECK NOT QUIET	EN	Sound during silence check.\nStop the measurement track input.	Sound during silence check.\nStop the measurement track input.	Sound during silence check.\nStop the measurement track input.	226	280	307	430	369	696	538	856	fit
+BLOCKED LOGIC PRE CHECK NOT QUIET	JA	無音確認中に音を検出\n測定トラックの入力を停止	無音確認中に音を検出\n測定トラックの入力を停止	無音確認中に音を検出\n測定トラックの入力を停止	133	280	181	430	217	696	319	856	fit
+BLOCKED LOGIC ROUTE	EN	Logic route unconfirmed.\nEmpty instrument; not Stereo Out.	Logic route unconfirmed.\nEmpty instrument; not Stereo Out.	Logic route unconfirmed.\nEmpty instrument; not Stereo Out.	226	280	307	430	369	696	512	856	fit
+BLOCKED LOGIC ROUTE	JA	Logicの測定経路は未確認\n空の音源トラック（Stereo Out以外）	Logicの測定経路は未確認\n空の音源トラック（Stereo Out以外）	Logicの測定経路は未確認\n空の音源トラック（Stereo Out以外）	193	280	263	430	315	696	418	856	fit
+BLOCKED MODE	EN	Select the mode first.\nChoose AUTO or SIGNAL.	Select the mode first.\nChoose AUTO or SIGNAL.	Select the mode first.\nChoose AUTO or SIGNAL.	151	280	205	430	246	696	400	856	fit
+BLOCKED MODE	JA	先に測定モードを選択します。\nAUTOかSIGNALを選択。	先に測定モードを選択します。\nAUTOかSIGNALを選択。	先に測定モードを選択します。\nAUTOかSIGNALを選択。	143	280	195	430	234	696	356	856	fit
+BLOCKED MUTES LEFT	EN	Earlier tests still mute output.\nAdd one POST; restore output.	Earlier tests still mute output.\nAdd one POST; restore output.	Earlier tests still mute output.\nAdd one POST; restore output.	219	280	298	430	357	696	547	856	fit
+BLOCKED MUTES LEFT	JA	前の測定の消音が残っています\n新しいPOSTを1つ挿し出力を戻す	前の測定の消音が残っています\n新しいPOSTを1つ挿し出力を戻す	前の測定の消音が残っています\n新しいPOSTを1つ挿し出力を戻す	171	280	233	430	279	696	422	856	fit
+BLOCKED NATIVE FORMAT CHANGED	EN	Audio format changed.\nWait with playback stopped.	Audio format changed.\nWait with playback stopped.	Audio format changed.\nWait with playback stopped.	185	280	252	430	302	696	434	856	fit
+BLOCKED NATIVE FORMAT CHANGED	JA	音声形式が変わりました\n再生は停止したままお待ちください	音声形式が変わりました\n再生は停止したままお待ちください	音声形式が変わりました\n再生は停止したままお待ちください	177	280	241	430	289	696	389	856	fit
+BLOCKED OFFLINE RENDER	EN	Rendering in progress.\nWait for the render to end.	Rendering in progress.\nWait for the render to end.	Rendering in progress.\nWait for the render to end.	185	280	252	430	302	696	443	856	fit
+BLOCKED OFFLINE RENDER	JA	レンダー中です\nレンダーの終了をお待ちください	レンダー中です\nレンダーの終了をお待ちください	レンダー中です\nレンダーの終了をお待ちください	165	280	224	430	269	696	315	856	fit
+BLOCKED OS	EN	Needs macOS 14.2 or later.\nCheck About This Mac.	Needs macOS 14.2 or later.\nCheck About This Mac.	Needs macOS 14.2 or later.\nCheck About This Mac.	178	280	242	430	291	696	426	856	fit
+BLOCKED OS	JA	macOS 14.2以降が必要です。\n「このMacについて」を確認。	macOS 14.2以降が必要です。\n「このMacについて」を確認。	macOS 14.2以降が必要です。\n「このMacについて」を確認。	156	280	212	430	255	696	404	856	fit
+BLOCKED OTHER MEASUREMENT	EN	Another measurement is active.\nWait for it to finish.	Another measurement is active.\nWait for it to finish.	Another measurement is active.\nWait for it to finish.	205	280	279	430	335	696	469	856	fit
+BLOCKED OTHER MEASUREMENT	JA	別の測定中です\n測定の終了をお待ちください	別の測定中です\n測定の終了をお待ちください	別の測定中です\n測定の終了をお待ちください	144	280	196	430	235	696	291	856	fit
+BLOCKED OUTPUT	EN	Audio output in use.\nWait for audio to end.	Audio output in use.\nWait for audio to end.	Audio output in use.\nWait for audio to end.	151	280	205	430	246	696	382	856	fit
+BLOCKED OUTPUT	JA	音声出力を使用中です\n音声出力の終了をお待ちください	音声出力を使用中です\n音声出力の終了をお待ちください	音声出力を使用中です\n音声出力の終了をお待ちください	166	280	226	430	271	696	361	856	fit
+BLOCKED PAIR	EN	PRE and POST not paired.\nSelect PRE in POST.	PRE and POST not paired.\nSelect PRE in POST.	PRE and POST not paired.\nSelect PRE in POST.	165	280	224	430	268	696	391	856	fit
+BLOCKED PAIR	JA	PRE・POSTの組が未選択です\nPOSTでPREを選択してください	PRE・POSTの組が未選択です\nPOSTでPREを選択してください	PRE・POSTの組が未選択です\nPOSTでPREを選択してください	163	280	222	430	266	696	410	856	fit
+BLOCKED PENDING	EN	Measurement status unverified.\nWait with playback stopped.	Measurement status unverified.\nWait with playback stopped.	Measurement status unverified.\nWait with playback stopped.	205	280	279	430	335	696	512	856	fit
+BLOCKED PENDING	JA	測定状態は未確認です\n再生は停止したままお待ちください	測定状態は未確認です\n再生は停止したままお待ちください	測定状態は未確認です\n再生は停止したままお待ちください	177	280	241	430	289	696	375	856	fit
+BLOCKED PLAN	EN	SIGNAL plan unverified.\nChoose the measurement plan again.	SIGNAL plan unverified.\nChoose the measurement plan again.	SIGNAL plan unverified.\nChoose the measurement plan again.	233	280	317	430	380	696	512	856	fit
+BLOCKED PLAN	JA	SIGNAL計画は未確認です\n測定計画を選び直してください	SIGNAL計画は未確認です\n測定計画を選び直してください	SIGNAL計画は未確認です\n測定計画を選び直してください	155	280	210	430	252	696	371	856	fit
+BLOCKED PLAN FORMAT CHANGED	EN	Audio setup changed.\nChoose a new plan.	Audio setup changed.\nChoose a new plan.	Audio setup changed.\nChoose a new plan.	137	280	187	430	224	696	348	856	fit
+BLOCKED PLAN FORMAT CHANGED	JA	オーディオ設定が変わりました\n今の設定に合う計画を選択	オーディオ設定が変わりました\n今の設定に合う計画を選択	オーディオ設定が変わりました\n今の設定に合う計画を選択	155	280	210	430	252	696	374	856	fit
+BLOCKED PLAN INCOMPLETE SINE CYCLE	EN	Partial sine cycle.\nTry 1000 Hz for 1 second.	Partial sine cycle.\nTry 1000 Hz for 1 second.	Partial sine cycle.\nTry 1000 Hz for 1 second.	171	280	233	430	280	696	400	856	fit
+BLOCKED PLAN INCOMPLETE SINE CYCLE	JA	正弦波が周期の途中で終わります\n例：1000 Hzで1秒	正弦波が周期の途中で終わります\n例：1000 Hzで1秒	正弦波が周期の途中で終わります\n例：1000 Hzで1秒	166	280	226	430	271	696	345	856	fit
+BLOCKED PLAN LEVEL DURATION GRID	EN	Duration off the 0.1 s grid.\nUse 0.4 seconds.	Duration off the 0.1 s grid.\nUse 0.4 seconds.	Duration off the 0.1 s grid.\nUse 0.4 seconds.	192	280	261	430	313	696	400	856	fit
+BLOCKED PLAN LEVEL DURATION GRID	JA	長さが0.1秒刻みではありません\n0.4秒を選択してください	長さが0.1秒刻みではありません\n0.4秒を選択してください	長さが0.1秒刻みではありません\n0.4秒を選択してください	162	280	220	430	263	696	375	856	fit
+BLOCKED PLAN LISTEN ONLY	EN	Saved result only.\nChoose a measurement plan.	Saved result only.\nChoose a measurement plan.	Saved result only.\nChoose a measurement plan.	178	280	242	430	291	696	400	856	fit
+BLOCKED PLAN LISTEN ONLY	JA	保存結果の確認用\n測定用の計画を選択	保存結果の確認用\n測定用の計画を選択	保存結果の確認用\n測定用の計画を選択	100	280	136	430	163	696	249	856	fit
+BLOCKED PLAYING	EN	Playback is running.\nStop playback.	Playback is running.\nStop playback.	Playback is running.\nStop playback.	137	280	187	430	224	696	313	856	fit
+BLOCKED PLAYING	JA	再生中です\n再生を停止してください	再生中です\n再生を停止してください	再生中です\n再生を停止してください	122	280	165	430	198	696	234	856	fit
+BLOCKED PLUGIN INITIALISING	EN	Measurement preparing.\nWait with playback stopped.	Measurement preparing.\nWait with playback stopped.	Measurement preparing.\nWait with playback stopped.	185	280	252	430	302	696	443	856	fit
+BLOCKED PLUGIN INITIALISING	JA	測定を準備中\n再生は停止したままお待ちください	測定を準備中\n再生は停止したままお待ちください	測定を準備中\n再生は停止したままお待ちください	177	280	241	430	289	696	319	856	fit
+BLOCKED POST	EN	Measure from POST.\nOpen POST > MEASURE.	Measure from POST.\nOpen POST > MEASURE.	Measure from POST.\nOpen POST > MEASURE.	137	280	187	430	224	696	348	856	fit
+BLOCKED POST	JA	測定はPOSTで開始します。\nPOSTでMEASUREを開く。	測定はPOSTで開始します。\nPOSTでMEASUREを開く。	測定はPOSTで開始します。\nPOSTでMEASUREを開く。	144	280	195	430	234	696	355	856	fit
+BLOCKED PRE POST BUILD MISMATCH	EN	Different PRE and POST versions.\nQuit and reopen the DAW.	Different PRE and POST versions.\nQuit and reopen the DAW.	Different PRE and POST versions.\nQuit and reopen the DAW.	219	280	298	430	357	696	504	856	fit
+BLOCKED PRE POST BUILD MISMATCH	JA	PREとPOSTの版が違う\nDAWを閉じて開き直す	PREとPOSTの版が違う\nDAWを閉じて開き直す	PREとPOSTの版が違う\nDAWを閉じて開き直す	120	280	164	430	196	696	308	856	fit
+BLOCKED PRE UNAVAILABLE	EN	Selected PRE unavailable.\nCheck the PRE/POST pair.	Selected PRE unavailable.\nCheck the PRE/POST pair.	Selected PRE unavailable.\nCheck the PRE/POST pair.	171	280	233	430	280	696	443	856	fit
+BLOCKED PRE UNAVAILABLE	JA	選択したPREを使用できません\nPRE・POSTの組を確認してください	選択したPREを使用できません\nPRE・POSTの組を確認してください	選択したPREを使用できません\nPRE・POSTの組を確認してください	185	280	252	430	302	696	441	856	fit
+BLOCKED PREPARATION LONG	EN	Preparation is taking longer.\nCheck the selected PRE.	Preparation is taking longer.\nCheck the selected PRE.	Preparation is taking longer.\nCheck the selected PRE.	199	280	270	430	324	696	469	856	fit
+BLOCKED PREPARATION LONG	JA	準備に時間がかかっています\n選択したPREを確認してください	準備に時間がかかっています\n選択したPREを確認してください	準備に時間がかかっています\n選択したPREを確認してください	166	280	226	430	270	696	402	856	fit
+BLOCKED REAPER AU DEVICE SOURCE	EN	REAPER AU buffer unverified.\nCheck Audio > Device.	REAPER AU buffer unverified.\nCheck Audio > Device.	REAPER AU buffer unverified.\nCheck Audio > Device.	192	280	261	430	313	696	443	856	fit
+BLOCKED REAPER AU DEVICE SOURCE	JA	REAPER AUのバッファを確認していません。\nAudio > Deviceを確認してください。	REAPER AUのバッファを確認していません。\nAudio > Deviceを確認してください。	REAPER AUのバッファを確認していません。\nAudio > Deviceを確認してください。	231	280	314	430	377	696	545	856	fit
+BLOCKED REAPER DEVICE BUFFER	EN	Device buffer unconfirmed.\nCheck Audio > Device.	Device buffer unconfirmed.\nCheck Audio > Device.	Device buffer unconfirmed.\nCheck Audio > Device.	178	280	242	430	291	696	426	856	fit
+BLOCKED REAPER DEVICE BUFFER	JA	オーディオのバッファを確認していません。\nAudio > Deviceを確認してください。	オーディオのバッファを確認していません。\nAudio > Deviceを確認してください。	オーディオのバッファを確認していません。\nAudio > Deviceを確認してください。	219	280	298	430	358	696	529	856	fit
+BLOCKED REAPER FAMILY	EN	REAPER format not confirmed.\nCheck PRE and POST formats.	REAPER format not confirmed.\nCheck PRE and POST formats.	REAPER format not confirmed.\nCheck PRE and POST formats.	192	280	261	430	313	696	495	856	fit
+BLOCKED REAPER FAMILY	JA	REAPERの形式は未確認\nPREとPOSTの形式を確認	REAPERの形式は未確認\nPREとPOSTの形式を確認	REAPERの形式は未確認\nPREとPOSTの形式を確認	131	280	179	430	214	696	332	856	fit
+BLOCKED REAPER NO RECENT PROCESSING	EN	REAPER is not processing.\nCheck Run FX when stopped.	REAPER is not processing.\nCheck Run FX when stopped.	REAPER is not processing.\nCheck Run FX when stopped.	178	280	242	430	291	696	460	856	fit
+BLOCKED REAPER NO RECENT PROCESSING	JA	REAPERの停止中処理が未着\nRun FX when stoppedを確認	REAPERの停止中処理が未着\nRun FX when stoppedを確認	REAPERの停止中処理が未着\nRun FX when stoppedを確認	155	280	211	430	253	696	390	856	fit
+BLOCKED SIGNAL OUTPUT	EN	Test signal still mutes POST.\nAfter Stop: Release SIGNAL output now.	Test signal still mutes POST.\nAfter Stop: Release SIGNAL output now.	Test signal still mutes POST.\nAfter Stop: Release SIGNAL output now.	260	280	354	430	424	696	599	856	fit
+BLOCKED SIGNAL OUTPUT	JA	試験信号によりPOSTを消音中\n測定停止後は「今すぐ通常の出力に戻す」	試験信号によりPOSTを消音中\n測定停止後は「今すぐ通常の出力に戻す」	試験信号によりPOSTを消音中\n測定停止後は「今すぐ通常の出力に戻す」	210	280	286	430	343	696	470	856	fit
+BLOCKED SONAR DEVICE BUFFER	EN	I/O buffer unverified.\nOpen Driver Settings.	I/O buffer unverified.\nOpen Driver Settings.	I/O buffer unverified.\nOpen Driver Settings.	151	280	205	430	246	696	391	856	fit
+BLOCKED SONAR DEVICE BUFFER	JA	オーディオのバッファは確認していません。\nドライバー設定を開いてください。	オーディオのバッファは確認していません。\nドライバー設定を開いてください。	オーディオのバッファは確認していません。\nドライバー設定を開いてください。	219	280	298	430	358	696	509	856	fit
+BLOCKED SONAR NO RECENT PROCESSING	EN	No stopped processing.\nCheck Audio Engine and FX.	No stopped processing.\nCheck Audio Engine and FX.	No stopped processing.\nCheck Audio Engine and FX.	178	280	242	430	291	696	434	856	fit
+BLOCKED SONAR NO RECENT PROCESSING	JA	停止中の処理が届きません\nAudio EngineとFXを確認	停止中の処理が届きません\nAudio EngineとFXを確認	停止中の処理が届きません\nAudio EngineとFXを確認	133	280	181	430	217	696	345	856	fit
+BLOCKED STOPPED HOST NOT LISTED	EN	Stopped mode unverified.\nUse SOUND for playback.	Stopped mode unverified.\nUse SOUND for playback.	Stopped mode unverified.\nUse SOUND for playback.	165	280	224	430	268	696	426	856	fit
+BLOCKED STOPPED HOST NOT LISTED	JA	停止中の測定は未確認\n再生音はSOUNDで測定できます	停止中の測定は未確認\n再生音はSOUNDで測定できます	停止中の測定は未確認\n再生音はSOUNDで測定できます	142	280	193	430	231	696	330	856	fit
+BLOCKED STOPPED PAIR	EN	PRE stop unverified.\nConfirm normal output.	PRE stop unverified.\nConfirm normal output.	PRE stop unverified.\nConfirm normal output.	151	280	205	430	246	696	382	856	fit
+BLOCKED STOPPED PAIR	JA	PREの停止は未確認です\n通常出力を確認してください	PREの停止は未確認です\n通常出力を確認してください	PREの停止は未確認です\n通常出力を確認してください	144	280	195	430	234	696	346	856	fit
+BLOCKED STUDIO NO RECENT PROCESSING	EN	No stopped processing.\nCheck that PRE and POST are enabled.	No stopped processing.\nCheck that PRE and POST are enabled.	No stopped processing.\nCheck that PRE and POST are enabled.	246	280	335	430	402	696	521	856	fit
+BLOCKED STUDIO NO RECENT PROCESSING	JA	停止中の処理が届きません\nPRE・POSTが有効か確認	停止中の処理が届きません\nPRE・POSTが有効か確認	停止中の処理が届きません\nPRE・POSTが有効か確認	133	280	181	430	217	696	344	856	fit
+BLOCKED STUDIO PRO DEVICE BUFFER	EN	Device buffer unverified.\nCheck Audio Setup > Audio Device.	Device buffer unverified.\nCheck Audio Setup > Audio Device.	Device buffer unverified.\nCheck Audio Setup > Audio Device.	226	280	307	430	369	696	521	856	fit
+BLOCKED STUDIO PRO DEVICE BUFFER	JA	オーディオのバッファを確認していません。\n「オーディオ設定」> 装置を確認してください。	オーディオのバッファを確認していません。\n「オーディオ設定」> 装置を確認してください。	オーディオのバッファを確認していません。\n「オーディオ設定」> 装置を確認してください。	240	280	327	430	392	696	591	856	fit
+BLOCKED STUDIO PRO DEVICE BUFFER HAL ONLY	EN	Stopped size unconfirmed.\nFor playback, use SOUND.	Stopped size unconfirmed.\nFor playback, use SOUND.	Stopped size unconfirmed.\nFor playback, use SOUND.	171	280	233	430	280	696	443	856	fit
+BLOCKED STUDIO PRO DEVICE BUFFER HAL ONLY	JA	停止中の処理サイズは未確認\n再生音の測定はSOUNDで	停止中の処理サイズは未確認\n再生音の測定はSOUNDで	停止中の処理サイズは未確認\n再生音の測定はSOUNDで	144	280	196	430	235	696	357	856	fit
+BLOCKED VST CALLBACK SIZE CHANGING	EN	Processing size is changing.\nKeep the settings and wait.	Processing size is changing.\nKeep the settings and wait.	Processing size is changing.\nKeep the settings and wait.	192	280	261	430	313	696	495	856	fit
+BLOCKED VST CALLBACK SIZE CHANGING	JA	処理サイズが安定していません\n設定を変更せずに待機	処理サイズが安定していません\n設定を変更せずに待機	処理サイズが安定していません\n設定を変更せずに待機	155	280	210	430	252	696	331	856	fit
+BLOCKED WIN SIGNAL BUFFER	EN	Device buffer unverified.\nPlayback: measure in SOUND.	Device buffer unverified.\nPlayback: measure in SOUND.	Device buffer unverified.\nPlayback: measure in SOUND.	185	280	252	430	302	696	469	856	fit
+BLOCKED WIN SIGNAL BUFFER	JA	オーディオのバッファは確認していません。\n再生音はSOUNDで測ってください。	オーディオのバッファは確認していません。\n再生音はSOUNDで測ってください。	オーディオのバッファは確認していません。\n再生音はSOUNDで測ってください。	219	280	298	430	358	696	522	856	fit
+BLOCKED WIN SIGNAL CLOCK	EN	Stopped timing unverified.\nPlayback: measure in SOUND.	Stopped timing unverified.\nPlayback: measure in SOUND.	Stopped timing unverified.\nPlayback: measure in SOUND.	185	280	252	430	302	696	478	856	fit
+BLOCKED WIN SIGNAL CLOCK	JA	停止中の処理時刻は未確認\n再生音の測定はSOUNDで	停止中の処理時刻は未確認\n再生音の測定はSOUNDで	停止中の処理時刻は未確認\n再生音の測定はSOUNDで	133	280	181	430	217	696	344	856	fit
+BLOCKED WIN SIGNAL FAMILY	EN	Stopped SIGNAL unverified.\nPlayback: measure in SOUND.	Stopped SIGNAL unverified.\nPlayback: measure in SOUND.	Stopped SIGNAL unverified.\nPlayback: measure in SOUND.	185	280	252	430	302	696	478	856	fit
+BLOCKED WIN SIGNAL FAMILY	JA	このDAWの停止中SIGNALは未確認\n再生音の測定はSOUNDで	このDAWの停止中SIGNALは未確認\n再生音の測定はSOUNDで	このDAWの停止中SIGNALは未確認\n再生音の測定はSOUNDで	180	280	245	430	294	696	403	856	fit
+direct SIGNAL, selected plan	EN	A SIGNAL plan is selected.\nUse its measurement control.	A SIGNAL plan is selected.\nUse its measurement control.	A SIGNAL plan is selected.\nUse its measurement control.	192	280	261	430	313	696	486	856	fit
+direct SIGNAL, selected plan	JA	SIGNAL計画が選択されています\n計画内の測定操作を使用してください	SIGNAL計画が選択されています\n計画内の測定操作を使用してください	SIGNAL計画が選択されています\n計画内の測定操作を使用してください	188	280	255	430	306	696	454	856	fit
+eligible, not mature	EN	Confirmation is not ready.\nWait with playback stopped.	Confirmation is not ready.\nWait with playback stopped.	Confirmation is not ready.\nWait with playback stopped.	185	280	252	430	302	696	478	856	fit
+eligible, not mature	JA	確認は準備中です\n再生は停止したままお待ちください	確認は準備中です\n再生は停止したままお待ちください	確認は準備中です\n再生は停止したままお待ちください	177	280	241	430	289	696	347	856	fit
+planned SIGNAL, no plan	EN	SIGNAL plan not selected.\nSelect the measurement plan.	SIGNAL plan not selected.\nSelect the measurement plan.	SIGNAL plan not selected.\nSelect the measurement plan.	192	280	261	430	313	696	478	856	fit
+planned SIGNAL, no plan	JA	SIGNAL計画が未選択です\n測定計画を選択してください	SIGNAL計画が未選択です\n測定計画を選択してください	SIGNAL計画が未選択です\n測定計画を選択してください	144	280	195	430	234	696	357	856	fit
+unknown/default	EN	Preparing stopped measurement.\nKeep playback stopped.	Preparing stopped measurement.\nKeep playback stopped.	Preparing stopped measurement.\nKeep playback stopped.	205	280	279	430	335	696	469	856	fit
+unknown/default	JA	停止中の測定を準備しています。\n再生は停止したままお待ちください。	停止中の測定を準備しています。\n再生は停止したままお待ちください。	停止中の測定を準備しています。\n再生は停止したままお待ちください。	188	280	256	430	307	696	457	856	fit

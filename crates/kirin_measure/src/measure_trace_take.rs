@@ -120,7 +120,7 @@ pub(super) fn wait_for_short_take(
     if tracker.selected_capture_epoch(generation) != selected {
         return true;
     }
-    if route != RecordChunkRoute::KeepPass {
+    if route != RecordChunkRoute::RecordPass {
         return false;
     }
     let Some((from, to)) = selected.zip(candidate) else {

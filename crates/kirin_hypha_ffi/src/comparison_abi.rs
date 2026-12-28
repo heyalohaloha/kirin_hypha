@@ -41,8 +41,8 @@ pub struct KirinObservatoryFrame {
     pub comparison_reason: u8,
     /// ACTIVE input whose meter has not advanced for one second: the footer is not LIVE.
     pub meter_stalled: u8,
-    /// This Keep's TRACE ended at its first pass while later passes reach the summary and live.
-    pub keep_first_pass_only: u8,
+    /// This Record's TRACE ended at its first pass while later passes reach the summary and live.
+    pub record_first_pass_only: u8,
     pub comparison_reserved: [u8; 5],
     pub comparison_generation: u64,
     pub comparison_identity: u64,

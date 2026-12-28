@@ -68,6 +68,11 @@ impl ContentGrid {
         self.clock.break_continuity();
     }
 
+    pub(crate) fn discard_gap(&mut self) {
+        self.clock.discard_gap();
+        self.clear_window();
+    }
+
     pub(crate) fn reset(&mut self) {
         self.clock.reset();
         self.clear_window();
@@ -200,6 +205,7 @@ mod tests {
                 input: None,
                 output: Some(0),
             },
+            ..MeterClockStart::default()
         }
     }
 

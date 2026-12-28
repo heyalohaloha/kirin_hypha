@@ -1,4 +1,4 @@
-//! Sample-exact Record MARK/NOTE UI boundary and legacy closed-file annotation compatibility.
+//! Record MARK/NOTE UI boundary and legacy annotations.
 
 use super::{read_c_str, KirinHyphaEngine};
 use kirin_measure::{

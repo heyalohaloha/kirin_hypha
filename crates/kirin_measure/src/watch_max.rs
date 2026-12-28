@@ -14,6 +14,7 @@ pub struct WatchMaxTracker {
     previous_recording: bool,
     pending_after_sequence: Option<u64>,
     blocked_record_pass_id: Option<u64>,
+    reset_snapshot: Option<(u64, u64)>,
 }
 
 impl WatchMaxTracker {
@@ -61,6 +62,10 @@ impl WatchMaxTracker {
             }
             self.pending_after_sequence = None;
         }
+        if self.reset_snapshot == Some((raw.playback_pass_id, raw.measure_sequence)) {
+            return self.max.clone();
+        }
+        self.reset_snapshot = None;
         if raw.measure_sequence <= self.last_sequence {
             self.last_sequence = 0;
         }
@@ -79,6 +84,15 @@ impl WatchMaxTracker {
 
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    /// Reset the peak holds without reusing the shared result already on display.
+    /// Only that publication is excluded; a producer sequence restart can continue.
+    pub fn reset_excluding(&mut self, published: &MeasureResult) {
+        self.reset();
+        if published.measure_sequence != 0 {
+            self.reset_snapshot = Some((published.playback_pass_id, published.measure_sequence));
+        }
     }
 
     fn clear_values(&mut self) {

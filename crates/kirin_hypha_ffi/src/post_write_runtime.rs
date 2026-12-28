@@ -8,7 +8,7 @@ impl KirinHyphaEngine {
     /// `kirin_measure::spawn_io_thread_post` を engine 既存の共有状態（record_sm /
     /// measure_result / signal_state / session_summary）+ POST 固有 Arc に繋いで起動する。
     /// io_thread の run_tick が `select_target_pre`（B-059 厳格）で PRE を選び post.json に
-    /// Δ を書く。Keep/Stop broadcastはengineの共有状態へ接続する。
+    /// Δ を書く。Stop は engine の共有状態に伝える。
     ///
     /// 前提・割り切り（3d-a）:
     /// - `set_license` の後に呼ぶ（io_thread の license スナップショットは PRE と同様 / 但し
@@ -29,7 +29,7 @@ impl KirinHyphaEngine {
             *r = Some(PluginDataRole::Post);
         }
 
-        let (iid_str, name_str, project_hash, daw_uuid) = {
+        let (iid_str, name_str, project_hash) = {
             let mut id = match self.identity.lock() {
                 Ok(g) => g,
                 Err(_) => return,
@@ -61,19 +61,13 @@ impl KirinHyphaEngine {
             );
             set_project_uuid(resolved_project);
             set_daw_session_id(resolved_daw);
-            (
-                id.instance_id.clone(),
-                pair_name,
-                id.project_hash.clone(),
-                id.daw_session_uuid.clone(),
-            )
+            (id.instance_id.clone(), pair_name, id.project_hash.clone())
         };
 
         // B-102: broadcast 受信 closure 用に enable-resolved 値を clone しておく（以降の Arc
         // move より前に確保）。project_hash / instance_id / daw は enable 後不変。
         let cb_project_hash = project_hash.clone();
         let cb_post_iid = iid_str.clone();
-        let cb_daw = daw_uuid.clone();
         // Exact pair ownership belongs to the plugin engine, not a restartable IO generation.
         // The restart closure below retains this Arc until the POST engine itself is destroyed.
         let pair_owner = Arc::clone(&self.pair_owner);
@@ -85,91 +79,27 @@ impl KirinHyphaEngine {
         let project_hash_arc = Arc::clone(&self.project_hash_cell);
         // B-054: preset_available は engine と共有（PresetAvailable LED が poll）。
         let preset_available = Arc::clone(&self.preset_available);
-        // paired_pre_target は engine と共有（keep() が set → POST Record の linkage に焼く）。
+        // Exact PRE identity for Record linkage.
         let paired_pre_target = self.pair_binding.recording_pre();
         let pair_label = Arc::new(Mutex::new(String::new()));
         let daw_session_id = Arc::clone(&self.daw_session_id_cell);
         // pair_pre_name = self.pair_target（set_pair_target 優先 / 空なら identity.name で seed）。
-        // io_thread と Arc 共有 → set_pair_target の live 反映 + keep() の select と同一値。
+        // Pair changes are visible to the IO thread.
         self.pair_binding.seed_name_if_empty(name_str);
         let pair_pre_name = self.pair_binding.desired_name();
-        // B-102: broadcast 受信 → 自身の keep/stop を発火する本物の closure（egui hypha_post と
-        // 同一経路 / scope = 新↔新）。closure は Box 所有の engine を借用できないため、keep()/stop()
-        // と同一の共有 free 関数 resolve_and_enter_keep / resolve_and_exit_stop を捕捉 Arc + enable
-        // 値で呼ぶ。license は LiveLicense を live 読み（keep と同一 gate）。args (pre/post) は
-        // 各 POST が自分の pair_target を再選定するため無視する。
-        let trigger_pair_resolution: kirin_measure::TriggerPairResolutionFn = {
-            let record_workflow_supported = self.supports_record_workflow();
-            let record_sm = Arc::clone(&self.record_sm);
-            let pair_target = self.pair_binding.desired_name();
-            let paired = self.pair_binding.recording_pre();
-            let license = self.license.clone();
-            let project_hash = cb_project_hash.clone();
-            let post_iid = cb_post_iid.clone();
-            let daw = cb_daw.clone();
-            let latched = self.pair_binding.latched_pre();
-            // B-127: broadcast 受信 keep も engine cap を通す。cap 到達通知の宛先 Arc を capture。
-            let record_error_message = Arc::clone(&self.record_error_message);
-            let keep_action_notice = Arc::clone(&self.keep_action_notice);
-            let keep_control = Arc::clone(&self.keep_control);
-            let keep_phase = Arc::clone(&self.keep_phase);
-            let keep_phase_generation_started_at_ms =
-                Arc::clone(&self.keep_phase_generation_started_at_ms);
-            let keep_record_generation = Arc::clone(&self.keep_record_generation);
-            let tail_pending = Arc::clone(&self.audition.tail_pending);
-            Arc::new(
-                move |_originator: &str, _started_at: &str, generation: &CaptureGeneration| {
-                    if !record_workflow_supported {
-                        return false;
-                    }
-                    if tail_pending.load(Ordering::Acquire) {
-                        return false;
-                    }
-                    let control = keep_control
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner());
-                    let lic = license.refresh_for_user_action();
-                    resolve_and_enter_keep(
-                        &control,
-                        &keep_control,
-                        lic,
-                        &record_sm,
-                        &pair_target,
-                        &paired,
-                        &project_hash,
-                        &post_iid,
-                        &daw,
-                        &latched,
-                        &record_error_message,
-                        &keep_action_notice,
-                        &keep_phase,
-                        &keep_phase_generation_started_at_ms,
-                        &keep_record_generation,
-                        None,
-                        Some(generation),
-                    )
-                },
-            )
-        };
         let trigger_stop_resolution: kirin_measure::TriggerStopResolutionFn = {
-            let keep_control = Arc::clone(&self.keep_control);
-            let keep_phase = Arc::clone(&self.keep_phase);
-            let keep_phase_generation = Arc::clone(&self.keep_phase_generation_started_at_ms);
-            let keep_record_generation = Arc::clone(&self.keep_record_generation);
-            let keep_action_notice = Arc::clone(&self.keep_action_notice);
+            let record_control = Arc::clone(&self.record_control);
+            let pair_action_notice = Arc::clone(&self.pair_action_notice);
             let record_sm = Arc::clone(&self.record_sm);
             let record_ingress = Arc::clone(&self.record_ingress);
             let paired = self.pair_binding.recording_pre();
             let project_hash = cb_project_hash;
             let post_iid = cb_post_iid;
             Arc::new(move |_pre: &str, _post: &str| {
-                let _control = keep_control
+                let _control = record_control
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
-                clear_keep_action_notice(&keep_action_notice);
-                keep_phase_generation.store(0, Ordering::Release);
-                keep_record_generation.store(0, Ordering::Release);
-                keep_phase.store(KIRIN_KEEP_PHASE_IDLE, Ordering::Release);
+                clear_pair_action_notice(&pair_action_notice);
                 resolve_and_exit_stop(
                     &record_sm,
                     &record_ingress,
@@ -193,10 +123,10 @@ impl KirinHyphaEngine {
         // B-118 Phase 3 (③): engine 保持の Arc を共有（io が書き JUCE getter が読む / 世代跨ぎ継続）。
         let record_error_message = Arc::clone(&self.record_error_message);
         let pair_claimed_at = Arc::clone(&self.pair_claimed_at);
-        // Pair release and idle Keep completion are consumed once by the shipping toast rail.
+        // Pair release and idle Record completion use the same notice rail.
         // Retain this engine-owned slot across IO restarts; neither is a persistent fault.
-        let pair_release_notice = Arc::clone(&self.keep_action_notice);
-        let is_playing = Arc::new(AtomicBool::new(false));
+        let pair_release_notice = Arc::clone(&self.pair_action_notice);
+        let is_playing = Arc::clone(&self.post_transport_busy_or_unknown);
         let live_license = self.license.clone();
         // B-118: io spawn を restart-closure に包む（初回 spawn も watchdog 再起動も同一経路）。
         // 継続性（最重要）: 共有状態 Arc（pair_label / pair_claimed_at / pair_release_notice /
@@ -223,6 +153,17 @@ impl KirinHyphaEngine {
             let spectrum = Arc::clone(&self.spectrum);
             let meter_delta_history = self.meter_delta_history.as_ref().map(Arc::clone);
             let comparison_audition_active = self.audition.active_handle();
+            let watch_display = Arc::new(
+                kirin_measure::watch_link::LocalWatchDisplay::new(
+                    self.meter_session_publication.as_ref().map(Arc::clone),
+                    Arc::clone(&self.watch_share),
+                    layout.channel_count(),
+                )
+                .with_capture_tracker(Arc::clone(&record_take_tracker))
+                .with_signal_state(Arc::clone(&signal_state))
+                .with_audition(Arc::clone(&comparison_audition_active))
+                .with_spectrum(Arc::clone(&self.spectrum_runtime)),
+            );
             let sample_rate = self.sample_rate;
             Box::new(move || {
                 let io_shutdown = Arc::new(AtomicBool::new(false));
@@ -243,7 +184,6 @@ impl KirinHyphaEngine {
                     Arc::clone(&pair_label),
                     Arc::clone(&daw_session_id),
                     Arc::clone(&pair_pre_name),
-                    Arc::clone(&trigger_pair_resolution),
                     Arc::clone(&trigger_stop_resolution),
                     Arc::clone(&pair_binding_generation),
                     Arc::clone(&release_pair_binding_if_current),
@@ -258,9 +198,10 @@ impl KirinHyphaEngine {
                     Arc::clone(&push_overflow), // B-076: per-Record dropped_samples
                     Arc::clone(&oversized_drop), // B-125: per-Record oversized block drop
                     Arc::clone(&pair_owner),    // exact pair survives IO worker restart
-                    Arc::clone(&latched_pre),   // B-108: display/keep 共有ラッチ
+                    Arc::clone(&latched_pre),   // B-108: 表示とペア選択の 共有ラッチ
                     Some(Arc::clone(&spectrum)),
                     meter_delta_history.as_ref().map(Arc::clone),
+                    Some(Arc::clone(&watch_display)),
                     Arc::clone(&comparison_audition_active),
                 );
                 IoThreadHandle {

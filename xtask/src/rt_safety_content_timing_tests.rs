@@ -1,6 +1,10 @@
 use super::{function_body, EDITOR_LIVE_COMPARE_CPP, PROCESSOR_CPP};
-const CONTENT_CPP: &str = include_str!("../../juce_shell/src/PluginProcessorContentTiming.cpp");
-const BLIND_CPP: &str = include_str!("../../juce_shell/src/PluginProcessorLiveBlind.cpp");
+const CONTENT_CPP: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/PluginProcessorContentTiming.cpp"
+));
+const BLIND_CPP: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/PluginProcessorLiveBlind.cpp"
+));
 
 // INV-LC7 / LC10 / LC28: content is measured off the Audio Thread. An alignable change moves only
 // the audition address; a late PRE or another jump is a notice and never chooses POST.
@@ -12,12 +16,16 @@ fn live_compare_offset_is_shown_and_a_content_notice_never_chooses_post() {
     );
     assert!(rt.contains("liveCompareAutoAlign(), preSelected && ! compensationOff, true"));
     assert!(!rt.contains("contentHeld"));
-    assert!(
-        !include_str!("../../juce_shell/src/live_compare/LiveCompareInterruption.h")
-            .contains("contentChanged")
-    );
-    assert!(rt.contains("if (! block.playing)"));
-    assert!(rt.contains("liveCompare.contentHold.stopped();"));
+    assert!(!source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/LiveCompareInterruption.h"
+    ))
+    .contains("contentChanged"));
+    assert!(rt.contains("LiveCompareAuditionPlaybackClock.h"));
+    let playback = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/LiveCompareAuditionPlaybackClock.h"
+    ));
+    assert!(playback.contains("if (! nonRealtimeMode && ! block.playing)"));
+    assert!(playback.contains("liveCompare.contentHold.stopped();"));
     assert!(!rt.contains("measureOffset") && !rt.contains("estimateOffset"));
     let monitor = function_body(
         CONTENT_CPP,
@@ -70,6 +78,8 @@ fn blind_preparation_continues_through_a_content_notice() {
     let service = function_body(BLIND_CPP, "void KirinHyphaProcessorBase::serviceLiveBlind");
     assert!(!service.contains("status.contentHeld"));
     assert!(service.contains("liveCompare.blindWaiting = MatchFailure::notProven"));
-    let preparation = include_str!("../../juce_shell/src/live_compare/LiveBlindPreparation.h");
+    let preparation = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/LiveBlindPreparation.h"
+    ));
     assert!(preparation.contains("if (endsComparison (loss))"));
 }

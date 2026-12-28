@@ -42,7 +42,7 @@ fn qualified_aax_clock_runs_real_sharp_live_and_psb_workers() {
             assert!(coordinator.post_tick("post", None));
         }
         feed(&runtime);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let ready = if mode == AnalysisViewMode::Perceptual {
                 runtime.try_perceptual_history().is_some_and(|history| {

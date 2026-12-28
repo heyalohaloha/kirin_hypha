@@ -75,9 +75,10 @@ void paintGlints (juce::Graphics& g, const juce::Path& edge, float crestY, juce:
             falling = false;
             continue;
         }
-        if (it.elementType != juce::Path::Iterator::lineTo)
+        const bool curve = it.elementType == juce::Path::Iterator::cubicTo;
+        if (! curve && it.elementType != juce::Path::Iterator::lineTo)
             continue;
-        const juce::Point<float> next { it.x1, it.y1 };
+        const juce::Point<float> next { curve ? it.x3 : it.x1, curve ? it.y3 : it.y1 };
         if (count >= 2 && current.y < crestY && current.y < previous.y - 0.5f
             && next.y > current.y + 0.5f && ! falling)
             glintAt (current);

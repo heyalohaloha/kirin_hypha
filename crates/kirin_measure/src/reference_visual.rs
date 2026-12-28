@@ -64,8 +64,13 @@ pub struct VisualMeter {
     final_momentary: Option<f64>,
 }
 impl VisualMeter {
+    /// The A / B / V bins that are compared with Kirin OS's stored hop values.
     pub fn new(rate: u32, channels: usize) -> Option<Self> {
-        Self::with_mode(rate, channels, Mode::M | Mode::S | Mode::TRUE_PEAK)
+        let mut meter = Self::with_mode(rate, channels, Mode::M | Mode::S | Mode::TRUE_PEAK)?;
+        // Kirin OS の保存値は、率ごとの利得の補正も 48 kHz 超の低域通過（BS.1770-6）も無い式。比べる側も
+        // 同じ式（画面の LUFS・A の曲の測定・APP の MATCH は両方あり）。Kirin OS の式が替わったら外す。
+        meter.meter.use_kirin_os_hop_formula();
+        Some(meter)
     }
     pub fn capture(rate: u32, channels: usize) -> Option<Self> {
         Self::with_mode(
@@ -144,7 +149,11 @@ impl VisualMeter {
             rms,
             short_lufs: if let Some(value) = self.final_short {
                 value
-            } else if self.total >= u64::from(self.rate) * 3 {
+            } else if crate::engine::metric_rate_supported(
+                self.rate,
+                crate::engine::RateMetric::Loudness,
+            ) && self.total >= u64::from(self.rate) * 3
+            {
                 self.meter.loudness_shortterm().unwrap_or(f64::NAN)
             } else {
                 f64::NAN
@@ -154,7 +163,7 @@ impl VisualMeter {
             } else {
                 f64::NAN
             },
-            true_peak: self.tp,
+            true_peak: self.pending_true_peak(),
             momentary_lufs: if let Some(value) = self.final_momentary {
                 value
             } else {
@@ -181,11 +190,15 @@ impl VisualMeter {
         }
         let integrated = self.integrated();
         self.final_momentary = Some(self.momentary());
-        self.final_short = Some(if self.total >= u64::from(self.rate) * 3 {
-            self.meter.loudness_shortterm().unwrap_or(f64::NAN)
-        } else {
-            f64::NAN
-        });
+        self.final_short = Some(
+            if crate::engine::metric_rate_supported(self.rate, crate::engine::RateMetric::Loudness)
+                && self.total >= u64::from(self.rate) * 3
+            {
+                self.meter.loudness_shortterm().unwrap_or(f64::NAN)
+            } else {
+                f64::NAN
+            },
+        );
         // ebur128 0.1.10 uses at most 24 input frames of TP FIR history (2x/4x).
         let zeros = [0.0_f32; 64];
         let _ = self.meter.add_frames_f32(&zeros[..32 * self.channels]);
@@ -199,20 +212,31 @@ impl VisualMeter {
         totals
     }
     pub fn pending_true_peak(&self) -> f64 {
+        if !crate::engine::metric_rate_supported(self.rate, crate::engine::RateMetric::TruePeak) {
+            return f64::NAN;
+        }
         self.tp
     }
     // Kirin OS emits LUFS-M only once 0.4 s have been measured (`end >= sr * 4 / 10`).
     fn momentary(&self) -> f64 {
-        if self.total >= u64::from(self.rate) * 4 / 10 {
+        if crate::engine::metric_rate_supported(self.rate, crate::engine::RateMetric::Loudness)
+            && self.total >= u64::from(self.rate) * 4 / 10
+        {
             self.meter.loudness_momentary().unwrap_or(f64::NAN)
         } else {
             f64::NAN
         }
     }
     pub fn integrated(&self) -> f64 {
+        if !crate::engine::metric_rate_supported(self.rate, crate::engine::RateMetric::Loudness) {
+            return f64::NAN;
+        }
         self.meter.loudness_global().unwrap_or(f64::NAN)
     }
     pub fn maximum_true_peak(&self) -> f64 {
+        if !crate::engine::metric_rate_supported(self.rate, crate::engine::RateMetric::TruePeak) {
+            return f64::NAN;
+        }
         (0..self.channels)
             .map(|c| self.meter.true_peak(c as u32).unwrap_or(0.0))
             .fold(0.0, f64::max)

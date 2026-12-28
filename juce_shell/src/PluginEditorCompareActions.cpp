@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "HyphaOutputOwnershipText.h"
 #include "HyphaComparisonNotices.h"
 #include "HyphaLiveCompareActionResult.h"
 #include "HyphaLiveCompareRecoveryText.h"
@@ -15,11 +16,12 @@ const char* hypha::live_compare_ui::startFailure (StartResult result) noexcept
         case StartResult::comparisonBusy:    return hypha::comparison_ui::endThenRetry;
         case StartResult::returnPending:     return "Ended; POST back to normal within 0.5 s";
         case StartResult::returnRequired:    return "Press RETURN first";
-        case StartResult::notReady:          return "LISTEN could not start";
+        case StartResult::notReady:          return "LISTEN not started. Press LISTEN again";
         case StartResult::noPair:            return "Choose the PRE first";
-        case StartResult::unsupportedLayout: return "Mono / stereo only";
+        case StartResult::unsupportedLayout: return "Check POST setup and retry";
         case StartResult::preUnavailable:    return hypha::live_compare_ui::preUnavailableNotice();
         case StartResult::preMultiMono:      return "PRE is multi-mono: insert it as stereo";
+        case StartResult::offlineRender:    return hypha::output_owner::refusalText (hypha::output_owner::Reason::offlineRender);
         case StartResult::formatChanged:     return "Audio format changed. Press LISTEN again.";
     }
     return "";
@@ -29,21 +31,24 @@ const char* hypha::live_compare_ui::startFailure (StartResult result) noexcept
 // offers no footer entry (INV-LC9); MENU and the keys still say why.
 const char* KirinHyphaEditor::liveCompareEntryRefusal (bool blind) const
 {
-    if (! processorRef.stereoWorkflowsSupported()) return "Mono / stereo only";
-    if (processorRef.aaxMultiMonoMember()) return "POST is multi-mono: insert it as stereo";
+    if (! processorRef.stereoWorkflowsSupported()) return "Use mono or stereo. Retry when ready.";
+    if (const auto* why = processorRef.aaxPostMonoComparisonReason()) return why;
+    if (! processorRef.liveCompareSupported()) return "Check POST setup and retry";
     const auto admission = processorRef.liveCompareAdmission (blind);
     if (hypha::live_compare_ui::entryOffered (admission)) return "";
     using hypha::output_owner::Activity;
     const char* owner = hypha::output_owner::refusalText (
         processorRef.outputDecision (blind ? Activity::liveBlind : Activity::liveCompare).reason);
-    return *owner != 0 ? owner : hypha::live_compare_ui::startFailure (admission);
+    if (*owner != 0) return owner;
+    const auto* failure = hypha::live_compare_ui::startFailure (admission);
+    return *failure != 0 ? failure : "Check POST setup and retry";
 }
 
 void KirinHyphaEditor::requestListenStart ()
 {
     matchChoicePopup.close();
     liveCompareStartAfterReturnCandidate.clear();
-    afterTail = {};  // LISTEN is the newer choice: a V, C, B or Keep waiting for the A/B tail is dropped
+    afterTail = {};  // LISTEN is the newer choice: a V, C or B waiting for the A/B tail is dropped
     // INV-LC14: a press that waited starts with the ticket of its press; a new press takes the latest one.
     const auto waited = std::exchange (liveCompareStartPressed, std::nullopt);
     const auto pressTicket = waited.value_or (processorRef.restoreOrPairTicket());
@@ -78,8 +83,8 @@ void KirinHyphaEditor::requestListenStart ()
                 showToast ("Returning POST to normal, then LISTEN");
                 return;
             }
-            if (result != StartResult::started) showToast (hypha::live_compare_ui::startFailure (result));
-            else if (processorRef.takeRealtimeBounceNotice()) showActionNotice (hypha::live_compare_ui::realtimeBounceNotice);
+            if (result != StartResult::started) showRefusal (hypha::live_compare_ui::startFailure (result));
+            else if (processorRef.takeRealtimeBounceNotice()) showActionRefusal (hypha::live_compare_ui::realtimeBounceNotice);
             if (hypha::live_compare_ui::startNeedsPreChoice (result)) showCandidateMenu();
         });
 }
@@ -112,10 +117,11 @@ void KirinHyphaEditor::requestListenMatch ()
     const auto db = [] (double value)
     {
         const auto hundredths = juce::roundToInt (value * 100.0), magnitude = std::abs (hundredths);
-        return hundredths == 0 ? juce::String ("0.00 dB") : juce::String (hundredths > 0 ? "+" : "-")
+        return hundredths == 0 ? juce::String ("0.00 dB") : (hundredths > 0 ? juce::String ("+") : juce::String::charToString (0x2212))
             + juce::String (magnitude / 100) + "." + juce::String (magnitude % 100).paddedLeft ('0', 2) + " dB";
     };
-    showToast (! turned.turned ? juce::String ("MATCH failed; try again")
+    showResult (! turned.needsFreshPeak && turned.turned, turned.needsFreshPeak ? juce::String ("Play the same passage through PRE and POST before restoring a positive MATCH gain.")
+        : ! turned.turned ? juce::String ("MATCH failed; try again")
         : ! status.matchOff ? juce::String ("MATCH off: original levels")
         : capped && ! liveCompareAuto.on ? juce::String (processorRef.candidateCompareActive() ? "TP limit: A " : "TP limit: PRE ")
               + db (turned.gainDb) + ", need " + db (turned.gainDb + turned.shortDb)
@@ -146,8 +152,8 @@ void KirinHyphaEditor::requestNormalLevelReturn ()
 void KirinHyphaEditor::requestListenAutoMenu()
 {
     const auto status = processorRef.liveCompareStatus();
-    if (! status.active || status.finishing) { showToast ("LISTEN is not active"); return; }
-    if (! status.matched && ! status.matchHeld && ! status.matchOff) { showToast ("MATCH first"); return; }
+    if (! status.active || status.finishing) { showRefusal ("Start LISTEN first"); return; }
+    if (! status.matched && ! status.matchHeld && ! status.matchOff) { showRefusal ("MATCH first"); return; }
     chooseLiveCompareFollow();
 }
 #endif

@@ -59,5 +59,16 @@ int main()
     require (finish.pending(), "an old token cannot finish a new END in a quiet");
     finish.complete (third);
     require (! finish.pending() && finish.receipt() == third, "a quiet finishes the current END");
+    // Force the adverse ordering: RT validated token 1 but has not yet
+    // published; quiet completes 1, then the next request completes 2.
+    std::atomic<std::uint64_t> concurrentReceipt { 0 };
+    require (detail::publishCompletionReceipt (concurrentReceipt, 1), "quiet completion accepts first END");
+    require (detail::publishCompletionReceipt (concurrentReceipt, 2), "second END has its own receipt");
+    require (! detail::publishCompletionReceipt (concurrentReceipt, 1) && concurrentReceipt.load() == 2,
+             "a late first-epoch callback cannot roll back a published receipt");
+    require (! detail::publishCompletionReceipt (concurrentReceipt, 2)
+             && ! detail::publishCompletionReceipt (concurrentReceipt, 4) && concurrentReceipt.load() == 2,
+             "duplicated and skipped generations never alter the receipt");
+    require (detail::publishCompletionReceipt (concurrentReceipt, 3), "third END still completes normally");
     std::cout << "Live completion: PASS; return frames=" << frames << " quick=" << quick << '\n';
 }

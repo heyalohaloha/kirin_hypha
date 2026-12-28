@@ -10,17 +10,17 @@
 //!    Frame (10 fps) / PSB (2 fps) を追記、30 秒毎に flush
 //!
 //! - このスレッドが panic / 権限エラーで止まっても Audio Thread / Measure Thread は継続
-//! - Drop 時に post.json 自体は削除しない。実行体固有 lease を解放すると新 reader から
-//!   即座に不可視になる。起動時の履歴sweepは行わない。
+//! - 後片付けは実行体固有 lease の解放と一緒（`instance_residue`）。自分の lease を名乗る
+//!   post.json だけを消す。落ちた個体の残りは起動の後に 1 回掃く（状態としては読み戻さない）。
 //! - Record 中に終了した場合、保留中の writer は status=closed で flush してから閉じる
 
 #[cfg(test)]
 use std::fs;
 #[cfg(test)]
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::thread::{self, JoinHandle};
+use std::thread::JoinHandle;
 use std::time::Instant;
 #[cfg(test)]
 use std::time::{Duration, SystemTime};
@@ -45,8 +45,6 @@ use crate::record::RecordStateMachine;
 use crate::record_signal;
 #[cfg(test)]
 use crate::record_signal::{SignalStatus, SIGNALS_SUBDIR};
-#[cfg(test)]
-use crate::record_writer::parse_iso8601_to_epoch_ms;
 use crate::record_writer::RecordingCtx;
 use crate::{load_signal_state, MeasureResult, RecordTakeTracker, RecordTraceQueue, SignalState};
 
@@ -157,9 +155,8 @@ mod policy;
 use policy::record_idle_timeout;
 #[cfg(test)]
 use policy::{
-    drop_commit_matches_observed_capture, idle_autostop_due, keep_broadcast_blocked_by_stop,
-    parse_idle_timeout, remember_latest_started_at, SelfCheckReleaseGate,
-    SELF_CHECK_RELEASE_CONFIRMATIONS,
+    drop_commit_matches_observed_capture, idle_autostop_due, parse_idle_timeout,
+    SelfCheckReleaseGate, SELF_CHECK_RELEASE_CONFIRMATIONS,
 };
 
 #[path = "io_thread_post_cadence.rs"]
@@ -175,20 +172,17 @@ pub(crate) const NO_PRE_SECS: i64 = 10;
 /// 60 秒以上のstale/missingは診断だけに使い、B-243以降Stop権限を持たない。
 const PRE_LIVENESS_STALE_SECS: u64 = 60;
 
-/// B-027 段階 3-B α-7-4-D / Step 11: IO Thread broadcast 受信時に発火する trigger
-/// closure 型。引数 `(originator_iid, started_at)`。crate 構造制約 (kirin_measure →
-/// hypha_post 逆依存不可) を回避するため、closure 構築は呼出側 (hypha_post::lib.rs)
-/// で完結し本 crate は Arc<dyn Fn> として受領するのみ。`clippy::type_complexity`
-/// (rust-clippy 1.94) を type alias で抑制。
-pub type TriggerPairResolutionFn =
-    Arc<dyn Fn(&str, &str, &crate::capture_generation::CaptureGeneration) -> bool + Send + Sync>;
-
-/// α-7' All Stop trigger。Keepと同じ `(originator_iid, started_at)` を受け、
+/// All Stop receives the originator and timestamp.
 /// hypha_post::editor::trigger_stop_internal を toast=None で呼出す。
 pub type TriggerStopResolutionFn = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// PairBindingの世代snapshot/releaseを所有層へ戻し、古いself-check適用を防ぐ。
 pub type PairBindingGenerationFn = Arc<dyn Fn() -> u64 + Send + Sync>;
+
+/// A generation with this bit set says the owner's selector fields are between writes (for
+/// example a restore wrote one field and not yet the other). Each such read is a new value, so no
+/// observation is stable; a pending presentation waits instead of being discarded.
+pub const PAIR_GENERATION_UNSETTLED_BIT: u64 = 1 << 63;
 pub type ReleasePairBindingIfCurrentFn = Arc<dyn Fn(&str, u64) -> bool + Send + Sync>;
 
 /// POST 用 IO Thread を起動して JoinHandle を返す。
@@ -203,23 +197,18 @@ pub type ReleasePairBindingIfCurrentFn = Arc<dyn Fn(&str, u64) -> bool + Send + 
 /// - `post_result`        : Measure Thread が更新する POST 側計測結果
 /// - `delta_result`       : この IO Thread が更新する Δ結果
 /// - `preset_available`   : 1 秒ごとに producer-owned `preset/current.json` だけを確認
-/// - `paired_pre_target`  : trigger_keep が選定した PRE instance_id（v1.2 (a)
-///   cross-instance pair 復元キー）。Watch 中は None、Keep 成功直後に Some、Stop で None
+/// - `paired_pre_target`  : ペア選択 が選定した PRE instance_id（v1.2 (a)
+///   cross-instance pair 復元キー）。Watch 中は None、Record 成功直後に Some、Stop で None
 /// - `shutdown`           : `true` になったらループ終了
 /// - `pair_label`         : POST GUI 表示用 pair ラベル（B-023 段階 4）。
 ///   PRE 側 ack 後の `paired_pre_name` を 1 秒 throttle で読出 → 形式
 ///   `pair: <name>` または `pair: <UUID8>` （[`format_pair_label`]）で書込。
 ///   `record_sm.is_recording()` でガードし Stop 直後の復活を防ぐ。
-/// - `daw_session_id`     : cross-process 防壁。Step 10 all_keep sub-tick で
+/// - `daw_session_id`     : cross-process 防壁。All Stop で
 ///   `broadcast.daw_session_id` 比較に使用。
 /// - `pair_pre_name`      : POST GUI で編集された pair PRE Name の `Arc<RwLock<String>>`。
 ///   100ms tick で snapshot 取得 → `serialize_post_json{,_minimal}` の `pair_pre_name`
 ///   field に書込。
-/// - `trigger_pair_resolution`: B-027 段階 3-B α-7-4-D / Step 11 / closure 経由案。
-///   呼出側 (hypha_post::lib.rs) で `Arc::clone` 9 件 + `editor::trigger_keep_internal`
-///   ラップで構築した closure を受領。引数は `(originator_iid, started_at)`。
-///   sub-tick で broadcast 新規検出時のみ発火 (toast=None / now=0.0)。crate 構造制約
-///   (kirin_measure → hypha_post 逆依存不可) 回避と `trigger_keep_internal` シグネチャ
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_io_thread_post(
     instance_id: Arc<RwLock<String>>,
@@ -230,7 +219,7 @@ pub fn spawn_io_thread_post(
     record_sm: Arc<RecordStateMachine>,
     post_result: Arc<Mutex<MeasureResult>>,
     delta_result: Arc<Mutex<DeltaResult>>,
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<crate::SignalStateWord>,
     is_playing: Arc<AtomicBool>,
     preset_available: Arc<AtomicBool>,
     _license: impl Into<crate::LiveLicense>,
@@ -239,8 +228,7 @@ pub fn spawn_io_thread_post(
     pair_label: Arc<Mutex<String>>,
     daw_session_id: Arc<RwLock<String>>,
     pair_pre_name: Arc<RwLock<String>>,
-    trigger_pair_resolution: TriggerPairResolutionFn,
-    // α-7' All Stop: Stop broadcast 受信時 closure (Keep と完全対称)。
+    // All Stop receiver.
     trigger_stop_resolution: TriggerStopResolutionFn,
     pair_binding_generation: PairBindingGenerationFn,
     release_pair_binding_if_current: ReleasePairBindingIfCurrentFn,
@@ -270,17 +258,16 @@ pub fn spawn_io_thread_post(
     // Engine-lifetime exact-pair owner. Unlike the Watch lease below, this Arc is created outside
     // the watchdog restart closure and remains locked while IO worker generations are replaced.
     pair_owner: Arc<crate::PairOwnershipLease>,
-    // B-108: display と keep/Arm が共有する単一ラッチ。io_thread が毎 tick 維持し、shell 側の
-    // keep/keep_all/broadcast 受信が `resolve_arm_target` で読む（egui/JUCE 両殻が同実体を渡す）。
+    // B-108: display と Record が共有する単一ラッチ。io_thread が毎 tick 維持し、shell 側の
+    // 選択した PRE を表示と共有する（egui/JUCE 両殻が同実体を渡す）。
     latched_pre: Arc<Mutex<Option<LatchedPre>>>,
-    // JUCE measurement shell supplies the optional on-demand Spectrum coordinator. The legacy
-    // egui shell passes None so its pair/IO behavior remains unchanged.
+    // JUCE shells supply these; the legacy egui shell passes None and keeps its pair/IO behavior.
     spectrum: Option<Arc<crate::SpectrumCoordinator>>,
-    // JUCE Observatory exact TIME join. Legacy shells pass None.
     meter_history: Option<Arc<crate::MeterDeltaHistoryExchange>>,
+    watch_display: Option<Arc<crate::watch_link::LocalWatchDisplay>>,
     comparison_audition_active: Arc<AtomicBool>,
 ) -> JoinHandle<()> {
-    thread::spawn(move || {
+    crate::engine::denormal_flush::host_first::spawn(move || {
         let daw_session_id_arc = daw_session_id;
         let mut observation = PostObservation::new(
             PostObservationRuntime {
@@ -294,6 +281,7 @@ pub fn spawn_io_thread_post(
                 signal_state: Arc::clone(&signal_state),
                 is_playing,
                 comparison_audition_active,
+                watch_display,
             },
             PostPairObservationDeps {
                 paired_pre_target: Arc::clone(&paired_pre_target),
@@ -369,7 +357,6 @@ pub fn spawn_io_thread_post(
                 Instant::now(),
                 &record_sm,
                 &signal_state,
-                recording.is_some(),
                 &pair_release_notice,
                 &paired_pre_target,
                 project_hash_ref,
@@ -387,11 +374,11 @@ pub fn spawn_io_thread_post(
                 &record_ingress,
                 &latched_pre,
                 &daw_session_id_arc,
-                &trigger_pair_resolution,
                 &trigger_stop_resolution,
             );
 
-            thread::sleep(cadence::remaining(cycle_started, Instant::now()));
+            observation
+                .wait_with_watch(cadence::remaining(cycle_started, Instant::now()), &shutdown);
         }
 
         // The restartable worker does not release the engine-owned exact claim. It only closes its
@@ -428,10 +415,6 @@ mod self_check_release_gate_tests;
 #[cfg(test)]
 #[path = "io_thread_post_self_check_service_tests.rs"]
 mod self_check_service_tests;
-
-#[cfg(test)]
-#[path = "io_thread_post_stop_keep_barrier_tests.rs"]
-mod b222_all_stop_keep_barrier_tests;
 
 #[cfg(test)]
 #[path = "io_thread_post_broadcast_tests.rs"]

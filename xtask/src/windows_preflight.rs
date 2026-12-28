@@ -1,5 +1,8 @@
 use crate::windows_vst3_layout;
 use anyhow::{bail, Result};
+#[path = "windows_preflight/apple_au.rs"]
+mod apple_au;
+use apple_au::verify_apple_au_resource_usage;
 
 /// Pre-build installer source check and previous-release upgrade verification.
 pub(crate) const INSTALLER_UPGRADE_STEPS: [&str; 3] = [
@@ -130,11 +133,7 @@ fn verify_cmake_platform_split(cmake: &str) -> Result<()> {
         "target_compile_options(${TARGET} PUBLIC\n        ${KIRIN_FORCE_INCLUDE_ARGS}\n        ${KIRIN_SOURCE_ENCODING_ARGS})",
         "compile options must consume the platform forced-include and source-encoding variables",
     )?;
-    require(
-        cmake,
-        "if(APPLE)\n        hypha_au_resource_usage(${TARGET})",
-        "AU resourceUsage post-build step must be APPLE-only",
-    )?;
+    verify_apple_au_resource_usage(cmake)?;
     require(
         cmake,
         "include(cmake/UpdateChecking.cmake)",

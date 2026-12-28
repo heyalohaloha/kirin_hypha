@@ -1,4 +1,4 @@
-//! Immutable producer limits shared by every Keep entry point.
+//! Immutable producer limits shared by every Record entry point.
 //!
 //! Pair count and readiness timeout are control-plane facts only. Audio retention must never be
 //! derived from this wall-clock timeout: offline render advances audio time independently.

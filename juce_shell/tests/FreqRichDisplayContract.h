@@ -1,4 +1,14 @@
 #pragma once
+#include "../src/HyphaSpectrumUiContract.h"
+
+static_assert (hypha::ui_contract::showLockedBandTrust (false, false, false, true, 1000, 20, 20'000));
+static_assert (! hypha::ui_contract::showLockedBandTrust (true, false, false, true, 1000, 20, 20'000));
+static_assert (! hypha::ui_contract::showLockedBandTrust (false, false, false, false, 1000, 20, 20'000));
+static_assert (! hypha::ui_contract::showLockedBandTrust (false, true, false, true, 1000, 20, 20'000));
+static_assert (! hypha::ui_contract::showLockedBandTrust (false, false, true, true, 1000, 20, 20'000));
+static_assert (! hypha::ui_contract::showLockedBandTrust (false, false, false, true, 1000, 0, 20'000));
+static_assert (! hypha::ui_contract::showLockedBandTrust (false, false, false, true, 21000, 20, 20'000));
+
 #include "SpectrumPerformanceFixture.h"
 #include "../src/HyphaSpectrumComponent.h"
 #include "../src/HyphaSpectrumPeakFall.h"

@@ -1,0 +1,3 @@
+test	original_setup	original_body	original_cleanup	path_budget	decision
+kirin_reference_metric_source_scan	625 Failed SNAPSHOT_CHANGED_DURING_READ 2.97s	482 Not Run	626 Failed SNAPSHOT_CHANGED_DURING_READ 0.84s	setup and cleanup passed	retain real-storage guard; body only under proven process write barrier
+kirin_reference_listen_product	625 Failed SNAPSHOT_CHANGED_DURING_READ 2.41s	66 Not Run	626 Failed SNAPSHOT_CHANGED_DURING_READ 0.92s	setup and cleanup passed	retain real-storage guard; body only under proven process write barrier

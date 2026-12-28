@@ -42,6 +42,19 @@ test('light A4 rejects CI-only evidence and wrong host run identity',t=> {
   f.row.evidence=[{kind:'attachment',...fileFact(path.join(f.root,'host0.json'))}];
   assert.throws(f.run,/one actual DAW run/);
 });
+test('same version and host are insufficient after a new release-candidate commit',t=> {
+  const f=fixture(t);
+  assert.ok(f.run().length > 0);
+  const before={...f.runs[1].candidate, commit:'d'.repeat(40)};
+  // The old raw producer could still have the same public version, file/host
+  // names, and measurements. A renamed receipt and a new hash do not make it current.
+  f.runs[1].candidate=before;
+  f.row.evidence=f.runs.map(f.ref);
+  assert.throws(f.run,/Light|host observation/);
+  f.runs[1].candidate=f.state.candidate;
+  f.row.evidence=f.runs.map(f.ref);
+  assert.ok(f.run().length > 0);
+});
 test('light A4 rejects pending, observation tampering and reused format proofs',t=> {
   const f=fixture(t); f.row.result='PENDING'; assert.throws(f.run,/not PASS|verified planned A4/); f.row.result='PASS';
   fs.appendFileSync(path.join(f.root,'host1.json'),' '); assert.throws(f.run,/observation hash/);

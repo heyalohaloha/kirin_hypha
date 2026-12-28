@@ -34,6 +34,7 @@ enum Endpoint {
     Post {
         instance_id: String,
         target: Option<SpectrumTarget>,
+        bound_revision: u64,
         owner_name: String,
     },
 }
@@ -98,11 +99,13 @@ impl SpectrumExchangeWorker {
         &self,
         instance_id: &str,
         target: Option<SpectrumTarget>,
+        bound_revision: u64,
         owner_name: &str,
     ) {
         self.update_endpoint(Endpoint::Post {
             instance_id: instance_id.to_string(),
             target,
+            bound_revision,
             owner_name: owner_name.to_string(),
         });
     }
@@ -237,24 +240,45 @@ impl SpectrumExchangeWorker {
 }
 
 impl SpectrumCoordinator {
-    /// Existing POST IO thread: publish the current exact endpoint, then leave active exchange to
-    /// the isolated Spectrum worker. The first tick is synchronous so startup failure stays
-    /// factual and the optional worker is never created for an unpaired/hidden POST.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn service_post_endpoint(
         self: &Arc<Self>,
         post_instance_id: &str,
         target: Option<SpectrumTarget>,
         owner_name: &str,
     ) {
-        self.exchange_worker
-            .update_post(post_instance_id, target.clone(), owner_name);
+        let bound_revision = self.pair_authority_revision.load(Ordering::Acquire);
+        self.service_bound_post_endpoint(post_instance_id, target, bound_revision, owner_name);
+    }
+
+    /// Existing POST IO thread: publish the current exact endpoint, then leave active exchange to
+    /// the isolated Spectrum worker. The first tick is synchronous so startup failure stays
+    /// factual and the optional worker is never created for an unpaired/hidden POST.
+    pub(crate) fn service_bound_post_endpoint(
+        self: &Arc<Self>,
+        post_instance_id: &str,
+        target: Option<SpectrumTarget>,
+        bound_revision: u64,
+        owner_name: &str,
+    ) {
+        self.exchange_worker.update_post(
+            post_instance_id,
+            target.clone(),
+            bound_revision,
+            owner_name,
+        );
         if self.exchange_worker.is_started() {
             if !self.post_visible() || target.is_none() {
                 self.exchange_worker.reset_supervisor();
                 return;
             }
             if self.exchange_worker.needs_supervisor_tick() {
-                let _ = self.post_tick_for_owner(post_instance_id, target, owner_name);
+                let _ = self.post_tick_for_bound_owner(
+                    post_instance_id,
+                    target,
+                    bound_revision,
+                    owner_name,
+                );
                 self.exchange_worker.observe_supervisor_progress();
                 self.exchange_worker.notify();
             }
@@ -266,7 +290,7 @@ impl SpectrumCoordinator {
             .state
             .requested_tick
             .load(Ordering::Acquire);
-        if self.post_tick_for_owner(post_instance_id, target, owner_name) {
+        if self.post_tick_for_bound_owner(post_instance_id, target, bound_revision, owner_name) {
             let _ = self.exchange_worker.ensure_started(self);
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -367,8 +391,14 @@ fn run_worker(state: Arc<WorkerState>, coordinator: Weak<SpectrumCoordinator>) {
                 Endpoint::Post {
                     instance_id,
                     target,
+                    bound_revision,
                     owner_name,
-                } => coordinator.post_tick_for_owner(&instance_id, target, &owner_name),
+                } => coordinator.post_tick_for_bound_owner(
+                    &instance_id,
+                    target,
+                    bound_revision,
+                    &owner_name,
+                ),
             }
         };
         #[cfg(any(test, feature = "test-support"))]
@@ -405,6 +435,8 @@ mod tests {
 
     #[test]
     fn supervisor_rescues_before_the_request_lease_can_expire() {
+        assert_eq!(SUPERVISOR_STALL_SERVICE_TICKS, 8);
+        assert_eq!(crate::spectrum_exchange::REQUEST_LEASE_MS, 1_500);
         let worker = SpectrumExchangeWorker::new();
         for _ in 1..SUPERVISOR_STALL_SERVICE_TICKS {
             assert!(!worker.needs_supervisor_tick());

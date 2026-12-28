@@ -44,18 +44,42 @@ fn block_loudness(meter: &mut EbuR128, samples: &[f32]) -> Option<f64> {
         .filter(|value| value.is_finite() && *value > ACTIVE_FLOOR_LUFS)
 }
 
+// Do not certify a stereo cue's ceiling using only the quieter channel.
+fn complete_peak(channels: usize, mut get: impl FnMut(usize) -> Option<f64>) -> Option<f64> {
+    if channels == 0 {
+        return None;
+    }
+    let mut peak = 0.0_f64;
+    for index in 0..channels {
+        let value = get(index).filter(|v| v.is_finite() && *v >= 0.0)?;
+        peak = peak.max(value);
+    }
+    Some(peak)
+}
+
 fn cue_true_peak(samples: &[f32], sample_rate: u32, channels: usize) -> Option<i64> {
+    if !crate::engine::metric_rate_supported(sample_rate, crate::engine::RateMetric::TruePeak) {
+        return None;
+    }
     let mut meter = EbuR128::new(channels as u32, sample_rate, Mode::TRUE_PEAK).ok()?;
+    // Peak だけを読むので、ラウドネス用の低域通過は要らない。
+    meter.drop_loudness_lowpass();
     meter.add_frames_f32(samples).ok()?;
-    let linear = (0..channels as u32)
-        .filter_map(|channel| meter.true_peak(channel).ok())
-        .filter(|value| value.is_finite())
-        .fold(None::<f64>, |current, value| {
-            Some(current.map_or(value, |previous| previous.max(value)))
-        })?;
+    let linear = complete_peak(channels, |channel| meter.true_peak(channel as u32).ok())?;
     (linear > 0.0)
         .then(|| 20.0 * linear.log10())
         .and_then(checked_level_milli)
+}
+
+/// 区切りの終わりが file の曲の終わりと同じ時の True Peak：曲の後の無音を補間の長さだけ
+/// 足して、最後の sample の後ろの山も数える。曲の途中で切った区切りには使わない。
+pub fn file_end_true_peak(samples: &[f32], sample_rate: u32, channels: usize) -> Option<i64> {
+    if !matches!(channels, 1 | 2) || samples.is_empty() || !samples.len().is_multiple_of(channels) {
+        return None;
+    }
+    let mut ended = samples.to_vec();
+    ended.resize(samples.len() + 32 * channels, 0.0);
+    cue_true_peak(&ended, sample_rate, channels)
 }
 
 fn checked_gain_delta_milli(value: f64) -> Option<i64> {
@@ -81,6 +105,9 @@ pub fn analyze_track_event_gain(
     sample_rate: u32,
     channels: usize,
 ) -> Result<TrackEventGainFacts, &'static str> {
+    if !crate::engine::metric_rate_supported(sample_rate, crate::engine::RateMetric::Psr) {
+        return Err("sample_rate_unsupported");
+    }
     if !(MINIMUM_SAMPLE_RATE..=MAXIMUM_SAMPLE_RATE).contains(&sample_rate)
         || !matches!(channels, 1 | 2)
         || post.len() != pre.len()
@@ -159,6 +186,9 @@ pub fn analyze_reference_gain(
     sample_rate: u32,
     channels: usize,
 ) -> Result<ReferenceGainFacts, &'static str> {
+    if !crate::engine::metric_rate_supported(sample_rate, crate::engine::RateMetric::Psr) {
+        return Err("sample_rate_unsupported");
+    }
     if !(MINIMUM_SAMPLE_RATE..=MAXIMUM_SAMPLE_RATE).contains(&sample_rate)
         || !matches!(channels, 1 | 2)
         || a.len() != b.len()
@@ -230,6 +260,13 @@ pub fn analyze_reference_gain(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cue_peak_needs_both_sides_and_allows_one_silent_channel() {
+        assert_eq!(complete_peak(2, |i| [Some(0.3), Some(0.)][i]), Some(0.3));
+        assert_eq!(complete_peak(2, |i| [Some(0.3), None][i]), None);
+        assert_eq!(complete_peak(2, |i| [Some(0.3), Some(f64::NAN)][i]), None);
+        assert_eq!(complete_peak(2, |i| [Some(0.3), Some(0.9)][i]), Some(0.9));
+    }
     #[test]
     fn reused_block_storage_keeps_cold_filter_results_exact() {
         for rate in [8000, 44100, 48000, 192000] {

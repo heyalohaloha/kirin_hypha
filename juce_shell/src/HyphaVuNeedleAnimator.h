@@ -1,6 +1,7 @@
 #pragma once
 
 #include "HyphaVuNeedleMotion.h"
+#include "HyphaVuFrameCadence.h"
 #include "live_compare/CallbackWallClock.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
@@ -11,7 +12,7 @@
 namespace hypha::hybrid_vu
 {
 // Owned by the view and accessed only on the message thread.
-class NeedleAnimator : private juce::AsyncUpdater, private juce::ComponentListener
+class NeedleAnimator : private juce::AsyncUpdater, private juce::ComponentListener, private juce::Timer
 {
 public:
     // `refreshIn` runs at the start of every frame while showing, so the owner can pull the
@@ -26,9 +27,12 @@ public:
     {
         if (visible == static_cast<bool> (attachment)) return;
         motion.setVisible (visible);
-        if (! visible) { attachment.reset(); clearAncestors(); return; }
+        if (! visible) { stopTimer(); attachment.reset(); clearAncestors(); return; }
         refreshHierarchy();
         lastTime = juce::Time::getMillisecondCounterHiRes();
+        cadence.reset (lastTime);
+        reveal.reset (live_compare::callbackWallNanos());
+        startTimer (VuFrameCadence::probeMs); // no fallback refresh while VBlank is arriving
         attachment = std::make_unique<juce::VBlankAttachment> (&owner, [this] { onFrame(); });
     }
 
@@ -51,7 +55,11 @@ public:
     }
 
     void snap (int channel, double target) noexcept { motion.snap (channel, target); }
-    void accept (const LiveReading& reading) noexcept { motion.accept (reading, live_compare::callbackWallNanos()); }
+    void accept (const LiveReading& reading) noexcept
+    {
+        if (attachment && validLiveReading (reading) && reveal.accepts (reading.wallNanos, reading.coherent, reading.feeding))
+            motion.accept (reading, live_compare::callbackWallNanos());
+    }
     double position (int channel) const noexcept { return motion.position (channel); }
     void tickForTest (double dt) { dispatch (dt); }
 
@@ -70,9 +78,16 @@ private:
     {
         if (! owner.isShowing()) setVisible (false);
     }
+    void timerCallback() override
+    {
+        if (! owner.isShowing()) { setVisible (false); return; }
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (cadence.needsFallback (now)) onFrame();
+    }
     void onFrame()
     {
         if (! owner.isShowing()) { triggerAsyncUpdate(); return; }
+        cadence.displayed (juce::Time::getMillisecondCounterHiRes());
         if (refresh) refresh();
         if (! motion.active()) return;
         const auto now = juce::Time::getMillisecondCounterHiRes();
@@ -88,6 +103,8 @@ private:
     juce::Component& owner;
     std::function<void()> repaint, refresh;
     NeedleMotionPair motion;
+    VuFrameCadence cadence;
+    VuRevealReading reveal;
     double lastTime = 0.0;
     std::unique_ptr<juce::VBlankAttachment> attachment;
     std::vector<juce::Component::SafePointer<juce::Component>> ancestors;

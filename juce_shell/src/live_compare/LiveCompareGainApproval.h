@@ -6,6 +6,17 @@
 namespace hypha::live_compare
 {
 #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
+// Returns true to make this apply lose the format try-lock (message thread).
+inline bool (*loseLiveMatchFormatLockForTest)() = nullptr;
+#endif
+inline bool liveMatchFormatLockLost()
+{
+   #ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
+    if (loseLiveMatchFormatLockForTest) return loseLiveMatchFormatLockForTest();
+   #endif
+    return false;
+}
+#ifdef KIRIN_HYPHA_TEST_WALL_CLOCK
 // A MATCH plan passed every check and the commit lock is not taken yet.
 inline void (*beforeLiveMatchCommitLockForTest)() = nullptr;
 #endif

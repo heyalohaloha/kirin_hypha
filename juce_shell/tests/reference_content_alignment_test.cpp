@@ -171,7 +171,42 @@ void testReferenceContentAlignment (const juce::File& sandbox)
     require (!blind.render (live, 0, false, &pages, 0), "missing clock never produces Reference audio");
     require (std::memcmp (live.getReadPointer (0), &expectedLive, sizeof (float)) == 0, "failed clock leaves A bit identical");
     blind.end();
-    require (blind.renderInvalidatedA (live, true) && blind.completeNormalReturn(), "explicit normal return must be confirmed");
+    require (! blind.renderInvalidatedA (live, false, false) && ! blind.completeNormalReturn(),
+             "offline or bypass cannot confirm Blind END");
+    require (blind.renderInvalidatedA (live, true, false) && blind.completeNormalReturn()
+        && std::memcmp (live.getReadPointer (0), &expectedLive, sizeof (float)) == 0,
+        "explicit END must pass the original A even without a timeline");
+
+    // A stopped host may leave its last playing flag set and send no more calls.
+    using namespace std::chrono_literals;
+    ref::RuntimeV2Blind stalled;
+    require (stalled.prepareWholeSong (a, source, match), "prepare stalled Blind");
+    std::atomic<std::uint64_t> heartbeat { 91 };
+    const ref::RuntimeV2Blind::ReturnClock::time_point origin {};
+    pages.request (beyondProbe); pages.service();
+    for (std::uint64_t token : { 11u, 12u, 13u })
+    {
+        const auto start = origin + std::chrono::seconds (10 * token);
+        require (stalled.startSession (false, token, token)
+            && stalled.render (live, a.startSample, true, &pages, beyondProbe), "hear Blind before stopping");
+        stalled.serviceStoppedReturn (false, heartbeat, start);
+        require (!stalled.completeNormalReturn(), "no return without END");
+        stalled.end();
+        stalled.serviceStoppedReturn (true, heartbeat, start);
+        require (!stalled.completeNormalReturn(), "a different trial cannot inherit an elapsed deadline");
+        if (token != 13)
+        {
+            ++heartbeat;
+            stalled.serviceStoppedReturn (true, heartbeat, start + 2s);
+            stalled.serviceStoppedReturn (true, heartbeat, start + 3999ms);
+            require (!stalled.completeNormalReturn(), "a callback restarts the quiet interval");
+            stalled.serviceStoppedReturn (true, heartbeat, start + 4s);
+        }
+        else stalled.serviceStoppedReturn (false, heartbeat, start);
+        ref::ReferenceSessionRetirement retired;
+        require (stalled.retirableOutputGateToken() == token && stalled.completeNormalReturn (retired)
+            && retired.outputGateToken == token, "only the ended Blind releases its gate");
+    }
     pages.close();
     auto silence = a;
     std::fill (silence.interleaved.begin(), silence.interleaved.end(), 0.0f);

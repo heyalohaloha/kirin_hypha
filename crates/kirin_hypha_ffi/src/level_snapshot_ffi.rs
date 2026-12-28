@@ -99,17 +99,18 @@ pub unsafe extern "C" fn kirin_hypha_poll_level_snapshot(
         let mut chain_points = Vec::new();
         let mut chain_updated = false;
         if chain_capacity > 0 {
+            let chain_version = if chain_capacity == 1 {
+                KIRIN_CHAIN_VERSION_LATEST
+            } else {
+                KIRIN_CHAIN_VERSION
+            };
             let Some(role) = engine.write_role.try_lock().ok().map(|role| *role) else {
                 return false;
             };
             if role != Some(PluginDataRole::Post) {
                 if known_chain_revision != UNCONFIGURED_ROLE_REVISION {
                     chain_snapshot = KirinChainSnapshot {
-                        version: if chain_capacity == 1 {
-                            KIRIN_CHAIN_VERSION_LATEST
-                        } else {
-                            KIRIN_CHAIN_VERSION
-                        },
+                        version: chain_version,
                         revision: UNCONFIGURED_ROLE_REVISION,
                         ..Default::default()
                     };
@@ -121,7 +122,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_level_snapshot(
                 if audition_active {
                     if known_chain_revision != u64::MAX {
                         chain_snapshot = KirinChainSnapshot {
-                            version: KIRIN_CHAIN_VERSION,
+                            version: chain_version,
                             revision: u64::MAX,
                             status: KIRIN_CHAIN_SUPPRESSED,
                             ..Default::default()
@@ -148,11 +149,7 @@ pub unsafe extern "C" fn kirin_hypha_poll_level_snapshot(
                             revision: joined.revision,
                             binding: joined.binding,
                             post_observed: joined.post_observed,
-                            version: if chain_capacity == 1 {
-                                KIRIN_CHAIN_VERSION_LATEST
-                            } else {
-                                KIRIN_CHAIN_VERSION
-                            },
+                            version: chain_version,
                             sample_rate: joined.sample_rate,
                             count: joined.points.len() as u32,
                             status: joined.status as u8,

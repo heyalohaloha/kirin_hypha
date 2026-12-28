@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "ReadmeMediaReview.h"
 #include "EditorReachabilityCheck.h"
@@ -36,7 +37,8 @@ inline void verifyReferenceReachability()
             for (const auto& size : walk)
             {
                 const auto width = size.first, height = size.second;
-                observatory::View shell (observatory::Role::post);
+                const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+                auto& shell = *shellHeap;
                 shell.setSize (width, height);
                 shell.setDomain (observatory::Domain::reference);
                 shell.setExternalAnalysisBodyActive (true);

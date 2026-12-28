@@ -48,3 +48,19 @@ impl TestClock {
         self.unix_origin + self.millis.load(Ordering::Acquire) as i64
     }
 }
+
+pub(super) fn first_pair_spectrum_gap_status(
+    started: Instant,
+    now: Instant,
+    clock_seen_for_pair: bool,
+    known_mismatch: bool,
+    gap: SpectrumViewStatus,
+) -> SpectrumViewStatus {
+    if known_mismatch {
+        SpectrumViewStatus::Unavailable
+    } else if !clock_seen_for_pair && now.saturating_duration_since(started) < WARMUP_LIMIT {
+        SpectrumViewStatus::WarmingUp
+    } else {
+        gap
+    }
+}

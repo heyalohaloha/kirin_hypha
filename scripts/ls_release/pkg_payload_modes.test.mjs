@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { containerDirectories, normalizeContainerDirectories, verifyContainerDirectories } from './pkg_payload_modes.mjs';
+import { containerDirectories, normalizeContainerDirectories, verifyContainerDirectories, verifyArchivedBundleDestinations } from './pkg_payload_modes.mjs';
 
 test('PKG container directories become 755 under an owner-only umask; bundle contents stay untouched', {
   skip: process.platform === 'win32',
@@ -30,4 +30,29 @@ test('PKG container directories become 755 under an owner-only umask; bundle con
     assert.throws(() => verifyContainerDirectories(payload, [legal, bundle]), /not 755/, mode.toString(8));
   }
   assert.throws(() => containerDirectories(payload, ['../outside']), /outside/);
+});
+
+test('expanded PRE/POST roles must both occupy their one manifest destination', () => {
+  // No installer, signatures, disk or fake bundles: the already enumerated paths are the input.
+  const root = path.resolve('disposable-pkg', 'payload');
+  const relative = [
+    'Library/Audio/Plug-Ins/Components/Kirin Hypha PRE.component',
+    'Library/Audio/Plug-Ins/Components/Kirin Hypha POST.component',
+    'Library/Audio/Plug-Ins/VST3/PRE Kirin Hypha.vst3',
+    'Library/Audio/Plug-Ins/VST3/POST Kirin Hypha.vst3',
+    'Library/Application Support/Avid/Audio/Plug-Ins/Kirin Hypha PRE.aaxplugin',
+    'Library/Application Support/Avid/Audio/Plug-Ins/Kirin Hypha POST.aaxplugin',
+  ];
+  const bundles = relative.map(install_relative => ({ install_relative }));
+  const paths = relative.map(relative => path.join(root, relative));
+  const index = new Map(paths.map(expected => [path.basename(expected), [expected]]));
+  assert.deepEqual(verifyArchivedBundleDestinations(root, bundles, index), paths);
+  assert.deepEqual(verifyArchivedBundleDestinations(root, bundles.slice(0, 4), index), paths.slice(0, 4));
+  const pre = path.basename(paths[4]);
+  const differentPayload = path.join(root, 'Different plug-in directory', pre);
+  for (const candidates of [[], [differentPayload], [paths[4], differentPayload]]) {
+    const wrong = new Map(index);
+    wrong.set(pre, candidates);
+    assert.throws(() => verifyArchivedBundleDestinations(root, bundles, wrong), /exactly one bundle/);
+  }
 });

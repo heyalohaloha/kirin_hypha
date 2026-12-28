@@ -1,7 +1,8 @@
+import {readSplitSource} from './h830/read_split_source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-const source = name => fs.readFileSync(new URL(`../juce_shell/src/${name}`, import.meta.url), 'utf8');
+const source = name => readSplitSource(new URL(`../juce_shell/src/${name}`, import.meta.url), 'utf8');
 
 test('Reference zero service belongs to POST processor lifetime, not its editor', () => {
   const constructor = source('PluginProcessor.cpp');
@@ -23,18 +24,19 @@ test('Reference zero service belongs to POST processor lifetime, not its editor'
   assert.match(lifecycle, /setReferenceMetricObservationEnabled \(false\)/);
   const service = source('PluginProcessorDisplayState.cpp');
   assert.match(service, /metricChainDemand\.local \(enabled\)/);
-  assert.match(service, /metricChainDemand\.local\(\) \|\| metricChainDemand\.requested/);
-  assert.match(service, /if \(!ownership\) return/);
-  assert.match(service, /setMetricOwnershipLease \(ownership\)/);
-  assert.match(service, /shareMetricZero \(scope, hypha::metric_needle::referenceZero/);
+  assert.match(service, /const bool localDemand = metricChainDemand\.local\(\);\s*if\(localDemand\) metricChainDemand\.clearDeferredRequest\(\);\s*const bool wanted = localDemand \|\| metricChainDemand\.deferredRequested\(scope,rate,channels\)/);
+  assert.match(service, /setMetricOwnershipLease \(wanted \? ownership : nullptr\);\s*controller->setMetricObservationEnabled \(wanted && ownership != nullptr\);/);
+  assert.match(service, /if \(!ownership\) \{ serviceReferenceLu \(nullptr\); return; \}[\s\S]*shareMetricZero \(scope, hypha::metric_needle::referenceZero \(runtime,/);
 });
 
 test('PRE requests the shared worker without constructing a second native scan', () => {
   const demand = source('HyphaMetricChainDemand.h');
   assert.match(demand, /vu_calibration::writeAtomicText/);
-  assert.match(demand, /now - written < 1500/);
-  assert.match(demand, /fields\[0\] != juce::String \(rate\)/);
-  assert.match(demand, /fields\[1\] != juce::String \(channels\)/);
+  const peer=source('HyphaMetricDemandReader.h');
+  assert.match(peer, /now-written<1500/);
+  assert.match(peer, /fields\[0\]!=juce::String\(k.rate\)/);
+  assert.match(peer, /fields\[1\]!=juce::String\(k.channels\)/);
+  assert.match(demand,/requestReader.wanted\(\{scope,rate,channels\},now\)/);
   assert.doesNotMatch(demand, /kirin_reference_metrics_create|scanPreparedSource|metrics::Runtime/);
   const owner = source('HyphaMetricChainOwner.h') + source('HyphaMetricChainOwner.cpp');
   assert.match(owner, /LOCK_EX \| LOCK_NB/);
@@ -46,34 +48,31 @@ test('PRE requests the shared worker without constructing a second native scan',
 });
 
 
-test('only a selected and demanded POST may hold or publish a chain lease', () => {
+test('POST revokes stale values and grants the metric worker a lease only on selected demand', () => {
   const service = source('PluginProcessorDisplayState.cpp');
-  const branch = service.slice(service.indexOf('void KirinHyphaProcessorBase::serviceReferenceMetrics()'));
-  assert.ok(branch.indexOf('if (!controller)') < branch.indexOf('const auto ownership ='));
-  assert.match(branch, /selection.libraryReceived && hypha::lu_needle::zeroRole \(selection\) != nullptr/);
-  assert.match(branch, /if \(!selected \|\| !wanted\)/);
-  const revoke = branch.indexOf('setMetricOwnershipLease ({})');
-  const release = branch.indexOf('selectionOwnership (scope, selected, wanted)');
-  assert.ok(revoke >= 0 && revoke < release, 'revoke controller before releasing processor owner');
-  assert.ok(branch.indexOf('if (!ownership) return') < branch.indexOf('shareMetricZero'));
+  const branch = service.split('void KirinHyphaProcessorBase::serviceReferenceMetrics()')[1].split('\n}')[0];
+  assert.match(branch, /if \(!metricChainDemand\.currentOwnership \(scope\)\) return;[\s\S]*referenceZero \(\{\}, false, sampleRate, channels, i\), true\);/);
+  assert.match(branch, /if \(!controller\)\s*\{\s*metricChainDemand\.clearDeferredRequest\(\);\s*shareLuZero \(\{\}, true\);\s*retirePublishedMetricZeros\(\);[^}]*return;/);
+  assert.match(branch, /selected = permitted && selection\.libraryReceived && hypha::lu_needle::zeroRole \(selection\) != nullptr;/);
+  const unselected = branch.split('if (!selected)')[1].split('const bool wanted')[0];
+  assert.match(unselected, /setMetricObservationEnabled \(false\);\s*controller->setMetricOwnershipLease \(\{\}\);\s*retirePublishedMetricZeros\(\);[\s\S]*if \(lease\)\s*\{\s*shareLuZero [\s\S]*deferredSelectionOwnership \(scope, false, false\);[\s\S]*return;/);
+  assert.match(branch, /deferredSelectionOwnership \(scope, selected, true\);\s*controller->setMetricOwnershipLease \(wanted \? ownership : nullptr\);[\s\S]*if \(!ownership\) \{[^}]*return; \}[\s\S]*if \(scope != hybridVuCalibrationScope\(\)\) \{[^}]*return; \}[\s\S]*if \(!wanted\) return;[\s\S]*shareMetricZero \(scope,[^\n]*referenceZero \(runtime,/);
 });
 
 
-test('legacy LU publication remains editor-driven, independent of metric demand', () => {
+test('POST processor shares LU even without demand for the metric worker', () => {
   const editor = source('PluginEditorLu.h');
-  const post = editor.slice(editor.indexOf('inline void refreshPost'), editor.indexOf('inline void refreshPre'));
-  assert.match(post, /processor\.shareLuZero \(facts\)/);
-  assert.ok(post.indexOf('processor.shareLuZero (facts)') < post.indexOf('setReferenceMetricObservationEnabled'));
-  const service = source('PluginProcessorDisplayState.cpp');
-  const metrics = service.slice(service.indexOf('void KirinHyphaProcessorBase::serviceReferenceMetrics()'),
-    service.indexOf('void KirinHyphaProcessorBase::shareMetricZero'));
-  assert.doesNotMatch(metrics, /shareLuZero/);
+  const post = editor.split('inline metric_needle::Frame refreshPost')[1].split('inline metric_needle::Frame refreshPre')[0];
+  assert.match(post, /view\.lu\(\)\.setFacts \(facts\);[\s\S]*processor\.setReferenceMetricObservationEnabled/);
+  assert.doesNotMatch(editor, /shareLuZero/);
+  const metrics = source('PluginProcessorDisplayState.cpp').split('void KirinHyphaProcessorBase::serviceReferenceMetrics()')[1].split('\n}')[0];
+  assert.match(metrics, /referenceFacts \(runtime, readable, hypha::lu_needle::Window::integrated\);\s*shareLuZero \(facts\);\s*serviceReferenceLu [^;]+;\s*if \(!wanted\) return;/);
 });
 
 
 test('lease publication waits for both worker runtimes to apply the current epoch', () => {
   const control = source('reference_audition/ReferenceRuntimeV2Controller.cpp');
-  assert.match(control, /metricOwnershipLease != lease\) metricOwnershipEpoch.changed\(\)/);
+  assert.match(control, /\(changed = !metricOwnershipManaged \|\| metricOwnershipLease != lease\)\) metricOwnershipEpoch.changed\(\)/);
   assert.match(control, /!metricOwnershipLease \|\| !metricOwnershipEpoch.current\(\)/);
   const worker = source('reference_audition/ReferenceRuntimeV2Lifecycle.cpp');
   assert.ok(worker.indexOf('metricOwnershipEpoch.ticket()') < worker.indexOf('metricRuntime->setPublisherLease'));
@@ -85,9 +84,9 @@ test('metric writer uses the retained lease scope rather than fetching a new sco
   const sourceText = source('PluginProcessorDisplayState.cpp');
   const writer = sourceText.slice(sourceText.indexOf('void KirinHyphaProcessorBase::shareMetricZero'),
     sourceText.indexOf('hypha::metric_needle::SharedReferenceZero KirinHyphaProcessorBase::sharedMetricZero'));
-  assert.match(writer, /metricSharedZero.publish \(scope, sequenced\)/);
+  assert.match(writer, /currentOwnership \(scope\);\s*if \(!ownership\) return;[\s\S]*sequenced\.generation = \+\+sharedMetricRevision;\s*metricSharedZero\.publish \(scope, sequenced, juce::Time::currentTimeMillis\(\), retiring, ownership\)/);
   assert.doesNotMatch(writer, /hybridVuCalibrationScope/);
   const demand = source('HyphaMetricChainDemand.h');
   assert.doesNotMatch(demand, /files.size\(\) > 64/);
-  assert.match(demand, /peerCursor\+\+ % count/);
+  assert.match(demand, /n<63 && \*peers!=juce::RangedDirectoryIterator\{\}/);
 });

@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "HyphaPresentationContext.h"
+#include "HyphaReferenceAppPickerGuide.h"
 
 // The REFERENCE page's guide (INV-S41). B, C and V can be heard only while the DAW plays and once
 // Kirin OS has delivered them; until then the page used to show greyed buttons and empty values
@@ -39,6 +40,7 @@ enum class SourceStep
     sourceChanged,
     sourceFormatChanged,
     sourceUnopenable,       // the source could not be opened or decoded
+    sourceReadBlocked,      // macOS does not let the DAW read the file (ReferenceReadPermission.h)
     sourceUnavailable,      // Kirin OS cannot make the source available
     retryingSource,         // the local source monitor retries without ending the selection
     cacheSpaceUnavailable,  // temporary storage cannot accommodate the verified audio copy
@@ -50,6 +52,14 @@ enum class SourceStep
     publicationInvalid,     // Kirin OS's Reference publication (Preset, Work, catalog) was not read
     pastSongEnd,            // FOLLOW A: A's position (with the offset) is past the end of the song
     beforeSongStart,        // FOLLOW A: A's position (with the offset) is before the start of the song
+    reattachChooseSource,   // matching media requires an explicit choice before V may resume
+    levelCalibrationUnavailable, // V found a location but could not calibrate it
+    sourceLevelUnavailable, // V cannot use an unmeasured source
+    openHyphaReference,     // selected source metadata is ready; audio reads wait for this view
+    sourceDecodeFailed,
+    sourceRateDiffers,
+    sourceEmpty,
+    sourceLengthUnsupported,
     attention,              // a reason Hypha has no message for: said with its code, never guessed
 };
 
@@ -59,6 +69,9 @@ struct Guide
     juce::String heading, detail;
     SourceStep reference = SourceStep::ready, version = SourceStep::ready, check = SourceStep::ready;
     bool playing = false, stoppedVersion = false;
+    bool suppressPreparationRows = false;
+    int missingSlot = 0;          // Kirin OS がファイルを確かめられない役（2＝C）。その段は「準備中」と言わない
+    bool analysisFailed = false;
 };
 
 // The source steps as the page states them, including B's existing editor step.
@@ -73,6 +86,7 @@ struct GuideFit
 {
     bool heading = true, detail = true, rows = true;
     int rowCount = 0;
+    bool footnote = false;
 };
 GuideFit paintGuide (juce::Graphics&, juce::Rectangle<int>, const Guide&, presentation::Context);
 }

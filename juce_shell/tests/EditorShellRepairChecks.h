@@ -19,7 +19,7 @@ void verifyEditorShellRepairs()
 {
     for (const auto role : { Processor::Role::Pre, Processor::Role::Post })
     {
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         juce::MemoryBlock saved; processor.getStateInformation (saved);
         std::thread host ([&] {
             processor.setStateInformation (saved.getData(), static_cast<int> (saved.getSize()));

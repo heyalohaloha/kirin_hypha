@@ -1,5 +1,6 @@
 #pragma once
 #include "LiveCompareClock.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -40,6 +41,36 @@ struct LoopContext
         const auto remainder = std::fmod (next - start, end - start);
         return remainder < 1.0e-10 || end - start - remainder < 1.0e-10 ? start : start + remainder;
     }
+};
+
+// A cycle range is the loop being played only while the position can wrap in it. Started after the
+// range (Logic and others play on from there) or not yet inside it, playback is linear. Once inside,
+// an earlier position is a host's way of naming a wrap (Studio Pro's tail) and stays the loop's.
+class CycleRangeGate
+{
+public:
+    LoopContext apply (LoopContext loop, bool playing) noexcept
+    {
+        if (! playing || ! loop.active) { entered = false; return loop; }
+        if (! loop.hasRange()) return loop;
+        // Another range is not the one that was entered; nor does a seek to before it stay inside. A wrap named
+        // before the start comes back by the whole range less one block, and playback goes on from there.
+        constexpr double margin = 1.0 / 4096.0; // quarter notes: a rounded report at either edge
+        const double range = loop.end - loop.start, second = loop.bpm / 60.0, back = last - loop.ppq;
+        if (! LoopContext::identical (loop.start, start) || ! LoopContext::identical (loop.end, end)) entered = false;
+        else if (loop.ppq < loop.start - margin
+                 && (loop.ppq < loop.start - std::min (range, second)
+                     || ! ((last < loop.start && back <= margin) || (back <= range + margin && back >= range - 0.2 * second))))
+            entered = false;
+        start = loop.start; end = loop.end; last = loop.ppq;
+        if (loop.ppq >= loop.end - (entered ? -margin : 1.0e-9)) { entered = false; loop.active = false; }
+        else if (loop.ppq >= loop.start) entered = true;
+        else if (! entered && loop.ppq < loop.start - margin) loop.active = false;
+        return loop;
+    }
+private:
+    bool entered = false;
+    double start = 0.0, end = 0.0, last = 0.0;
 };
 
 // How exactly a host's position report names an instant is a property of its clock profile.
@@ -99,11 +130,17 @@ inline bool loopPositionMatches (const LoopContext& from, std::int64_t project,
         return exactProjectLoopStep (from, project, frames, to, nextProject, rate, precision.ppqGrid);
     const double tolerance = from.beats (1, rate) + 1.0e-9;
     const double expected = from.advance (frames, rate);
-    if (std::abs (to.ppq - expected) > tolerance) return false;
+    // The end and the start of the range are one place. A lap of whole samples ends within one sample of the musical
+    // end, so a block that begins there is named on either side of it. Nowhere else is a whole range no distance.
+    const double first = std::min (to.ppq, expected), last = std::max (to.ppq, expected);
+    if (last - first > tolerance && (std::abs (first - from.start) > tolerance || std::abs (last - from.end) > tolerance))
+        return false;
     // This checks the sample *movement* against the musical movement. It does not turn a PPQ
     // boundary into a sample address. The actual read always uses the independently proven K.
     const double movement = (to.ppq - from.ppq) * (60.0 * rate / from.bpm);
-    return std::abs (static_cast<double> (nextProject - project) - movement) <= 1.01;
+    std::int64_t step = 0;
+    return checkedClockSubtract (nextProject, project, step)
+        && std::abs (static_cast<double> (step) - movement) <= 1.01;
 }
 
 // A project move with a continuous clock is a transport fact. A missing/changed clock,
@@ -148,10 +185,14 @@ public:
                 && block.clockBasis == static_cast<std::uint8_t> (ClockBasis::audioUnitRender);
             // Logic's pre-roll crossing can move project by one sample. Render continuity
             // remains exact; project is only a transport sanity check in this profile.
-            const bool linear = block.project == project + frames
-                || (logic && std::abs (static_cast<double> (block.project) - project - frames) <= 1.0);
-            result.broken = result.broken || block.clock != clock + frames;
-            if (block.clock != clock + frames) result.cause = TimelineBreak::clockMoved;
+            std::int64_t step = 0, nextClock = 0;
+            const bool linear = checkedClockSubtract (block.project, project, step)
+                && (step == frames || (logic && std::abs (static_cast<double> (step) - frames) <= 1.0));
+            if (! checkedClockAdd (clock, frames, nextClock) || block.clock != nextClock)
+            {
+                result.broken = true;
+                result.cause = TimelineBreak::clockMoved;
+            }
             if (loop.active || block.loop.active)
             {
                 if (loop.active && block.loop.active)
@@ -163,11 +204,14 @@ public:
                         block.project, rate, sameProfile ? precision : PositionPrecision {});
                     // Some hosts clamp POST to the loop start while delayed PRE still belongs
                     // to the tail. This is WAIT, never evidence for a new K or audible PRE.
-                    const bool clamp = clampBudget > 0 && loop.usable (rate) && block.loop.usable (rate)
+                    std::int64_t limit = 0, elapsed = 0;
+                    const bool clamp = clampBudget > 0 && checkedClockAdd (frames, clampBudget, limit)
+                        && loop.usable (rate) && block.loop.usable (rate)
                         && loop.sameRange (block.loop)
                         && (waiting || (LoopContext::identical (block.loop.ppq, block.loop.start)
-                            && loop.ppq + loop.beats (frames + clampBudget, rate) >= loop.end))
-                        && (! waiting || block.clock - waitStart <= clampBudget + frames);
+                            && loop.ppq + loop.beats (limit, rate) >= loop.end))
+                        && (! waiting || (checkedClockSubtract (block.clock, waitStart, elapsed)
+                                          && elapsed >= 0 && elapsed <= limit));
                     result.waiting = ! matches && clamp;
                     result.broken = result.broken || (! matches && ! clamp);
                     if (! matches && ! clamp && result.cause == TimelineBreak::none)

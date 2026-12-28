@@ -7,6 +7,7 @@
 
 #include "HyphaAttackLaneModel.h"
 #include "HyphaPresentationContext.h"
+#include "HyphaTextStyle.h"
 
 namespace hypha::attack_lane_painter
 {
@@ -27,7 +28,8 @@ struct Frame
 // capture or resize never paints clipped or overlapping text. Tracking applies to labels only.
 bool drawFitting (juce::Graphics&, std::initializer_list<juce::String> candidates,
                   juce::Rectangle<int>, const presentation::Context&, typography::TextRole,
-                  juce::Justification, float tracking = 0.0f);
+                  juce::Justification, float tracking = 0.0f,
+                  text_style::LabelPolicy = text_style::LabelPolicy::localized);
 
 // A short lane-colour mark identifies a readout; the number itself stays ivory.
 void paintAccent (juce::Graphics&, juce::Rectangle<int> row, juce::Colour, float alpha);

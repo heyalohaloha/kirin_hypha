@@ -1,0 +1,30 @@
+# 説明書の太字のうち、画面の字ではない物。file（* は全部）<TAB>太字<TAB>理由
+check_the_numbers.ja.md	独立計算	表の説明の強調
+device_buffer_guide.md	現在の装置の設定値（サンプル数）	見る物の強調
+host_feature_index.md	When you hear nothing / 音が出ないとき	頁の題
+installation.md	日本語：Windows のインストール先	段の見出し
+installation.md	About AAX in this version / この版のAAXについて	段の見出し
+*	確認 −60 dBFS	ボタンの名「確認」に、code が音量を足す
+measure_stopped.ja.md	保存される物	段の中の小見出し
+measure_stopped.ja.md	計画を選ぶだけでは開始しません	注意の強調
+measure_stopped.ja.md	測る物が見つからなかった項目	段の中の小見出し
+no_sound.md	測定や比較に使っていたPOSTの案内を確認します	番号つきの手順の見出し
+no_sound.md	比較に使う音源を待っている場合は、その画面の次の操作を確認します	番号つきの手順の見出し
+no_sound.md	理由が表示されない場合は、DAWの通常の再生表示を確認します	番号つきの手順の見出し
+*	何が分かるか	段の中の小見出し
+*	どう読むか	段の中の小見出し
+*	値が出ない時	段の中の小見出し
+reference.ja.md	その他のAPPの案内	段の見出し
+reference.ja.md	名前が出ました。もう聴けていますか	質問の見出し
+reference.ja.md	Spotifyの音が届きません	質問の見出し
+reference.ja.md	Apple Musicの曲を選んでも比較できません	質問の見出し
+reference.ja.md	Amazon Musicは開いていますが待機中です	質問の見出し
+reference.ja.md	ブラウザのYouTubeは何を選びますか	質問の見出し
+reference.ja.md	音量合わせが100%なのにアプリの音が聴こえません	質問の見出し
+reference.ja.md	アプリを変えずに合わせ直せますか	質問の見出し
+reference.ja.md	別のアプリを選択」の途中で取り消すとどうなりますか	質問の見出し
+reference.ja.md	DAWボタンと「比較を終了（DAWに戻る）」の違いは何ですか	質問の見出し
+reference.ja.md	ONE（1件）	画面の名 ONE の説明
+screen_and_keys.ja.md	右下の▼	場所の説明
+screen_and_keys.md	右下の▼	場所の説明
+windows_u07_host_verification.ja.md	以前のRecordファイル	検証の記録の項目名

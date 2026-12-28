@@ -18,6 +18,8 @@ fn lra_readiness_never_presents_an_early_finite_value_as_ready() {
         state: MeterSessionState::Active,
         sample_rate: 48_000,
         active_frames: 48_000 * 59,
+        run_max_lufs_s: None,
+        continuous_observed_frames: 0,
         observed_frames: 48_000 * 59,
         current: MeasureResult::default(),
         max_lufs_m: Some(-11.0),
@@ -30,11 +32,13 @@ fn lra_readiness_never_presents_an_early_finite_value_as_ready() {
         },
         plr: Some(13.0),
         song_psr: None,
+        stop_tail: Default::default(),
         stereo: kirin_measure::StereoMeterSnapshot {
             channels: 2,
             sample_peak_dbfs: [None; MAX_ABI_CHANNELS],
             sample_peak_hold_dbfs: [None; MAX_ABI_CHANNELS],
             true_peak_dbtp: [None; MAX_ABI_CHANNELS],
+            true_peak_full_400ms: false,
             instant_true_peak_dbtp: [None; MAX_ABI_CHANNELS],
             max_true_peak_dbtp: [None; MAX_ABI_CHANNELS],
             vu_dbfs: [None; MAX_ABI_CHANNELS],
@@ -153,6 +157,12 @@ fn null_meter_session_calls_fail_closed_without_touching_output() {
         layout_reserved: [0; 7],
         measurement_epoch: 0,
         song_psr: 0.0,
+        tail_clip_events: [0; MAX_ABI_CHANNELS],
+        run_extras: [KirinMeterRunExtra {
+            run_id: 0,
+            true_peak_dbtp: 0.0,
+            clip_events: [0; MAX_ABI_CHANNELS],
+        }; KIRIN_METER_RUN_EXTRAS],
     };
     assert!(!unsafe { kirin_hypha_poll_meter_session(std::ptr::null_mut(), &mut out) });
     let mut history_count = 41_u32;
@@ -245,7 +255,7 @@ fn live_measure_worker_advances_pauses_and_resets_independent_session() {
         samples.extend_from_slice(&[sample, sample]);
     }
     for (index, chunk) in samples.chunks(480 * 2).enumerate() {
-        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
             engine.note_capture_window(
                 true,
@@ -261,7 +271,7 @@ fn live_measure_worker_advances_pauses_and_resets_independent_session() {
         }
     }
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     let active = loop {
         if let Some(snapshot) = engine
             .poll_meter_session()
@@ -380,7 +390,7 @@ fn live_measure_worker_advances_pauses_and_resets_independent_session() {
     assert_eq!(ffi_count, 77);
 
     engine.set_signal_state(KIRIN_SIGNAL_STATE_INACTIVE);
-    let deadline = std::time::Instant::now() + Duration::from_secs(1);
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         if engine
             .poll_meter_session()

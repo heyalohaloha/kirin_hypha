@@ -125,11 +125,25 @@ A3 freeze → A4 → A5）。Windows実機検証をA3と呼ばない。
 4. A4開始前とA5再開前: 両artifactの期限をGETし直す。A5に間に合わなければA4に進まない。
 
 署名済みAAXと未署名VST3は各3日、同run内の未署名AAXは1日で保持する。
-candidateとsigned-fullはupload時のrepo設定を使う。build_onlyは未署名buildだけのgroupでAAX署名と並べてよい。
+candidateとsigned-fullはupload時のrepo設定を使う。build_onlyは未署名buildだけのgroup。
+build_onlyとAAX署名は同時にdispatchせず、前のrunが終わってから次をdispatchする。
 AAX署名・candidate署名・requalify・promotionは署名のgroupで直列なので、前のrunが終わってから次をdispatchする。A5前にartifactを削除せず、期限切れを再署名の理由にしない。
 
 private workflowのソース確認は、現在のGitHub Secret登録やjob成功の確認ではない。
 CI dispatch、artifactの外部受渡し、機器設定、配置、公開に新しい権限が必要なら、その前に確認する。
+
+## 実機担当へ渡す前の候補照合
+
+- 検証票が指定したfull commit・B番号・製品版を、ビルドの記録と照合。PRE・POSTごとに
+  受理した署名後バイナリのSHA-256とアーキテクチャを記録し、受渡し先の読戻しで再照合する。
+- Macのdiagnostic-signは通常Pro Toolsのローカル検証専用。Windowsでは未署名診断を通常
+  Pro Toolsへの引渡しに使わず、正規の署名担当が同候補の署名結果を受理した後に渡す。
+  指定版の署名成果がない時は、過去の成果や同じ製品版だけの別commitで代用しない。
+- 署名受理・配置後のSHA-256再照合・通常Pro ToolsでPRE／POSTが実際に読み込まれた記録は
+  別々に残す。通常Pro Toolsのライセンスが未確認のときは実ロード未確認、予約があるだけでは未実施。
+  検証票の既存の担当・機材・予定はこの手順で変更しない。
+- 署名担当が個別に確認するSDKライセンス、PACEの承認、署名証明書、Pro Toolsの利用資格は
+  確認の有無のみ残す。公開用公証・インストーラ・配布とは別に扱う。
 
 ## 止まった場所を具体的に残す
 
@@ -147,3 +161,7 @@ Handoffにはcommit／B番号／version、checkout、成果物path／hash、署�
 「ビルド完了」で止めず、どこまで使える成果物かを明示する。
 公開完了は[3チャネルのrelease Runbook](ls_release/kirin_hypha_ls_runbook.md)に従う。
 AAXは4つ目のチャネルではなく、既存macOS／Windows成果物への追加formatである。
+
+## 通常Pro Toolsでのローカル検証と配布を混同しない
+
+Macの診断署名はローカル用で、公証済み配布物ではありません。Windowsには同じ意味のMac用スイッチはありません。通常ホストには既存の正規経路で両署名を検証した候補を使い、未署名診断から通常ホストに振り替えないでください。手順の各段の確認先は [Mac／Windows候補の確認表](qa/v30c-aax-handover.md)。

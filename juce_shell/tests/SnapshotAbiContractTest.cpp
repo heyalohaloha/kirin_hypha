@@ -1,5 +1,6 @@
 // Native C-header consumer of the actual Rust archive; no GUI or real host is involved.
 #include "../src/SnapshotAbiContract.h"
+#include "WatchWindowLifecycleProbe.h"
 #include "kirin_hypha_ffi.h"
 #include "kirin_hypha_navigation_snapshot_ffi.h"
 
@@ -189,12 +190,12 @@ int main()
     static_assert (offsetof (KirinAttackNavigationV2, pair_kind) == 19344);
     static_assert (offsetof (KirinAttackNavigationV2, post) == 19584);
     static_assert (offsetof (KirinAttackNavigationV2, pre) == 43592);
-    static_assert (sizeof (KirinMeterSessionV2) == 1880);
+    static_assert (sizeof (KirinMeterSessionV2) == 2488);
     static_assert (alignof (KirinMeterSessionV2) == 8);
     static_assert (offsetof (KirinMeterSessionV2, session) == 8);
-    static_assert (offsetof (KirinMeterSessionV2, processed_frames) == 1856);
-    static_assert (offsetof (KirinMeterSessionV2, pending_frames) == 1864);
-    static_assert (offsetof (KirinMeterSessionV2, summary_status) == 1872);
+    static_assert (offsetof (KirinMeterSessionV2, processed_frames) == 2464);
+    static_assert (offsetof (KirinMeterSessionV2, pending_frames) == 2472);
+    static_assert (offsetof (KirinMeterSessionV2, summary_status) == 2480);
 
     static_assert (sizeof (KirinAttackSingleSnapshotV2) == 4560);
     static_assert (sizeof (KirinAttackSingleV2Request) == 96);
@@ -241,7 +242,8 @@ int main()
     for (const auto byte : guarded.tail)
         if (! expect (byte == 0xa5, "oversized caller tail"))
             return 1;
-    if (! attackVersionStatuses() || ! g2BoundaryCanaries() || ! runTimeSnapshotProbe()) return 1;
+    if (! attackVersionStatuses() || ! g2BoundaryCanaries() || ! runTimeSnapshotProbe()
+        || ! expect (runWatchWindowLifecycleProbe(), "Watch editor/metadata lifecycle")) return 1;
     std::puts ("snapshot ABI native contract: PASS");
     return 0;
 }

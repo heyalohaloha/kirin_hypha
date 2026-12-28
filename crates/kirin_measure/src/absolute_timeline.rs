@@ -15,6 +15,7 @@ pub const ABSOLUTE_SCHEMA_VERSION: u16 = 1;
 pub const ABSOLUTE_PRESENTATION_HZ: u32 = 10;
 pub const ABSOLUTE_TIMELINE_CAPACITY: usize = 64;
 pub const ABSOLUTE_HISTORY_SECONDS: i64 = 6;
+pub(crate) const RUN_GRACE: std::time::Duration = std::time::Duration::from_millis(700);
 const JOIN_CAPACITY: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -50,12 +51,16 @@ impl AbsoluteFrame {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AbsoluteTimeline {
+    pub run_id: u32, // Worker-issued display identity, independent of selection generation.
+    pub(crate) handoff: Option<(std::time::Instant, u32)>,
     frames: VecDeque<AbsoluteFrame>,
 }
 
 impl Default for AbsoluteTimeline {
     fn default() -> Self {
         Self {
+            run_id: 0,
+            handoff: None,
             frames: VecDeque::with_capacity(ABSOLUTE_TIMELINE_CAPACITY),
         }
     }
@@ -82,8 +87,11 @@ impl AbsoluteTimeline {
                     return false;
                 }
             } else {
-                let history_samples = i64::from(frame.sample_rate) * ABSOLUTE_HISTORY_SECONDS;
-                if frame.presentation_end_samples - newest.presentation_end_samples
+                let history_samples =
+                    u64::from(frame.sample_rate) * ABSOLUTE_HISTORY_SECONDS as u64;
+                if frame
+                    .presentation_end_samples
+                    .abs_diff(newest.presentation_end_samples)
                     >= history_samples
                 {
                     self.frames.clear();
@@ -94,9 +102,12 @@ impl AbsoluteTimeline {
             self.frames.pop_front();
         }
         self.frames.push_back(frame);
-        let history_samples = i64::from(frame.sample_rate) * ABSOLUTE_HISTORY_SECONDS;
+        let history_samples = u64::from(frame.sample_rate) * ABSOLUTE_HISTORY_SECONDS as u64;
         while self.frames.front().is_some_and(|oldest| {
-            frame.presentation_end_samples - oldest.presentation_end_samples > history_samples
+            frame
+                .presentation_end_samples
+                .abs_diff(oldest.presentation_end_samples)
+                > history_samples
         }) {
             self.frames.pop_front();
         }
@@ -111,7 +122,13 @@ impl AbsoluteTimeline {
         self.frames.iter()
     }
 
+    /// Local display timing only, never part of a measured frame or Watch packet.
+    pub fn handoff_age(&self) -> Option<(std::time::Duration, u32)> {
+        self.handoff.map(|(at, run)| (at.elapsed(), run))
+    }
+
     pub fn clear(&mut self) {
+        self.handoff = None;
         self.frames.clear();
     }
 }
@@ -161,6 +178,8 @@ pub struct AbsoluteContinuousAnalyzer {
     pending_core: VecDeque<(i64, AbsoluteLevelFrame)>,
     output_frames: Vec<AbsoluteFrame>,
     state_epoch_samples: Option<i64>,
+    gap_epoch: Option<i64>,
+    last_aperture_end: Option<i64>,
 }
 
 impl AbsoluteContinuousAnalyzer {
@@ -185,6 +204,8 @@ impl AbsoluteContinuousAnalyzer {
             pending_core: VecDeque::with_capacity(JOIN_CAPACITY),
             output_frames: Vec::with_capacity(2),
             state_epoch_samples: None,
+            gap_epoch: None,
+            last_aperture_end: None,
         })
     }
 
@@ -201,6 +222,8 @@ impl AbsoluteContinuousAnalyzer {
         self.pending_core.clear();
         self.output_frames.clear();
         self.state_epoch_samples = Some(epoch);
+        self.gap_epoch = None;
+        self.last_aperture_end = Some(epoch);
         Ok(())
     }
 
@@ -210,10 +233,7 @@ impl AbsoluteContinuousAnalyzer {
         presentation_end_samples: i64,
         generation: u64,
     ) -> Result<&[AbsoluteFrame], AbsoluteError> {
-        if interleaved.len() != self.aperture_samples * self.channels {
-            return Err(AbsoluteError::WrongApertureLength);
-        }
-        let epoch = self
+        let mut epoch = self
             .state_epoch_samples
             .ok_or(AbsoluteError::InvalidEpoch)?;
         if generation == 0
@@ -222,21 +242,48 @@ impl AbsoluteContinuousAnalyzer {
         {
             return Err(AbsoluteError::InvalidEpoch);
         }
-        let core = self
-            .core
-            .analyze(interleaved)
-            .map_err(|_| AbsoluteError::CoreUnavailable)?;
+        let start = presentation_end_samples - self.aperture_samples as i64;
+        if self.last_aperture_end.is_some_and(|end| start < end) {
+            return Err(AbsoluteError::InvalidEpoch);
+        }
+        if self.last_aperture_end.is_some_and(|end| start > end) {
+            self.reset_at_epoch(start)?;
+            self.gap_epoch = Some(start);
+            epoch = start;
+        }
+        if interleaved.len() != self.aperture_samples * self.channels {
+            self.reset_at_epoch(presentation_end_samples)?;
+            self.gap_epoch = Some(presentation_end_samples);
+            return Err(AbsoluteError::WrongApertureLength);
+        }
+        let mut core = match self.core.analyze(interleaved) {
+            Ok(frame) => frame,
+            Err(()) => {
+                self.reset_at_epoch(presentation_end_samples)?;
+                self.gap_epoch = Some(presentation_end_samples);
+                return Err(AbsoluteError::CoreUnavailable);
+            }
+        };
+        if self.gap_epoch.is_some_and(|origin| {
+            presentation_end_samples.saturating_sub(origin) < 4 * self.aperture_samples as i64
+        }) {
+            core.lufs_m = None;
+            core.true_peak = None;
+        }
         if self.pending_core.len() == JOIN_CAPACITY {
             self.pending_core.pop_front();
         }
         self.pending_core
             .push_back((presentation_end_samples, core));
+        // A failed perceptual aperture leaves the last accepted endpoint unchanged;
+        // the next forward aperture will therefore cut before analysis.
         let sharp_frames = self.sharpness.analyze_aperture(
             interleaved,
             SpectrumChannelMode::Lr,
             presentation_end_samples,
             generation,
         )?;
+        self.last_aperture_end = Some(presentation_end_samples);
         self.output_frames.clear();
         for sharp in sharp_frames {
             let Some(index) = self
@@ -262,193 +309,22 @@ impl AbsoluteContinuousAnalyzer {
             });
         }
         while self.pending_core.front().is_some_and(|(endpoint, _)| {
-            *endpoint < presentation_end_samples - 8 * self.aperture_samples as i64
+            *endpoint < presentation_end_samples.saturating_sub(8 * self.aperture_samples as i64)
         }) {
             self.pending_core.pop_front();
         }
-        Ok(&self.output_frames)
+        Ok(self.output_frames())
+    }
+
+    pub(super) fn output_frames(&self) -> &[AbsoluteFrame] {
+        &self.output_frames
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "absolute_timeline_tests.rs"]
+mod tests;
 
-    fn stereo_tone() -> Vec<f32> {
-        (0..48_000)
-            .flat_map(|index| {
-                let sample =
-                    (std::f32::consts::TAU * 1_000.0 * index as f32 / 48_000.0).sin() * 0.25;
-                [sample, sample]
-            })
-            .collect()
-    }
-
-    #[test]
-    fn exact_apertures_publish_one_post_absolute_timeline_without_delta() {
-        let samples = stereo_tone();
-        let mut analyzer = AbsoluteContinuousAnalyzer::new(48_000, 2).unwrap();
-        analyzer.reset_at_epoch(0).unwrap();
-        let mut timeline = AbsoluteTimeline::default();
-        for (index, aperture) in samples.chunks(9_600).enumerate() {
-            assert_eq!(aperture.len(), 9_600);
-            for frame in analyzer
-                .analyze_aperture(aperture, (index as i64 + 1) * 4_800, 1)
-                .unwrap()
-            {
-                assert!(timeline.push(*frame));
-            }
-        }
-        assert_eq!(timeline.frames().len(), 10);
-        let newest = timeline.newest().unwrap();
-        assert!(newest.lufs_m.is_some());
-        assert!(newest.true_peak.is_some());
-        assert!(newest.sharpness.is_some());
-    }
-
-    #[test]
-    fn timeline_retains_exact_points_across_a_short_forward_gap() {
-        let mut timeline = AbsoluteTimeline::default();
-        let frame = |endpoint, epoch, generation| AbsoluteFrame {
-            schema_version: ABSOLUTE_SCHEMA_VERSION,
-            sample_rate: 48_000,
-            aperture_samples: 4_800,
-            presentation_end_samples: endpoint,
-            state_epoch_samples: epoch,
-            generation,
-            channels: 2,
-            lufs_m: Some(-20.0),
-            true_peak: Some(-3.0),
-            sharpness: Some(1.0),
-            psb: None,
-        };
-        assert!(timeline.push(frame(4_800, 0, 1)));
-        assert!(!timeline.push(frame(4_800, 0, 1)));
-        assert!(timeline.push(frame(14_400, 9_600, 2)));
-        let endpoints = timeline
-            .frames()
-            .map(|frame| frame.presentation_end_samples)
-            .collect::<Vec<_>>();
-        assert_eq!(endpoints, [4_800, 14_400]);
-        assert!(
-            !endpoints.contains(&9_600),
-            "a missing fact must not be invented"
-        );
-    }
-
-    #[test]
-    fn timeline_starts_a_new_run_on_backwards_transport_or_six_second_gap() {
-        let mut timeline = AbsoluteTimeline::default();
-        let frame = |endpoint, epoch, generation| AbsoluteFrame {
-            schema_version: ABSOLUTE_SCHEMA_VERSION,
-            sample_rate: 48_000,
-            aperture_samples: 4_800,
-            presentation_end_samples: endpoint,
-            state_epoch_samples: epoch,
-            generation,
-            channels: 2,
-            lufs_m: Some(-20.0),
-            true_peak: Some(-3.0),
-            sharpness: Some(1.0),
-            psb: None,
-        };
-        assert!(timeline.push(frame(48_000, 0, 1)));
-        assert!(timeline.push(frame(52_800, 0, 1)));
-        assert!(timeline.push(frame(9_600, 4_800, 2)));
-        assert_eq!(timeline.frames().len(), 1);
-        assert_eq!(timeline.newest().unwrap().presentation_end_samples, 9_600);
-
-        assert!(timeline.push(frame(297_600, 9_600, 3)));
-        assert_eq!(timeline.frames().len(), 1);
-        assert_eq!(timeline.newest().unwrap().presentation_end_samples, 297_600);
-    }
-
-    #[test]
-    fn sparse_source_keeps_exact_time_when_loudness_and_peak_are_below_floor() {
-        let tone = stereo_tone();
-        let mut samples = tone[..48_000].to_vec(); // 500 ms stereo tone.
-        samples.extend(std::iter::repeat_n(0.0, 57_600)); // 600 ms stereo silence.
-        let mut analyzer = AbsoluteContinuousAnalyzer::new(48_000, 2).unwrap();
-        analyzer.reset_at_epoch(0).unwrap();
-        let mut timeline = AbsoluteTimeline::default();
-        let interleaved_aperture_samples = 9_600;
-        for (index, aperture) in samples
-            .chunks_exact(interleaved_aperture_samples)
-            .enumerate()
-        {
-            let frames = analyzer
-                .analyze_aperture(aperture, (index as i64 + 1) * 4_800, 1)
-                .unwrap();
-            assert_eq!(frames.len(), 1);
-            assert!(timeline.push(frames[0]));
-        }
-        assert_eq!(timeline.frames().len(), 11);
-        for (index, frame) in timeline.frames().enumerate() {
-            assert_eq!(
-                frame.presentation_end_samples,
-                (index as i64 + 1) * i64::from(frame.aperture_samples)
-            );
-            assert!(frame.sharpness.is_some_and(f64::is_finite));
-        }
-        let newest = timeline.newest().unwrap();
-        assert_eq!(newest.lufs_m, None);
-        assert_eq!(newest.true_peak, None);
-    }
-
-    #[test]
-    #[ignore = "release-mode two-slot absolute observation performance probe"]
-    fn two_post_absolute_workers_fit_the_optional_analysis_budget() {
-        use std::hint::black_box;
-        use std::time::Instant;
-
-        let samples = stereo_tone();
-        let aperture = &samples[..9_600];
-        let mut first = AbsoluteContinuousAnalyzer::new(48_000, 2).unwrap();
-        let mut second = AbsoluteContinuousAnalyzer::new(48_000, 2).unwrap();
-        first.reset_at_epoch(0).unwrap();
-        second.reset_at_epoch(0).unwrap();
-        let mut endpoint = 0i64;
-        // Prime lazy CPU/runtime state before measuring sustained work. Repeated windows keep a
-        // brief shared-runner deschedule from being mistaken for an analysis cost regression.
-        for _ in 0..8 {
-            endpoint += 4_800;
-            black_box(
-                first
-                    .analyze_aperture(black_box(aperture), endpoint, 1)
-                    .unwrap(),
-            );
-            black_box(
-                second
-                    .analyze_aperture(black_box(aperture), endpoint, 1)
-                    .unwrap(),
-            );
-        }
-
-        let mut trial_percent = [0.0; 5];
-        let mut ratios = [0.0; 5];
-        for (percent, ratio) in trial_percent.iter_mut().zip(&mut ratios) {
-            let reference_ms = crate::perceptual::performance_probe::reference_ms();
-            let started = Instant::now();
-            for _ in 0..20 {
-                endpoint += 4_800;
-                black_box(
-                    first
-                        .analyze_aperture(black_box(aperture), endpoint, 1)
-                        .unwrap(),
-                );
-                black_box(
-                    second
-                        .analyze_aperture(black_box(aperture), endpoint, 1)
-                        .unwrap(),
-                );
-            }
-            *percent = started.elapsed().as_secs_f64() * 1_000.0 / 20.0;
-            *ratio = *percent / reference_ms;
-        }
-        crate::perceptual::performance_probe::report_budget(
-            "two_post_absolute_workers_fit_the_optional_analysis_budget",
-            trial_percent,
-            ratios,
-        );
-    }
-}
+#[cfg(test)]
+#[path = "absolute_timeline_gap_tests.rs"]
+mod gap_tests;

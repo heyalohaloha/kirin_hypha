@@ -5,12 +5,12 @@
 namespace hypha::reference_audition
 {
 ReferenceComparisonController::ReferenceComparisonController (juce::File root, SelectionGate callback,
-    SelectionGate blindCallback, StateChanged stateChangedIn, ExternalStates externalIn, StateChanged selectionReady)
+    SelectionGate blindCallback, StateChanged stateChangedIn, ExternalStates externalIn, StateChanged selectionReady, bool deferInitialMedia)
     : gate (std::move (callback)), versionBlindGate (std::move (blindCallback)), externalStates (std::move (externalIn)),
       stateChanged(std::move(stateChangedIn)),
-      version (root, [this] (bool active) { return admit (1, active); }, true, {}, selectionReady),
-      check (root, [this] (bool active) { return admit (2, active); }, false, {}, selectionReady),
-      reference (root, [this] (bool active) { return admit (3, active); }, false, {}, selectionReady),
+      version (root, [this] (bool active) { return admit (1, active); }, true, {}, selectionReady, deferInitialMedia),
+      check (root, [this] (bool active) { return admit (2, active); }, false, {}, selectionReady, deferInitialMedia),
+      reference (root, [this] (bool active) { return admit (3, active); }, false, {}, selectionReady, deferInitialMedia),
       targets (stateChanged, [this] (bool selected) { reference.setDataOnlySelection (selected); },
                juce::Time::getMillisecondCounterHiRes,
                [this] (const juce::StringArray& ids, std::uint64_t epoch) {
@@ -24,6 +24,7 @@ ReferenceComparisonController::ReferenceComparisonController (juce::File root, S
       visual ([this] {
           const auto slot = viewedSlot.load (std::memory_order_acquire);
           auto binding = slotController (slot).visualBinding();
+          binding.boardRole = slot == 2 ? KIRIN_REF_BOARD_ROLE_C : slot == 1 ? KIRIN_REF_BOARD_ROLE_V : 0u;
           if (slot != 1)  // V の図は A の窓を使わない
               binding.aDisplayWindowBlocks = visualPreferences->aWindows().blocksOf (slot, binding.cueLengthBlocks);
           binding.songWanted = slot == 2 && visualPreferences->checkSong();
@@ -71,8 +72,10 @@ bool ReferenceComparisonController::admit (int slot, bool active)
             && output_owner::decide (output_owner::Activity::audition, outside | ownStatesLocked()).refused())
             return false;
         if ((gateOwners & 2) != 0 && !version.canTransferOutputGate()) return false;
-        if ((gateOwners & 4) != 0 && !check.canTransferOutputGate()) return false;
-        if ((gateOwners & 8) != 0 && !reference.canTransferOutputGate()) return false;
+        // The granted BLIND owns a provisional V gate; normal C/B keep audio until START commits.
+        const bool blindTransfer = slot == 1 && blindGuardOwned;
+        if (!blindTransfer && (gateOwners & 4) != 0 && !check.canTransferOutputGate()) return false;
+        if (!blindTransfer && (gateOwners & 8) != 0 && !reference.canTransferOutputGate()) return false;
         if (gateOwners == 0)
         {
             if(gate && !gate(true)) return false;
@@ -95,16 +98,7 @@ bool ReferenceComparisonController::admit (int slot, bool active)
 
 output_owner::States ReferenceComparisonController::ownStatesLocked() const
 {
-    using namespace output_owner;
-    States states = 0;
-    if (blindGuardOwned || aInputPaused || blindSessionOpen.load (std::memory_order_acquire)) states |= bit (State::versionBlind);
-    if (localBlindOwned) states |= bit (State::localBlind);
-    if (heldA.returning()) states |= bit (State::referenceReturning);
-    else if (heldA.held()) states |= bit (State::referenceLowered);
-    if ((gateOwners & ~(blindGuardOwned ? 2 : 0)) != 0) states |= bit (State::audition);
-    if (normalOutputSlot.load (std::memory_order_acquire) != 0 || activePendingIntent.load (std::memory_order_acquire) != 0)
-        states |= bit (State::auditionHeld);
-    return states;
+    return ownOutputStatesRealtime();
 }
 
 output_owner::States ReferenceComparisonController::ownOutputStates() const
@@ -122,10 +116,11 @@ output_owner::Decision ReferenceComparisonController::outputDecision (output_own
 
 void ReferenceComparisonController::configure (RuntimeIdentity identity, double rate, int channels)
 {
-    clearPendingAudition();
+    const juce::ScopedLock transaction (targetChoiceLock);
+    invalidateBlindWait(); clearPendingAudition();
     {
         const juce::ScopedLock lock (selectionLock);
-        ++aWindowEpoch;
+        ++aWindowEpoch; ++restoreEpoch;
         if (receiverId != identity.runtimeInstanceId && ! pendingSettings) versionId.clear();
         receiverId = identity.runtimeInstanceId;
         versionChosen.store (versionId.isNotEmpty(), std::memory_order_release);
@@ -142,10 +137,10 @@ void ReferenceComparisonController::configure (RuntimeIdentity identity, double 
     std::optional<ReferenceComparisonSettings> pending;
     { const juce::ScopedLock lock (selectionLock); configured = true; pending = pendingSettings; }
     if (pending) { pending->targets = targets.snapshot().collection; restoreSettings (*pending); }
-    rtPlaying = false;
-    rtInputAllowed = false;
-    rtInputObserved = false;
+    // What the callback remembers of the input is its own. It begins anew with the first block that sees this number,
+    // so whatever is written here last, a block after it says again whether the input may be used.
     pendingInputSafety.store (-1, std::memory_order_release);
+    inputFormat.fetch_add (1, std::memory_order_acq_rel);
 }
 
 ReferenceComparisonSettings ReferenceComparisonController::savedSettings()
@@ -172,8 +167,8 @@ ReferenceComparisonSettings ReferenceComparisonController::savedSettings()
         { result.version.presetId = ids[0]; result.version.checkId = ids[1]; result.version.candidateId = ids[2]; }
     }
     result.check = check.savedChoice();
-    result.reference = songId.isEmpty() ? ReferenceChoice {} : reference.savedChoice();
-    result.reference.cueId.clear();  // B の曲は既定の Cue で鳴らす
+    // Persist the chosen B ID even if a reprepare has temporarily cleared its runtime request.
+    result.reference = referenceSongChoiceForTarget (songId);
     result.songSetId = songSetId;
     result.visualView = visualPreferences->get();
     result.aWindows = visualPreferences->aWindows();
@@ -203,6 +198,7 @@ void ReferenceComparisonController::restoreSettings (const ReferenceComparisonSe
     {
         const juce::ScopedLock lock (selectionLock);
         visualPreferences->setAWindows (value.aWindows);
+        ++restoreEpoch;
         ++aWindowEpoch;
         versionId = value.version.candidateId.isEmpty() ? juce::String {} : value.version.target();
         versionAuto = value.versionAuto && versionId.isNotEmpty();
@@ -222,12 +218,10 @@ bool ReferenceComparisonController::trialActive() const
 {
     return version.snapshot().blindPhase != BlindPhase::inactive;
 }
-
 RuntimeV2Controller& ReferenceComparisonController::viewed() noexcept
 {
     return slotController (viewedSlot.load (std::memory_order_acquire));
 }
-
 Snapshot ReferenceComparisonController::snapshot()
 {
     const auto b = version.snapshot(), c = check.snapshot(), r = reference.snapshot();
@@ -236,10 +230,18 @@ Snapshot ReferenceComparisonController::snapshot()
     const juce::ScopedLock lock (selectionLock);
     const auto slot = viewedSlot.load (std::memory_order_acquire);
     auto result = slot == 1 ? b : slot == 3 ? r : c;
-    result.heldAttenuationDb = heldA.targetDb();
+    result.heldAttenuationDb = heldA.targetDb(); result.watchAReturning = heldA.returning();
     result.visualTimeline = visual.snapshot();
     result.visualPreferences = visualPreferences;
     result.aWindowTarget = { slot, aWindowEpoch };
+    result.referenceRestoreEpoch = restoreEpoch;
+    result.startIntent = startOwner.view(); result.watchCrossRoleWaiting = result.startIntent.id != 0
+        && crossRoleRequest.load (std::memory_order_acquire) == result.startIntent.id;
+    copyExpiredCrossRole (result);
+    result.referenceSafetyEpoch = blindSafetyEpoch.load (std::memory_order_acquire);
+    result.offlineRenderEpoch = offlineRenderEpoch.load (std::memory_order_acquire);
+    const auto editor = referenceEditorGeneration.load (std::memory_order_acquire);
+    result.referenceEditorEpoch = (editor & 1u) != 0 ? editor : 0;
     const auto viewedMap = slotController (slot).visualBinding();
     const auto versionMap = version.visualBinding();
     std::int64_t visualPosition = 0;
@@ -247,19 +249,23 @@ Snapshot ReferenceComparisonController::snapshot()
         && viewedMap.mapPosition (viewedMap.hostPosition, visualPosition))
         result.visualPositionSeconds = double (visualPosition) / viewedMap.hostRate;
     result.cuePlayheadSeconds = viewedMap.cuePlayheadSeconds;  // C の画面の Cue の時間軸
-    if (viewedMap.hidden || (result.visualTimeline && result.visualTimeline->binding.key != viewedMap.key))
+    if (viewedMap.hidden || !viewedMap.aligned
+        || (result.visualTimeline && result.visualTimeline->binding.key != viewedMap.key))
     {
-        // 見ている役の図（V の時間軸）は外し、A の値（C・B の画面のスペクトルと範囲の帯、V の AUTO の指紋）は残す。
-        // 2026-10-04 までは Balance の計測があるか（A が鳴っていれば真）で決めていた。
+        // 旧役と組にした値は外し、独立した A のスペクトル・帯・指紋だけを残す。
         if (result.visualTimeline && result.visualTimeline->hasAData())
         {
             auto aOnly = std::make_shared<VisualTimeline> (*result.visualTimeline);
             aOnly->binding = {}; aOnly->bins.clear(); aOnly->hop = 0;
             aOnly->pairedObserving = false;
+            aOnly->aPairKirin.reset(); aOnly->vPairKirin.reset();
+            aOnly->aPairTicks.reset(); aOnly->vPairTicks.reset(); aOnly->pairTickChannels = 0;
             result.visualTimeline = std::shared_ptr<const VisualTimeline> (std::move (aOnly));
         }
         else result.visualTimeline.reset();
     }
+    if (slot == 2 && viewedMap.boardGainQualified && !viewedMap.hidden && result.visualTimeline && result.visualTimeline->binding.key == viewedMap.key)
+        result.referenceWatchMeters = visual.watchMeters (*result.visualTimeline);
     result.separateComparisons = true;
     result.comparisonSlot = slot;
     result.followA = followA();  // B と C で 1 つの選択（見ている役の値は手のずらしと曲の外だけ）
@@ -273,10 +279,13 @@ Snapshot ReferenceComparisonController::snapshot()
     result.versionAuto = versionAuto;
     result.selectedVersionId = b.migratedVersionChoice == versionId && versionId.isNotEmpty()
         ? b.presetId + "/" + b.checkId + "/" + b.candidateId : versionId;
+    // A matching ID alone can describe an older request for the same Version.
+    // Keep legitimate worker revalidation fail-closed. A playback request still checks its own binding.
     result.versionReady = versionId.isNotEmpty() && b.sourceKind == "work_version"
         && result.selectedVersionId == b.presetId + "/" + b.checkId + "/" + b.candidateId
-        && b.state == RuntimeState::ready && b.auditionBuffered;
-    result.checkReady = c.state == RuntimeState::ready && c.auditionBuffered;
+        && b.state == RuntimeState::ready && b.auditionBuffered && !b.selectionRetargeting
+        && !b.sourceRefused && b.selectionGeneration == version.requestedGeneration();
+    result.checkReady = c.state == RuntimeState::ready && c.auditionBuffered && !c.sourceRefused;
     // B（REF）。選んだ曲が公開され、音の準備ができていれば押してすぐ鳴る。
     result.referenceSelection = std::make_shared<const Snapshot> (r);
     result.songSets = r.songSets;
@@ -284,15 +293,19 @@ Snapshot ReferenceComparisonController::snapshot()
     result.librarySkipped = r.librarySkipped;
     result.libraryPreparation = r.libraryPreparation;
     result.selectedSongId = songId;
-    if (renderedSlot.load (std::memory_order_relaxed) == 3 && r.bSelected && ! r.songSwitchSettling)
+    result.renderedComparisonSlot = outputSlot();
+    if (result.renderedComparisonSlot == 3 && r.bSelected && ! r.songSwitchSettling)
         result.audibleSongId = r.presetId + "/" + r.checkId + "/" + r.candidateId;
     result.selectedSongSetId = std::any_of (r.songSets.begin(), r.songSets.end(), [this] (const auto& set) { return set.id == songSetId; })
         ? songSetId : r.songSets.empty() ? juce::String {} : r.songSets.front().id;
     const bool songPublished = songId.isNotEmpty() && r.presetId + "/" + r.checkId + "/" + r.candidateId == songId;
-    result.referenceReady = songPublished && r.state == RuntimeState::ready && r.auditionBuffered;
+    result.referenceReady = songPublished && r.state == RuntimeState::ready && r.auditionBuffered && !r.sourceRefused;
     result.referenceArmable = songPublished && r.playbackIdentity.isNotEmpty() && r.blindPhase == BlindPhase::inactive;
     appendPendingAudition (result, versionMap, slot == 2 ? viewedMap : check.visualBinding());
-    result.blindEligible = slot == 1 && result.versionReady && b.blindEligible;
+    const bool bufferedBlind = b.bSelected && b.sourceKind == "work_version" && b.state == RuntimeState::ready
+        && result.selectedVersionId == b.presetId + "/" + b.checkId + "/" + b.candidateId
+        && b.auditionPages == AuditionPageState::ready && version.normalSwapSession (b.selectionGeneration);
+    result.blindEligible = slot == 1 && (result.versionReady || bufferedBlind) && b.blindEligible;
     if (slot == 1 && versionId.isEmpty())
     {
         result.state = RuntimeState::waiting;
@@ -317,13 +330,13 @@ Snapshot ReferenceComparisonController::snapshot()
     if (priority == 3) result.referenceSelection = std::make_shared<const Snapshot> (reference.snapshot());
     return result;
 }
-
 // V の Version を選ぶ。V が鳴っていた（戻る保留・押した後の待ちを含む）なら、新しい Version が公開され次第、
 // 新しい MATCH で V のまま鳴らす。ほかの役（B・C）は止めない。
 // automatic（V の自動特定の AUTO）は、V を選んでいないときに V の選択だけを替える。V が鳴っている・戻る保留・
 // 押した後の待ちがあるときは何もしない（利用者の選択を崩さない）。
 bool ReferenceComparisonController::selectVersion (const juce::String& id, bool automatic)
 {
+    const juce::ScopedLock transaction (targetChoiceLock);
     if (trialActive()) return false;
     if (automatic)
     {
@@ -332,14 +345,13 @@ bool ReferenceComparisonController::selectVersion (const juce::String& id, bool 
         const juce::ScopedLock lock (selectionLock);
         if (versionId.isNotEmpty() && ! versionAuto) return false;  // 利用者が選んだ Version は替えない
     }
-    if (! version.selectLibraryVersion (id)) return false;
+    const bool heard = ! automatic && heardBeforeChange (1); if (! version.selectLibraryVersion (id, automatic)) return false;
     { const juce::ScopedLock lock (selectionLock); versionId = id; versionAuto = automatic; }
     versionChosen.store (id.isNotEmpty(), std::memory_order_release);
-    if (! automatic) continueAfterSwitch (1);
+    if (!automatic) { invalidateBlindWait(); continueAfterSwitch (1, heard); }
     setPresented (true);
     return true;
 }
-
 // C の選択（CHECK SET・Check・曲・Cue）。C だけを替える：C が鳴っていた（戻る保留・押した後の待ちを含む）
 // なら、新しい選択が公開され次第、新しい MATCH で C のまま鳴らす。ほかの役（B・V）は止めない。
 // V を見ているとき（V の画面の CHECK SET は C と共用）は V の画面のまま。ほかは C の画面にする。
@@ -347,7 +359,7 @@ bool ReferenceComparisonController::selectCheckRole (const std::function<bool()>
 {
     const juce::ScopedLock transaction (targetChoiceLock);
     if (trialActive()) return false;
-    const auto before = check.requestedGeneration();
+    const auto before = check.requestedGeneration(); const bool heard = heardBeforeChange (2);
     if (! apply()) return false;
    #if defined(KIRIN_REFERENCE_TEST_COMMIT_OBSERVER)
     if (beforeCheckCommit) beforeCheckCommit();
@@ -356,16 +368,16 @@ bool ReferenceComparisonController::selectCheckRole (const std::function<bool()>
     // 同じ選択（世代が進まない）は鳴らしたまま。Kirin OS の準備を待つ CHECK SET は C を止めて手放す。
     const auto after = check.requestedGeneration();
     if (after != before) check.setFollowOffsetSeconds (0.0);  // C の曲・Cue が替われば手のずらしは 0
-    if (after != before) continueAfterSwitch (2);
-    else if (check.snapshot().presetSelectionStatus == "pending") continueAfterSwitch (2, false);
+    if (after != before) continueAfterSwitch (2, heard);
+    else if (check.snapshot().presetSelectionStatus == "pending") continueAfterSwitch (2, heard, false);
     return true;
 }
 bool ReferenceComparisonController::selectPreset (const juce::String& id)
 { return selectCheckRole ([&] { return check.selectPreset (id); }); }
 bool ReferenceComparisonController::selectCheck (const juce::String& id)
 { return selectCheckRole ([&] { return id.containsChar ('/') ? check.selectLibraryCheck (id) : check.selectCheck (id); }); }
-bool ReferenceComparisonController::selectCandidate (const juce::String& id)
-{ return selectCheckRole ([&] { return check.selectCandidate (id); }); }
+bool ReferenceComparisonController::selectCandidate (const juce::String& id, const juce::String& expectedRevision)
+{ return selectCheckRole ([&] { return check.selectCandidate (id, expectedRevision); }); }
 bool ReferenceComparisonController::selectCue (const juce::String& id)
 { return selectCheckRole ([&] { return check.selectCue (id); }); }
 void ReferenceComparisonController::showNewTargets (const juce::StringArray& ids, const TargetSnapshot& current)
@@ -381,11 +393,15 @@ void ReferenceComparisonController::showNewTargets (const juce::StringArray& ids
     for (const auto& target : current.collection.items) initial.add (target.id);
     visualPreferences->showNewTargets (ids, initial);
 }
-bool ReferenceComparisonController::makeTarget()
+bool ReferenceComparisonController::makeTarget (std::uint64_t restoreEpoch)
 {
     if (trialActive()) return false;
     std::uint64_t epoch = 0;
-    { const juce::ScopedLock transaction (targetChoiceLock); epoch = targets.snapshot().restoreEpoch; }
+    {
+        const juce::ScopedLock transaction (targetChoiceLock);
+        epoch = targets.snapshot().restoreEpoch;
+        if (restoreEpoch != 0 && restoreEpoch != epoch) return false;
+    }
     const auto timeline = visual.snapshot();
     auto target = timeline ? targetFromA (*timeline) : MeasuredTarget {};
     const auto id = target.id;
@@ -395,7 +411,7 @@ bool ReferenceComparisonController::makeTarget()
     const juce::ScopedLock transaction (targetChoiceLock);
     if (trialActive()) return false;
     if (! targets.add (std::move (target), epoch)) return false;
-    showNewTargets ({ id }, targets.snapshot());
+    if (const auto current = targets.snapshot(); current.collection.find (id)) showNewTargets ({ id }, current);
     return selectVisualSlot (3);
 }
 bool ReferenceComparisonController::chooseTarget (const juce::String& id, std::uint64_t restoreEpoch)
@@ -413,16 +429,18 @@ bool ReferenceComparisonController::chooseTarget (const juce::String& id, std::u
     if (stateChanged) stateChanged();
     return true;
 }
-bool ReferenceComparisonController::removeTarget (const juce::String& id)
+bool ReferenceComparisonController::removeTarget (const juce::String& id, std::uint64_t restoreEpoch)
 {
     const juce::ScopedLock transaction (targetChoiceLock);
-    if (trialActive() || ! targets.remove (id)) return false;
+    if (trialActive() || ! targets.remove (id, restoreEpoch)) return false;
     visualPreferences->forgetTarget (id);
     return true;
 }
 bool ReferenceComparisonController::selectVisualSlot (int slot)
 {
+    const juce::ScopedLock transaction (targetChoiceLock);
     if ((slot != 1 && slot != 2 && slot != 3) || trialActive()) return false;
+    if (slot != 1) invalidateBlindWait();
     {
         const juce::ScopedLock lock (selectionLock);
         if (viewedSlot.exchange (slot, std::memory_order_acq_rel) != slot) ++aWindowEpoch;
@@ -479,5 +497,4 @@ bool ReferenceComparisonController::resetAWindow (AWindowTarget target)
 bool ReferenceComparisonController::retryPresetSelection() { return check.retryPresetSelection(); }
 bool ReferenceComparisonController::retryCandidatePreparation() { return viewed().retryCandidatePreparation(); }
 bool ReferenceComparisonController::requestRecovery() { return viewed().requestRecovery(); }
-
 }

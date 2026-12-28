@@ -20,6 +20,8 @@ use crate::meter_clock::MeterClockTracker;
 use content_grid::ContentGrid;
 #[path = "engine_input.rs"]
 mod input;
+#[path = "psr_window.rs"]
+mod psr_window;
 pub(crate) use content_grid::ContentWindowObservation;
 
 /// B-205: サブサイレンス・フロア。実プログラム素材（おおむね -60..0 LUFS / dBTP）の遥か下に置く。
@@ -61,6 +63,27 @@ pub struct SessionSummary {
 /// 窓は処理済みフレームで進むため（壁時計でない）TP が一瞬 --- に落ちない。
 /// transport 停止時は SignalState=Inactive が即座に --- を宣言し、再開時は
 /// `reset()` が tp_window をクリアするため、停止前ピークの持ち越しは起きない。
+/// Hypha only publishes interpolated True Peak at rates supported by its scanner.
+pub enum RateMetric {
+    TruePeak,
+    Loudness,
+    Psr,
+    Carrier(u32),
+}
+pub fn metric_rate_supported(rate: u32, metric: RateMetric) -> bool {
+    let tp = (8_000..=192_000).contains(&rate);
+    let loudness = rate >= 8_000 && rate.is_multiple_of(10);
+    match metric {
+        RateMetric::TruePeak => tp,
+        RateMetric::Loudness => loudness,
+        RateMetric::Psr => tp && loudness,
+        RateMetric::Carrier(hz) => u64::from(rate) > 2 * u64::from(hz),
+    }
+}
+pub(crate) fn true_peak_rate_supported(rate: u32) -> bool {
+    metric_rate_supported(rate, RateMetric::TruePeak)
+}
+
 fn tp_recent_window_frames(sample_rate: u32) -> u64 {
     // ebur128 と100ms境界を共有する。丸めも100msを4倍し、400ms窓にする。
     ((sample_rate as u64 + 5) / 10) * 4
@@ -91,8 +114,7 @@ pub struct MeasureEngine {
     n_channels: usize,
 
     /// 400ms スライディングウィンドウ（インターリーブ f64）。
-    /// Crest Factor と PSR の peak_dBFS / RMS_dBFS 計算に使う。
-    ///  "peak = サンプルピーク（True Peakではない。PSR計算との整合性のため）"
+    /// Crest Factor のサンプルピーク / RMS を計算する。PSR は別の 3 秒 TP 窓。
     window_400ms: VecDeque<f64>,
     /// 400ms ウィンドウの上限要素数（sample_rate × 0.4 × n_channels）
     window_400ms_cap: usize,
@@ -122,9 +144,19 @@ pub struct MeasureEngine {
     /// observer公開済みの累積フレーム数（per-channel / 100ms境界）。既存TRACE clock契約。
     total_frames: u64,
 
-    /// ebur128投入済みの累積フレーム数（per-channel / 10ms境界）。`tp_window`専用clock。
-    /// 公開clockから分離し、pending PCMを二重計上しない。
+    /// 10 ms analysis clock for TIME. Independent from exact EBU ingress at pause.
     analysis_frames: u64,
+    /// Successful EBU submissions (per-channel). Continues across session reset;
+    /// the caller rebases coverage at reset. Never inferred from accepted PCM.
+    ebu_frames: u64,
+    // Presentation only: exact processed duration since this distribution's reset.
+    lra_display_origin: u64,
+    lra_display_minimum_frames: u64,
+    /// Prefix of accum already submitted to EBU at a pause (interleaved samples).
+    /// Retained only for the existing 10/100 ms cadence, not for EBU replay.
+    ebu_precounted: usize,
+    ebu_precounted_peak: f64,
+    true_peak_prefix_valid: bool,
 
     /// True Peak「直近」窓（B-074: フレーム基準）。
     ///
@@ -135,6 +167,7 @@ pub struct MeasureEngine {
     tp_window: VecDeque<(f64, u64)>,
     /// tp_window の失効しきい値（フレーム / = 400ms）。
     tp_window_frames: u64,
+    psr_window: psr_window::PsrWindow,
 
     /// このエンジンが作られたレイアウト。チャンネル数の出所であり、再生成判定の材料。
     layout: ChannelLayout,
@@ -144,6 +177,7 @@ pub struct MeasureEngine {
     content_grid: Option<ContentGrid>,
     /// Only Meter Session aligns publication to the native DAW grid.
     publication_clock: Option<MeterClockTracker>,
+    gap_ebu_origin: Option<u64>,
 }
 
 impl MeasureEngine {
@@ -198,12 +232,20 @@ impl MeasureEngine {
             max_lufs_s: None,
             total_frames: 0,
             analysis_frames: 0,
+            ebu_frames: 0,
+            lra_display_origin: 0,
+            lra_display_minimum_frames: u64::from(sample_rate) * 60,
+            ebu_precounted: 0,
+            ebu_precounted_peak: 0.0,
+            true_peak_prefix_valid: true,
             // 最大40エントリ（400ms / 10ms）。フレーム基準で失効するので容量は余裕を持つ。
             tp_window: VecDeque::with_capacity(48),
             tp_window_frames: tp_recent_window_frames(sample_rate),
+            psr_window: psr_window::PsrWindow::new(sample_rate),
             layout,
             content_grid: None,
             publication_clock: None,
+            gap_ebu_origin: None,
         })
     }
 
@@ -217,9 +259,18 @@ impl MeasureEngine {
     /// TP に影響するのを防ぐ。`total_frames` は相対距離専用なので維持する。
     pub fn reset(&mut self) {
         self.ebu.reset();
+        self.lra_display_origin = self.ebu_frames;
+        self.gap_ebu_origin = None;
+        self.true_peak_prefix_valid = true;
+        if self.content_grid.is_none() {
+            self.publication_clock = None;
+        }
         self.tp_window.clear();
+        self.psr_window.clear();
         self.window_400ms.clear();
         self.accum.clear();
+        self.ebu_precounted = 0;
+        self.ebu_precounted_peak = 0.0;
         self.analysis_phase = 0;
         self.analysis_target =
             analysis_chunk_frames(self.publish_target / self.n_channels, 0) * self.n_channels;
@@ -234,12 +285,58 @@ impl MeasureEngine {
         }
     }
 
+    /// Worker-side cut after a rejected or disconnected input span. Complete old
+    /// accepted EBU prefix exactly, but never publish a cross-gap TIME cell.
+    pub(crate) fn cut_meter_gap(&mut self) -> u64 {
+        let unpublished = self.pending_frames();
+        let buffered = (self.accum.len() / self.n_channels) as u64;
+        let unseen = ((self.accum.len() - self.ebu_precounted) / self.n_channels) as u64;
+        if !self.settle_session_pause(unseen) {
+            self.true_peak_prefix_valid = false;
+        }
+        self.ebu.cut_preserving_measurements();
+        self.gap_ebu_origin = Some(self.ebu_frames);
+        self.analysis_frames = self.analysis_frames.saturating_add(buffered);
+        self.total_frames = self.total_frames.saturating_add(unpublished);
+        self.tp_window.clear();
+        // PSR の 3 秒の窓も切れ目をまたがない（N1825）。
+        self.psr_window.clear();
+        self.window_400ms.clear();
+        self.accum.clear();
+        self.publish_buf.clear();
+        self.ebu_precounted = 0;
+        self.ebu_precounted_peak = 0.;
+        self.analysis_phase = 0;
+        self.analysis_target =
+            analysis_chunk_frames(self.publish_target / self.n_channels, 0) * self.n_channels;
+        if let Some(clock) = self.publication_clock.as_mut() {
+            clock.discard_gap();
+        }
+        if let Some(grid) = self.content_grid.as_mut() {
+            grid.discard_gap();
+        }
+        unpublished
+    }
+
+    fn meter_gap_ready(&self, windows_100ms: u64) -> bool {
+        self.gap_ebu_origin.is_none_or(|origin| {
+            self.ebu_frames.saturating_sub(origin)
+                >= windows_100ms * (self.publish_target / self.n_channels) as u64
+        })
+    }
+
     pub(crate) fn enable_content_grid(&mut self, sample_rate: u32) {
         self.content_grid = ContentGrid::new(sample_rate);
         self.publication_clock = Some(MeterClockTracker::new());
     }
 
+    #[cfg(test)]
+    pub(crate) fn break_psr_continuity(&mut self) {
+        self.psr_window.clear();
+    }
+
     pub(crate) fn break_content_continuity(&mut self) {
+        self.psr_window.clear();
         if let Some(clock) = self.publication_clock.as_mut() {
             clock.break_continuity();
         }
@@ -303,6 +400,9 @@ impl MeasureEngine {
     }
 
     fn update_loudness_maxima(&mut self) {
+        if !metric_rate_supported(self.ebu.rate(), RateMetric::Loudness) {
+            return;
+        }
         let momentary = self
             .ebu
             .loudness_momentary_cached()
@@ -313,13 +413,17 @@ impl MeasureEngine {
             .loudness_shortterm_cached()
             .ok()
             .filter(|value| value.is_finite() && *value > LUFS_VALID_FLOOR_LUFS);
-        self.max_lufs_m = maximum(self.max_lufs_m, momentary);
-        self.max_lufs_s = maximum(self.max_lufs_s, shortterm);
+        if self.meter_gap_ready(4) {
+            self.max_lufs_m = maximum(self.max_lufs_m, momentary);
+        }
+        if self.meter_gap_ready(30) {
+            self.max_lufs_s = maximum(self.max_lufs_s, shortterm);
+        }
     }
 
     /// Record セッション終了時に呼び、ebur128 から LUFS-I / LRA / max TP を抽出（B-043）。
     ///
-    /// - LUFS-I: `loudness_global()` の結果（10s 以上の素材が必要）
+    /// - LUFS-I: `loudness_global()` の結果。最初のゲートは400 ms、以後100 ms刻み。無信号等で有効なゲートがなければ `None`。
     /// - LRA: `loudness_range()` の結果（60s 以上の素材が推奨）
     /// - max_true_peak: 全チャンネル `true_peak(ch)` の linear running max を 20·log10 dB 化
     ///   = tp_session_max（`compute()` の `MeasureResult.tp_session_max` と同一定義）
@@ -327,8 +431,18 @@ impl MeasureEngine {
     /// いずれも `is_finite()` でないものは `None` にして返す。
     /// 3層隔離: 呼ぶのは Measure Thread のみ。IO Thread からは直接呼ばない。
     pub fn finalize(&self) -> SessionSummary {
-        let lufs_i = self.ebu.loudness_global().ok().filter(|v| v.is_finite());
-        let lra = self.ebu.loudness_range().ok().filter(|v| v.is_finite());
+        let lufs_i = metric_rate_supported(self.ebu.rate(), RateMetric::Loudness)
+            .then(|| self.ebu.loudness_global().ok().filter(|v| v.is_finite()))
+            .flatten();
+        let lra = metric_rate_supported(self.ebu.rate(), RateMetric::Loudness)
+            .then(|| {
+                self.ebu
+                    .has_loudness_range()
+                    .then(|| self.ebu.loudness_range().ok())
+            })
+            .flatten()
+            .flatten()
+            .filter(|v| v.is_finite());
         let max_true_peak = self.session_true_peak_dbtp();
         SessionSummary {
             lufs_i,
@@ -342,6 +456,9 @@ impl MeasureEngine {
     /// `ebu.true_peak(ch)`（linear running max）を全 ch 最大化して 20·log10 で dBTP 化。
     /// DSP（4× oversample inter-sample 検出）は ebur128 内部で不変（B-074 は窓・露出のみ変更）。
     fn session_true_peak_dbtp(&self) -> Option<f64> {
+        if !true_peak_rate_supported(self.ebu.rate()) {
+            return None;
+        }
         let max_tp_lin = (0..self.n_channels as u32)
             .filter_map(|ch| self.ebu.true_peak(ch).ok())
             .filter(|v| v.is_finite())
@@ -371,3 +488,11 @@ mod tests;
 #[cfg(test)]
 #[path = "engine_channel_map_tests.rs"]
 mod channel_map_tests;
+
+#[cfg(test)]
+#[path = "psr_engine_tests.rs"]
+mod psr_engine_tests;
+
+#[cfg(test)]
+#[path = "engine_range_tests.rs"]
+mod engine_range_tests;

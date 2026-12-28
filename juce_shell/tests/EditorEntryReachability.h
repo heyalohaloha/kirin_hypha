@@ -2,9 +2,13 @@
 #include "EditorProductChecks.h"
 #include "EditorEntrySizes.h"
 #include "EditorReachabilityCheck.h"
+#include "../src/HyphaFeedbackLink.h"
+#include "../src/HyphaLevelSplitMenu.h"
+#include "../src/HyphaMeterMaterialMenu.h"
 
 #include <array>
 #include <functional>
+#include <set>
 #include <utility>
 
 // 2026-10-18: "every control is reachable" is read with INV-S38 kept. 300x200 (100%) stays a view
@@ -18,10 +22,16 @@ namespace hypha::tests::editor_product
 {
 struct OperationsMenuOf
 {
-    using Type = juce::PopupMenu (KirinHyphaEditor::*)();
+    using Type = juce::PopupMenu (KirinHyphaEditor::*)(const KirinHyphaProcessorBase::DeviceBufferMenu&);
     friend Type privateMember (OperationsMenuOf);
 };
 template struct PrivateAccess<OperationsMenuOf, &KirinHyphaEditor::operationsMenu>;
+struct OperationsMenuRouteOf
+{
+    using Type = int (*)(int);
+    friend Type privateMember (OperationsMenuRouteOf);
+};
+template struct PrivateAccess<OperationsMenuRouteOf, &KirinHyphaEditor::operationsMenuRoute>;
 struct EntryLicense
 {
     using Type = std::atomic<int> Processor::*;
@@ -42,6 +52,28 @@ inline constexpr std::array<observatory::Domain, 5> entryPages { observatory::Do
 
 inline bool offersPin (const juce::String& text) { return text.contains ("PIN 4") || text.startsWith ("PIN"); }
 
+// A leaf that can be chosen but has no route is dropped without a word (LEVEL layout, 2026-12-24).
+inline void requireEveryMenuChoiceRouted (KirinHyphaEditor& editor)
+{
+    const auto routeOf = privateMember (OperationsMenuRouteOf {});
+    // What every role's MENU offers, whatever the page: a walk that stops early never sees them all.
+    std::set<int> missing { 20, 10, 24, meter_material::glassAction, meter_material::ivoryAction,
+                            level_split::firstAction, level_split::lastAction, feedback_link::menuAction };
+    const auto menu = (editor.*privateMember (OperationsMenuOf {}))(KirinHyphaProcessorBase::DeviceBufferMenu {});
+    for (juce::PopupMenu::MenuItemIterator item (menu, true); item.next();)
+    {
+        const auto& leaf = item.getItem();
+        if (leaf.subMenu != nullptr || leaf.isSeparator || leaf.isSectionHeader || leaf.itemID == -1) continue;
+        missing.erase (leaf.itemID);
+        if (routeOf (leaf.itemID) < 0) std::cerr << "no route: " << leaf.itemID << ' ' << leaf.text << '\n';
+        require (routeOf (leaf.itemID) >= 0, "every MENU choice reaches its action");
+    }
+    for (const auto id : missing) std::cerr << "not in MENU: " << id << '\n';
+    require (missing.empty() && routeOf (0) < 0 && routeOf (-1) < 0, "MENU was walked; closing it does nothing");
+    for (int id = level_split::firstAction; id <= level_split::lastAction; ++id)
+        require (routeOf (id) >= 0, "the four LEVEL layouts are routed");
+}
+
 inline void requireNoPinEntry (KirinHyphaEditor& editor, const char* where)
 {
     std::function<bool (juce::Component&)> shown = [&] (juce::Component& component)
@@ -57,7 +89,7 @@ inline void requireNoPinEntry (KirinHyphaEditor& editor, const char* where)
         return false;
     };
     require (! shown (editor), where);
-    for (const auto& menu : { (editor.*privateMember (OperationsMenuOf {}))(), (editor.*privateMember (InformationMenuOf {}))() })
+    for (const auto& menu : { (editor.*privateMember (OperationsMenuOf {}))(KirinHyphaProcessorBase::DeviceBufferMenu {}), (editor.*privateMember (InformationMenuOf {}))() })
         for (juce::PopupMenu::MenuItemIterator item (menu, true); item.next();)
             require (! offersPin (item.getItem().text), where);
 }
@@ -108,7 +140,7 @@ inline void verifyEveryControlReachable()
     for (const auto role : { Processor::Role::Post, Processor::Role::Pre })
     {
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-        Processor processor (role);
+        auto processorOwner = std::make_unique<Processor> (role); auto& processor = *processorOwner; // heap: Windows test threads have 1 MB stacks
         hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
         std::unique_ptr<KirinHyphaEditor> editor (dynamic_cast<KirinHyphaEditor*> (processor.createEditorIfNeeded()));
         require (editor != nullptr, "shipping editor opens");
@@ -116,14 +148,15 @@ inline void verifyEveryControlReachable()
         {
             auto& license = processor.*privateMember (EntryLicense {});
             const auto previous = license.exchange (0);
-            const auto menu = (editor.get()->*privateMember (OperationsMenuOf {}))();
+            const auto menu = (editor.get()->*privateMember (OperationsMenuOf {}))(KirinHyphaProcessorBase::DeviceBufferMenu {});
             bool enabled = false;
             for (juce::PopupMenu::MenuItemIterator item (menu, true); item.next();)
-                if (item.getItem().itemID == 4) enabled = item.getItem().isEnabled;
+                if (item.getItem().itemID == 20) enabled = item.getItem().isEnabled;
             license.store (previous);
-            require (enabled, "Keep remains available when no PRE is paired");
+            require (enabled, "Meter reset remains available without a paired PRE");
         }
         editor->setVisible (true);
+        requireEveryMenuChoiceRouted (*editor);
         // Each language, then switched while the editor stays open (both directions).
         for (const auto language : { i18n::Language::english, i18n::Language::japanese, i18n::Language::english })
         {
@@ -149,7 +182,8 @@ inline void verifyEveryControlReachable()
     {
         const i18n::ScopedLanguage shown (language);
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-        Processor restored (Processor::Role::Post);
+        auto restoredOwner = std::make_unique<Processor> (Processor::Role::Post);
+        auto& restored = *restoredOwner;
         restored.setStateInformation (bytes.getData(), static_cast<int> (bytes.getSize()));
         hypha::tests::prepareFixtureProcessor (restored, 48'000, 960);
         std::unique_ptr<KirinHyphaEditor> editor (dynamic_cast<KirinHyphaEditor*> (restored.createEditorIfNeeded()));
@@ -171,7 +205,8 @@ inline void verifyEveryControlReachable()
     {
         const i18n::ScopedLanguage shown (language);
         juce::AudioProcessor::setTypeOfNextNewPlugin (juce::AudioProcessor::wrapperType_VST3);
-        Processor processor (Processor::Role::Post);
+        auto processorOwner = std::make_unique<Processor> (Processor::Role::Post);
+        auto& processor = *processorOwner;
         hypha::tests::prepareFixtureProcessor (processor, 48'000, 960);
         std::unique_ptr<KirinHyphaEditor> editor (dynamic_cast<KirinHyphaEditor*> (processor.createEditorIfNeeded()));
         require (editor != nullptr, "shipping editor opens");

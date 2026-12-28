@@ -22,12 +22,14 @@ use crate::{
 /// 6 = B-981（Observatory comparison state/reason/generation/identity）。
 /// 7 = `KirinMeterHistoryEntry` の最後の range が PLR から PSR に変わった（大きさと offset は同じ）。
 /// 8 = `KirinMeterSession` の末尾に `song_psr`（frame の `delta` 以降の offset が動く）。
-pub const KIRIN_ABI_REVISION: u32 = 8;
+/// 9 = `KirinMeterSession` の末尾に停止中の端（`tail_*`）（同上）。
+pub const KIRIN_ABI_REVISION: u32 = 9;
 
 /// `KirinObservatoryFrame.version`。フレーム 1 個ごとに載る版で、殻はこれが自分のヘッダの値と
 /// 違うフレームを捨てる（`HyphaObservatoryFrame.cpp:42`）。ABI 版とは別に数える。
 /// 7 = `KirinMeterSession` の末尾に `song_psr`（ABI 8）。
-pub const KIRIN_OBSERVATORY_FRAME_VERSION: u32 = 7;
+/// 8 = `KirinMeterSession` の末尾に `tail_*`（ABI 9）。
+pub const KIRIN_OBSERVATORY_FRAME_VERSION: u32 = 8;
 
 /// `include/kirin_hypha_abi_contract.h` の `KirinAbiContract`。
 #[repr(C)]

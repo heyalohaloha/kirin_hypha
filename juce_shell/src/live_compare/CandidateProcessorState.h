@@ -19,13 +19,14 @@ struct CandidateProcessorState
     // a stop or seek restarts the four-second count, never this deadline.
     static constexpr std::uint64_t returnLimitNanos = 10'000'000'000ull;
     std::atomic<std::uint64_t> returnSince { 0 };
+    std::atomic<std::uint64_t> watchReturnProvenAt { 0 }; // message-thread display receipt
+    std::uint64_t watchReturnFormatEpoch = 0; // guarded by PluginProcessor handleLock
     // INV-AB6: the return that ended at that deadline without proof. Measurement and the entries go
     // on, but B may still carry comparison audio that the clocks and a strong content match cannot
     // tell from the ordinary path: until an ordinary marker or a withdrawn-source bound proves
     // drainage and it settles, nothing is learnt or kept. The return observer lives on for it.
     std::atomic<std::uint64_t> tail { 0 };
     CandidateTailOwner tailHold; // non-RT; remains held across engine replacement
-    CandidateKeepRosterOwner keepRoster; // non-RT; retains a waiting All Keep's exact roster
     std::string tailPre; // message thread
     std::shared_ptr<SharedRingMapping> tailWithdrawal; // message thread: the receipt, kept even if a failed start retires the observer
     std::uint64_t observedReturnContext = 0; // Audio Thread only

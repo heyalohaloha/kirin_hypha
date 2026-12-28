@@ -111,6 +111,120 @@ static void aaxChunkFollowsTheHostsLoop()
     require (shortUnique.decision.kValid && shortUnique.decision.k == -512 && shortUnique.accepted > 0
              && shortUnique.wrongAddress == 0 && shortUnique.wrongPcm == 0,
              "a shorter loop still plays the unique written negative candidate");
+    // A range that is no whole number of samples, as most tempos make it: whether the host's laps differ by one
+    // sample or are rounded, both signs of K are proven and no lap interrupts PRE.
+    for (const int postFrames : { 1024, 256, 64 })
+        for (const int preFrames : { 1024, 256 })
+            for (const double length : { 23414.634, 44307.692 })
+                for (const int laps : { 0, 1, 2 })
+                    for (const std::int64_t k : { 512, -512, 4096, -900, 0 })
+                    {
+                        Options tempo;
+                        tempo.postFrames = postFrames; tempo.preFrames = preFrames; tempo.k = k;
+                        tempo.loopMusical = length; tempo.loopExact = laps == 0;
+                        tempo.loopFrames = static_cast<std::int64_t> (laps == 2 ? std::ceil (length) : std::floor (length));
+                        Chain fractional (tempo);
+                        const int chunks = static_cast<int> (length / 1024) + 1;
+                        fractional.run (chunks * 4);
+                        const auto before = fractional.accepted;
+                        fractional.run (chunks * 20);
+                        require (fractional.decision.kValid && fractional.decision.k == k && fractional.wrongAddress == 0
+                                 && fractional.wrongPcm == 0, "a range of any tempo proves the same K");
+                        require (fractional.accepted - before == chunks * 20 * (1024 / postFrames), "no lap of it interrupts PRE");
+                    }
+    // Counted from the second lap, where the laps still look alike, and with one side reporting every callback: the
+    // first lap of the other length reaches POST before PRE has measured it, and is no reason to stop.
+    for (const int postFrames : { 1024, 256, 64 })
+        for (const int preFrames : { 1024, 256, 64 })
+            for (const int linear : { 0, 1, 2 })
+                for (const double length : { 23414.634, 44307.692 })
+                    for (const std::int64_t k : { 512, -512, -900 })
+                    {
+                        Options tempo;
+                        tempo.postFrames = postFrames; tempo.preFrames = preFrames; tempo.k = k;
+                        tempo.postLinear = linear == 1; tempo.preLinear = linear == 2;
+                        tempo.loopMusical = length; tempo.loopExact = true; tempo.loopFrames = static_cast<std::int64_t> (length);
+                        Chain differing (tempo);
+                        const int chunks = static_cast<int> (length / 1024) + 1;
+                        differing.run (chunks * 2 + 3);
+                        const auto before = differing.accepted;
+                        differing.run (chunks * 5);
+                        require (differing.wrongPcm == 0 && differing.wrongAddress == 0 && differing.decision.k == k
+                                 && differing.accepted - before == chunks * 5 * (1024 / postFrames),
+                                 "the first lap of another length does not interrupt PRE");
+                    }
+    // Reports before and past the first 8192 samples of the range, and a delay that changes around a wrap: the right
+    // distance is never dropped, a changed one is out for no longer than PRE's one buffer until its next report.
+    for (const int postFrames : { 1024, 64 })
+        for (const int linear : { 0, 1, 2 })
+            for (const double length : { 23414.634, 32768.0 })
+                for (const std::int64_t k : { 512, -900 })
+                    for (const std::int64_t from : { 0, 4096, 9001, 20480 })
+                    {
+                        Options tempo;
+                        tempo.postFrames = postFrames; tempo.preFrames = 256; tempo.k = k;
+                        tempo.postLinear = linear == 1; tempo.preLinear = linear == 2;
+                        tempo.loopFrames = static_cast<std::int64_t> (length);
+                        if (length < 32768.0) { tempo.loopMusical = length; tempo.loopExact = true; }
+                        const int chunks = static_cast<int> (length / 1024) + 1;
+                        Chain kept (tempo);
+                        kept.relocate (from);
+                        kept.run (chunks * 4);
+                        const auto before = kept.accepted;
+                        kept.run (chunks * 6);
+                        require (kept.wrongAddress == 0 && kept.decision.k == k
+                                 && kept.accepted - before == chunks * 6 * (1024 / postFrames), "a named place past a wrap keeps K");
+                        for (int at = chunks - 2; at <= chunks + 1; ++at)
+                        {
+                            Chain moved (tempo);
+                            moved.relocate (from);
+                            moved.run (chunks * 3 + at);
+                            require (moved.decision.kValid && moved.wrongAddress == 0, "K is proven before the delay moves");
+                            moved.setK (k + 1);
+                            moved.run (3);
+                            const auto wrong = moved.wrongAddress;
+                            require (wrong * postFrames <= 1024, "one changed sample lasts until PRE's next report at the most");
+                            moved.run (chunks * 4);
+                            require (moved.wrongAddress == wrong && moved.decision.kValid && moved.decision.k == k + 1,
+                                     "the changed delay is measured again");
+                        }
+                    }
+    // The change falls on a place named past a wrap and POST's next report is the start of the range itself.
+    {
+        Options met;
+        met.postFrames = 1024; met.preFrames = 256; met.k = -513; met.loopFrames = 32768;
+        Chain start (met);
+        start.relocate (3704);
+        start.run (119);
+        require (start.decision.kValid && start.decision.k == -513 && start.wrongAddress == 0, "K is proven before the start is met");
+        start.setK (-512);
+        start.run (3);
+        const auto wrong = start.wrongAddress;
+        start.run (160);
+        require (wrong <= 1 && start.wrongAddress == wrong && start.decision.k == -512, "the start does not excuse a doubt twice");
+    }
+    // The delay changes by one sample while POST never sees a PRE place the host itself named.
+    for (const int laps : { 0, 1, 2 })
+        for (const std::int64_t changed : { 511, 513, 700 })
+        {
+            Options tempo;
+            tempo.postFrames = 1024; tempo.preFrames = 256; tempo.k = 512;
+            tempo.loopMusical = laps == 2 ? 48000.0 : 44307.692; tempo.loopExact = laps == 0;
+            tempo.loopFrames = static_cast<std::int64_t> (tempo.loopMusical);
+            Chain chain (tempo);
+            chain.run (180);
+            require (chain.decision.kValid && chain.decision.k == 512 && chain.wrongPcm == 0, "the first delay is proven");
+            chain.setK (changed);
+            chain.run (4);
+            const auto wrong = chain.wrongAddress;
+            // At most the one chunk whose place is named past a wrap, until the host's next report.
+            require (wrong <= (std::abs (changed - 512) == 1 ? 1 : 0), "one sample is not taken for the rounding of a lap");
+            chain.run (200);
+            const auto before = chain.accepted;
+            chain.run (100);
+            require (chain.wrongAddress == wrong && chain.decision.kValid && chain.decision.k == changed
+                     && chain.accepted - before == 100, "the new delay is proven while the cycle plays");
+        }
     // Further below zero than PRE has written, nothing can be read: no proof and no PRE.
     Options unwritten = past;
     unwritten.k = -4096;

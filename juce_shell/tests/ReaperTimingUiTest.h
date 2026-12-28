@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "FooterNoticeContractChecks.h"
 #include "../src/HyphaLiveBlindComponent.h"
 #include "../src/HyphaLiveCompareRecoveryText.h"
@@ -11,7 +12,8 @@ void verifyReaperTimingUi (Require require)
     require (footer_notice::verifyCompletePaintOracle(), "wrapped notices retain all text and reject clipping");
     int cases = 0, clipped = 0;
     // Resize/change language on the same screen, as an open editor does.
-    observatory::View named (observatory::Role::post); named.setVisible (true);
+    const std::unique_ptr<observatory::View> namedHeap (new observatory::View(observatory::Role::post));
+    auto& named = *namedHeap; named.setVisible (true);
     live_blind_ui::Component view;
     for (auto language : { i18n::Language::english, i18n::Language::japanese })
     {
@@ -25,8 +27,6 @@ void verifyReaperTimingUi (Require require)
             {
                 named.setSize (width, width * 2 / 3);
                 named.setChainReadout (chain ? "CHAIN LOAD 100% / 100%" : "", true);
-                named.setFeedback ({});
-                const auto originalBody = named.analysisBodyBounds();
                 Status state; state.active = state.preSelected = state.preWaiting = true;
                 state.prolongedWait = true; state.observation = reason; state.reaperRestriction = restriction;
                 const auto* notice = live_compare_ui::namedRecovery (state);
@@ -36,6 +36,9 @@ void verifyReaperTimingUi (Require require)
                 footer.active = footer.entryEnabled = footer.preSelected = footer.preWaiting = true;
                 footer.recoveryHelp = notice;
                 named.setLiveCompareFooter (footer);
+                // LISTEN holds its notice lines from the start, so a wait comes and goes without moving the graph.
+                named.setFeedback ({});
+                const auto originalBody = named.analysisBodyBounds();
                 named.setFeedback (notice);
                 require (named.statusStripFolded() || !named.analysisBodyBounds().intersects (named.statusStripBounds()),
                          "complete notice reserves space outside the analysis body");
@@ -128,7 +131,7 @@ void verifyOtherHostListenText (Require require)
         if (host == 2) // Logic AU Cycle
         {
             state.loopBlock = LoopPairingBlock::auCycle;
-            expected = "Turn Cycle off to compare (POST)";
+            expected = "Restart playback once to compare (POST)";
         }
         if (host == 3) // Pro Tools, delay compensation disabled
         {
@@ -139,7 +142,8 @@ void verifyOtherHostListenText (Require require)
         require (juce::String (notice) == expected, "each host has an applicable LISTEN recovery instruction");
         require (language != i18n::Language::japanese || text_style::shownText (notice) != notice,
                  "other host notices retain Japanese translations");
-        observatory::View view (observatory::Role::post); view.setVisible (true);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap; view.setVisible (true);
         view.setSize (width, width * 2 / 3);
         observatory::LiveCompareFooter footer;
         footer.active = footer.preSelected = footer.preWaiting = true;

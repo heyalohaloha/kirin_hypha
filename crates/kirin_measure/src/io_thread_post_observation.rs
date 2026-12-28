@@ -13,7 +13,7 @@ mod runtime;
 mod snapshot;
 
 use pair::PostPairObservation;
-use snapshot::PostSnapshotPublisher;
+use snapshot::{PostCycle, PostSnapshotPublisher};
 
 pub(super) use pair::PostPairObservationDeps;
 pub(super) use runtime::PostObservationRuntime;
@@ -25,6 +25,7 @@ pub(super) struct PostObservationTick {
 }
 
 pub(super) struct PostObservation {
+    pulse: Option<std::sync::Arc<crate::watch_link::WatchPulse>>,
     runtime: PostObservationRuntime,
     pair: PostPairObservation,
     snapshot: PostSnapshotPublisher,
@@ -41,6 +42,7 @@ impl PostObservation {
         let snapshot = PostSnapshotPublisher::new(analysis.meter_history());
         runtime.prepare_startup(snapshot.kirin_root());
         Self {
+            pulse: runtime.watch_display.as_ref().map(|d| d.bind_pulse()),
             runtime,
             pair: PostPairObservation::new(pair, now),
             snapshot,
@@ -52,6 +54,38 @@ impl PostObservation {
         self.service_at(Instant::now())
     }
 
+    // The ordinary cycle's rest; an edge of the live VU is written inside it.
+    pub(super) fn wait_with_watch(
+        &mut self,
+        budget: std::time::Duration,
+        shutdown: &std::sync::atomic::AtomicBool,
+    ) -> u32 {
+        let pulse = self.pulse.clone();
+        crate::watch_link::WatchPulse::wait(pulse.as_deref(), budget, shutdown, || {
+            self.publish_watch();
+        })
+    }
+
+    fn publish_watch(&mut self) {
+        // No self-check, claim, analysis or Record timer
+        // runs on this edge. The same IO owner still verifies the current latch.
+        let identity = self.runtime.identity_snapshot();
+        let Some(pair) = self.pair.current_for_watch() else {
+            return;
+        };
+        let location = self.snapshot.prepare(&identity);
+        if location.watch_bound {
+            self.snapshot.publish(
+                &location,
+                &self.runtime,
+                &identity,
+                &pair,
+                self.pair.watch_latch(&pair),
+                PostCycle::Watch,
+            );
+        }
+    }
+
     fn service_at(&mut self, cycle_now: Instant) -> PostObservationTick {
         let identity = self.runtime.identity_snapshot();
         let comparison_audition_active = self
@@ -61,19 +95,27 @@ impl PostObservation {
         self.pair
             .refresh_reservation(cycle_now, &self.runtime, &identity);
         let location = self.snapshot.prepare(&identity);
-        let pair = self.pair.observe_binding(
+        let Some(pair) = self.pair.observe_binding(
             cycle_now,
             self.snapshot.kirin_root(),
             &self.runtime,
             &identity,
-        );
+        ) else {
+            return PostObservationTick {
+                project_hash: identity.project_hash,
+                instance_id: identity.instance_id,
+                pair_pre_name: self.pair.name_for_record_lifecycle(),
+            };
+        };
         let snapshot_written = self.snapshot.publish(
             &location,
             &self.runtime,
             &identity,
             &pair,
-            self.pair.latched_pre(),
-            comparison_audition_active,
+            self.pair.watch_latch(&pair),
+            PostCycle::Ordinary {
+                comparison_audition_active,
+            },
         );
         if self.pair.binding_is_current(&pair) {
             self.analysis.service(
@@ -93,6 +135,7 @@ impl PostObservation {
         self.pair.publish_claim(
             self.snapshot.kirin_root(),
             &location.instance_dir,
+            &pair,
             snapshot_written,
             &identity,
         );
@@ -108,3 +151,7 @@ impl PostObservation {
 #[cfg(test)]
 #[path = "io_thread_post_observation_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "io_thread_post_dispatch_tests.rs"]
+mod dispatch_tests;

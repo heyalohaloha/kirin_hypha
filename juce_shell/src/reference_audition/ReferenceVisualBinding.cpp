@@ -1,5 +1,8 @@
 #include "ReferenceRuntimeV2Controller.h"
 #include "ReferenceCopyCorrespondence.h"
+#include "ReferenceTrackingGain.h"
+#include "ReferencePeakCeiling.h"
+#include "ReferenceMatchBasis.h"
 #include <cmath>
 namespace hypha::reference_audition
 {
@@ -17,6 +20,8 @@ VisualBinding RuntimeV2Controller::visualBinding() const
     result.overview = result.source ? currentSnapshot.detailedMeasurement : nullptr;
     result.presetId = currentSnapshot.presetId;
     result.checkId = currentSnapshot.checkId;
+    result.candidateId = currentSnapshot.candidateId;
+    result.cueId = currentSnapshot.cueId;
     if (workspace)
         for (const auto& preset : workspace->presets)
             if (preset.sourcePresetArtifact.presetId == result.presetId)
@@ -32,6 +37,7 @@ VisualBinding RuntimeV2Controller::visualBinding() const
     result.cueLengthBlocks = currentSnapshot.cueLengthBlocks;
     result.aDisplayWindowBlocks = result.matchWindowBlocks;  // B・C は利用者の選択で置き換える（ReferenceComparisonController）
     const auto generation = mappingGeneration.load (std::memory_order_acquire);
+    result.boardMapping = generation;
     result.hostAnchor = bHostAnchor.load (std::memory_order_relaxed);
     result.sourceAnchor = bSourceAnchor.load (std::memory_order_relaxed);
     result.aligned = result.source && ready.load (std::memory_order_acquire) && calibration.wholeSong && calibration.eligible
@@ -49,7 +55,8 @@ VisualBinding RuntimeV2Controller::visualBinding() const
         result.key = result.source->sourceFileSha256 + ":" + juce::String (requestedConfiguration.generation)
             + ":" + juce::String (generation) + ":" + juce::String (calibration.pairedLoudnessDeltaDb, 9)
             + ":cue:" + juce::String (result.sourceCueStartSample) + ":" + juce::String (result.sourceCueEndSample);
-    result.key += ":selection:" + result.presetId + ":" + result.presetRevisionId + ":" + result.checkId;
+    result.key += ":selection:" + result.presetId + ":" + result.presetRevisionId + ":" + result.checkId
+        + ":" + result.candidateId + ":" + result.cueId;
     if (result.aligned)
     {
         result.gainDb = calibration.pairedLoudnessDeltaDb;
@@ -58,8 +65,8 @@ VisualBinding RuntimeV2Controller::visualBinding() const
         {
             const auto summary = result.source ? result.source->measurementSummary : std::nullopt;
             const auto peak = summary ? summary->maximumTruePeakDbtp : std::nullopt;
-            const auto ceiling = peak ? juce::jmax (-1.0, calibration.aCueTruePeakDbtp, *peak) : -1.0;
-            result.matched = peak && ceiling - *peak + 1.0e-9 >= result.gainDb;
+            const auto converted=result.source && referenceRateConverted(double(result.source->audio.sampleRateHz),result.hostRate);
+            result.matched = peak && referenceGainHeadroomDb(*peak,calibration.aCueTruePeakDbtp,converted)+1.0e-9>=result.gainDb;
         }
         if (!result.matched) result.gainDb = 0.0;
     }
@@ -67,10 +74,18 @@ VisualBinding RuntimeV2Controller::visualBinding() const
     if (bSelected.load (std::memory_order_acquire) || normalReturnToken.load (std::memory_order_acquire))
     {
         result.gainDb = currentSnapshot.appliedGainDb;
+        result.matchLimited = displayedMatchIsLimited (currentSnapshot.comparisonMode == "loudness_match"
+            && !currentSnapshot.comparisonFallbackOriginal, currentSnapshot.peakShortfallDb, currentSnapshot.rangeShortfallDb);
         result.matched = !currentSnapshot.comparisonFallbackOriginal && !currentSnapshot.gainLimited
             && std::isfinite (result.gainDb);
         if (!std::isfinite (result.gainDb)) result.gainDb = 0.0;
     }
+    // This qualifies the basis, not a gain value. The worker consumes only
+    // the linear multiplier observed from the matching rendered ring block.
+    result.boardGainQualified = result.aligned && bSelected.load (std::memory_order_acquire)
+        && normalAudible.load (std::memory_order_acquire)
+        && currentSnapshot.comparisonMode == "loudness_match"
+        && !currentSnapshot.comparisonFallbackOriginal && !currentSnapshot.gainLimited;
     // gain と合わせたかは見せ方（描くときに足す）。何を測るかの鍵（key）には入れない：入れると追従で gain が動くたびに
     // 比べた窓を作り直し、V の画面の WHOLE の線と組の窓が消える。
     return result;

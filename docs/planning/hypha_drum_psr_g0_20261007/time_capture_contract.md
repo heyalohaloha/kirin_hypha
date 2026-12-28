@@ -11,7 +11,7 @@ Hypha読取sourceはB-1300、`bcb9ffd3b3913e9d5c4a526df38b4a7f430be99d`。受信
 | 静的lib | `target/release/libkirin_hypha_ffi.a`、SHA-256 `c2a4af783bae128d6cd11f2e3be61d035ffb66ee3b0a17323fac59ad97106eac` |
 | ABI probe | revision 7＝header 7、MeterHistoryEntry 248 bytes、MeterSession 1840 bytes。epoch offset／MeasureResult sizeも一致 |
 | 実行 | macOS x86_64、48 kHz stereo、480-frame block、PRE／POST同一997 Hz正弦波、明示選択single pair |
-| 隔離 | `/tmp`のdriverのみcompile。使い捨て`KIRIN_HYPHA_TEST_STORAGE_ROOT`。Record／Keep／Listen／外部接続なし |
+| 隔離 | `/tmp`のdriverのみcompile。使い捨て`KIRIN_HYPHA_TEST_STORAGE_ROOT`。Record／Listen／外部接続なし |
 | 保存証拠 | [measurements.json](measurements.json)。最終2 runの全records、集計、probe source／binary hashと再現用sourceを含む |
 
 現行PRE IOは100 ms sleep（`crates/kirin_measure/src/io_thread_pre.rs:51`）、POST IOも100 ms sleep（`io_thread_post.rs:165`）。POSTはscalar publicationとexact joinを順にserviceする（`io_thread_post_observation.rs:70–89`、`io_thread_post_analysis.rs:103–120`）。PREの最近32 exact pointはatomic fileへ公開する（`crates/kirin_measure/src/meter_history_publisher.rs:99–154`）。これらは周期設定であり、最大到着遅延の保証ではない。

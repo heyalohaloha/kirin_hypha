@@ -1,0 +1,13 @@
+case	window	identity	audio	policy_result	native_status
+1	open regular	owner/birth existing	any	eligible normal path	candidate未実機
+2	minimized regular	owner/birth existing	any	iconic size/cloak exception only	candidate未実機
+3	open packaged	unambiguous visible exact child	any	unchanged normal path	candidate未実機
+4	minimized packaged	known system frame and unique exact same-user packaged AUMID	inactive	list candidate; manual selection still required	candidate未実機
+5	minimized packaged	known frame exact AUMID two eligible PIDs	strict unique active session and birth	list only unique active app	candidate未実機
+6	minimized packaged	known frame two eligible PIDs	both active or unknown/partial scan	omit ambiguous frame	candidate未実機
+7	minimized packaged	broker only or no valid ID	any	omit; never broker capture	candidate未実機
+8	minimized packaged	spoof frame class, foreign user/session, excluded DAW/self app	any	omit	candidate未実機
+9	minimized packaged	PID/birth recycled/AUMID changed while listing	any	omit or refresh, no guessed route	candidate未実機
+10	already selected app then minimizes	current selected PID/birth unchanged	actual received audio	capture path unchanged; no new selection/capture rights	candidate未実機
+11	already selected app moves virtual desktop	current selected PID/birth unchanged	actual received audio	capture path unchanged; not listing a new cloaked app	candidate未実機
+12	Mac hidden/minimized/other Space	regular running application identified	existing permission	NSWorkspace listing has no window-state filter	candidate未実機

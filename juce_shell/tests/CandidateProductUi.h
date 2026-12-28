@@ -1,4 +1,6 @@
 #pragma once
+#include <memory>
+#include <vector>
 #include "ReferenceSelectionReopenTest.h"
 #include "../src/PluginEditor.h"
 #include <functional>
@@ -134,7 +136,7 @@ template<class Require> void verifyCandidateRecovery (KirinHyphaProcessorBase& p
 
 template<class Require> void enterCandidateThroughEditor (KirinHyphaProcessorBase& post, Require require,
     std::function<void(juce::AudioProcessorEditor&)> completeReturn = {}, juce::MemoryBlock* beforeStart = nullptr,
-    bool throughKey = false)
+    bool throughKey = false, bool cancelPlacement = false)
 {
     auto editor = std::unique_ptr<juce::AudioProcessorEditor> (post.createEditorIfNeeded());
     require (editor != nullptr, "A/B opens the real product editor");
@@ -170,7 +172,7 @@ template<class Require> void enterCandidateThroughEditor (KirinHyphaProcessorBas
         {
             std::cerr << "candidate menu " << choiceIndex << ": modal=" << modal.getNumModalComponents()
                 << ", candidates=" << post.enumeratePreCandidates().size() << ", record=" << post.isRecording()
-                << ", keep=" << int (post.keepPhase()) << ", isolated=" << post.candidateMeasurementIsolated() << '\n';
+                << ", isolated=" << post.candidateMeasurementIsolated() << '\n';
             if (const auto* view = candidateView (*editor))
                 std::cerr << "candidate entry feedback: " << view->feedback() << '\n';
         }
@@ -210,6 +212,11 @@ template<class Require> void enterCandidateThroughEditor (KirinHyphaProcessorBas
         require (std::abs (menu->getScreenBounds().getCentreX() - button->getScreenBounds().getCentreX()) < 300,
                  "both native menus are anchored to the A/B button");
         ++choiceIndex;
+        if (cancelPlacement && choiceIndex == 2)
+        {
+            menu->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+            return;
+        }
         menu->keyPressed (juce::KeyPress (juce::KeyPress::upKey));
         menu->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
     };
@@ -224,20 +231,36 @@ template<class Require> void enterCandidateThroughEditor (KirinHyphaProcessorBas
     else if (button->isVisible())
         require (juce::MessageManager::callAsync ([button] { button->onClick(); }), "queue the actual A/B press");
     else pressComparisonMenuEntry (*editor, "A/B", require);
-    require (afterQueuedMessages (choose), "choose PRE2 in the product menu");
-    require (afterQueuedMessages ([&]
+    // The placement menu opens from the first menu's queued result. Its choice is posted behind
+    // that result, before any later timer message: a loaded machine cannot dismiss it first.
+    const auto place = [&]
     {
         require (! post.candidateCompareActive(), "selecting PRE2 alone does not start replacement");
         choose();
-    }), "confirm the placement in the product menu");
-    require (afterQueuedMessages ([] {}), "deliver explicit A/B start");
+    };
+    require (afterQueuedMessages ([&]
+    {
+        choose();
+        require (juce::MessageManager::callAsync ([&place] { place(); }), "queue the placement choice");
+    }), "choose PRE2 in the product menu");
+    require (afterQueuedMessages ([] {}), "complete the placement menu");
+    require (afterQueuedMessages ([] {}), "deliver the placement menu result");
+    if (cancelPlacement)
+    {
+        require (!post.candidateCompareActive() && !post.candidateMeasurementIsolated()
+                    && !candidateEntryPending (*editor),
+                 "escaping the placement prompt starts no replacement, isolation or deferred press");
+        if (throughKey) keysWindow.clearContentComponent();
+        post.editorBeingDeleted (editor.get());
+        return;
+    }
     if (completeReturn) completeReturn (*editor);
     if (!post.candidateCompareActive())
     {
         std::cerr << "candidate start diagnostic: returning=" << post.candidateReturning()
             << " isolated=" << post.candidateMeasurementIsolated() << " finishing=" << post.liveCompareStatus().finishing
             << " admission=" << int (post.liveCompareAdmission (false)) << " blind=" << int (post.liveBlindStatus().stage)
-            << " recording=" << post.isRecording() << " keep=" << post.keepPhase()
+            << " recording=" << post.isRecording()
             << " source=" << post.liveComparePreInstance() << '\n';
         if (const auto* view = candidateView (*editor))
             std::cerr << "candidate final feedback: " << view->feedback() << '\n';
@@ -253,7 +276,8 @@ template<class Require> void verifyCandidateSurfaces (Require require)
     for (const auto language : { i18n::Language::english, i18n::Language::japanese })
     {
         const i18n::ScopedLanguage scoped (language);
-        observatory::View view (observatory::Role::post); view.setVisible (true);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap; view.setVisible (true);
         observatory::LiveCompareFooter footer;
         footer.entryEnabled = footer.blindAvailable = footer.active = footer.candidate = true;
         footer.matched = true; footer.preGainTenthsDb = -60;
@@ -288,6 +312,7 @@ template<class Require> void verifyCandidateSurfaces (Require require)
                     }
             footer.preGainTenthsDb = -60; footer.postHeldTenthsDb = 0; footer.matched = true;
             view.setLiveCompareFooter (footer);
+            require (candidateControl (view, "observatory-local-blind")->isVisible(), "A/B keeps BLIND in the footer at every size");
             const auto root = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_CANDIDATE_PREVIEW", {});
             if (root.isNotEmpty())
             {
@@ -306,10 +331,123 @@ template<class Require> void verifyCandidateSurfaces (Require require)
         struct Choice { juce::String name, instanceId; bool hasName; juce::String hostName; int chainPosition = -1; };
         const std::array<Choice, 3> choices {{ { "Tone", "12345678-rest", true, {}, -1 },
             { "Tone", "87654321-rest", true, {}, -1 }, { {}, "abcdefgh-rest", false, {}, -1 } }};
-        require (hypha::pair_labels::menuLabel (choices, choices[0]) == "Tone / 12345678"
-            && hypha::pair_labels::menuLabel (choices, choices[1]) == "Tone / 87654321"
-            && hypha::pair_labels::menuLabel (choices, choices[2]) == "PRE abcdefgh",
-                 "duplicate and unnamed PREs retain their short identities");
+        require (hypha::pair_labels::menuLabel (choices, choices[0]) == "Tone (#1) / ID 12345678"
+            && hypha::pair_labels::menuLabel (choices, choices[1]) == "Tone (#2) / ID 87654321"
+            && hypha::pair_labels::menuLabel (choices, choices[2]) == "Unnamed candidate / ID abcdefgh",
+                 "name collisions retain a stable suffix, while a unique unnamed PRE stays explicit");
+        // A user can literally name a track like the unnamed fallback. Both rendered
+        // rows must remain distinguishable without changing the underlying track names.
+        const std::array<Choice, 2> fallbackName {{ { "Unnamed candidate", "12345678a-id", true, {}, -1 },
+            { {}, "12345678b-id", false, {}, -1 } }};
+        require (hypha::pair_labels::menuLabel (fallbackName, fallbackName[0]) == "Unnamed candidate (#1) / ID 12345678a"
+            && hypha::pair_labels::menuLabel (fallbackName, fallbackName[1]) == "Unnamed candidate (#2) / ID 12345678b",
+                 "literal track and fallback with the same final text retain distinct stable identities");
+        const std::array<Choice, 2> colliding {{ { "Tone", "12345678a-rest", true, {}, -1 },
+            { "Tone", "12345678b-rest", true, {}, -1 } }};
+        require (hypha::pair_labels::menuLabel (colliding, colliding[0]).endsWith ("ID 12345678a")
+            && hypha::pair_labels::menuLabel (colliding, colliding[1]).endsWith ("ID 12345678b"),
+                 "a short identical prefix extends until it differentiates real instances");
+        juce::String fullDetails;
+        require (hypha::pair_labels::menuLabel (colliding, colliding[0], false, &fullDetails) == "Tone (#1) / ID 12345678a"
+                     && fullDetails == "Tone (#1) / ID " + colliding[0].instanceId,
+                 "the normal row keeps its stable short ID while detail shows exactly one full ID");
+        const std::array<Choice, 2> moved {{ colliding[1], colliding[0] }};
+        require (hypha::pair_labels::menuLabel (moved, moved[1]) == "Tone (#2) / ID 12345678a",
+                 "ordinal can move; the identity for the exact instance does not");
+        const std::array<Choice, 2> described {{ { "Tone", "12345678-rest", true, "Stereo Out", 2 },
+            { "Tone", "87654321-rest", true, "Stereo Out", 4 } }};
+        require (hypha::pair_labels::menuLabel (described, described[0]) == "Stereo Out / FX 3 / Tone"
+            && hypha::pair_labels::menuLabel (described, described[1]) == "Stereo Out / FX 5 / Tone",
+                 "known host tracks and actual insert position precede the PRE display name");
+        require (hypha::pair_labels::menuLabel (described, described[0], false, &fullDetails) == "Stereo Out / FX 3 / Tone"
+                     && fullDetails == "Stereo Out / FX 3 / Tone / ID " + described[0].instanceId,
+                 "the details hold one ID for a unique candidate without adding it to the normal row");
+        auto partialTrack = described;
+        partialTrack[0].chainPosition = -1;
+        require (hypha::pair_labels::menuLabel (partialTrack, partialTrack[0]) == "Stereo Out / Tone / ID 12345678",
+                 "a known track with an unknown slot still carries the exact short PRE identity");
+        auto partialSlot = described;
+        partialSlot[0].hostName.clear();
+        require (hypha::pair_labels::menuLabel (partialSlot, partialSlot[0]) == "FX 3 / Tone / ID 12345678",
+                 "a known slot with an unknown track still carries the exact short PRE identity");
+
+        const std::array<Choice, 3> differentlyCased {{ { "Vocal", "tst00001-pre", true, {}, -1 },
+            { "VOCAL", "tst00002-pre", true, {}, -1 }, { "Vocal", "tst00003-pre", true, "Bus", 0 } }};
+        require (hypha::pair_labels::menuLabel (differentlyCased, differentlyCased[0]) == "Vocal (#1) / ID tst00001"
+            && hypha::pair_labels::menuLabel (differentlyCased, differentlyCased[1]) == "VOCAL (#2) / ID tst00002"
+            && hypha::pair_labels::menuLabel (differentlyCased, differentlyCased[2]) == "Bus / FX 1 / Vocal",
+                 "case-only name differences are visually ambiguous but distinct locations are not");
+        const std::array<Choice, 3> reloaded {{ differentlyCased[1], differentlyCased[2], differentlyCased[0] }};
+        require (hypha::pair_labels::menuLabel (reloaded, reloaded[2]) == "Vocal (#2) / ID tst00001"
+            && hypha::pair_labels::menuLabel (reloaded, reloaded[0]) == "VOCAL (#1) / ID tst00002"
+            && reloaded[0].instanceId == differentlyCased[1].instanceId,
+                 "reorder keeps the original spelling and same exact identities");
+        auto blankVisible = choices[2];
+        blankVisible.hostName = " \t ";
+        blankVisible.name = " \t ";
+        blankVisible.hasName = true;
+        require (hypha::pair_labels::displayName (blankVisible).isEmpty()
+                 && hypha::pair_labels::needsLocationGuide (blankVisible),
+                 "blank host/name does not turn an unnamed candidate into a blank row");
+        auto paddedDuplicate = described[0];
+        paddedDuplicate.name = " Stereo Out ";
+        paddedDuplicate.hostName = "Stereo Out";
+        require (hypha::pair_labels::displayName (paddedDuplicate) == "Stereo Out / FX 3"
+                 && paddedDuplicate.instanceId == described[0].instanceId,
+                 "whitespace duplicate host label is not repeated and original identity is unchanged");
+        const auto stoppedNext = i18n::tr (pair_labels::emptyMenuNextStep (true));
+        const auto playbackNext = i18n::tr (pair_labels::emptyMenuNextStep (false));
+        require (stoppedNext != playbackNext && stoppedNext.contains ("AUTO") && playbackNext.contains ("POST"),
+                 "no-candidate menu does not prescribe stopped-signal setup for normal audio playback");
+        for (const int count : { 1, 2, 5, 20 }) { std::vector<Choice> many; for (int i = 0; i < count; ++i) many.push_back({ "Tone", "exact-id-" + juce::String(i), true, {}, -1 }); juce::StringArray labels; for (const auto& item : many) labels.addIfNotAlreadyThere (pair_labels::menuLabel (many, item)); require (labels.size() == count, "each duplicate row has a unique identity"); }
+        std::array<Choice, 8> eight;
+        for (std::size_t i = 0; i < eight.size(); ++i)
+            eight[i] = { "Tone", "test-id-" + juce::String (static_cast<int> (i)), true, {}, -1 };
+        const std::array<Choice, 2> nameLooksLikeId {{ { "print 12345678 yesterday", "12345678a-rest", true, {}, -1 },
+            { "other take", "12345678b-rest", true, {}, -1 } }};
+        const auto recoveryIds = pair_labels::recoveryPairLabels (nameLooksLikeId,
+            nameLooksLikeId[0].instanceId, nameLooksLikeId[1].instanceId);
+        require (recoveryIds.first.endsWith (" / ID 12345678a") && recoveryIds.second.endsWith (" / ID 12345678b"),
+                 "a track name is not a recovery identity field; colliding prefixes extend even for different names");
+        const auto swapped = pair_labels::recoveryPairLabels (eight, eight[7].instanceId, eight[0].instanceId);
+        require (swapped.first.contains ("Tone (#8)") && swapped.second.contains ("Tone (#1)"),
+                 "the recovery carries two exact IDs even with eight identical labels");
+        const auto lost = pair_labels::recoveryPairLabels (eight, "vanished-original", eight[5].instanceId);
+        require (lost.first.isEmpty() && lost.second.contains ("Tone (#6)"),
+                 "an unavailable PRE does not become another same-name PRE");
+        auto whitespaceHost = described[0];
+        whitespaceHost.hostName = "  ";
+        require (hypha::pair_labels::needsLocationGuide (choices[0])
+            && hypha::pair_labels::needsLocationGuide (choices[2])
+            && hypha::pair_labels::needsLocationGuide (whitespaceHost)
+            && ! hypha::pair_labels::needsLocationGuide (described[0]),
+                 "a missing host location is explained without modifying identity or candidate order");
+        {
+            const auto location = [] (const Choice& c) {
+                const auto* hint = pair_labels::locationDetail (c.hostName.trim().isNotEmpty(), c.chainPosition);
+                return hint ? juce::String (hint) : juce::String {};
+            };
+            auto partial = described;
+            require (location (partial[0]).isEmpty(), "a full row never gets a missing-location detail");
+            partial[0].hostName = "  ";
+            require (location (partial[0]) == "Track not shown: check the DAW" && location (partial[1]).isEmpty(),
+                     "a missing track is explained for that row, not the other row");
+            partial[0].chainPosition = -1;
+            require (location (partial[0]) == "Track and insert not shown", "both missing facts remain distinct");
+            partial[0] = described[0]; partial[0].chainPosition = -1;
+            require (location (partial[0]) == "Insert not shown: check the DAW", "a known track has no missing-track notice");
+            partial = described;
+            partial[0].hostName.clear();
+            require (juce::String (pair_labels::locationHint (partial)).contains ("track name"),
+                     "known insert never requests an insert lookup");
+            partial = described; partial[1].chainPosition = -1;
+            require (juce::String (pair_labels::locationHint (partial)).contains ("insert position"),
+                     "known track never requests a track lookup");
+            partial[0].hostName.clear();
+            require (juce::String (pair_labels::locationHint (partial)).contains ("track and insert")
+                     && pair_labels::locationHint (described) == nullptr,
+                     "mixed metadata gets one combined hint; no hint when every position is known");
+        }
         live_compare::LiveBlindStatus progress;
         progress.candidate = true; progress.stage = live_compare::BlindStage::preparing;
         progress.matchSecondsRemaining = 5;
@@ -329,8 +467,8 @@ template<class Require> void verifyCandidateSurfaces (Require require)
                 const auto expected = language == i18n::Language::english ? screen.detail
                     : juce::String::fromUTF8 (stage == live_compare::BlindStage::approval
                         ? u8"6.0 dB下げます。終了時に同じ量だけ上がり、A→Bの接続に戻ります"
-                        : level == 1.0f ? u8"終了すると通常の音量とA→Bの接続に戻ります"
-                        : u8"クリッピングを避けて6.0 dB下げました。終了すると音量とA→Bの接続が戻ります");
+                        : level == 1.0f ? u8"ENDで通常の音量とA→Bの接続に戻ります"
+                        : u8"クリッピングを避けて6.0 dB下げました。ENDで音量とA→Bの接続が戻ります");
                 require (shown == expected, "actual BLIND detail translates the complete level and chain explanation");
                 require (stage != live_compare::BlindStage::active || level == 1.0f
                              || screen.detail == "Lowered 6.0 dB to avoid clipping; END restores it and the A to B chain",

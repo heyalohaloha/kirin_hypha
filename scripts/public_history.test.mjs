@@ -86,7 +86,7 @@ test('CI runs the public history contract without an event condition', () => {
   const start = workflow.indexOf('  public-history:\n');
   const end = workflow.indexOf('\n  scope:\n', start);
   assert.ok(start >= 0 && end > start, 'public-history job must precede the scope and release-source jobs');
-  const job = workflow.slice(start, end);
+  const job = workflow.slice(start, end).split(/\n  [\w-]+:\s*\n/)[0];
   assert.match(job, /name: public history identity/);
   assert.match(job, /fetch-depth: 0/);
   assert.match(job, /bash scripts\/test_lightweight_contract\.sh/);

@@ -45,6 +45,12 @@ void HyphaTextButton::paintButton (juce::Graphics& g,
         }
     }
     g.setFont (monoFont (presentationContext, typography::TextRole::action));
+    if (maximumLines > 1)
+    {
+        text_style::drawLines (g, getButtonText(), getLocalBounds().reduced (6, 2),
+                               juce::Justification::centred, maximumLines, labelPolicy);
+        return;
+    }
     text_style::draw (g, getButtonText(), getLocalBounds().reduced (6, 2),
                       presentationContext, typography::TextRole::action,
                       juce::Justification::centred, 1, typography::Composition::shell, labelPolicy);

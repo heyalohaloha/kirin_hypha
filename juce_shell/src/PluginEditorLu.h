@@ -24,20 +24,23 @@ inline void configure (observatory::View& view, KirinHyphaProcessorBase& process
     { processor.setLuChoicePreference (lu_needle::packChoice (luFace, window)); };
 }
 
-inline void refreshPost (observatory::View& view, KirinHyphaProcessorBase& processor,
-                         const reference_audition::Snapshot& runtime)
+inline metric_needle::Frame refreshPost (observatory::View& view, KirinHyphaProcessorBase& processor,
+                         const reference_audition::Snapshot& runtime, int observedPairState)
 {
     syncChoice (view, processor);
     // The same condition that lets B and C list Kirin OS's sets.
     const bool readable = processor.stereoWorkflowsSupported() && processor.licenseIsOs() && runtime.libraryReceived;
-    const auto facts = lu_needle::referenceFacts (runtime, readable, view.lu().window());
+    auto facts = lu_needle::referenceFacts (runtime, readable, view.lu().window());
+    facts.entitled = processor.licenseIsOs();
     view.lu().setFacts (facts);
     const auto face = processor.metricFacePreference();
     processor.setReferenceMetricObservationEnabled (readable && metric_needle::metric (face));
-    view.setMetricFrame (metric_editor::facts (processor, runtime, face));
+    auto needle = metric_editor::facts (processor, runtime, face, observedPairState);
+    view.setMetricFrame (needle);
+    return needle;
 }
 
-inline void refreshPre (observatory::View& view, KirinHyphaProcessorBase& processor)
+inline metric_needle::Frame refreshPre (observatory::View& view, KirinHyphaProcessorBase& processor)
 {
     syncChoice (view, processor);
     const auto face = processor.metricFacePreference();
@@ -47,9 +50,12 @@ inline void refreshPre (observatory::View& view, KirinHyphaProcessorBase& proces
     const bool readable = shared.readable && processor.stereoWorkflowsSupported() && processor.licenseIsOs();
     // The library being readable is distinct from having selected a song.
     shared.readable = readable;
+    shared.entitled = processor.licenseIsOs();
     view.lu().setFacts (shared);
     processor.setReferenceMetricObservationEnabled (readable && view.isShowing()
         && (face == metric_needle::Face::psr || face == metric_needle::Face::crest));
-    view.setMetricFrame (metric_editor::preFacts (processor, face, readable));
+    auto needle = metric_editor::preFacts (processor, face, readable);
+    view.setMetricFrame (needle);
+    return needle;
 }
 }

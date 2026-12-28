@@ -8,13 +8,13 @@ import { makeState, executeRelease, STAGES, parseReleaseArgs } from '../release_
 import { Checkpoint, fileFact, atomicJson } from './hypha_release_contract.mjs';
 
 const source = { commit: 'a'.repeat(40), bNumber: 'B-1234', state: 'clean source', fingerprint: 'b'.repeat(64), juce: null };
-function fixture(t) {
+function fixture(t, {useLs = true} = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hypha-order-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, 'crates/hypha_pre'), { recursive: true });
   fs.writeFileSync(path.join(root, 'crates/hypha_pre/Cargo.toml'), 'version = "1.2.3"\n');
   const statePath = path.join(root, 'release_state/state.json');
-  const state = makeState(root, { state: statePath, windowsFactoryRepository: 'fixture/factory', windowsFactoryCommit: 'c'.repeat(40) }, () => source);
+  const state = makeState(root, { state: statePath, ...(useLs ? {lsState:'release_state/legacy-ls.json'} : {}), windowsFactoryRepository: 'fixture/factory', windowsFactoryCommit: 'c'.repeat(40) }, () => source);
   const evidence = path.join(root, 'evidence'); fs.writeFileSync(evidence, 'fixture');
   state.inputs.windowsPromotionRun = '123'; state.inputs.windowsArtifactArchive = evidence; atomicJson(statePath, state);
   const calls = []; const actions = Object.fromEntries(STAGES.map(stage => [stage, async () => { calls.push(stage); return { facts: [fileFact(evidence)] }; }]));
@@ -194,4 +194,29 @@ test('already COMPLETE cannot be reused or planned after public notes change', a
   f.state.releaseState = 'RELEASE_COMPLETE'; fs.writeFileSync(notes, 'modified after approval');
   for (const execute of [false, true]) await assert.rejects(executeRelease(f.state, { execute, until: 'complete' }, f.deps), /changed/i);
   assert.deepEqual(f.calls, []);
+});
+
+test('without LS, record NOT_REQUIRED without calling a vendor action, retain all mandatory gates', async t=>{
+ const f=fixture(t,{useLs:false});
+ await executeRelease(f.state,{execute:true,until:'complete'},f.deps);
+ assert.equal(f.state.stages.ls.status,'NOT_REQUIRED');
+ assert.equal(f.state.releaseState,'RELEASE_COMPLETE');
+ assert.ok(!f.calls.includes('ls'));
+ assert.equal(f.calls.length,STAGES.length-1);
+ const prior=[...f.calls];
+ await executeRelease(f.state,{execute:true,until:'complete'},f.deps);
+ assert.deepEqual(f.calls,prior);
+ delete f.state.stages.hosts;
+ await assert.rejects(executeRelease(f.state,{execute:true,until:'complete'},f.deps),/complete.*stages/i);
+});
+
+test('recovery of omitted LS retains prior failed attempt and calls no vendor', async t=>{
+ const f=fixture(t,{useLs:false});
+ await executeRelease(f.state,{execute:true,until:'postrelease'},f.deps);
+ f.state.stages.ls={status:'FAIL',evidence:{reason:'No target'}};
+ await executeRelease(f.state,{execute:true,until:'complete'},f.deps);
+ assert.equal(f.state.stages.ls.status,'NOT_REQUIRED');
+ assert.equal(f.state.stages.ls.previous[0].status,'FAIL');
+ assert.ok(!f.calls.includes('ls'));
+ assert.equal(f.state.releaseState,'RELEASE_COMPLETE');
 });

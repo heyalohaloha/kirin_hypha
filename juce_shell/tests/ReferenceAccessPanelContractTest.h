@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaReferenceAccessPanel.h"
 #include <cstdlib>
@@ -35,7 +36,8 @@ inline void verifyReferenceAccessPanelContract()
     }
     for (int width = 300; width <= 900; width += 15)
     {
-        observatory::View view (observatory::Role::post);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap;
         view.setSize (width, width * 2 / 3);
         view.setDomain (observatory::Domain::reference);
         AccessPanel panel;

@@ -1,6 +1,7 @@
 #pragma once
 #include "HyphaReferenceOverlay.h"
 #include "HyphaReferenceBalance.h"
+#include "HyphaReferenceSpectrumDisplay.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTextStyle.h"
 
@@ -54,7 +55,12 @@ inline void paintCompactBalance (juce::Graphics& g, juce::Rectangle<int> bounds,
     {
         g.setColour (COL_SPECTRUM_DELTA);
         const auto* target = state.targets.collection.find (state.targets.collection.selected);
-        text_style::drawEllipsized (g, target != nullptr ? target->name : juce::String ("B"), title, juce::Justification::centredLeft);
+        juce::String label = target != nullptr ? target->name : juce::String ("B");
+        if (! target)
+            for (size_t i = 0; i < state.songs.size() && i < state.songFacts.size(); ++i)
+                if (state.songs[i].id == state.songId && limitedReference (state.songFacts[i].sampleRateHz))
+                    label += "  " + referenceLimitLegend (state.songFacts[i].sampleRateHz);
+        text_style::drawEllipsized (g, label, title, juce::Justification::centredLeft);
     }
     paintCompactBalanceChart (g, chart.toFloat(), state, context);
 }

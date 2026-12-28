@@ -1,4 +1,7 @@
+#include "HyphaDisplayNumber.h"
+#include "HyphaCurveRuns.h"
 #include "HyphaReferenceRangeStrips.h"
+#include "HyphaDisplayDecimal.h"
 
 #include "HyphaReferenceAComparison.h"
 #include "HyphaReferenceAxisLabels.h"
@@ -66,13 +69,15 @@ std::vector<Row> rowsFor (const juce::String& binding)
 
 juce::String plain (double value, int decimals)
 {
-    const auto rounded = std::round (value * std::pow (10.0, decimals)) / std::pow (10.0, decimals);
+    if (! std::isfinite (value)) return juce::String::fromUTF8 (u8"—");
+    const auto rounded = display_decimal::rounded (value, decimals);
     return (rounded < 0.0 ? juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92")) : juce::String {}) + juce::String (std::abs (rounded), decimals);
 }
 
 juce::String signedText (double value, int decimals)
 {
-    const auto rounded = std::round (value * std::pow (10.0, decimals)) / std::pow (10.0, decimals);
+    if (! std::isfinite (value)) return juce::String::fromUTF8 (u8"—");
+    const auto rounded = display_decimal::rounded (value, decimals);
     return (rounded < 0.0 ? juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x92")) : juce::String ("+")) + juce::String (std::abs (rounded), decimals);
 }
 
@@ -146,7 +151,7 @@ struct Sides
     reference_audition::DynamicsHops a, other;
     bool aReady = false;
     const char* crestName = "CREST";
-    double shift = 0.0;  // 比べる側の gain（合わせていなければ 0）
+    double shift = nan;  // NaN = gain unknown; display raw observations but not a matched delta
     const char* letter = "C";
 };
 
@@ -162,10 +167,11 @@ std::vector<Prepared> prepare (const std::vector<Row>& rows, const Sides& sides)
 {
     const auto dash = juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94"));
     std::vector<Prepared> prepared;
+    const bool matched = std::isfinite (sides.shift);
     for (const auto& row : rows)
     {
         Prepared item { row, { reference_audition::rangeOf (sides.a[row.fact]), sides.aReady, 0.0 },
-                        { reference_audition::rangeOf (sides.other[row.fact]), true, row.asHeard ? sides.shift : 0.0 } };
+                        { reference_audition::rangeOf (sides.other[row.fact]), true, row.asHeard && matched ? sides.shift : 0.0 } };
         item.aBar.shown = item.aBar.shown && item.aBar.range.valid();
         item.otherBar.shown = item.otherBar.range.valid();
         item.minimum = row.minimum;
@@ -180,9 +186,9 @@ std::vector<Prepared> prepare (const std::vector<Row>& rows, const Sides& sides)
             item.maximum = std::max (item.minimum + 2.0 * row.step, std::ceil ((high + 2.0) / row.step) * row.step);
         }
         const auto value = [&row] (const Bar& bar) { return row.spread ? bar.range.p90 - bar.range.p10 : bar.range.median + bar.shift; };
-        item.aText = item.aBar.shown ? valueText (row.unit, value (item.aBar)) : dash;  // 測れていない側は「—」（凡例が A WAITING と言う）
+        item.aText = item.aBar.shown ? valueText (row.unit, value (item.aBar)) : dash;  // 測れていない側は「—」（凡例が A NOT MEASURED と言う）
         item.otherText = item.otherBar.shown ? valueText (row.unit, value (item.otherBar)) : dash;
-        if (item.aBar.shown && item.otherBar.shown)
+        if (item.aBar.shown && item.otherBar.shown && (! row.asHeard || matched))
             item.difference = differenceText (row, { value (item.aBar), value (item.otherBar) }, sides.letter[0]);
         prepared.push_back (std::move (item));
     }
@@ -264,6 +270,8 @@ void paintRows (juce::Graphics& g, juce::Rectangle<float> area, const std::vecto
             const auto number = juce::Rectangle<float>::leftTopRightBottom (barRight + gap, line.getY(), barRight + gap + numberWidth, line.getBottom());
             g.setFont (monoFont (context, numberRole, typography::Composition::information));
             g.setColour (bar.shown ? valueColour : context.referenceCheck ? COL_NORMAL : COL_MUTED);
+            if (! bar.shown && letter == "A" && ! sides.aReady)
+                help::note (number, "Play another A passage");
             text_style::drawEllipsized (g, text, number.toNearestInt(), juce::Justification::centredRight);
             if (letter == "A" && differenceWidth > 0.0f && item.difference.isNotEmpty())  // 差は A の行に（A が主語）
             {
@@ -316,17 +324,16 @@ void paintTimeLines (juce::Graphics& g, juce::Rectangle<float> area, const Prepa
     text_style::drawText (g, lowText, labels.withTop (labels.getBottom() - 13.0f), juce::Justification::centredRight, false);
     const auto path = [&] (const std::vector<double>& values, double offset)
     {
-        juce::Path line;
-        bool started = false;
+        curve_runs::Trace line;
         for (size_t index = 0; index < count; ++index)
         {
             const auto value = values[values.size() - count + index];
-            if (! std::isfinite (value)) { started = false; continue; }
+            if (! std::isfinite (value)) { line.gap(); continue; }
             const juce::Point<float> point { chart.getX() + chart.getWidth() * static_cast<float> (index) / static_cast<float> (count - 1),
                                              y (value + offset) };
-            if (! started) { line.startNewSubPath (point); started = true; } else line.lineTo (point);
+            line.add (point);
         }
-        return line;
+        return line.path();
     };
     g.setColour (COL_FLORA_BR.withAlpha (0.9f));
     g.strokePath (path (a, 0.0), juce::PathStrokeType (2.4f));
@@ -359,26 +366,32 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
     const auto* measurement = cueMeasurement (state);
     const auto rate = measurement != nullptr ? static_cast<double> (measurement->audio.sampleRateHz) : 48'000.0;
     Sides sides;
-    if (measurement != nullptr)
+    auto measuredPart = state.cuePart;
+    if (measurement != nullptr && measurement->audio.totalSampleFrames > 0)
     {
-        const auto start = std::isfinite (state.cueStartSeconds) ? std::llround (state.cueStartSeconds * rate) : 0;
-        const auto end = std::isfinite (state.cueEndSeconds) ? std::llround (state.cueEndSeconds * rate) : measurement->audio.totalSampleFrames;
-        sides.other = reference_audition::kirinHops (*measurement, start, end);
+        const auto frames = measurement->audio.totalSampleFrames;
+        const auto length = static_cast<double> (frames) / rate;
+        const bool haveBounds = std::isfinite (state.cueStartSeconds) && std::isfinite (state.cueEndSeconds)
+            && state.cueStartSeconds >= 0.0 && state.cueEndSeconds > state.cueStartSeconds
+            && state.cueEndSeconds <= length && state.cueSubstitute != CueSubstitute::wholeSong;
+        const auto start = haveBounds ? std::llround (state.cueStartSeconds * rate) : 0;
+        const auto end = haveBounds ? std::llround (state.cueEndSeconds * rate) : frames;
+        const bool haveCue = haveBounds && start < end && end <= frames;
+        sides.other = reference_audition::kirinHops (*measurement, haveCue ? start : 0, haveCue ? end : frames);
+        if (!haveCue) measuredPart = reference_audition::CuePart::whole;
         sides.crestName = reference_audition::crestLabel (measurement);
     }
     const auto timeline = state.visualTimeline;
     const auto& ticks = timeline ? timeline->aTicks : nullptr;
     const auto window = timeline ? std::clamp (timeline->binding.matchWindowBlocks, minimumATicks, reference_audition::DynamicsTicks::capacity) : 0;
     const auto used = ticks ? std::min (static_cast<int> (ticks->size()), window) : 0;
-    const auto binsPerHop = sides.other.hopSamples > 0
-        ? std::max (1, static_cast<int> (std::llround (static_cast<double> (sides.other.hopSamples) * 10.0 / rate))) : 1;
     if (used >= minimumATicks)
-        sides.a = reference_audition::aggregateHops (ticks->data() + (ticks->size() - static_cast<size_t> (used)), static_cast<size_t> (used),
-                                                     binsPerHop, timeline->aTickChannels);
+        sides.a=reference_audition::comparableAHops(sides.other,ticks->data()+ticks->size()-static_cast<size_t>(used),
+                                                    static_cast<size_t>(used),timeline->aTickChannels,static_cast<std::int64_t>(rate));
     sides.aReady = sides.a.size() > 0;
     const auto gain = comparisonGainDb (state);
     const bool matched = std::isfinite (gain);
-    sides.shift = matched ? gain : 0.0;
+    sides.shift = gain;
     const auto prepared = prepare (rows, sides);
     bool anyHeard = false;
     for (const auto& item : prepared) anyHeard = anyHeard || item.row.asHeard;
@@ -386,9 +399,13 @@ bool paintCueRangeStrips (juce::Graphics& g, juce::Rectangle<float> bounds, cons
     surface_material::paintPanel (g, bounds, 0.72f);
     window_material::paintInterior (g, frame, bounds);
     help::note (bounds.withHeight (28.0f), help_text::strips);
-    const auto aLegend = sides.aReady ? "A LAST " + juce::String (juce::roundToInt (used / 10.0)) + " S" : juce::String ("A WAITING");
+    const auto usedTicks=static_cast<int>(std::llround(10.*sides.a.coverageSamples/rate));
+    const auto usedSeconds = usedTicks % 10 == 0 ? juce::String (usedTicks / 10) : hypha::display_number::fixedAscii (usedTicks / 10.0, 1);
+    const auto aLegend = sides.aReady
+        ? "A LAST " + usedSeconds + " s"
+        : used >= minimumATicks && sides.other.hopSamples > 0 ? i18n::tr ("Play another A passage") : juce::String ("A NOT MEASURED");
     paintReferenceHeader (g, bounds, binding.toUpperCase(),
-        aLegend + " / " + cuePartLegend ("C", state.cuePart, nan, nan, false)
+        aLegend + " / " + cuePartLegend ("C", measuredPart, nan, nan, false)
                 + (anyHeard && ! matched ? " / LEVEL NOT MATCHED" : ""), context);
     paintRows (g, bounds.reduced (14.0f, 8.0f), prepared, sides, context);
     return true;
@@ -408,7 +425,7 @@ bool paintVersionRangeStrips (juce::Graphics& g, juce::Rectangle<float> area, co
                                                      timeline->pairTickChannels);
     sides.aReady = sides.a.size() > 0;
     sides.letter = "V";
-    sides.shift = std::isfinite (gainDb) ? gainDb : 0.0;
+    sides.shift = gainDb;
     const auto prepared = prepare (rows, sides);
     if (area.getHeight() < 75.0f)
     {
@@ -417,7 +434,7 @@ bool paintVersionRangeStrips (juce::Graphics& g, juce::Rectangle<float> area, co
         const auto font = labelFont (context, typography::TextRole::readout, typography::Composition::visualization);
         g.setFont (labelFont (context, typography::TextRole::readout, typography::Composition::visualization));
         const bool japanese = i18n::current() == i18n::Language::japanese;
-        const juce::String label = binding == "version_movement" ? (japanese ? juce::String::fromUTF8 (u8"音量の動き") : juce::String ("MOVEMENT"))
+        const juce::String label = binding == "version_movement" ? (japanese ? juce::String::fromUTF8 (u8"音量変化") : juce::String ("MOVEMENT"))
             : binding == "version_attack" ? (japanese ? juce::String::fromUTF8 (u8"アタック") : juce::String ("ATTACK"))
             : binding == "version_onset" ? (japanese ? juce::String::fromUTF8 (u8"立ち上がり") : juce::String ("ONSET"))
             : binding == "version_correlation" ? (japanese ? juce::String::fromUTF8 (u8"相関") : juce::String ("CORRELATION"))
@@ -430,7 +447,10 @@ bool paintVersionRangeStrips (juce::Graphics& g, juce::Rectangle<float> area, co
         g.setColour (COL_NORMAL);
         text_style::drawText (g, label, area.removeFromLeft (labelWidth), juce::Justification::centredLeft, false);
         g.setColour (COL_FLORA_BR);
-        text_style::drawText (g, a, area.removeFromLeft (aWidth), juce::Justification::centredLeft, false);
+        const auto aArea = area.removeFromLeft (aWidth);
+        if (! item.aBar.shown && ! sides.aReady)
+            help::note (aArea, "Play another A passage");
+        text_style::drawText (g, a, aArea, juce::Justification::centredLeft, false);
         g.setColour (COL_SPECTRUM_DELTA);
         text_style::drawText (g, v, area.removeFromLeft (vWidth), juce::Justification::centredLeft, false);
         return true;

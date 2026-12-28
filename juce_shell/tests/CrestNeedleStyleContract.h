@@ -57,8 +57,10 @@ inline void verifyCrestNeedleStyle (const metric_face::MetricChassisPair& mid,
                 {
                     const auto dial = vu::dialGeometry (face, channel);
                     const auto p = vu::dialPoint (dial, channel == 0 ? at : 1.0f - at);
-                    frozenNeedleFinish (g, { dial.pivot, dial.pivot + (p - dial.pivot) * 1.11f },
-                                        face.getWidth(), COL_FLORA_BR, true);
+                    // H808: the right needle uses the ordinary text colour with a thin outline.
+                    const juce::Line<float> line { dial.pivot, dial.pivot + (p - dial.pivot) * 1.11f };
+                    frozenNeedleFinish (g, line, face.getWidth(), channel == 0 ? COL_FLORA_BR : COL_NORMAL, true);
+                    if (channel == 1) { g.setColour (COL_MUTED); g.drawLine (line, 0.65f); }
                 }
             });
             check (sameNeedlePixels (actual, frozen), "VU needle pixels remain exactly as before");

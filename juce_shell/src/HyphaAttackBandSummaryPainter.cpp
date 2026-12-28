@@ -75,7 +75,7 @@ void paintAxisRow (juce::Graphics& g, juce::Rectangle<int> row, juce::Rectangle<
     const auto inner = row.withX (juce::roundToInt (area.getX())).withWidth (juce::roundToInt (area.getWidth()));
     if (! delta)
     {
-        text (g, "POST VALUES", inner, context, TextRole::legend, COL_TEXT_SECONDARY, juce::Justification::centred);
+        text (g, "POST readings", inner, context, TextRole::legend, COL_TEXT_SECONDARY, juce::Justification::centred);
         return;
     }
     // Both ends in the same words, shortened together so the row stays symmetric about zero.

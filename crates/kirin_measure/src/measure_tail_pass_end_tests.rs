@@ -1,6 +1,6 @@
 //! A TRACE pass that ends inside the Stop tail at every supported rate other than 48 kHz (44.1 to
 //! 192 kHz): the take's last 100 ms slot is emitted although the resampler still held its last
-//! samples when a later pass of the Keep began, and no audio of the later pass reaches the TRACE.
+//! samples when a later pass of the Record began, and no audio of the later pass reaches the TRACE.
 use super::super::capture_plan::capture_chunk_plan;
 use super::TraceResampler;
 use super::{drain_ring_into_session, DrainRingSession, MeasureSampleConsumer, RecordTraceDrain};

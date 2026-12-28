@@ -15,7 +15,8 @@ void processAudio()
     hypha::tests::ProductTestClock wallClock;
     juce::AudioBuffer<float> buffer (2, blockFrames);
     juce::MidiBuffer midi;
-    std::array<std::array<float, 4096>, 2> physicalDelay {};
+    auto physicalDelayHeap = std::make_unique<std::array<std::array<float, 4096>, 2>>();
+    auto& physicalDelay = *physicalDelayHeap;
     std::size_t delayHead = 0;
     std::int64_t emitted = 0;
     auto next = std::chrono::steady_clock::now();
@@ -40,7 +41,7 @@ void processAudio()
         if (suspendAudio.load())
         {
             suspended.store (true);
-            std::this_thread::sleep_for (std::chrono::milliseconds (5));
+            audioProgress.wait ([this] { return ! suspendAudio.load() || ! running.load(); });
             next = std::chrono::steady_clock::now();
             previousPre = previousPost = {};
             continue;
@@ -50,9 +51,16 @@ void processAudio()
         {
             // A deliberate host stall: both callbacks
             // arrive 1.1 s late, and the interval counts like any other stall.
+            const bool lost = stallLosesAudio.load();
             stallAtLap.store (-1);
-            stallBlock.store (audioBlocks.load());
+            if (! loopStall || lost) stallBlock.store (audioBlocks.load());
             wallClock.advance (std::chrono::milliseconds (1100));
+            if (lost) // the host skipped that audio: its clock and position moved on without callbacks
+            {
+                clock.engine.advance (52800);
+                postClock.engine = clock.engine;
+                clock.position += 52800;
+            }
         }
         if (injectGap.exchange (false))
         {
@@ -112,8 +120,16 @@ void processAudio()
         if (const auto at = stallBlock.load(); loopStall && at >= 0 && audioBlocks.load() > at + 1)
         {
             // Skip the stall block and the one after it, where the side may fade.
-            if (after.preAudible) stallPreBlocks.fetch_add (1);
-            else if (! before.preAudible && after.active)
+            // PRE may return only as the same occurrence: every steady block is the exact delayed input.
+            if (after.preAudible && before.preAudible && after.active)
+            {
+                for (int c = 0; c < 2; ++c)
+                    for (int f = 0; f < blockFrames; ++f)
+                        if (! hypha::tests::finiteNear (buffer.getSample (c, f), sourceSample (c, delayedPosition + f) * before.gain, 0.0000001f))
+                            stallPreErrors.fetch_add (1);
+                stallPreFrames.fetch_add (blockFrames);
+            }
+            else if (! after.preAudible && ! before.preAudible && after.active)
             {
                 for (int c = 0; c < 2; ++c)
                     for (int f = 0; f < blockFrames; ++f)
@@ -135,6 +151,8 @@ void processAudio()
                     if (std::memcmp (&actual, &expected, sizeof (float)) != 0) rawPostErrors.fetch_add (1);
                 }
         if (clock.playing) clock.position += blockFrames;
+        clock.engine.advance (blockFrames);
+        postClock.engine = clock.engine;
         emitted += blockFrames;
         // Real pacing gives workers/UI time to run; only wallClock defines callback gaps.
         next += std::chrono::nanoseconds (static_cast<long long> (blockFrames) * 1'000'000'000 / 48000);
@@ -149,5 +167,5 @@ std::atomic<int> machineStalls { 0 };
 // The deliberate LOOP stall: armed lap, the block it hit, and what followed it.
 std::atomic<std::int64_t> stallAtLap { -1 };
 std::atomic<int> stallBlock { -1 };
-std::atomic<std::uint64_t> stallPreBlocks { 0 }, stallPostErrors { 0 }, stallPostFrames { 0 };
+std::atomic<std::uint64_t> stallPreFrames { 0 }, stallPreErrors { 0 }, stallPostErrors { 0 }, stallPostFrames { 0 };
 std::atomic<bool> loopPcmAuditActive { false }; // only the first MATCH/Blind session, not later fault/END fixtures

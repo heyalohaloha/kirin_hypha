@@ -1,0 +1,69 @@
+diff --git a/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h b/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h
+--- a/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h
++++ b/modules/juce_audio_basics/audio_play_head/juce_AudioPlayHead.h
+@@ -402,6 +402,10 @@
+        #if KIRIN_HYPHA_PRESENTATION_CLOCK
+         int getKirinPresentationLatencySource() const { return kirinPresentationLatencySource; }
+         void setKirinPresentationLatencySource (int value) { kirinPresentationLatencySource = value; }
++        // AAX only: stop and project selection were reported, not defaulted.
++        bool getKirinAaxStoppedSelectionReported() const { return getFlag (flagKirinAaxStoppedSelection); }
++        void setKirinAaxStoppedSelectionReported (bool confirmed) { setFlag (flagKirinAaxStoppedSelection, confirmed); }
++
+         Optional<int64_t> getKirinInputPresentationLatencySamples() const { return getOptional (flagKirinInputPresentationLatency, kirinInputPresentationLatencySamples); }
+         void setKirinInputPresentationLatencySamples (Optional<int64_t> value) { setOptional (flagKirinInputPresentationLatency, kirinInputPresentationLatencySamples, value); }
+         Optional<int64_t> getKirinOutputPresentationLatencySamples() const { return getOptional (flagKirinOutputPresentationLatency, kirinOutputPresentationLatencySamples); }
+@@ -529,6 +533,7 @@
+            #if KIRIN_HYPHA_PRESENTATION_CLOCK
+             flagKirinInputPresentationLatency = 1 << 15,
+             flagKirinOutputPresentationLatency = 1 << 16,
++            flagKirinAaxStoppedSelection = 1 << 19,
+             flagKirinAuxiliaryClock = 1 << 17
+            #endif
+         }; // PositionInfo flags
+diff --git a/modules/juce_audio_plugin_client/juce_audio_plugin_client_AAX.cpp b/modules/juce_audio_plugin_client/juce_audio_plugin_client_AAX.cpp
+--- a/modules/juce_audio_plugin_client/juce_audio_plugin_client_AAX.cpp
++++ b/modules/juce_audio_plugin_client/juce_audio_plugin_client_AAX.cpp
+@@ -1161,23 +1161,29 @@
+ 
+             info.setTimeSignature (signature);
+ 
+-            info.setIsPlaying ([&]
+-            {
+-                bool isPlaying = false;
+-
+-                return transport.IsTransportPlaying (&isPlaying) == AAX_SUCCESS && isPlaying;
+-            }());
+-
+-            info.setIsRecording (recordingState.get().orFallback (false));
+-
+-            const auto optionalTimeInSamples = [&info, &transport]
++            bool isPlaying = false;
++            const bool queriedPlaying = transport.IsTransportPlaying (&isPlaying) == AAX_SUCCESS;
++            info.setIsPlaying (queriedPlaying && isPlaying);
++
++            const auto recording = recordingState.get();
++            info.setIsRecording (recording.orFallback (false));
++
++            bool selectedProjectPosition = false;
++            const auto optionalTimeInSamples = [&info, &transport, &selectedProjectPosition]
+             {
+                 int64_t timeInSamples = 0;
+-                return ((! info.getIsPlaying() && transport.GetTimelineSelectionStartPosition (&timeInSamples) == AAX_SUCCESS)
+-                                                    || transport.GetCurrentNativeSampleLocation (&timeInSamples) == AAX_SUCCESS)
+-                                                 ? makeOptional (timeInSamples)
+-                                                 : nullopt;
++                selectedProjectPosition = ! info.getIsPlaying()
++                    && transport.GetTimelineSelectionStartPosition (&timeInSamples) == AAX_SUCCESS;
++                return (selectedProjectPosition || transport.GetCurrentNativeSampleLocation (&timeInSamples) == AAX_SUCCESS)
++                    ? makeOptional (timeInSamples) : nullopt;
+             }();
++
++           #if KIRIN_HYPHA_PRESENTATION_CLOCK
++            // Preserve the pre-existing playback and position behavior. Only the stricter
++            // affirmative evidence is supplied to the stopped MAX TP consumer.
++            info.setKirinAaxStoppedSelectionReported (queriedPlaying && ! isPlaying
++                && selectedProjectPosition && recording.hasValue() && ! *recording);
++           #endif
+ 
+             info.setTimeInSamples (optionalTimeInSamples);
+            #if KIRIN_HYPHA_PRESENTATION_CLOCK

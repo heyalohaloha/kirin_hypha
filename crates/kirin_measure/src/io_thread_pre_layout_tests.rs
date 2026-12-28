@@ -23,7 +23,7 @@ fn the_shipping_writer_states_the_layout_it_measured() {
         lufs_m: Some(-14.0),
         ..MeasureResult::default()
     }));
-    let signal_state = Arc::new(AtomicU8::new(SignalState::Active as u8));
+    let signal_state = Arc::new(crate::SignalStateWord::new(SignalState::Active));
 
     for (layout, expected_name, expected_channels) in [
         (crate::channel_layout::ChannelLayout::mono(), "mono", 1),
@@ -38,6 +38,7 @@ fn the_shipping_writer_states_the_layout_it_measured() {
             &result,
             &signal_state,
             layout,
+            None,
         )
         .unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
@@ -56,7 +57,7 @@ fn the_shipping_writer_states_the_layout_it_measured() {
     }
 
     // Bypassed / Inactive の最小 JSON は配置を名乗らない（測っていないため）。
-    signal_state.store(SignalState::Bypassed as u8, Ordering::Release);
+    crate::store_signal_state(&signal_state, SignalState::Bypassed);
     write_json(
         &file,
         "pre-instance",
@@ -66,6 +67,7 @@ fn the_shipping_writer_states_the_layout_it_measured() {
         &result,
         &signal_state,
         crate::channel_layout::ChannelLayout::stereo(),
+        None,
     )
     .unwrap();
     let parsed: serde_json::Value =
@@ -73,4 +75,27 @@ fn the_shipping_writer_states_the_layout_it_measured() {
     assert!(parsed.get("layout").is_none(), "測っていないなら名乗らない");
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn n1818_nonfinite_meter_values_are_null_not_invalid_json() {
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let result = MeasureResult {
+            lufs_m: Some(value),
+            lufs_s: Some(value),
+            true_peak: Some(value),
+            crest: Some(value),
+            psr: Some(value),
+            ..Default::default()
+        };
+        let json = serialize_pre_json("TEST_ONLY_N1818", "TEST_ONLY", SignalState::Active, &result);
+        let parsed: serde_json::Value =
+            serde_json::from_str(&json).expect("valid JSON for nonfinite meter inputs");
+        for key in ["lufs_m", "lufs_s", "true_peak", "crest", "psr"] {
+            assert!(
+                parsed.get(key).is_some_and(serde_json::Value::is_null),
+                "missing/invalid {key}"
+            );
+        }
+    }
 }

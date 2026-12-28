@@ -8,15 +8,17 @@
 #include "reference_runtime_test_entries.h"
 #include "ReferenceRepairTestEntry.h"
 #include "ReferenceValidationTest.h"
+int runReferenceStartIntentTable();
 int main (int argc, char** argv)
 {
+    bindReferenceFixtureCache();
     if (argc == 2 && juce::String (argv[1]) == "--validation-only") { hypha::tests::verifyReferenceValidation (require, workId, preparationId); return 0; }
-    if (runSnapshotOwnerChild (argc, argv) || runSourceShutdownChild (argc, argv)) return 0;
+    if (runWaitingTargetTest (argc, argv) || runSnapshotOwnerChild (argc, argv) || runSourceShutdownChild (argc, argv)) return 0;
     if (runReferenceMonoInvocation (argc, argv) || prepareReferenceRuntimeInvocation (argc, argv) || testReferenceLibraryOsFixture() || testRuntimeOsFixtureIfRequested()) return 0;
     hypha::tests::verifyReferenceValidation (require, workId, preparationId);
+    if (argc == 1 && runReferenceStartIntentTable() != 0) return 1;
     testRuntimeV2SourceCache();
-    const auto sandbox = hypha::tests::temporaryParent()
-                             .getNonexistentChildFile ("ref", {}, false);
+    const auto sandbox = hypha::tests::temporaryParent().getNonexistentChildFile ("ref", {}, false);
     require (sandbox.createDirectory(), "sandbox directory must be created");
     if (runReferenceChangeNotes(argc, argv, sandbox, require)) return 0;
     if (argc == 2 && juce::String (argv[1]) == "--b-switch-only")
@@ -24,7 +26,7 @@ int main (int argc, char** argv)
         runReferenceBSwitchTests (sandbox); require (hypha::tests::removeFixtureDirectory (sandbox), "B switch fixtures must be removed");
         return 0;
     }
-    if (runReferenceWorkspaceContract (argc, argv, sandbox) || runReferencePendingTests (argc, argv, sandbox) || runReferenceAbcvTests (argc, argv, sandbox) || runReferenceRepairTests (argc, argv, sandbox)) return 0;
+    if (testReferenceQuiet (argc, argv, sandbox) || runReferenceWorkspaceContract (argc, argv, sandbox) || runReferencePendingTests (argc, argv, sandbox) || runReferenceAbcvTests (argc, argv, sandbox) || runReferenceRepairTests (argc, argv, sandbox)) return 0;
     if (argc == 2 && juce::String (argv[1]) == "--lazy-presets-only")
     {
         verifyLazyPresets (sandbox);
@@ -33,7 +35,7 @@ int main (int argc, char** argv)
     }
     testReferenceStorageFallback (sandbox);
     testReferenceCachedSnapshotRecovery (sandbox);
-    testReferenceInitialCopyAudition (sandbox);
+    testReferenceInitialCopyAudition (sandbox); testReferencePressOverRecheck (sandbox); testReferenceReadBlocked (sandbox); testReferenceReadBlockedAnswerEnds (sandbox); testReferenceReadBlockedWhileSwitching (sandbox); testReferenceReadBlockedWhileSwitching (sandbox, true); testReferenceRefusedPress (sandbox);
     testReferenceSourceRecovery (sandbox);
     testReferenceAInput();
     testReferenceVisual (sandbox); if (argc == 2 && juce::String (argv[1]) == "--visual-only") { require (hypha::tests::removeFixtureDirectory (sandbox), "visual fixture cleanup"); return 0; }
@@ -203,7 +205,6 @@ int main (int argc, char** argv)
                  { runtimeId, 42, {} }, ref::RecoveryDestination::workBinding,
                  {}, now, requestId).has_value(),
              "Work binding recovery must remain available before a Work exists");
-
     ref::PresetSelectionTransport presetSelection (recoveryRoot);
     const ref::RuntimeGlobalPresetCatalogEntry selectedGlobalPreset {
         "55555555-5555-4555-8555-555555555555",
@@ -287,7 +288,6 @@ int main (int argc, char** argv)
              && ! presetSelectionFile.exists()
              && ! presetSelectionAckFile.exists(),
              "Hypha must remove only its consumed immutable exchange files");
-
     require (source.deleteFile() && writeStereoWav (source),
              "decodable Reference fixture must be written");
     const auto wavHash = juce::SHA256 (source).toHexString();

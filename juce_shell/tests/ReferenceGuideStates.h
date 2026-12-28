@@ -26,6 +26,7 @@ inline reference_ui::State library()
     state.osOnline = state.libraryReceived = true;
     state.readiness = reference_ui::Readiness::ready;
     state.comparisonSlot = 2;
+    state.checkGuideRequested = true; // this fixture has explicit preset, check and cue selection
     state.title = "Low End";
     state.alignmentLabel = "REFERENCE CUE";
     state.versions = { { "v4", "Mix v4" }, { "v3", "Mix v3" }, { "v2", "Mix v2" } };
@@ -144,7 +145,7 @@ inline std::vector<Case> cases()
         state.aAvailable = true;
         state.versionReady = true;
         state.versionStep = Step::ready;
-        state.bSelected = true;
+        state.bSelected = state.audibleHeard = true;
         state.audibleComparisonSlot = 1;
         state.appliedGainDb = -2.5;
         state.viewBindings = { "spectrum_full", "spectrum_low" };
@@ -177,6 +178,7 @@ inline std::vector<Case> cases()
                               std::pair { "b_sets_unreadable", Step::setsNotRead },
                               std::pair { "b_preparing", Step::preparing },
                               std::pair { "b_source_unopenable", Step::sourceUnopenable },
+                              std::pair { "b_source_read_blocked", Step::sourceReadBlocked },
                               std::pair { "b_channels_differ", Step::channelsDiffer },
                               std::pair { "b_outside_cue", Step::outsideCue },
                               std::pair { "b_stopped", Step::playDaw },
@@ -198,7 +200,7 @@ inline std::vector<Case> cases()
         state.blindPhase = reference_ui::BlindPhase::available;
         state.status = "READY / A REMAINS LIVE";
         result.push_back ({ "ready", state });
-        state.bSelected = true; state.audibleComparisonSlot = 2;
+        state.bSelected = state.audibleHeard = true; state.audibleComparisonSlot = 2;
         state.originalAudition = true; state.appliedGainDb = 0;
         result.push_back ({ "c_original", state });
     }

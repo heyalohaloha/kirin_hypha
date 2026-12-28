@@ -232,7 +232,7 @@ pub fn fit_space_decay(
         observed_fall_db: observed_fall,
         largest_rise_db: largest_rise,
         d20_seconds: (slope < 0.0 && observed_fall >= SPACE_D20_OBSERVED_FALL_DB)
-            .then(|| SPACE_D20_OBSERVED_FALL_DB / -slope),
+            .then_some(SPACE_D20_OBSERVED_FALL_DB / -slope),
     })
 }
 

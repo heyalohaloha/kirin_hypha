@@ -22,7 +22,7 @@ N1のうち、mono/stereoの公式素材監査はサラウンドと独立に直�
 | layout | exact `L, R, C, LFE, Ls, Rs`。チャンネル数だけから役割を推測しない |
 | 表示 | LEVEL / TIMEの計測専用。6役割のPeak / TP / Clipと共通Loudness / LRA / PLR |
 | 通常音声 | PRE / POSTとも入出力bit identical、報告latency 0 samples |
-| 閉じる機能 | INV-S53の出力の持ち主の表の全活動（LISTEN、LIVE BLIND、PRE/POST Blind〔PIN〕、VERSION BLIND、Aを下げる承認、B・C・Vの試聴、Keep／Record）、Reference、Hybrid VU、FREQ、SPACE。TIME配下の任意解析も開かない。チェーン経過時間（INV-LC25）は計らず、理由を示す |
+| 閉じる機能 | INV-S53の出力の持ち主の表の全活動（LISTEN、LIVE BLIND、PRE/POST Blind〔PIN〕、VERSION BLIND、Aを下げる承認、B・C・Vの試聴、Record）、Reference、Hybrid VU、FREQ、SPACE。TIME配下の任意解析も開かない。チェーン経過時間（INV-LC25）は計らず、理由を示す |
 | 公開build | S1〜S5に合格するまで、公開する版では5.1を受理しない（R0、2026-10-06利用者決定） |
 | 非対応layout | 5.0、役割不明6ch、7.1.4などを拒否。無言のclamp、stereoへの代用、downmixをしない |
 | AAX | 残工程から外さない。macOS / Windowsの通常Pro Toolsで対象候補のNative受入が必要 |
@@ -314,7 +314,7 @@ payload revisionが不変かつ公開先健全な区間の履歴再serialize/rep
 
 - Rust変更では対象test、workspace test、clippy、RT/source契約、関係するnative testを実行する。
 - FFI変更ではignored parity / pairing_candidatesを一覧から実測して全件実行し、通常workspace greenで代用しない。
-- mono/stereoのWatch、Record/Keep、ReferenceのA・B・C・V（VERSION BLIND、Aを下げる承認、VのAUTOを含む）、
+- mono/stereoのWatch、Record、ReferenceのA・B・C・V（VERSION BLIND、Aを下げる承認、VのAUTOを含む）、
   C Check中のA確認、PRE/POST Blind（PIN）、LIVE BLIND、live比較（LISTEN）、チェーン経過時間、保存/復元を回帰する。
   5.1での禁止とmono/stereoでの継続使用を両方守る。
 - 必須release-source gate、required CI、変更影響の全OS/architecture/format matrixは維持する。

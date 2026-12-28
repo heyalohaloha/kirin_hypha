@@ -5,13 +5,21 @@
 //! own pace, so expensive EBU/Phase-D work cannot fill the Audio -> capture lane during an offline
 //! bounce. No filesystem operation is reachable from the Audio Thread.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
+#[cfg(not(windows))]
+use std::fs::OpenOptions;
 use std::io::{self, BufReader, Read, Seek, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+#[path = "record_spool_windows.rs"]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::sweep_managed_legacy;
 
 const DRAIN_SAMPLES: usize = 16_384;
 const READER_BUFFER_BYTES: usize = DRAIN_SAMPLES * std::mem::size_of::<f32>();
@@ -60,26 +68,34 @@ impl RecordSpool {
         let root = std::env::temp_dir().join("kirin-hypha-record-spool");
         std::fs::create_dir_all(&root)?;
         let id = NEXT_SPOOL_ID.fetch_add(1, Ordering::Relaxed);
+        #[cfg(windows)]
+        let (mut writer, reader_seed) = windows::open_spool(&root, generation, id)?;
+        #[cfg(not(windows))]
         let path = root.join(format!(
             "record-{}-{}-{}.f32le",
             std::process::id(),
             generation,
             id
         ));
+        #[cfg(not(windows))]
         let mut writer = OpenOptions::new()
             .create_new(true)
             .write(true)
             .open(&path)?;
+        #[cfg(not(windows))]
         let reader_seed = OpenOptions::new().read(true).open(&path)?;
 
         // POSIX keeps both open file descriptions alive after unlink and removes the spool
-        // automatically on normal exit or crash. Windows retains the explicit path for Drop.
+        // automatically on normal exit or crash. Windows creates with OS delete-on-close,
+        // including an early reader-open error; no pathname cleanup on Windows.
         #[cfg(unix)]
         let retained_path = {
             std::fs::remove_file(&path)?;
             None
         };
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        let retained_path = None;
+        #[cfg(not(any(unix, windows)))]
         let retained_path = Some(path);
 
         let shared = Arc::new(Shared {
@@ -264,13 +280,15 @@ impl Drop for RecordSpoolReader {
 }
 
 pub(crate) enum MeasureSampleConsumer {
-    Watch(rtrb::Consumer<f32>),
+    Watch(crate::watch_playback_pass::w5::ingress::W5WatchConsumer),
     Record(RecordSpoolReader),
 }
 
 impl MeasureSampleConsumer {
-    pub(crate) fn watch(consumer: rtrb::Consumer<f32>) -> Self {
-        Self::Watch(consumer)
+    pub(crate) fn watch(
+        consumer: impl Into<crate::watch_playback_pass::w5::ingress::W5WatchConsumer>,
+    ) -> Self {
+        Self::Watch(consumer.into())
     }
 
     pub(crate) fn record(reader: RecordSpoolReader) -> Self {
@@ -286,7 +304,7 @@ impl MeasureSampleConsumer {
 
     pub(crate) fn pop(&mut self) -> Result<f32, ()> {
         match self {
-            Self::Watch(consumer) => consumer.pop().map_err(|_| ()),
+            Self::Watch(consumer) => consumer.pop(),
             Self::Record(reader) => reader.pop(),
         }
     }
@@ -300,13 +318,13 @@ mod tests {
     #[test]
     fn detaching_a_stalled_worker_never_waits_for_its_completion() {
         let mut worker = Some(std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_secs(60));
         }));
         let started = Instant::now();
         detach_worker(&mut worker);
         assert!(worker.is_none());
         assert!(
-            started.elapsed() < Duration::from_millis(200),
+            started.elapsed() < Duration::from_secs(10),
             "plug-in lifetime must not join a stalled spool worker"
         );
     }

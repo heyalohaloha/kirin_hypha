@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 // 2026-10-04：300% の B・C・V で項目を指すと、下の状態の
 // 行がその説明の一行になる（HyphaReferenceHelp.h）。説明はどれも 300% の足元の行に両言語で省略せずに収まる。
@@ -26,7 +27,8 @@ inline std::set<juce::String> helpTextsOf (reference_ui::Component& panel)
 inline void verifyReferenceHelpFits (const std::set<juce::String>& extra)
 {
     using namespace reference_guide_contract;
-    observatory::View shell (observatory::Role::post);
+    const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+    auto& shell = *shellHeap;
     shell.setSize (900, 600);
     shell.setDomain (observatory::Domain::reference);
     shell.setExternalAnalysisBodyActive (true);

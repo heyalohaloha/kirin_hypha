@@ -115,7 +115,7 @@ namespace
 int main()
 {
     verifyShortLoopPages (require);
-    verifyReferenceConversionParity<TestReader> (require);
+    verifyReferenceConversionParity<TestReader, SineReader> (require);
     {
         ref::AudioPages recovered { ref::AudioPages::ServiceMode::manual };
         auto reader = std::make_unique<TestReader> (48'000.0, 2, 480'000);

@@ -208,13 +208,13 @@ mod tests {
 
     #[test]
     fn guard_accepts_crlf_checkout() {
-        let crlf = CI_WORKFLOW.replace('\n', "\r\n");
+        let crlf = normalize_newlines(CI_WORKFLOW).replace('\n', "\r\n");
         verify_ci_usage_gate(&crlf).unwrap();
     }
 
     #[test]
     fn guard_rejects_missing_manual_trigger() {
-        let bad = CI_WORKFLOW.replace("  workflow_dispatch:\n", "");
+        let bad = normalize_newlines(CI_WORKFLOW).replace("  workflow_dispatch:\n", "");
         assert!(verify_ci_usage_gate(&bad)
             .unwrap_err()
             .to_string()
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn guard_rejects_push_gate_without_ci_full_token() {
-        let bad = CI_WORKFLOW.replace("[ci full]", "[ci]");
+        let bad = normalize_newlines(CI_WORKFLOW).replace("[ci full]", "[ci]");
         assert!(verify_ci_usage_gate(&bad)
             .unwrap_err()
             .to_string()
@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn guard_rejects_runner_job_without_top_level_if() {
-        let bad = CI_WORKFLOW.replacen(
+        let bad = normalize_newlines(CI_WORKFLOW).replacen(
             "    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || contains(github.event.head_commit.message, '[ci full]') }}\n",
             "",
             1,
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn guard_rejects_a_condition_on_the_public_history_job() {
-        let bad = CI_WORKFLOW.replacen(
+        let bad = normalize_newlines(CI_WORKFLOW).replacen(
             "    name: public history identity\n",
             "    name: public history identity\n    if: ${{ github.event_name == 'pull_request' }}\n",
             1,
@@ -258,7 +258,7 @@ mod tests {
 
     #[test]
     fn guard_rejects_a_missing_lightweight_source_contract() {
-        let bad = CI_WORKFLOW.replace(
+        let bad = normalize_newlines(CI_WORKFLOW).replace(
             "        run: bash scripts/test_lightweight_contract.sh\n",
             "        run: cargo fmt --all -- --check\n",
         );
@@ -270,7 +270,11 @@ mod tests {
 
     #[test]
     fn guard_rejects_a_missing_public_history_job() {
-        let bad = CI_WORKFLOW.replacen("  public-history:\n", "  history-disabled:\n", 1);
+        let bad = normalize_newlines(CI_WORKFLOW).replacen(
+            "  public-history:\n",
+            "  history-disabled:\n",
+            1,
+        );
         assert!(verify_ci_usage_gate(&bad)
             .unwrap_err()
             .to_string()
@@ -279,7 +283,7 @@ mod tests {
 
     #[test]
     fn guard_rejects_step_level_if_without_job_gate() {
-        let bad = CI_WORKFLOW
+        let bad = normalize_newlines(CI_WORKFLOW)
             .replacen(&format!("    {FULL_CI_JOB_IF}\n"), "", 1)
             .replacen(
                 "      - name: Test shipping source contract\n",
@@ -295,7 +299,7 @@ mod tests {
 
     #[test]
     fn guard_rejects_plain_push_escape_in_job_if() {
-        let bad = CI_WORKFLOW.replacen(
+        let bad = normalize_newlines(CI_WORKFLOW).replacen(
             FULL_CI_JOB_IF,
             "if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push' || contains(github.event.head_commit.message, '[ci full]') }}",
             1,
@@ -308,13 +312,16 @@ mod tests {
 
     #[test]
     fn guard_rejects_scope_prefixes_on_a_job_that_does_not_need_scope() {
-        let bad = CI_WORKFLOW.replacen(
-            FULL_CI_JOB_IF,
-            &FULL_CI_JOB_IF
-                .replace("if: ${{ ", "if: ${{ !cancelled() && (")
-                .replace(" }}", ") }}"),
-            1,
-        );
+        let normalized = normalize_newlines(CI_WORKFLOW);
+        let scope = normalized.find("\n  scope:\n").expect("scope job");
+        let bad = normalized[..scope].to_string()
+            + &normalized[scope..].replacen(
+                FULL_CI_JOB_IF,
+                &FULL_CI_JOB_IF
+                    .replace("if: ${{ ", "if: ${{ !cancelled() && (")
+                    .replace(" }}", ") }}"),
+                1,
+            );
         assert!(verify_ci_usage_gate(&bad)
             .unwrap_err()
             .to_string()
@@ -324,14 +331,14 @@ mod tests {
     #[test]
     fn guard_rejects_a_scoped_job_that_drops_the_usage_gate() {
         let gated = "    if: ${{ !cancelled() && needs.scope.outputs.full != 'false' && (";
-        let start = CI_WORKFLOW
+        let start = normalize_newlines(CI_WORKFLOW)
             .find(gated)
             .expect("a job gated by the change scope");
-        let end = start + CI_WORKFLOW[start..].find('\n').unwrap();
+        let end = start + normalize_newlines(CI_WORKFLOW)[start..].find('\n').unwrap();
         let bad = format!(
             "{}    if: ${{{{ !cancelled() && needs.scope.outputs.full != 'false' }}}}{}",
-            &CI_WORKFLOW[..start],
-            &CI_WORKFLOW[end..]
+            &normalize_newlines(CI_WORKFLOW)[..start],
+            &normalize_newlines(CI_WORKFLOW)[end..]
         );
         assert!(verify_ci_usage_gate(&bad)
             .unwrap_err()
@@ -341,7 +348,7 @@ mod tests {
 
     #[test]
     fn guard_rejects_ci_full_token_only_in_comment() {
-        let bad = CI_WORKFLOW.replacen(
+        let bad = normalize_newlines(CI_WORKFLOW).replacen(
             FULL_CI_JOB_IF,
             "if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || contains(github.event.head_commit.message, '[ci]') }} # [ci full]",
             1,

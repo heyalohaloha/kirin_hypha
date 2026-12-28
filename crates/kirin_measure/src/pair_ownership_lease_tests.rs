@@ -124,3 +124,79 @@ fn claimed_binding_rejects_a_worker_directory_from_another_identity() {
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn claimed_binding_revalidates_after_claim_preparation() {
+    let root = isolated_dir("revalidate_after_prepare");
+    let instance_dir = root.join("project").join("post-1");
+    let lease = PairOwnershipLease::new();
+    let mut checks = 0;
+    let mut committed = false;
+    let result = lease
+        .commit_claimed_binding_if(
+            &root,
+            Some(&instance_dir),
+            Some("pre-a"),
+            "project",
+            "post-1",
+            1.0,
+            || {
+                checks += 1;
+                checks == 1
+            },
+            || {
+                committed = true;
+                Some(())
+            },
+        )
+        .unwrap();
+    assert_eq!(result, None);
+    assert_eq!(checks, 2, "the tuple is checked again after preparation");
+    assert!(!committed);
+    assert!(crate::read_pair_claim(&root, std::process::id(), "pre-a").is_none());
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn guarded_commit_keeps_the_final_check_locked_until_publication() {
+    // v392g ①: the last check and the commit are one step for the selector the caller returns.
+    let root = isolated_dir("guarded_commit");
+    let instance_dir = root.join("project").join("post-1");
+    let lease = PairOwnershipLease::new();
+    let selector = std::sync::RwLock::new("PRE-A".to_string());
+    let checks = std::cell::Cell::new(0);
+    let (selector_ref, checks_ref) = (&selector, &checks);
+    let result = lease
+        .commit_claimed_binding_guarded(
+            &root,
+            Some(&instance_dir),
+            Some("pre-a"),
+            "project",
+            "post-1",
+            1.0,
+            move || {
+                checks_ref.set(checks_ref.get() + 1);
+                selector_ref.try_read().ok()
+            },
+            || {
+                assert!(
+                    matches!(
+                        selector.try_write(),
+                        Err(std::sync::TryLockError::WouldBlock)
+                    ),
+                    "a reselection cannot complete between the final check and the commit"
+                );
+                Some(())
+            },
+        )
+        .unwrap();
+    assert_eq!(result, Some(()));
+    assert_eq!(checks.get(), 2, "checked before and after preparation");
+    assert!(
+        selector.try_write().is_ok(),
+        "the selector is released after publication"
+    );
+    assert!(crate::read_pair_claim(&root, std::process::id(), "pre-a").is_some());
+    drop(lease);
+    let _ = fs::remove_dir_all(root);
+}

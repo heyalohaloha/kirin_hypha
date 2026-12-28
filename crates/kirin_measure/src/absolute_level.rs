@@ -50,6 +50,16 @@ impl AbsoluteLevelAnalyzer {
         self.recent_true_peaks.clear();
     }
 
+    /// Maximum True Peak of everything fed so far, with the interpolation
+    /// filter run to the end. For a capture that has stopped; the running
+    /// meter is not changed.
+    pub(crate) fn true_peak_at_cutoff(&self) -> Option<f64> {
+        if !crate::engine::true_peak_rate_supported(self.ebu.rate()) {
+            return None;
+        }
+        true_peak_db(self.ebu.true_peak_at_cutoff().ok()?)
+    }
+
     pub(crate) fn analyze(&mut self, interleaved: &[f32]) -> Result<AbsoluteLevelFrame, ()> {
         if interleaved.len() != self.aperture_samples * self.channels
             || interleaved.iter().any(|sample| !sample.is_finite())
@@ -75,18 +85,30 @@ impl AbsoluteLevelAnalyzer {
             .ebu
             .loudness_momentary()
             .ok()
+            .filter(|_| {
+                crate::engine::metric_rate_supported(
+                    self.ebu.rate(),
+                    crate::engine::RateMetric::Loudness,
+                )
+            })
             .filter(|value| value.is_finite() && *value > LUFS_VALID_FLOOR);
         let true_peak = self
             .recent_true_peaks
             .iter()
             .copied()
             .fold(0.0_f64, f64::max);
-        let true_peak = (true_peak > 0.0)
-            .then(|| 20.0 * true_peak.log10())
-            .filter(|value| value.is_finite() && *value > TRUE_PEAK_VALID_FLOOR);
+        let true_peak = crate::engine::true_peak_rate_supported(self.ebu.rate())
+            .then(|| true_peak_db(true_peak))
+            .flatten();
 
         Ok(AbsoluteLevelFrame { lufs_m, true_peak })
     }
+}
+
+fn true_peak_db(linear: f64) -> Option<f64> {
+    (linear > 0.0)
+        .then(|| 20.0 * linear.log10())
+        .filter(|value| value.is_finite() && *value > TRUE_PEAK_VALID_FLOOR)
 }
 
 #[cfg(test)]

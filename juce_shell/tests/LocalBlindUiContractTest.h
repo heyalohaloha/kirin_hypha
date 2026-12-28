@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaLanguage.h"
 #include "LanguageMisses.h"
@@ -33,8 +34,10 @@ inline void verifyLocalBlindUiContract()
                      juce::AudioProcessor::wrapperType_Undefined),
              "AAX entry is enabled while unknown wrappers remain unavailable");
 
-    observatory::View post (observatory::Role::post);
-    observatory::View pre (observatory::Role::pre);
+    const std::unique_ptr<observatory::View> postHeap (new observatory::View(observatory::Role::post));
+    auto& post = *postHeap;
+    const std::unique_ptr<observatory::View> preHeap (new observatory::View(observatory::Role::pre));
+    auto& pre = *preHeap;
     auto* postEntry = dynamic_cast<juce::Button*> (
         post.findChildWithID ("observatory-local-blind"));
     auto* preEntry = dynamic_cast<juce::Button*> (
@@ -60,10 +63,10 @@ inline void verifyLocalBlindUiContract()
         auto* menu = &post.operationsMenuAnchor();
         const auto menuBounds = menu->getBounds();
         const auto blindBounds = postEntry->getBounds();
-        post.setKeepActive (true); post.setNoteAvailability (true, true);
+        post.setRecordActive (true); post.setNoteAvailability (true, true);
         require (! postEntry->isEnabled() && menu->getBounds() == menuBounds
             && postEntry->getBounds() == blindBounds, "recording cannot move Blind/MENU or start a conflicting trial");
-        post.setKeepActive (false); post.setNoteAvailability (false, false);
+        post.setRecordActive (false); post.setNoteAvailability (false, false);
         post.setDomain (observatory::Domain::reference);
         require (! postEntry->isVisible(), "Reference uses its existing MENU entry");
         post.setDomain (observatory::Domain::level);

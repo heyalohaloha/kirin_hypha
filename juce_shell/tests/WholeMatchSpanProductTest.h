@@ -160,8 +160,8 @@ template<class Require> void verifyWholeMatchPreClockRace (Require require)
         require (plan.failure == MatchFailure::none && plan.wholeOwnerBound && plan.proofBound,
                  "the measured plan is otherwise applicable");
         const auto choice = plan.needsApproval ? MatchChoice::lowerPost : MatchChoice::basis;
-        const auto* publisher = LiveTimingFixtureAccess::publishedRing (host.pre1());
-        const auto* reader = LiveTimingFixtureAccess::publishedRing (post);
+        const auto publisher = LiveTimingFixtureAccess::publishedRing (host.pre1());
+        auto reader = LiveTimingFixtureAccess::publishedRing (post);
         require (publisher != nullptr && reader != nullptr && publisher->ring() != nullptr
                      && reader->ring() != nullptr && publisher->key() == reader->key(),
                  "the real processors share this PRE ring");
@@ -190,6 +190,7 @@ template<class Require> void verifyWholeMatchPreClockRace (Require require)
         }
         else
             require (static_cast<bool> (applied), "an otherwise identical plan applies with the original PRE clock");
+        reader.reset();
         post.finishLiveCompare();
         renderWholeMatchProductBlocks (host, 96);
     }
@@ -218,7 +219,7 @@ template<class Require> void verifyWholeMatchCommitRace (Require require)
     const auto base = post.liveCompareStatus();
     const auto plan = planMatch (measured, base.postTarget > 0.0f ? 20.0 * std::log10 (base.postTarget) : 0.0);
     require (plan.failure == MatchFailure::none && plan.wholeOwnerBound, "the measured plan is otherwise applicable");
-    const auto* publisher = LiveTimingFixtureAccess::publishedRing (host.pre1());
+    const auto publisher = LiveTimingFixtureAccess::publishedRing (host.pre1());
     require (publisher != nullptr && publisher->ring() != nullptr, "the real PRE publishes the ring POST reads");
     const auto revision = LiveTimingFixtureAccess::gainRevision (post).load();
     matchCommitRace = { publisher->ring(), 0 };

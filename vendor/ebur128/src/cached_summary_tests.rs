@@ -351,6 +351,66 @@ fn shared_node_cap_falls_back_exactly_reuses_unchanged_history_and_reset_rearms(
 }
 
 #[test]
+fn past_the_node_budget_the_sorted_range_gives_the_canonical_bits_after_every_energy() {
+    for node_limit in [1, 7, 64] {
+        let mut meter = EbuR128::new(2, 48_000, Mode::I | Mode::LRA).unwrap();
+        meter.enable_cached_summary_queries().unwrap();
+        meter.summary_cache.as_mut().unwrap().node_limit = node_limit;
+        let (mut state, mut accepted) = (0x9e37_79b9_7f4a_7c15_u64, 0);
+        for step in 0..3000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let energy = match state % 11 {
+                0 => 0.0,                                    // below the absolute gate
+                1 => crate::histogram_bins::BOUNDARIES[0],   // on it
+                2 | 3 => 0.01 * (1 + state / 11 % 5) as f64, // the same energy again and again
+                _ => f64::powf(10.0, -7.0 + (state / 11 % 8_000) as f64 / 1_000.0),
+            };
+            let integrated = state % 3 == 0;
+            add_raw(&mut meter, energy, integrated);
+            accepted += usize::from(!integrated && energy >= crate::histogram_bins::BOUNDARIES[0]);
+            if meter.summary_cache.as_ref().unwrap().capped {
+                assert_eq!(
+                    meter.loudness_range_cached().unwrap().to_bits(),
+                    meter.loudness_range().unwrap().to_bits(),
+                    "limit {node_limit}, step {step}"
+                );
+            }
+        }
+        let cache = meter.summary_cache.as_ref().unwrap();
+        assert!(cache.capped, "positive control: the node budget was passed");
+        assert_eq!(cache.sorted_range.len(), accepted);
+        assert!(cache.sorted_range.capacity() <= accepted + SORTED_RANGE_STEP);
+        assert!(cache.sorted_range.windows(2).all(|pair| pair[0] <= pair[1]));
+        for energy in [f64::INFINITY, f64::NAN, 0.02] {
+            add_raw(&mut meter, energy, false);
+            let (cached, canonical) = (
+                meter.loudness_range_cached().unwrap(),
+                meter.loudness_range().unwrap(),
+            );
+            assert!(
+                cached.to_bits() == canonical.to_bits() || cached.is_nan() && canonical.is_nan()
+            );
+        }
+        meter.reset();
+        let cache = meter.summary_cache.as_ref().unwrap();
+        assert!(cache.sorted_range.is_empty() && !cache.capped && !cache.range_invalid);
+    }
+    // NaN met before the budget is passed is still NaN after it.
+    let mut meter = EbuR128::new(2, 48_000, Mode::I | Mode::LRA).unwrap();
+    meter.enable_cached_summary_queries().unwrap();
+    meter.summary_cache.as_mut().unwrap().node_limit = 1;
+    for energy in [f64::NAN, 0.1, 0.2] {
+        add_raw(&mut meter, energy, false);
+    }
+    assert!(meter.summary_cache.as_ref().unwrap().capped);
+    assert!(
+        meter.loudness_range_cached().unwrap().is_nan() && meter.loudness_range().unwrap().is_nan()
+    );
+}
+
+#[test]
 fn actual_default_node_budget_never_grows_the_auxiliary_index_past_65536_nodes() {
     let mut meter = EbuR128::new(2, 48_000, Mode::I | Mode::LRA).unwrap();
     meter.enable_cached_summary_queries().unwrap();

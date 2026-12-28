@@ -7,6 +7,24 @@
 
 namespace hypha::live_compare
 {
+inline bool checkedClockAdd (std::int64_t a, std::int64_t b, std::int64_t& result) noexcept
+{
+    constexpr auto minimum = std::numeric_limits<std::int64_t>::min();
+    constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+    if ((b > 0 && a > maximum - b) || (b < 0 && a < minimum - b)) return false;
+    result = a + b;
+    return true;
+}
+
+inline bool checkedClockSubtract (std::int64_t a, std::int64_t b, std::int64_t& result) noexcept
+{
+    constexpr auto minimum = std::numeric_limits<std::int64_t>::min();
+    constexpr auto maximum = std::numeric_limits<std::int64_t>::max();
+    if ((b > 0 && a < minimum + b) || (b < 0 && a > maximum + b)) return false;
+    result = a - b;
+    return true;
+}
+
 // Which continuous clock a side uses as the ring index. VST3 continuous time and AU render time
 // are NOT by themselves a shared origin or content/PDC proof. The AAX wrapper publishes the DAE
 // AddClock counter; policy still requires an exact-host certificate and a documented delay bound.
@@ -59,7 +77,10 @@ public:
         const bool changed = haveBasis && reading.basis != previousBasis;
         previousBasis = reading.basis;
         haveBasis = true;
-        if (certifiedReaper && auxiliary.source == AuxiliaryClockSource::unavailable) return reading;
+        // An unnamed wrapper clock is not evidence of a continuous host clock.
+        // Keep basis changes as a one-block fence; do not turn a local frame
+        // accumulator into a correspondence clock for ordinary wrappers.
+        if (reading.basis == ClockBasis::pluginFrames) return reading;
         if (reading.basis == ClockBasis::reaperProcessing)
         {
             reading.samples = pluginFrames;
@@ -68,16 +89,8 @@ public:
             pluginFrames += frames;
             return reading;
         }
-        if (reading.basis != ClockBasis::pluginFrames)
-        {
-            reading.samples = auxiliary.samples;
-            reading.valid = auxiliary.valid && ! changed;
-            return reading;
-        }
-        reading.samples = pluginFrames;
-        if (pluginFrames > std::numeric_limits<std::int64_t>::max() - frames) return reading;
-        reading.valid = ! changed;
-        pluginFrames += frames;
+        reading.samples = auxiliary.samples;
+        reading.valid = auxiliary.valid && ! changed;
         return reading;
     }
 
@@ -114,6 +127,9 @@ public:
                                          : profile.floorSeconds * 1.0e9;
             gap = static_cast<double> (nowNanos - previousNanos) > threshold;
         }
+        // A parameter flush is not a new audio deadline. In particular it
+        // must not mask a stall between the two surrounding PCM callbacks.
+        if (frames == 0) return gap;
         havePrevious = true;
         previousNanos = nowNanos;
         previousFrames = frames;

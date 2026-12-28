@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 
 #include "HyphaAttackBandPainter.h"
 #include "HyphaAttackBandSummaryPainter.h"
@@ -39,11 +40,17 @@ bool AttackComponent::ChromeKey::operator== (const ChromeKey& other) const noexc
 void AttackComponent::paintChrome (juce::Graphics& g, const attack_ui::Layout& shape, bool dormant)
 {
     const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
-    const auto pixelWidth = static_cast<int> (std::ceil (static_cast<float> (getWidth()) * scale));
-    const auto pixelHeight = static_cast<int> (std::ceil (static_cast<float> (getHeight()) * scale));
-    const bool cacheable = std::isfinite (scale) && scale > 0.0f && scale <= 4.0f
-        && pixelWidth > 0 && pixelHeight > 0
-        && static_cast<std::size_t> (pixelWidth) * static_cast<std::size_t> (pixelHeight) * 4
+    const bool validScale = std::isfinite (scale) && scale > 0.0f && scale <= 4.0f;
+    const auto pixelExtent = [scale, validScale] (int extent)
+    {
+        if (! validScale || extent <= 0) return 0;
+        const auto pixels = std::ceil (static_cast<float> (extent) * scale);
+        return static_cast<double> (pixels) <= std::numeric_limits<int>::max()
+            ? static_cast<int> (pixels) : 0;
+    };
+    const auto pixelWidth = pixelExtent (getWidth()), pixelHeight = pixelExtent (getHeight());
+    const bool cacheable = pixelWidth > 0 && pixelHeight > 0
+        && static_cast<std::uint64_t> (pixelWidth) * static_cast<std::uint64_t> (pixelHeight) * 4
                <= chromeByteBudget;
     const ChromeKey key { getWidth(), getHeight(), scale, presentationContext, overlayMode,
                           pairedObservation(), dormant, chosenBand, bandModel.delta, preBand(),
@@ -219,15 +226,15 @@ void AttackComponent::drawHeaderChrome (juce::Graphics& g, const attack_ui::Layo
     else if (shape.arrangement == attack_ui::Arrangement::lanes)
         attack_lane_painter::drawFitting (g, paired
             ? std::initializer_list<juce::String> {
-                  "10 ms RMS / 6 S   PRE trace / POST body   bars POST - PRE",
-                  "RMS / 6 S / bars POST-PRE", "bars POST-PRE" }
+                  "10 ms RMS / 6 s   PRE trace / POST body   bars POST - PRE",
+                  "RMS / 6 s / bars POST-PRE", "bars POST-PRE" }
             : std::initializer_list<juce::String> {
-                  "10 ms RMS / 6 S   POST body   bars POST values",
-                  "RMS / 6 S / POST values", "POST values" },
+                  "10 ms RMS / 6 s   POST body   bars POST values",
+                  "RMS / 6 s / POST values", "POST values" },
             header, presentationContext, typography::TextRole::legend,
             juce::Justification::centredLeft);
     else if (shape.arrangement == attack_ui::Arrangement::line)
-        attack_lane_painter::drawFitting (g, { paired ? "6 S / POST-PRE" : "6 S / POST" },
+        attack_lane_painter::drawFitting (g, { paired ? "6 s / POST-PRE" : "6 s / POST" },
             header, presentationContext, typography::TextRole::legend,
             juce::Justification::centredLeft);
 }

@@ -150,6 +150,17 @@ mod tests {
     }
 
     #[test]
+    fn obsolete_record_fields_cannot_supply_or_replace_a_saved_pair() {
+        let bytes = br#"{"fields":{"instance_id":"\"iid-post\"","project_uuid":"\"project-a\"","pair_pre_name":"\"2Mix\"","keep_phase":"2","all_keep":"true","keep":{"recording":true}}}"#;
+        let state = decode_legacy_nih_state_bytes(bytes).expect("legacy identity and pair");
+        assert_eq!(field(&state, "instance_id"), "iid-post");
+        assert_eq!(field(&state, "project_uuid"), "project-a");
+        assert_eq!(field(&state, "pair_pre_name"), "2Mix");
+        let orphan = br#"{"fields":{"keep_phase":"2","all_keep":"true"}}"#;
+        assert!(decode_legacy_nih_state_bytes(orphan).is_none());
+    }
+
+    #[test]
     fn decodes_post_pair_and_rejects_unrelated_or_malformed_state() {
         let bytes = br#"{"version":"1.1.26","params":{"bypass":{"Bool":false}},"fields":{"instance_id":"\"iid-post\"","project_uuid":"\"project-a\"","daw_session_uuid":"\"session-a\"","pair_pre_name":"\"2Mix\"","pair_claimed_at":"12.0"}}"#;
         let state = decode_legacy_nih_state_bytes(bytes).expect("legacy POST state");

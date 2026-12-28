@@ -2,6 +2,7 @@
 #include <juce_core/juce_core.h>
 #include <filesystem>
 #include <stdexcept>
+#include "TestAuditPhysicalPath.h"
 
 namespace hypha::tests
 {
@@ -13,8 +14,11 @@ inline void recordPathsBeforeRemoval (const juce::File& directory)
     if (ledger.isEmpty()) return;
     const auto root = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_PATH_BUDGET_ROOT", {});
     if (root.isEmpty()) throw std::runtime_error ("path audit root is missing");
-    const auto base = std::filesystem::u8path (root.toStdString());
-    const auto target = std::filesystem::u8path (directory.getFullPathName().toStdString());
+    // Resolve aliases of the base and of the parent consistently. The final
+    // component may be a link; it is logged by name and is never followed.
+    const auto base = std::filesystem::canonical (std::filesystem::u8path (root.toStdString()));
+    const auto target = auditEntryWithPhysicalParent (
+        std::filesystem::u8path (directory.getFullPathName().toStdString()));
     juce::Array<juce::var> entries;
     const auto add = [&] (const std::filesystem::path& file)
     {

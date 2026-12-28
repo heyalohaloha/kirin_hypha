@@ -5,11 +5,13 @@
 #include <cassert>
 #include <iostream>
 #include "AuCycleProofTest.h"
+#include "live_compare/RunOriginCycleTest.h"
 using namespace hypha::live_compare;
 
 int main()
 {
     verifyAuCycleProof();
+    hypha::tests::verifyRunOriginCycle();
     constexpr int frames = 256, delay = hypha::pdc_validation::FixedValidationDelay::latencySamples;
     int cases = 0;
     // Independent AU render origins: K is a coordinate translation, not necessarily the delay.

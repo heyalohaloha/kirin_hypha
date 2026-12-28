@@ -1,0 +1,13 @@
+preset	language	state	short_width	short_budget	full_max_width	full_budget	wrapped_rows	estimated_height	estimated_height_budget	model
+300	JA	ready	120	128	240	248	3	49	78	fit model only
+300	JA	disabled	120	128	240	248	4	64	78	fit model only
+300	JA	release-required	120	128	245	248	4	64	78	fit model only
+300	EN	ready	127	128	231	248	3	49	78	fit model only
+300	EN	disabled	127	128	231	248	4	64	78	fit model only
+300	EN	release-required	127	128	231	248	4	64	78	fit model only
+900	JA	ready	120	400	495	824	2	40	130	fit model only
+900	JA	disabled	120	400	495	824	2	40	130	fit model only
+900	JA	release-required	120	400	590	824	2	40	130	fit model only
+900	EN	ready	127	400	575	824	2	40	130	fit model only
+900	EN	disabled	127	400	575	824	2	40	130	fit model only
+900	EN	release-required	127	400	575	824	2	40	130	fit model only

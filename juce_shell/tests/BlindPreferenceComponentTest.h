@@ -9,6 +9,7 @@
 #include <iostream>
 #include "BlindLongNameResultTest.h"
 #include "BlindTrialMemoryTest.h"
+#include "BlindPreferenceRevealContract.h"
 namespace hypha::tests::blind_preference_component_test
 {
 inline void printResultGeometry(juce::Component& view,const juce::String& phase)
@@ -26,41 +27,6 @@ inline void printResultGeometry(juce::Component& view,const juce::String& phase)
     }
     std::cout << "  requiredTextWithPadding=" << textHeight << " allocatedBodies=" << allocated << std::endl;
 }
-struct Harness
-{
-    live_blind_ui::Component view;
-    live_compare::LiveBlindStatus status;
-    unsigned accepted = 0, nextCalls = 0;
-    bool randomFails = false, rejectsAnswer = false;
-    explicit Harness (int rounds, bool candidate, const juce::File& preferenceFile)
-    {
-        view.setPreferenceFile(preferenceFile); view.setPreferenceRounds(rounds);
-        status.stage = live_compare::BlindStage::active; status.generation = 17;
-        status.trial.epoch = 6; status.trial.selected = 2; status.candidate = candidate;
-        view.onPreferenceAnswer = [this] (int source, std::uint64_t generation, std::uint32_t epoch) -> std::optional<bool> {
-            if (rejectsAnswer || generation != status.generation || epoch != status.trial.epoch
-                || status.trial.played != 3 || status.trial.revealed || (source != 1 && source != 2)) return {};
-            ++accepted;
-            // Hidden independent sequence deliberately repeats, rather than alternates.
-            const bool firstA = accepted % 3 != 0;
-            return (source == 1) == firstA;
-        };
-        view.onPreferenceNext = [this] (std::uint64_t generation, std::uint32_t epoch) {
-            ++nextCalls;
-            if (generation != status.generation || epoch != status.trial.epoch) return false;
-            if (randomFails) { status.stage = live_compare::BlindStage::failed; publish(); return false; }
-            ++status.trial.epoch; status.trial.played = 0;
-            publish(); // Exercise reentrant status refresh inside the callback.
-            return true;
-        };
-        publish();
-    }
-    void publish() { view.setState(status,true,1.0f); }
-    void heard (int mask) { status.trial.played = mask; publish(); }
-    void choose (int source) { view.onGuess(source); }
-    void reveal() { status.trial.revealed = true; publish(); }
-};
-
 template <typename Require>
 void verifySmallSources (Harness& h, Require require, const juce::String& where, int minimum, bool exerciseClick)
 {
@@ -135,12 +101,38 @@ void verifySmallPreferenceLayout (Require require, const juce::File& root, const
             require(h.accepted==0 && !h.view.screen().guessOpen,tag + " one heard source cannot vote");
         }
         h.heard(3);
+        if (rounds != 1 && !migrated)
+        {
+            // 375 and 450 are supported compact surfaces. At vote-ready,
+            // an absent question is a failure, not a skipped fit check.
+            require(h.view.screen().guessOpen, tag + " vote is available after both sources");
+            auto* question = dynamic_cast<juce::Label*>(h.view.findChildWithID("live-blind-guess-question"));
+            const auto expected = lang == "ja" ? juce::String::fromUTF8 (u8"どちらが好みですか？")
+                                               : juce::String ("Which do you prefer?");
+            require(question && question->isVisible() && question->getText() == expected, tag + " exact visible question");
+            if (question != nullptr)
+            {
+                const auto body = question->getBorderSize().subtractedFrom(question->getLocalBounds());
+                require(h.view.getLocalBounds().contains(question->getBounds())
+                    && question->getFont().getHeight() >= 12.0f
+                    && text_style::shownWidth(question->getFont(), expected, text_style::LabelPolicy::fixed) <= body.getWidth(),
+                    tag + " complete question fits");
+                const auto image = question->createComponentSnapshot(question->getLocalBounds());
+                bool painted = false;
+                if (image.isValid())
+                    for (int y = 0; y < image.getHeight() && !painted; ++y)
+                        for (int x = 0; x < image.getWidth() && !painted; ++x)
+                            painted = image.getPixelAt(x, y) != image.getPixelAt(0, 0);
+                require(painted, tag + " question paints actual non-blank pixels");
+            }
+        }
         if (rounds != 1) {
             h.choose(1);
             require(h.accepted==1 && h.view.preferenceTrial().roundNumber()==2,tag + " next round after one accepted vote");
             verifySmallSources(h,require,tag + " next round",minimum,true);
+            h.heard(3); // both sides of the current anonymous assignment, without answering it
         }
-        h.reveal();
+        require(h.reveal(),tag + " ordinary REVEAL opens the result");
         // The RESULT screen keeps its established layout: 40 px sources, or one 24 px row when dense.
         verifySmallSources(h,require,tag + " after REVEAL",24,true);
     }
@@ -157,35 +149,7 @@ void verifyBlindPreferenceComponent (Require require, Fits fits, const juce::Fil
     const auto file = root.getChildFile("preference-memory-only");
     const auto filesBefore = root.findChildFiles(juce::File::findFilesAndDirectories,true).size();
     blind_trial_memory::verify(require,root);
-    for (int rounds : {5,10}) for (bool candidate : {false,true}) {
-        Harness h(rounds,candidate,file);
-        for (int i=0; i<rounds; ++i) {
-            require(h.view.preferenceTrial().roundNumber()==unsigned(i+1),"component round number advances");
-            require(!h.view.screen().guessOpen,"round begins unheard"); h.choose(1);
-            require(h.accepted==unsigned(i),"unheard choice never reaches authority");
-            h.heard(1); require(!h.view.screen().guessOpen,"one side cannot answer");
-            h.heard(3); require(h.view.screen().guessOpen,"both actual sides allow answer");
-            h.rejectsAnswer=true; h.choose(1); h.rejectsAnswer=false;
-            require(h.view.trialSummary().total()==unsigned(i),"authority rejection records no vote");
-            h.choose(1);
-            require(h.view.trialSummary().total()==unsigned(i+1),"one accepted vote per round");
-            require(h.status.trial.selected==2,"round preserves anonymous selected source");
-            require(h.view.screen().revealEnabled,"early reveal stays enabled after accepted answer");
-            if (i+1<rounds) require(h.view.preferenceTrial().playedMask()==0,"reentrant next clears played receipts");
-        }
-        require(h.nextCalls==unsigned(rounds-1) && !h.status.trial.revealed,"last answer does not auto reveal or rerandomise");
-        h.choose(2); require(h.accepted==unsigned(rounds),"completion refuses extra vote");
-        h.reveal();
-        require(!h.view.screen().guessShown && h.view.screen().preferenceResultText.isNotEmpty(),"result uses independent pane not old answer row");
-        require(h.view.resultFacts().preference.total()==unsigned(rounds),"SAVE IMAGE gets exact answered count");
-        h.status.stage=live_compare::BlindStage::idle; h.publish();
-        require(h.view.trialSummary().total()==0,"END clears memory and details");
-    }
-    {
-        Harness h(5,false,file); h.heard(3); h.choose(2); h.heard(1); h.reveal();
-        require(h.view.trialSummary().total()==1 && !h.view.trialSummary().chance.available,"partial reveal counts no unanswered round or probability");
-        require(!h.view.screen().preferenceResultText.containsChar('\n'),"one answer has only result line");
-    }
+    verifyRevealGate (require, file);
     {
         Harness h(1,false,file);
         require(h.view.preferenceRounds()==1 && !h.view.screen().guessShown,"one round is default legacy listen");
@@ -199,7 +163,8 @@ void verifyBlindPreferenceComponent (Require require, Fits fits, const juce::Fil
             && h.view.preferenceRounds()==10 && h.view.trialSummary().total()==1,"answered trial rejects changes without resetting votes");
         h.view.onRounds(5); require(changed==5 && h.view.preferenceRounds()==10,"disabled selector sends no setting change");
         require(!h.view.screen().roundsEnabled && h.view.screen().roundsProgress==blind_preference::roundProgress(2,10),"answered selector becomes progress only");
-        h.reveal(); require(!h.view.setPreferenceRounds(5),"result cannot retroactively change round target");
+        h.heard(3); require(h.reveal() && !h.view.setPreferenceRounds(5),
+            "an eligible partial result cannot retroactively change round target");
         h.status.stage=live_compare::BlindStage::idle; h.status.trial.revealed=false; h.publish();
         require(h.view.canChangePreferenceRounds() && h.view.setPreferenceRounds(1),"after END next trial can select again");
         ++h.status.generation; h.status.stage=live_compare::BlindStage::active; h.publish();
@@ -215,6 +180,9 @@ void verifyBlindPreferenceComponent (Require require, Fits fits, const juce::Fil
     for (bool candidate : {false,true}) for (bool revealed : {false,true}) {
         Harness off(1,candidate,file); off.status.trial.revealed=revealed; off.heard(3);
         auto one=off.view.screen(); one.roundsShown=false; one.roundsEnabled=false; one.roundsValue=1; one.roundsProgress.clear();
+        // The one deliberate addition on a revealed result is its caption (N1761).
+        require(one.resultCaption.isNotEmpty()==revealed,"a revealed one-round result, and only that, carries a caption");
+        one.resultCaption.clear();
         auto legacy=live_blind_ui::screenFor(off.status,true,1.0f); legacy.roundsValue=1;
         require(one==legacy,"one round preserves legacy no-question screen except the new selector");
     }
@@ -234,10 +202,15 @@ void verifyBlindPreferenceComponent (Require require, Fits fits, const juce::Fil
             const auto b=language==i18n::Language::japanese ? juce::String::fromUTF8(u8"処理後") : juce::String("After");
             require(blind_image::rememberName(namesFile,candidate,false,a)
                 && blind_image::rememberName(namesFile,candidate,true,b),"named fixture settings prepared");
-            Harness named(5,candidate,namesFile); named.heard(3); named.choose(1); named.reveal();
+            Harness named(5,candidate,namesFile);
+            for (int i=0; i<5; ++i) { named.heard(3); named.choose(1); }
+            require(named.reveal() && named.view.resultFacts().showAssignment,
+                "named result has an answer in its actual revealed assignment");
+            const bool firstA=named.status.trial.firstPre;
             require(named.view.screen().preferenceResultText.contains(a)
-                && named.view.screen().sourceOne.contains(b) && named.view.screen().sourceTwo.contains(a),
-                "named revealed cards and preference summary use the same names");
+                && named.view.screen().sourceOne=="1: "+(firstA ? a : b)
+                && named.view.screen().sourceTwo=="2: "+(firstA ? b : a),
+                "named revealed cards follow the fixture's actual assignment and the summary uses the same names");
             require(namesFile.deleteFile(),"named fixture settings removed");
         }
         for (bool candidate : {false,true}) for (int width : {300,303,330,375,450,600,900}) {
@@ -285,9 +258,20 @@ void verifyBlindPreferenceComponent (Require require, Fits fits, const juce::Fil
             auto* outcome = dynamic_cast<juce::Label*>(childById("live-blind-guess-outcome"));
             auto* instruction = dynamic_cast<juce::Label*>(childById("live-blind-text-2"));
             auto* reveal = dynamic_cast<HyphaTextButton*>(childById("live-blind-reveal"));
+            const auto asked = language == i18n::Language::japanese
+                ? juce::String::fromUTF8 (u8"どちらが好みですか？") : juce::String ("Which do you prefer?");
             require(h.view.screen().guessQuestionFixed && count && count->getText()=="ROUNDS"
-                && prefer && prefer->getText()=="Which do you prefer?",
-                "fixed selector and choice prompt keep English in both languages");
+                && prefer && prefer->getText()==asked,
+                "only the question is translated; the round selector keeps English");
+            if (prefer && prefer->isVisible())
+            {
+                const auto needed = text_style::shownWidth (prefer->getFont(), asked, text_style::LabelPolicy::fixed);
+                const auto room = prefer->getBorderSize().subtractedFrom (prefer->getLocalBounds()).getWidth();
+                require (prefer->getFont().getHeight() >= 12.0f && needed <= static_cast<float> (room),
+                    juce::String ("localized question fits at the same readable size: ") + lang + " " + juce::String (width)
+                        + " font=" + juce::String (prefer->getFont().getHeight()) + " needed=" + juce::String (needed)
+                        + " room=" + juce::String (room));
+            }
             for (std::size_t i=0; i<values.size(); ++i) {
                 const auto id = "live-blind-rounds-" + juce::String(values[i]);
                 options[i] = dynamic_cast<HyphaTextButton*>(childById(id.toRawUTF8()));
@@ -371,7 +355,11 @@ void verifyBlindPreferenceComponent (Require require, Fits fits, const juce::Fil
             for (auto* option : options) if (option) option->onClick();
             require(h.view.activePreferenceRounds()==5 && h.accepted==2,
                 "hidden locked choices do not change the total or record another vote");
-            if (originalPreviewWidth) { save("round3"); h.reveal(); save("result"); }
+            if (originalPreviewWidth) {
+                save("round3");
+                h.heard(3); require(h.reveal(),"early partial image uses the ordinary current-epoch REVEAL");
+                save("result");
+            }
             // A fresh generation gives five accepted A votes without exposing hidden mapping.
             h.status.stage=live_compare::BlindStage::idle; h.publish();
             ++h.status.generation; ++h.status.trial.epoch; h.status.trial.revealed=false;
@@ -383,7 +371,7 @@ void verifyBlindPreferenceComponent (Require require, Fits fits, const juce::Fil
             }
             require(h.accepted==5 && h.view.trialSummary().a==5 && h.view.trialSummary().b==0,"majority fixture has five accepted A answers");
             verifyCoverRoundTrip(RoundsPhase::complete);
-            h.reveal();
+            require(h.reveal(), "completed majority opens the real result control");
             if (!originalPreviewWidth) continue;
             const auto summary=blind_preference::summaryLine(h.view.trialSummary(),candidate);
             const auto chance=blind_preference::probabilityLine(h.view.trialSummary());
@@ -430,8 +418,13 @@ void verifyBlindPreferenceComponent (Require require, Fits fits, const juce::Fil
                 "named preference image preserves both supplied display names");
             const auto plain=[](juce::String x){return x.removeCharacters(" \n\r");};
             require(plain(text).contains(plain(blind_preference::summaryLine(facts.preference,candidate,facts.nameA,facts.nameB,true))),"image includes exact preference summary");
-            if (blind_preference::probabilityLine(facts.preference).isNotEmpty())
-                require(plain(text).contains(plain(blind_preference::probabilityLine(facts.preference))),"image includes exact two-sided probability text");
+            if (const auto chance = blind_preference::probabilityLine(facts.preference); chance.isNotEmpty())
+            {
+                require(plain(text).contains(plain(chance)), "image includes exact two-sided probability text");
+                require(chance.contains(language == i18n::Language::japanese
+                    ? juce::String::fromUTF8 ("これ以上の差が") : juce::String ("this split or more uneven")),
+                    "the probability is for at least this much imbalance, not an answer score");
+            }
             if (language == i18n::Language::japanese)
                 require(!blind_preference::probabilityLine(facts.preference).contains("about")
                     && !blind_preference::probabilityLine(facts.preference).contains(" in "),

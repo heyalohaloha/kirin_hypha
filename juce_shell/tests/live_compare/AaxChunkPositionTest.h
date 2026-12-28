@@ -135,7 +135,8 @@ static void aaxChunkMeasuresTheCycleBeforeNamingPastAWrap()
     require (past.positionInterpolated && past.project == head + 768 - length, "the measured cycle names the next wrap");
     require (std::abs (past.loop.ppq - static_cast<double> (past.project) / 24000.0) < 1.0e-9, "PPQ follows the same wrap");
     // A wrap of another length is not this loop: the proof ends and the numbers stay the host's.
-    const auto wrong = head + 1024 - length + 1;
+    // (One sample is the same range at a tempo that makes it no whole number of samples: AaxChunkLoopTest.h.)
+    const auto wrong = head + 1024 - length + 2;
     report = seen (wrong);
     require (report.project == wrong && ! report.positionInterpolated, "another cycle length is refused");
     named = seen (wrong);
@@ -336,6 +337,9 @@ static void aaxChunkProofEndsWithItsEngine()
         position.apply (named, next);
         require (! named.positionInterpolated, "one repeat is not a closed chunk");
     };
+    ends ("a disabled host compensation wipes the old chunk", [] (BlockClock& block, double& rate, AaxChunkPosition& position) {
+        position.apply (block, rate, true);
+    });
     ends ("a new sample rate ends the proof", [] (BlockClock&, double& next, AaxChunkPosition&) { next = 96000.0; });
     ends ("a new delay bound ends the proof", [] (BlockClock& b, double&, AaxChunkPosition&) { b.maximumDelaySamples = 32767; });
     ends ("a prepare resets the proof from outside", [] (BlockClock&, double&, AaxChunkPosition& position) { position.reset(); });

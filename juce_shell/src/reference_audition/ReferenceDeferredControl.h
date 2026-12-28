@@ -1,5 +1,6 @@
 #pragma once
 #include <functional>
+#include "../HyphaThreadName.h"
 #include <memory>
 #include <vector>
 #include <algorithm>
@@ -22,7 +23,7 @@ class DeferredControl final
         { const juce::ScopedLock lock (mutex); entries.erase (std::remove (entries.begin(), entries.end(), value), entries.end()); }
     private:
         void run() override
-        {
+        { ::hypha::nameThisThread ("hypha-ref-ctl");
             while (!threadShouldExit())
             {
                 std::vector<std::shared_ptr<Entry>> pending;

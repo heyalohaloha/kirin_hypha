@@ -44,6 +44,11 @@ public:
                 value.capture->invalidateFromProducer (CaptureFailure::nonRealtime);
             else if (! value.clock.accept (clock))
                 value.capture->invalidateFromProducer (CaptureFailure::clock);
+            else if (clock.frames == 0)
+            {
+                if (channels != value.capture->range().channels || sampleRate != value.capture->range().sampleRate)
+                    value.capture->invalidateFromProducer (CaptureFailure::format);
+            }
             else
                 value.capture->push (input, channels, clock.frames, clock.position,
                                      value.capture->range().generation,

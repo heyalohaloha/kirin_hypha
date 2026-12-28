@@ -3,8 +3,11 @@
 #include "live_compare/LiveCompareMatch.h"
 #include "live_compare/LiveCompareRecovery.h"
 #include <cmath>
+#include "HyphaDisplayDecimal.h"
 #include <cstdint>
-#include <cstdio>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 #include <string>
 
 namespace hypha::live_compare_ui
@@ -14,12 +17,19 @@ enum class ActionOutcome { success, refusal, stale };
 enum class ActionCompletion { published, newFault, stale, ineligible };
 enum class AutoReadiness { ready, stale, timing, match, limited, blocked };
 
+constexpr bool sameListenMenu (std::uint64_t openedListen, std::uint64_t currentListen,
+                               std::uint64_t openedPair, std::uint64_t currentPair) noexcept
+{
+    return openedListen == currentListen && openedPair == currentPair;
+}
+
 // INV-LC16: how far AUTO stays from the match at a limit. Within the tolerance it is not worth a line.
 inline std::string autoLimitNotice (live_compare::FollowLimit limit, double shortDb, bool candidate = false)
 {
-    if (limit == live_compare::FollowLimit::none || std::fabs (shortDb) <= live_compare::followToleranceDb) return {};
-    char amount[16];
-    std::snprintf (amount, sizeof amount, "%.1f", std::fabs (shortDb));
+    if (! std::isfinite (shortDb) || limit == live_compare::FollowLimit::none || std::fabs (shortDb) <= live_compare::followToleranceDb) return {};
+    std::ostringstream formatted; formatted.imbue (std::locale::classic());
+    formatted << std::fixed << std::setprecision (1) << hypha::display_decimal::rounded (std::fabs (shortDb), 1);
+    const auto amount = formatted.str();
     const auto* role = candidate ? "A " : "PRE ";
     if (limit == live_compare::FollowLimit::ceiling) return std::string ("AUTO at TP ceiling: ") + role + amount + " dB quieter";
     const auto* where = limit == live_compare::FollowLimit::range ? "AUTO at 24 dB: " : "AUTO 6 dB from MATCH: ";
@@ -86,9 +96,9 @@ inline const char* autoReadinessNotice (AutoReadiness readiness) noexcept
 {
     switch (readiness)
     {
-        case AutoReadiness::timing: return "AUTO not started: PRE timing pending";
-        case AutoReadiness::match: return "AUTO not started: MATCH pending";
-        case AutoReadiness::limited: return "AUTO needs a MATCH without TP LIMIT";
+        case AutoReadiness::timing: return "PRE timing pending. Retry AUTO shortly";
+        case AutoReadiness::match: return "MATCH pending. Retry AUTO after MATCH";
+        case AutoReadiness::limited: return "AUTO is off after a MATCH that reached the TP limit";
         case AutoReadiness::ready: case AutoReadiness::stale: case AutoReadiness::blocked: return "";
     }
     return "";

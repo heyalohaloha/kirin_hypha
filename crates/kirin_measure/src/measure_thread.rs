@@ -21,20 +21,26 @@ use crate::record_writer::{
 };
 use crate::resampler::ResamplerTo48k;
 use crate::{
-    channel_layout::ChannelLayout, engine::SessionSummary, load_signal_state, store_signal_state,
-    MeasureEngine, MeasureResult, MeterClockStart, MeterSession, MeterSessionPublication,
-    PsbSummary, SignalState,
+    channel_layout::ChannelLayout, engine::SessionSummary, load_signal_state, MeasureEngine,
+    MeasureResult, MeterClockStart, MeterSession, MeterSessionPublication, PsbSummary, SignalState,
 };
 
 #[path = "record_summary_publication.rs"]
 mod record_summary_publication;
 
+#[path = "measure_callback_liveness.rs"]
+mod callback_liveness;
 #[path = "measure_capture_plan.rs"]
 mod capture_plan;
+#[cfg(test)]
+#[path = "measure_nonfinite_grid_tests.rs"]
+mod nonfinite_grid_tests;
 #[path = "measure_record_edge.rs"]
 mod record_edge;
 #[path = "record_epoch_transition.rs"]
 mod record_epoch_transition;
+#[path = "measure_record_markers.rs"]
+mod record_markers;
 #[path = "measure_tail_drain.rs"]
 mod tail_drain;
 #[path = "measure_trace_pass.rs"]
@@ -50,27 +56,30 @@ mod watch_lane_clock;
 #[cfg(test)]
 use capture_plan::CaptureChunkPlan;
 use capture_plan::{
-    capture_chunk_plan, chunk_route, observed_capture_endpoint, take_epoch_transition,
-    trusted_pre_roll_epoch, RecordChunkRoute,
+    capture_chunk_plan, chunk_route, native_frames_to_ms, observed_capture_endpoint,
+    take_epoch_transition, trusted_pre_roll_epoch, RecordChunkRoute,
 };
 use record_epoch_transition::record_grid_alignment;
+#[cfg(test)]
+use record_markers::push_record_trace_clock_markers_until;
+use record_markers::{push_record_timeline_markers_until, push_record_trace_to_record_take_clock};
 use tail_drain::{drain_ring_into_session, DrainRingSession};
 use trace_pass::{close_trace_pass, TraceResampler};
 use trace_slots::{
-    clear_phase_d_fields, feed_phase_d_slots, join_record_trace_slots, merge_phase_d_fields,
-    reset_resamplers, trace_48k, PendingRecordCore,
+    clear_phase_d_fields, feed_phase_d_slots, flush_record_core_without_phase_d,
+    join_record_trace_slots, merge_phase_d_fields, reset_resamplers, trace_48k, PendingRecordCore,
 };
 use watch_cursor::{available_watch_samples, samples_until_cursor_limit};
 #[cfg(test)]
 use watch_lane_clock::discard_watch_samples;
-use watch_lane_clock::{after_keep_resume, resume_watch_index, watch_chunk_limit, WatchResume};
+use watch_lane_clock::{after_record_resume, resume_watch_index, watch_chunk_limit, WatchResume};
 
 /// Watch core と PhaseD の内部処理 SR。Record core は host native SR で別 engine を動かし、
 /// 100 ms native boundary をそのまま保持する。Record の PhaseD だけ有限長 resample を行い、
 /// delay trim + finish で同じ 100 ms slot に結合する。
 const ENGINE_SR: u32 = 48_000;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -94,14 +103,7 @@ use meter_feed_gate::{drain_watch_into_raw_pre_roll, pause_meter_session};
 use worker_idle::idle_sleep_for_record_state;
 use worker_idle::{should_process_phase_d, should_suspend_measurement};
 
-/// B-115: POST pair 変更ロックの述語。**実再生中（playing）かつ live**（processBlock 進行中）の
-/// ときだけロックする。playing が凍結値でも live=false ならロックしない（false-release 防止 /
-/// G-115-248「実再生中は lock 維持・processing 停止中は解除」の精緻化。SignalState とは別軸＝
-/// B-107 で無音再生中も state=Inactive になるため state を live の代用にしない）。
-#[inline]
-pub fn pair_lock_active(playing: bool, live: bool) -> bool {
-    playing && live
-}
+pub use callback_liveness::pair_lock_active;
 
 /// B-118: 単一鮮度評価器（per-instance）。heartbeat counter の `last_seen` と最終変化時刻
 /// （単調時計 `Instant`）を保持し、`is_live()` =「heartbeat の最終変化から live ウィンドウ
@@ -121,13 +123,13 @@ pub struct LivenessEvaluator {
     last_change_nanos: AtomicU64,
     /// live ウィンドウ（ns）。製品 = `live_window()`、テスト = 注入値。
     window_nanos: u64,
-    /// VST3 component が host から active と宣言されているか。
-    ///
-    /// transport停止や無音では変化しない。host の component activation callback だけが
-    /// 更新するため、heartbeat停止を利用者の明示OFFと取り違えない。
-    host_component_active: AtomicBool,
+    host_component: Mutex<worker_idle::HostComponentClock>, // non-RT only; not part of callback freshness
     /// 単調時計の基点（生成時刻）。`is_live` は `epoch.elapsed()` で now を取る。
     epoch: Instant,
+    // The native product fixture owns one monotonic clock for both processors.
+    // This field and its binder do not exist in a shipping build.
+    #[cfg(feature = "test-support")]
+    native_test_clock: std::sync::OnceLock<extern "C" fn() -> u64>,
 }
 
 impl LivenessEvaluator {
@@ -141,25 +143,11 @@ impl LivenessEvaluator {
             last_seen: AtomicU32::new(last_seen),
             last_change_nanos: AtomicU64::new(0),
             window_nanos: window.as_nanos() as u64,
-            host_component_active: AtomicBool::new(true),
+            host_component: Mutex::new(worker_idle::HostComponentClock::default()),
             epoch: Instant::now(),
+            #[cfg(feature = "test-support")]
+            native_test_clock: std::sync::OnceLock::new(),
         }
-    }
-
-    /// VST3 component activation の host 通知を保持する。
-    /// Audio callback の有無とは独立した単一ビットで、alloc/lock/IO を行わない。
-    pub fn set_host_component_active(&self, active: bool) {
-        self.host_component_active.store(active, Ordering::Release);
-    }
-
-    /// host が component を active と宣言しているか。
-    pub fn host_component_active(&self) -> bool {
-        self.host_component_active.load(Ordering::Acquire)
-    }
-
-    /// 製品 reader 用: 内部 `epoch` で now を取り、heartbeat を観測して鮮度を返す。
-    pub fn is_live(&self) -> bool {
-        self.is_live_at(self.epoch.elapsed().as_nanos() as u64)
     }
 
     /// 実体（テストは `elapsed_nanos`＝epoch からの経過 ns を注入）。heartbeat 変化を観測したら
@@ -206,7 +194,7 @@ pub use worker_idle::stalled_signal_state;
 ///   `PluginDataWriter::set_session_aggregates()` 経由で JSON に焼き込む。
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_measure_thread(
-    consumer: rtrb::Consumer<f32>,
+    consumer: impl Into<crate::watch_playback_pass::w5::ingress::W5WatchConsumer> + Send + 'static,
     sample_rate: u32,
     layout: ChannelLayout,
     result: Arc<Mutex<MeasureResult>>,
@@ -217,7 +205,7 @@ pub fn spawn_measure_thread(
     watch_ring_cursor_epoch: Arc<AtomicU64>,
     watch_ring_cursor_pass_id: Arc<AtomicU64>,
     watch_ring_cursor_samples: Arc<AtomicU64>,
-    signal_state: Arc<AtomicU8>,
+    signal_state: Arc<crate::SignalStateWord>,
     shutdown: Arc<AtomicBool>,
     evaluator: Arc<LivenessEvaluator>,
     record_sm: Arc<RecordStateMachine>,
@@ -329,7 +317,7 @@ pub fn spawn_measure_thread(
         let mut meter_session_suspended = false;
         let mut measure_sequence = 0_u64;
         let mut playback_pass_id = watch_playback_pass_id.load(Ordering::Acquire);
-        // Counts belong to this ring's lifetime, across Watch passes and parked Keep intervals.
+        // Counts belong to this ring's lifetime, across Watch passes and parked Record intervals.
         // A replacement worker gets a fresh ring; already queued samples are still unread.
         let mut consumed_samples = 0_u64;
         let mut watch_consumed_samples = 0_u64;
@@ -458,21 +446,25 @@ pub fn spawn_measure_thread(
                 }
                 record_edge::RecordEdgeOutcome::Ready => {}
             }
+            if prev_recording != is_recording {
+                meter_feed_gate::retire_w5(meter_session.as_ref());
+            }
             prev_recording = is_recording;
             // ── B-118: 単一鮮度評価器による stall detection（400ms）────────────
             // callback停止後も受理済みWatch末尾は有限ringから計測し、空になってからInactiveへ
             // 移る。Pair lockは共有evaluatorを直接読むため400msで独立して解除される。
             let live = evaluator.is_live() || (!is_recording && consumer.slots() > 0);
-            if !live {
-                let stalled_state = stalled_signal_state(evaluator.host_component_active());
-                if prev_live {
+            if !live
+                || (!is_recording && evaluator.before_first_callback() && consumer.slots() == 0)
+            {
+                let stalled_state = evaluator.publish_stalled_signal_state(&signal_state, live);
+                if !live && prev_live {
                     log::info!(
                         "[MeasureThread] heartbeat stale (>{}s) — process() stopped, overriding to {}",
                         live_window().as_secs(),
                         stalled_state.as_str()
                     );
                 }
-                store_signal_state(&signal_state, stalled_state);
             } else if !prev_live {
                 log::info!("[MeasureThread] heartbeat resumed — process() restarted");
             }
@@ -508,6 +500,7 @@ pub fn spawn_measure_thread(
                     if drained.fed {
                         meter_session_suspended = false;
                     }
+                    meter_feed_gate::retire_w5(meter_session.as_ref());
                     if drained.samples > 0 {
                         log::info!("[MeasureThread] drained {} queued Watch samples before playback pass cutover {}", drained.samples, cutover);
                     }
@@ -690,7 +683,7 @@ pub fn spawn_measure_thread(
                 );
             // A later pass after the immutable take was selected never resets or extends the
             // chosen take's TRACE and never replaces the WAV epoch. Its audio still reaches the
-            // live meters, and a realtime Keep's later passes also reach the Keep summary.
+            // live meters, and a realtime Record's later passes also reach the Record summary.
             let route = chunk_route(
                 &record_take_tracker,
                 selected_record_epoch,
@@ -712,7 +705,7 @@ pub fn spawn_measure_thread(
                 continue;
             }
             let record_take = is_recording && route == RecordChunkRoute::Take;
-            // The take and a realtime Keep's later passes reach the summary on the same rule.
+            // The take and a realtime Record's later passes reach the summary on the same rule.
             let record_summary = is_recording && !route.live_only();
             if available > 0 {
                 if capture_plan
@@ -772,28 +765,38 @@ pub fn spawn_measure_thread(
                     }
                 }
                 let chunk_native_frames = (chunk_f64.len() / n_channels) as u64;
-                if (meter_feed_gate::MeterFeed {
+                let invalid_pcm = chunk_f64.iter().any(|sample| !sample.is_finite());
+                let meter_feed = meter_feed_gate::MeterFeed {
                     tracker: &record_take_tracker,
                     session: meter_session.as_ref(),
                     publication: meter_session_publication.as_ref(),
                     n_channels,
                     fallback_active: state == SignalState::Active,
-                })
-                .feed(
+                };
+                if invalid_pcm {
+                    meter_feed.reject_nonfinite();
+                } else if meter_feed.feed_measured(
                     &chunk_f64,
                     native_frames_total,
                     capture_plan,
                     replayed_prefix_samples,
+                    // A Record prefix was not popped from this Watch ring; its frame count
+                    // can never be used as Watch evidence even when sample coordinates align.
+                    (!is_recording).then_some((&mut consumer, consumed_samples)),
                 ) {
                     meter_session_suspended = false;
                 }
                 let captured_frames_before = native_frames_total;
                 if !is_recording {
-                    let _ = raw_pre_roll.append_f64(
-                        trusted_pre_roll_epoch(capture_plan),
-                        captured_frames_before,
-                        &chunk_f64,
-                    );
+                    if invalid_pcm {
+                        raw_pre_roll.clear();
+                    } else {
+                        let _ = raw_pre_roll.append_f64(
+                            trusted_pre_roll_epoch(capture_plan),
+                            captured_frames_before,
+                            &chunk_f64,
+                        );
+                    }
                 }
                 native_frames_total = native_frames_total.saturating_add(chunk_native_frames);
                 let native_frames_after = native_frames_total;
@@ -829,15 +832,67 @@ pub fn spawn_measure_thread(
                     capture_plan,
                     captured_frames_before,
                 );
+                if capture_plan.missing_before || invalid_pcm {
+                    engine.cut_meter_gap();
+                    record_engines.cut_meter_gap();
+                    phase_d.reset();
+                    reset_resamplers(&mut resampler, &mut trace_resampler);
+                    latest_pd = None;
+                    phase_d_slot_pending.clear();
+                    record_core_pending.clear();
+                    record_phase_pending.clear();
+                }
+                if invalid_pcm {
+                    let mut missing = MeasureResult::default();
+                    stamp_shared_measure_result(
+                        &mut missing,
+                        &mut measure_sequence,
+                        playback_pass_id,
+                    );
+                    *crate::sync_recovery::lock_recover(&result, "MeasureThread invalid PCM") =
+                        missing.clone();
+                    if is_recording {
+                        latest_record_measure = Some(missing);
+                        if record_take {
+                            let mut trace = RecordTraceDrain {
+                                queue: &record_trace_queue,
+                                timeline,
+                                cursor: RecordTraceCursor {
+                                    next_trace_ms: &mut next_record_trace_ms,
+                                    next_psb_ms: &mut next_record_psb_ms,
+                                },
+                            };
+                            push_record_timeline_markers_until(
+                                &mut trace,
+                                sample_rate,
+                                native_frames_after,
+                            );
+                            // A gap is not a new take; never prime the next contiguous block with
+                            // fictitious 300ms silence. The engine waits for real finite windows.
+                            record_grid_cursor = capture_plan.position_end_samples;
+                            record_next_grid_end = None;
+                        }
+                        if record_workflow_supported {
+                            record_summary_publication::publish(
+                                &mut record_engines,
+                                &session_summary,
+                                &record_sm,
+                                record_display_generation,
+                                &latest_record_measure,
+                            );
+                        }
+                    }
+                    continue;
+                }
                 if is_recording {
                     let generation = record_sm.generation();
-                    let chunk = capture_plan.keep_chunk(
+                    let chunk = capture_plan.record_chunk(
                         generation,
                         chunk_native_frames,
                         route,
                         record_summary,
                     );
-                    record_take_tracker.note_keep_chunk(chunk);
+                    record_take_tracker.note_record_chunk(chunk);
                 }
                 //  v2: 入力 SR が 48 kHz でない場合のみリサンプリング。
                 // resampler 経由では 48 kHz interleaved f64 が `resampled_buf` に追記される。
@@ -903,9 +958,11 @@ pub fn spawn_measure_thread(
                     }
                 }
 
-                // Phase D is a Record/TRACE metric. Keep Watch lightweight; the Keep transaction
+                // Phase D is a Record/TRACE metric. Keep Watch lightweight; the Record transaction
                 // does not become ready until this Record state has been entered and reset.
-                if should_process_phase_d(record_take) {
+                if should_process_phase_d(record_take)
+                    && !record_engines.trace().trace_recovering_grid()
+                {
                     feed_phase_d_slots(
                         trace_48k(&mut trace_resampler, &chunk_f64),
                         n_channels,
@@ -952,8 +1009,8 @@ pub fn spawn_measure_thread(
                         record_engines.trace().pending_frames();
                     let captured_frames_before =
                         native_frames_after.saturating_sub(chunk_native_frames);
-                    let _ = record_engines.trace().push_observed(
-                        &chunk_f64,
+                    let _ = record_engines.trace().push_trace_observed_at(
+                        &chunk_f64, capture_plan.meter_clock_start(0),
                         |native_engine_frames, base_result, observed_chunk| {
                             let (observed_native_frames, clock_point) =
                                 observed_capture_endpoint(
@@ -1013,12 +1070,20 @@ pub fn spawn_measure_thread(
                             next_psb_ms: &mut next_record_psb_ms,
                         },
                     };
-                    join_record_trace_slots(
-                        &mut trace,
-                        sample_rate,
-                        &mut record_core_pending,
-                        &mut record_phase_pending,
-                    );
+                    if record_engines.trace().trace_recovering_grid() {
+                        flush_record_core_without_phase_d(
+                            &mut trace,
+                            sample_rate,
+                            &mut record_core_pending,
+                        );
+                    } else {
+                        join_record_trace_slots(
+                            &mut trace,
+                            sample_rate,
+                            &mut record_core_pending,
+                            &mut record_phase_pending,
+                        );
+                    }
                 }
 
                 if record_summary {
@@ -1038,7 +1103,7 @@ pub fn spawn_measure_thread(
             if worker_idle::should_continue_measurement(available, consumer.slots()) {
                 thread::yield_now();
             } else {
-                record_sm.wait_for_measure_work(is_recording);
+                record_sm.wait_for_watch_work(is_recording, meter_session_publication.as_deref());
             }
         }
 
@@ -1144,7 +1209,7 @@ fn maybe_push_record_trace(
     } else {
         slot_ms >= *cursor.next_psb_ms
     };
-    let sample = RecordTraceSample::measured_observed(
+    let sample = RecordTraceSample::measured_observed_for_rate(
         timeline.generation,
         slot_ms,
         t_frames_48k,
@@ -1152,6 +1217,7 @@ fn maybe_push_record_trace(
         result.clone(),
         observed.observed_silence_floor,
         include_psb,
+        sample_rate,
     )
     .with_position_samples(observed.position_samples);
     let mut sample = sample.with_clock_source(observed.clock_source);
@@ -1210,27 +1276,7 @@ struct RecordTraceDrain<'a> {
     cursor: RecordTraceCursor<'a>,
 }
 
-fn native_frames_to_ms(frames: u64, sample_rate: u32) -> u64 {
-    if sample_rate == 0 {
-        return 0;
-    }
-    frames.saturating_mul(1_000) / sample_rate as u64
-}
-
-fn native_frames_to_48k(frames: u64, sample_rate: u32) -> u64 {
-    if sample_rate == 0 {
-        return 0;
-    }
-    frames.saturating_mul(ENGINE_SR as u64) / sample_rate as u64
-}
-
-fn t_ms_to_48k_frames(t_ms: u64) -> u64 {
-    t_ms.saturating_mul(ENGINE_SR as u64) / 1_000
-}
-
-fn t_ms_to_native_frames(t_ms: u64, sample_rate: u32) -> u64 {
-    t_ms.saturating_mul(sample_rate as u64) / 1_000
-}
+include!("measure_thread_time_conversions.rs");
 
 #[cfg(test)]
 fn estimate_observed_native_frames(
@@ -1250,90 +1296,6 @@ fn estimate_observed_native_frames(
     let observed_delta_native =
         observed_delta_48k.saturating_mul(chunk_native_frames) / chunk_48k_frames;
     Some(native_frames_before.saturating_add(observed_delta_native.min(chunk_native_frames)))
-}
-
-fn push_record_timeline_markers_until(
-    trace: &mut RecordTraceDrain<'_>,
-    sample_rate: u32,
-    native_frames_total: u64,
-) -> usize {
-    let native_delta = native_frames_total.saturating_sub(trace.timeline.origin_native_frames);
-    let t_native_frames = trace
-        .timeline
-        .offset_native_frames
-        .saturating_add(native_delta);
-    let end_t_ms = native_frames_to_ms(t_native_frames, sample_rate);
-    let mut pushed = push_record_trace_floor_until(
-        trace.queue,
-        trace.timeline.generation,
-        &mut trace.cursor,
-        sample_rate,
-        end_t_ms,
-        true,
-    );
-    let grid_native_frames = t_ms_to_native_frames(end_t_ms, sample_rate);
-    if t_native_frames != grid_native_frames {
-        let t_frames_48k = trace
-            .timeline
-            .offset_frames_48k
-            .saturating_add(native_frames_to_48k(native_delta, sample_rate));
-        push_record_trace_sample(
-            trace.queue,
-            RecordTraceSample::missing_marker(
-                trace.timeline.generation,
-                end_t_ms,
-                t_frames_48k,
-                Some(t_native_frames),
-            ),
-        );
-        pushed += 1;
-    }
-    pushed
-}
-
-fn push_record_trace_to_record_take_clock(
-    queue: &RecordTraceQueue,
-    generation: u64,
-    tracker: &RecordTakeTracker,
-    cursor: &mut RecordTraceCursor<'_>,
-    sample_rate: u32,
-) -> usize {
-    let Some(snapshot) = tracker.snapshot(generation) else {
-        return 0;
-    };
-    push_record_trace_clock_markers_until(
-        queue,
-        generation,
-        cursor,
-        sample_rate,
-        snapshot.duration_samples,
-    )
-}
-
-fn push_record_trace_clock_markers_until(
-    queue: &RecordTraceQueue,
-    generation: u64,
-    cursor: &mut RecordTraceCursor<'_>,
-    sample_rate: u32,
-    end_native_frames: u64,
-) -> usize {
-    let end_t_ms = native_frames_to_ms(end_native_frames, sample_rate);
-    let mut pushed =
-        push_record_trace_floor_until(queue, generation, cursor, sample_rate, end_t_ms, true);
-    let grid_native_frames = t_ms_to_native_frames(end_t_ms, sample_rate);
-    if end_native_frames != grid_native_frames {
-        push_record_trace_sample(
-            queue,
-            RecordTraceSample::missing_marker(
-                generation,
-                end_t_ms,
-                native_frames_to_48k(end_native_frames, sample_rate),
-                Some(end_native_frames),
-            ),
-        );
-        pushed += 1;
-    }
-    pushed
 }
 
 /// B-132 (G-115-382): 残量 ring を **Active ループ本体と同一**の convert/resample/engine.push
@@ -2336,28 +2298,23 @@ pub mod tests {
             "ordinary heartbeat stall remains Inactive"
         );
 
-        ev.set_host_component_active(false);
+        let off = 3_000_000_000;
+        assert!(ev.is_live_at(off - 1));
+        assert!(!ev.is_live_at(off));
+        let state = |dt| ev.stalled_state_at(off + dt);
+        ev.set_host_component_active_at(false, off);
         assert!(!ev.host_component_active());
-        assert!(
-            ev.is_live_at(2_999_999_999),
-            "component OFF remains inside the shared three-second heartbeat grace"
-        );
-        assert!(
-            !ev.is_live_at(3_000_000_000),
-            "component OFF becomes publishable only after heartbeat freshness expires"
-        );
-        assert_eq!(
-            super::stalled_signal_state(ev.host_component_active()),
-            crate::SignalState::Bypassed,
-            "only host component deactivation becomes Bypassed"
-        );
+        assert_eq!(state(199_999_999), crate::SignalState::Inactive);
+        ev.set_host_component_active_at(true, off + 199_999_999);
+        assert_eq!(state(200_000_000), crate::SignalState::Inactive);
 
-        ev.set_host_component_active(true);
-        assert_eq!(
-            super::stalled_signal_state(ev.host_component_active()),
-            crate::SignalState::Inactive,
-            "reactivation returns stalled presentation to Inactive"
-        );
+        // Persistent OFF becomes Bypassed; redundant OFF does not restart the grace.
+        ev.set_host_component_active_at(false, off + 400_000_000);
+        ev.set_host_component_active_at(false, off + 550_000_000);
+        assert_eq!(state(599_999_999), crate::SignalState::Inactive);
+        assert_eq!(state(600_000_000), crate::SignalState::Bypassed);
+        ev.set_host_component_active_at(true, off + 610_000_000);
+        assert_eq!(state(610_000_000), crate::SignalState::Inactive);
     }
 
     // (ii) B-115 回帰: 注入window未満のギャップでpair lockがfalse-releaseしない。

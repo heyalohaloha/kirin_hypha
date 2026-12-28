@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicU8, Ordering};
 
 pub(crate) const CAPTURE_CLOCK_SPAN_CAPACITY: usize = 4_096;
 
-/// Exact host content-timeline provenance.
+/// A clock basis. Host content accepts only project or native render provenance.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CaptureClockSource {
@@ -12,6 +12,8 @@ pub enum CaptureClockSource {
     Unknown = 0,
     ProjectTimeline = 1,
     AudioRenderTimeline = 2,
+    /// SIGNAL-only pair-local interval. Never imported via the host ABI.
+    StoppedPair = 4,
 }
 
 /// Format-owned clock that can distinguish repeated project positions inside one playback run.
@@ -88,9 +90,19 @@ impl CaptureClockSource {
         }
     }
 
+    /// Only the SIGNAL pair records may transport the relative basis.
+    /// `from_abi` deliberately rejects it in Watch, Record and the host path.
+    pub fn from_probe_abi(value: u8) -> Self {
+        match value {
+            2 => Self::AudioRenderTimeline,
+            4 => Self::StoppedPair,
+            _ => Self::Unknown,
+        }
+    }
+
     pub fn as_str(self) -> Option<&'static str> {
         match self {
-            Self::Unknown => None,
+            Self::Unknown | Self::StoppedPair => None,
             Self::ProjectTimeline => Some("project_timeline"),
             Self::AudioRenderTimeline => Some("audio_render_timeline"),
         }
@@ -114,6 +126,8 @@ pub(crate) struct CaptureClockSpan {
     pub offline: bool,
     /// The span began with the host's own LOOP wrap: its loop range named the return.
     pub host_loop_wrap: bool,
+    /// At least one producer callback was rejected before this accepted span.
+    pub missing_before: bool,
     pub epoch: u64,
     pub generation: u64,
     pub capture_start_frame: u64,
@@ -197,6 +211,7 @@ pub(crate) struct CaptureClockSlot {
     auxiliary_only_cut: AtomicBool,
     offline: AtomicBool,
     host_loop_wrap: AtomicBool,
+    missing_before: AtomicBool,
     version: AtomicU64,
     sequence: AtomicU64,
     generation: AtomicU64,
@@ -221,6 +236,7 @@ impl CaptureClockSlot {
             auxiliary_only_cut: AtomicBool::new(false),
             offline: AtomicBool::new(false),
             host_loop_wrap: AtomicBool::new(false),
+            missing_before: AtomicBool::new(false),
             version: AtomicU64::new(0),
             sequence: AtomicU64::new(0),
             generation: AtomicU64::new(0),
@@ -248,6 +264,8 @@ impl CaptureClockSlot {
         self.offline.store(span.offline, Ordering::Relaxed);
         self.host_loop_wrap
             .store(span.host_loop_wrap, Ordering::Relaxed);
+        self.missing_before
+            .store(span.missing_before, Ordering::Relaxed);
         self.generation.store(span.generation, Ordering::Relaxed);
         self.capture_start_frame
             .store(span.capture_start_frame, Ordering::Relaxed);
@@ -321,6 +339,7 @@ impl CaptureClockSlot {
                 auxiliary_only_cut: self.auxiliary_only_cut.load(Ordering::Relaxed),
                 offline: self.offline.load(Ordering::Relaxed),
                 host_loop_wrap: self.host_loop_wrap.load(Ordering::Relaxed),
+                missing_before: self.missing_before.load(Ordering::Relaxed),
                 epoch: sequence,
                 generation: self.generation.load(Ordering::Relaxed),
                 capture_start_frame: self.capture_start_frame.load(Ordering::Relaxed),

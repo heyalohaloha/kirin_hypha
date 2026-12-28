@@ -1,4 +1,5 @@
 #include "LiveCompareOffset.h"
+#include "LiveCompareDecimate.h"
 #include "LiveCompareWindows.h"
 
 #include <algorithm>
@@ -281,33 +282,6 @@ OffsetEstimate measureOffset (const Ring& ring, const PostRenderer& renderer, st
     estimate.blockFrames = view.blockFrames;
     estimate.sampleRate = rate;
     return estimate;
-}
-
-// Two cascaded box averages of `factor` samples, then every factor-th sample: a coarse low-pass
-// that treats PRE and POST alike. One channel of the interleaved stereo.
-static std::vector<float> decimate (const std::vector<float>& stereo, std::size_t channel, int factor)
-{
-    const auto frames = stereo.size() / 2;
-    const auto step = static_cast<std::size_t> (factor);
-    std::vector<double> once (frames), twice (frames);
-    double sum = 0.0;
-    for (std::size_t i = 0; i < frames; ++i)
-    {
-        sum += stereo[i * 2 + channel];
-        if (i >= step) sum -= stereo[(i - step) * 2 + channel];
-        once[i] = sum / factor;
-    }
-    sum = 0.0;
-    for (std::size_t i = 0; i < frames; ++i)
-    {
-        sum += once[i];
-        if (i >= step) sum -= once[i - step];
-        twice[i] = sum / factor;
-    }
-    std::vector<float> out (frames / step);
-    for (std::size_t i = 0; i < out.size(); ++i)
-        out[i] = static_cast<float> (twice[i * step + step - 1]);
-    return out;
 }
 
 // One decimated signal, zero-padded and transformed once for every pair it takes part in. About

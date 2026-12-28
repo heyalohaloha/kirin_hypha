@@ -16,6 +16,15 @@ namespace hypha::reference_audition
         }
     };
 
+    struct ReferenceBlindApproval
+    {
+        std::uint64_t calibration = 0;
+        double attenuationDb = 0.0;
+        bool valid() const noexcept { return calibration != 0 && attenuationDb > 0.0; }
+        bool operator== (const ReferenceBlindApproval& other) const noexcept
+        { return calibration == other.calibration && attenuationDb == other.attenuationDb; }
+    };
+
     struct ReferenceSessionRetirement
     {
         std::uint64_t sequence = 0;

@@ -222,7 +222,7 @@ Windows Studio Proの既存検証曲を使い、macOS VST3とAUも同じ合格�
 
 B2は次の順に既存部品へ接続する。
 
-1. 非RTの開始所有者にAnalysisLease、単一試聴所有権、Keep / All KeepとRecordの排他を集約する。
+1. 非RTの開始所有者にAnalysisLease、単一試聴所有権、Recordの排他を集約する。
    PREはPOSTの取得元として従属させ、既存2解析枠のうちBlindは1枠だけを使う。
    予約の取得順序を固定し、失敗時はその要求が新たに取得した予約だけを返す。
 2. PREとPOSTへ同じ取得世代と開始barrierを配り、4秒の不変コピーを非RTで準備する。
@@ -276,7 +276,7 @@ ATTACKの候補の過分割をSPACEへそのまま渡さず、人の指定区間
 | Spectrum / Focus Trail | 共通の描画とhit testの幾何、履歴、POST単体、snapshot比較、再描画範囲 | 既存4.5 ms予算の超過を解消。hoverとclickが表示位置に一致し、履歴が途切れない |
 | PSB | PRE/POSTの非ゼロ差分、20帯域、遮蔽、停止時消去、再起動 | 同一入力、既知の加工差、無音、停止、復帰で値と表示を確認 |
 | 計測と通信 | 停止中、待機枠、非表示インスタンスの残余処理 | 正本の窓と精度、heartbeat、pair喪失検出、Recordを維持し、不要な解析と再描画を止める |
-| 共通UI | Typography、全サイズ、ABS / POST / Δ、HOLD、RUN、HISTORY、Keep、LEVEL、SHARPNESS、LIVE | 100 / 125 / 150 / 200%で既存完成計画の全指摘に根拠付きの結果を残す |
+| 共通UI | Typography、全サイズ、ABS / POST / Δ、HOLD、RUN、HISTORY、LEVEL、SHARPNESS、LIVE | 100 / 125 / 150 / 200%で既存完成計画の全指摘に根拠付きの結果を残す |
 
 試験条件は1枠、2枠、3番目の待機、複数の非表示インスタンス、192 kHzを含む対応sample rate、可変block、10分以上の連続再生、停止と復帰とする。
 Audio Thread、計測worker、通信、描画を分け、同じRelease条件と入力で前後を比較する。

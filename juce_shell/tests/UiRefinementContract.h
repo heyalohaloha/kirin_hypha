@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaHelpLineBar.h"
 #include "../src/HyphaSurfacePresentation.h"
@@ -41,13 +42,18 @@ inline void verify()
         {
             for (int width = 300; width <= 900; ++width)
             {
-                observatory::View view (role);
+                const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+                auto& view = *viewHeap;
                 auto* reference = dynamic_cast<juce::Button*> (view.findChildWithID ("observatory-reference"));
                 check (reference != nullptr, "shared REFERENCE action exists");
                 auto* track = dynamic_cast<juce::Button*> (view.findChildWithID ("observatory-meter-context-track"));
                 auto* twoMix = dynamic_cast<juce::Button*> (view.findChildWithID ("observatory-meter-context-2mix"));
                 check (track && twoMix, "both measurement context buttons exist");
                 view.setSize (width, juce::roundToInt (width * 2.0 / 3.0));
+                check (track->getTitle() == i18n::tr ("Measure an individual track")
+                    && twoMix->getTitle() == i18n::tr ("Measure a mix or master bus")
+                    && track->getDescription() == track->getTitle() && twoMix->getDescription() == twoMix->getTitle(),
+                    "TRACK/2MIX explanations use the current language, while their product names remain fixed");
                 for (const auto meterContext : { meter_context::MeterContext::twoMix, meter_context::MeterContext::trackStem,
                                                 meter_context::MeterContext::twoMix })
                 {
@@ -101,7 +107,8 @@ inline void verify()
             }
             for (const auto preset : observatory::sizePresets)
             {
-                observatory::View view (role);
+                const std::unique_ptr<observatory::View> viewHeap (new observatory::View(role));
+                auto& view = *viewHeap;
                 auto* reference = dynamic_cast<juce::Button*> (view.findChildWithID ("observatory-reference"));
                 view.setSize (preset.width, preset.height);
                 view.setReferenceOwned (false);

@@ -27,7 +27,7 @@ fn write_dummy_pre_json(kirin_root: &Path, project_hash: &str, pre_iid: &str) ->
 }
 
 /// stem/offline export 後は PRE pre.json の mtime が止まり得る。
-/// stale 検出時も Keep は利用者の Stop まで保持する。
+/// stale 検出時も Record は利用者の Stop まで保持する。
 #[test]
 fn poll_pre_liveness_at_stale_pre_keeps_recording_and_signal() {
     let kirin_root = isolated_root("stale_pre");
@@ -52,7 +52,7 @@ fn poll_pre_liveness_at_stale_pre_keeps_recording_and_signal() {
         "precondition: record_sm must be Recording"
     );
     // G-115-64: cleanup 後に空文字 / None になることを assert する前提として
-    // 「設定済み」状態を入力にする (editor の Keep 経由 = trigger_keep_internal
+    // 「設定済み」状態を入力にする (editor の Record 経由 = ペア選択
     // が set_pair_label + paired_pre_target=Some を実施した後の状態を再現)。
     let pair_label = Arc::new(Mutex::new(format!("pair: {}", TEST_PRE_IID)));
     let paired_pre_target = Arc::new(Mutex::new(Some(TEST_PRE_IID.to_string())));
@@ -89,7 +89,7 @@ fn poll_pre_liveness_at_stale_pre_keeps_recording_and_signal() {
     );
 }
 
-/// pre.json 不在でも Keep は利用者の Stop まで保持する。
+/// pre.json 不在でも Record は利用者の Stop まで保持する。
 #[test]
 fn poll_pre_liveness_at_missing_pre_json_keeps_recording() {
     let kirin_root = isolated_root("missing_pre");

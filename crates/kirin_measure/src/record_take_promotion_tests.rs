@@ -90,7 +90,7 @@ fn promotion_loses_to_an_audio_thread_upgrade() {
 }
 
 #[test]
-fn a_request_from_a_closed_generation_cannot_replace_the_next_keep() {
+fn a_request_from_a_closed_generation_cannot_replace_the_next_record() {
     let tracker = RecordTakeTracker::new();
     callback(&tracker, 1, 37_440, 960, false);
     let from = tracker.selected_capture_epoch(1).unwrap();

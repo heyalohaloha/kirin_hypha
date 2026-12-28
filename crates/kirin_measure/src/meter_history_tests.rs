@@ -58,7 +58,13 @@ fn one_second_bucket_keeps_min_max_mean_and_exact_endpoints() {
     assert_eq!(entry.last_timeline_endpoint_samples, Some(58_000));
     assert_eq!(entry.lufs_m.min, Some(0.0));
     assert_eq!(entry.lufs_m.max, Some(9.0));
-    assert_eq!(entry.lufs_m.mean, Some(4.5));
+    assert!(
+        (entry.lufs_m.mean.unwrap()
+            - 10. * ((0..10).map(|i| 10_f64.powf(i as f64 / 10.)).sum::<f64>() / 10.).log10())
+        .abs()
+            < 1e-12
+    );
+    assert_eq!(entry.true_peak.mean, entry.true_peak.max);
     assert_eq!(entry.psr.min, Some(10.0));
     assert_eq!(entry.psr.max, Some(19.0));
     assert_eq!(entry.psr.mean, Some(14.5));
@@ -324,4 +330,84 @@ fn the_preallocated_history_cost_is_measured_not_assumed() {
          (Meter Session plus legacy delta); V2 adds one lazy bounded history on first \
          qualified publication, outside the audio thread"
     );
+}
+
+#[test]
+fn eight_hours_of_meter_clock_rolls_over_without_growing_the_reserved_tiers() {
+    let mut meter = MeterHistory::new();
+    let capacity = (
+        meter.exact.capacity(),
+        meter.one_second.entries.capacity(),
+        meter.ten_seconds.entries.capacity(),
+    );
+    let observations = 8 * 60 * 60 * 10_u64;
+    let current = point_value(-23.0);
+    for observation in 1..=observations {
+        meter.push(
+            1,
+            1,
+            1,
+            observation * 4_800,
+            (None, CaptureClockSource::ProjectTimeline),
+            &current,
+            MeterHistoryAux {
+                correlation: None,
+                clip_event_count: clip_counts(0, 0),
+            },
+        );
+    }
+    assert_eq!(
+        capacity,
+        (
+            meter.exact.capacity(),
+            meter.one_second.entries.capacity(),
+            meter.ten_seconds.entries.capacity()
+        )
+    );
+    assert_eq!(meter.exact.len(), HISTORY_10_HZ_CAPACITY);
+    assert_eq!(meter.one_second.entries.len(), HISTORY_1_HZ_CAPACITY);
+    assert_eq!(meter.ten_seconds.entries.len(), 8 * 60 * 6);
+    assert_eq!(
+        meter.exact.back().unwrap().last_observed_frames,
+        observations * 4_800
+    );
+    assert!(meter.exact.front().unwrap().first_observed_frames > 4_800);
+}
+
+#[test]
+fn absolute_energy_and_peak_delta_arithmetic_use_valid_counts() {
+    let mut absolute = MeterHistory::new();
+    let mut delta = MeterHistory::new_delta();
+    for (i, v) in [Some(-20.), None, Some(-26.)].into_iter().enumerate() {
+        let result = MeasureResult {
+            lufs_m: v,
+            lufs_s: v,
+            true_peak: v,
+            psr: v,
+            ..Default::default()
+        };
+        for h in [&mut absolute, &mut delta] {
+            h.push(
+                1,
+                1,
+                1,
+                (i as u64 + 1) * 4800,
+                (
+                    Some((i as i64 + 1) * 4800),
+                    CaptureClockSource::ProjectTimeline,
+                ),
+                &result,
+                MeterHistoryAux::default(),
+            );
+        }
+    }
+    let a = absolute.recent_decimated(MeterHistoryResolution::Hz1, 10, 1)[0];
+    let d = delta.recent_decimated(MeterHistoryResolution::Hz1, 10, 1)[0];
+    let truth = 10. * ((10_f64.powf(-2.) + 10_f64.powf(-2.6)) / 2.).log10();
+    assert!((a.lufs_m.mean.unwrap() - truth).abs() < 1e-12);
+    assert_eq!(a.true_peak.mean, Some(-20.));
+    assert_eq!(d.lufs_m.mean, Some(-23.));
+    assert_eq!(d.true_peak.mean, Some(-23.));
+    assert_eq!(a.psr.mean, Some(-23.));
+    assert_eq!(a.valid_count, [2, 2, 2, 0, 2]);
 }

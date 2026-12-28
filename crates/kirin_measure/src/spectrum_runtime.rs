@@ -10,13 +10,13 @@ use std::thread::JoinHandle;
 
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::absolute_timeline::AbsoluteTimeline;
 use crate::channel_layout::{ChannelLayout, SpectrumView};
 use crate::spectrum::SpectrumScope;
 use crate::spectrum::{
     AnalysisViewMode, SpectrumChannelMode, SpectrumLayout, SPECTRUM_WINDOW_SIZE,
 };
 use crate::MidSideSpectrumFrame;
+use state::AbsoluteSlot;
 
 #[path = "analysis_commands.rs"]
 mod analysis_commands;
@@ -26,15 +26,17 @@ use analysis_commands::AnalysisCommands;
 mod analysis_selection;
 use analysis_selection::AnalysisSelection;
 
-#[path = "spectrum_runtime_assemblers.rs"]
-mod assemblers;
 #[cfg(test)]
 use crate::perceptual::PerceptualFrame;
 #[cfg(test)]
 use crate::spectrum::{SpectrumAnalyzer, SpectrumFrame};
+use crate::spectrum_runtime_assemblers as assemblers;
 #[cfg(test)]
 use assemblers::SpectrumAssembler;
+pub(crate) use assemblers::SpectrumCycle;
 
+#[path = "spectrum_runtime_nonfinite.rs"]
+mod nonfinite;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "spectrum_test_receipt.rs"]
 mod test_receipt;
@@ -43,6 +45,8 @@ mod worker;
 
 #[path = "spectrum_runtime_ingress.rs"]
 mod ingress;
+#[path = "spectrum_runtime_low_segment.rs"]
+mod low_segment;
 #[path = "spectrum_runtime_state.rs"]
 mod state;
 pub use ingress::{SpectrumClockKind, SpectrumInputClock};
@@ -50,6 +54,10 @@ use state::StampedSnapshot;
 pub use state::{
     PerceptualHistory, SpectrumHistory, SpectrumRuntimeStats, PERCEPTUAL_HISTORY_CAPACITY,
     SPECTRUM_HISTORY_CAPACITY,
+};
+pub(crate) use state::{
+    SnapshotIdentity, SpectrumHistoryRead, SpectrumLapOrigin, WatchSpectrumFrames,
+    WatchSpectrumProof,
 };
 
 // Two time-normalized apertures cover worker scheduling jitter. The ring exists even while hidden,
@@ -84,6 +92,11 @@ pub struct SpectrumRuntime {
     selection_update: Mutex<()>,
     spectrum_scope_edge: AtomicU64,
     spectrum_window_short: AtomicBool,
+    pcm_gap_sequence: AtomicU64,
+    low_segment: AtomicU64,
+    spectrum_transport_lap: AtomicU64,
+    spectrum_lap_origin_epoch: AtomicU64,
+    low_history_continuity: AtomicU64,
     analysis_commands: AnalysisCommands,
     requested_perceptual_state_epoch: AtomicI64,
     applied_selection: AtomicU64,
@@ -95,6 +108,10 @@ pub struct SpectrumRuntime {
     enabled: AtomicBool,
     shutdown: AtomicBool,
     latest_presentation_end: AtomicI64,
+    spectrum_clock_observed_selection: AtomicU64,
+    // Accepted LocalRender PCM names its own selection, not the last raw clock definition.
+    local_render_pcm_selection: AtomicU64,
+    local_render_withdrawn_selection: AtomicU64,
     perceptual_rearm_required: AtomicBool,
     sample_producer: UnsafeCell<Producer<f32>>,
     block_producer: UnsafeCell<Producer<SpectrumIngressBlock>>,
@@ -103,7 +120,7 @@ pub struct SpectrumRuntime {
     wake: (Mutex<()>, Condvar),
     history: Mutex<StampedSnapshot<SpectrumHistory>>,
     perceptual_history: Mutex<StampedSnapshot<PerceptualHistory>>,
-    absolute_history: Mutex<StampedSnapshot<AbsoluteTimeline>>,
+    absolute_history: Mutex<StampedSnapshot<AbsoluteSlot>>,
     latest_mid_side: Mutex<StampedSnapshot<Option<MidSideSpectrumFrame>>>,
     worker_running: AtomicBool,
     #[cfg(any(test, feature = "test-support"))]
@@ -146,6 +163,11 @@ impl SpectrumRuntime {
             analysis_commands: AnalysisCommands::new(initial_selection.generation),
             spectrum_scope_edge: AtomicU64::new(0),
             spectrum_window_short: AtomicBool::new(false),
+            pcm_gap_sequence: AtomicU64::new(0),
+            low_segment: AtomicU64::new(0),
+            spectrum_transport_lap: AtomicU64::new(0),
+            spectrum_lap_origin_epoch: AtomicU64::new(0),
+            low_history_continuity: AtomicU64::new(0),
             requested_perceptual_state_epoch: AtomicI64::new(NO_PRESENTATION_POSITION),
             applied_selection: AtomicU64::new(0),
             stream_generation: AtomicU64::new(1),
@@ -155,6 +177,9 @@ impl SpectrumRuntime {
             enabled: AtomicBool::new(false),
             shutdown: AtomicBool::new(false),
             latest_presentation_end: AtomicI64::new(NO_PRESENTATION_POSITION),
+            spectrum_clock_observed_selection: AtomicU64::new(0),
+            local_render_pcm_selection: AtomicU64::new(0),
+            local_render_withdrawn_selection: AtomicU64::new(0),
             perceptual_rearm_required: AtomicBool::new(false),
             sample_producer: UnsafeCell::new(sample_producer),
             block_producer: UnsafeCell::new(block_producer),
@@ -168,7 +193,7 @@ impl SpectrumRuntime {
             perceptual_history: Mutex::new(
                 StampedSnapshot::new(PerceptualHistory::with_capacity()),
             ),
-            absolute_history: Mutex::new(StampedSnapshot::new(AbsoluteTimeline::default())),
+            absolute_history: Mutex::new(StampedSnapshot::new(AbsoluteSlot::default())),
             latest_mid_side: Mutex::new(StampedSnapshot::new(None)),
             worker_running: AtomicBool::new(false),
             #[cfg(any(test, feature = "test-support"))]
@@ -214,7 +239,7 @@ impl SpectrumRuntime {
                 history.clear_to(PerceptualHistory::with_capacity());
             }
             if let Ok(mut history) = self.absolute_history.lock() {
-                history.clear_to(AbsoluteTimeline::default());
+                history.clear_to(AbsoluteSlot::default());
             }
             self.clear_mid_side_frame();
         }
@@ -358,7 +383,7 @@ impl SpectrumRuntime {
                 history.clear_to(PerceptualHistory::with_capacity());
             }
             if let Ok(mut history) = self.absolute_history.lock() {
-                history.clear_to(AbsoluteTimeline::default());
+                history.clear_to(AbsoluteSlot::default());
             }
             self.clear_mid_side_frame();
             self.wake.1.notify_all();

@@ -73,10 +73,11 @@ pub fn surface_path_event(msg: impl Into<String>) {
 /// `instance=Some(id)` で当該 instance の editor のみが drain する（per-instance routing / D3）。
 pub fn surface_path_event_for(instance: Option<&str>, msg: impl Into<String>) {
     let msg = msg.into();
-    match instance {
-        Some(id) => log::warn!("[path-identity instance={id}] {msg}"),
-        None => log::warn!("[path-identity] {msg}"),
-    }
+    // The scoped UI retains the exact reason; the shared logger receives only its class.
+    log::warn!(
+        "[path-identity] guarded identity event (scoped={})",
+        instance.is_some()
+    );
     with_event_sink(|sink| {
         if let Ok(mut g) = sink.lock() {
             g.push(PathEvent {
@@ -202,7 +203,7 @@ pub fn materialize_observation_id(raw: &str, ctx: &str) -> String {
 }
 
 /// **restore 受領点（FFI set_identity）用の単一 materialize**（B-128 G-115-371）。
-/// FFI `self.identity` を本関数で materialize すれば keep / record / 永続化 / io_thread が全て
+/// FFI `self.identity` を本関数で materialize すれば Record / 永続化 / io_thread が全て
 /// materialize 済 self.identity を読み、family 間分裂（raw 第二源）と uncounted-Record-bypass が
 /// 1 点で構造的に消える（unsafe→counted 正規 reservation の new_v4）。
 /// - **empty は空のまま返す**（「未設定→enable で生成」契約を保つ・materialize_observation_id と異なる）。
@@ -230,8 +231,8 @@ pub fn materialize_restore_field(raw: &str, ctx: &str, instance_tag: Option<&str
 
 /// **restore 受領点（egui `initialize`）用の同期 cell materialize**（B-128 G-115-371 / D2）。
 /// FFI の `set_identity` materialize と対称。`materialize_restore_field` を使う（empty は空のまま＝
-/// 「未設定→生成」契約保持）。egui は params(`Arc<RwLock<String>>`)を editor keep と io_thread が共有
-/// するため、**io_thread spawn / GUI keep より前**に本関数で params を畳めば、async な io_thread
+/// 「未設定→生成」契約保持）。egui は params(`Arc<RwLock<String>>`)を editor と io_thread が共有
+/// するため、**io_thread spawn / GUI の操作より前**に本関数で params を畳めば、async な io_thread
 /// normalize が走る前の窓で uncounted-quarantine Record に入る経路を閉じる（両殻 D2 統一）。
 pub fn normalize_restore_cell(cell: &RwLock<String>, ctx: &str, instance_tag: Option<&str>) {
     let current = match cell.read() {

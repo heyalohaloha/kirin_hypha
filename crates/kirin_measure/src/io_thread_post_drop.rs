@@ -86,10 +86,11 @@ fn service_open_drop_commit_at(
     {
         return false;
     }
-    let Ok(Some(expected)) = crate::record_drop_commit::bind_drop_commit_for_open_session(
+    let Ok(Some(expected)) = crate::record_drop_commit::bind_inspected_drop_commit_for_open_session(
         base,
         project_hash,
         &session_id,
+        &expected,
     ) else {
         return false;
     };

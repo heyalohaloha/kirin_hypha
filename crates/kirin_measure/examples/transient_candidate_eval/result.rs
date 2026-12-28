@@ -415,7 +415,7 @@ fn fixed_evaluation_contract() -> EvaluationContract {
         percentile_method: "nearest_rank_ceil_p_times_n",
         pitch_mapping: "kick=36;hat=22,26,42,44,46",
         frame_edges: "zero_padded_center_grid_with_zero_state_warmup_and_eof_support_flush",
-        refractory_timebase: "integer_samples_round_ms_keep_larger_then_earliest",
+        refractory_timebase: "integer_samples_round_ms_record_larger_then_earliest",
         macro_aggregation: "performance_id_counts_then_metrics",
     }
 }

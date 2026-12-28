@@ -21,34 +21,38 @@ juce::String setsIssue (const juce::String& rejection)
 
 // manifest が同じでも、Kirin OS で順位だけを変えると sets.json だけが書き換わる。
 // 読めないときや書き換えの途中（別の manifest の sets）のときは、今の sets をそのまま保つ。
-RuntimeWorkspaceLoadResult refreshLibrarySets (const juce::File& root, std::shared_ptr<const RuntimeWorkspace> current)
+RuntimeWorkspaceLoadResult refreshLibrarySets (const juce::File& root,
+                                               std::shared_ptr<const RuntimeWorkspace> current,
+                                               bool probeSongFiles)
 {
     juce::String rejection;
     std::vector<RuntimeSkippedItem> skipped;
     auto sets = readReferenceLibrarySets (root, *current, rejection, skipped);
     const auto unchanged = RuntimeWorkspaceLoadResult { RuntimeWorkspaceLoadState::unchanged, current, {} };
     const auto issue = rejection == "reference_library_sets_stale" ? current->librarySetsIssue : rejection;
+    const bool mediaModeChanged = current->songFileChecksDeferred != !probeSongFiles;
     if (! sets && rejection.isNotEmpty())
     {
-        if (issue == current->librarySetsIssue) return unchanged;
+        if (issue == current->librarySetsIssue && !mediaModeChanged) return unchanged;
         auto updated = std::make_shared<RuntimeWorkspace> (*current);
         updated->librarySetsIssue = issue;
+        if (mediaModeChanged) applyLibrarySongEntries (root, *updated, probeSongFiles);
         return { RuntimeWorkspaceLoadState::updated, updated, {} };
     }
     if (sets.has_value() == current->librarySets.has_value() && (! sets || sets->hash == current->librarySets->hash)
-        && issue == current->librarySetsIssue && skipped == current->setsSkipped)
+        && issue == current->librarySetsIssue && skipped == current->setsSkipped && !mediaModeChanged)
         return unchanged;
     auto updated = std::make_shared<RuntimeWorkspace> (*current);
     updated->librarySets = std::move (sets);
     updated->librarySetsIssue = issue;
     updated->setsSkipped = std::move (skipped);
-    applyLibrarySongEntries (root, *updated);
+    applyLibrarySongEntries (root, *updated, probeSongFiles);
     return { RuntimeWorkspaceLoadState::updated, updated, {} };
 }
 }
 
 RuntimeWorkspaceLoadResult RuntimeV2Repository::refreshLibrary (
-    std::shared_ptr<const RuntimeWorkspace> previous) const
+    std::shared_ptr<const RuntimeWorkspace> previous, bool probeSongFiles) const
 {
     const auto file = root.getChildFile ("library/manifest.json");
     if (! file.exists()) return previous ? failure ("reference_library_missing", previous)
@@ -77,7 +81,7 @@ RuntimeWorkspaceLoadResult RuntimeV2Repository::refreshLibrary (
             return failure ("reference_library_rollback", previous);
         if (next->manifest.revision == previous->manifest.revision)
             return next->publicationHash == previous->publicationHash
-                ? refreshLibrarySets (root, previous)
+                ? refreshLibrarySets (root, previous, probeSongFiles)
                 : failure ("reference_library_revision_conflict", previous);
     }
     const auto* presets = json["presets"].getArray();
@@ -128,7 +132,7 @@ RuntimeWorkspaceLoadResult RuntimeV2Repository::refreshLibrary (
         next->setsSkipped = previous->setsSkipped;
     }
     next->librarySetsIssue = setsIssue (setsRejection);
-    applyLibrarySongEntries (root, *next);
+    applyLibrarySongEntries (root, *next, probeSongFiles);
     return { RuntimeWorkspaceLoadState::updated, next, {} };
 }
 

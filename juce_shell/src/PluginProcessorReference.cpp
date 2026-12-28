@@ -1,6 +1,7 @@
 #include "kirin_hypha_reference_capture_ffi.h"
 #include "PluginProcessor.h"
 #include "reference_audition/ReferenceLiveWindowLoudness.h"
+#include "reference_audition/ReferenceInitialMediaPolicy.h"
 
 #include <cmath>
 #include <limits>
@@ -18,21 +19,22 @@ hypha::reference_audition::Snapshot KirinHyphaProcessorBase::referenceAuditionSn
    #endif
 }
 
-void KirinHyphaProcessorBase::setReferenceViewPresented (bool active)
+void KirinHyphaProcessorBase::setReferenceViewPresented (bool active, const void* editor, bool hasHostSurface)
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (referenceAuditionController) referenceAuditionController->setPresented (active);
+    if (referenceAuditionController) referenceAuditionController->setEditorPresented (active, editor, hasHostSurface);
+   #if defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    appRefOutput.setMatchViewPresented (active, editor);
+   #endif
    #else
-    juce::ignoreUnused (active);
+    juce::ignoreUnused (active, editor, hasHostSurface);
    #endif
 }
 
 hypha::reference_audition::LiveALevel KirinHyphaProcessorBase::referenceLiveALevel (bool windowOnly, int windowBlocks, int minimumBlocks) const
 {
     namespace ref = hypha::reference_audition;
-    KirinObservatoryFrame frame {};
-    const bool received = pollObservatoryFrame (frame);
-    auto level = ref::liveALevel (frame, received, heartbeatLive(), isPlaying());
+    auto level = referenceCurrentALevel();
     if (! std::isfinite (level.loudness)) return level;
     // A の音量は直近の窓（B・V は 10 秒、C は Cue と同じ長さ）のゲートつき音量（積算の Integrated は
     // 使わない）。Peak と上限はセッションの max TP のまま。窓が 3 秒に満たないあいだ（再生を始めた直後・
@@ -197,11 +199,16 @@ bool KirinHyphaProcessorBase::requestReferenceAudition (int slot)
    #endif
 }
 
-void KirinHyphaProcessorBase::selectReferenceA()
+void KirinHyphaProcessorBase::selectReferenceA (bool returnApp)
 {
+    juce::ignoreUnused (returnApp);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (referenceAuditionController != nullptr)
-        referenceAuditionController->selectA();
+        referenceAuditionController->selectA (heartbeatLive(), true);
+   #if (defined (__APPLE__) || defined (_WIN32)) && defined (KIRIN_HYPHA_APP_REF_TRIAL)
+    // Retain this choice and its verified match; Stop alone retires the comparison.
+    if (returnApp) (void) requestPostAppAction (hypha::app_compare::PostAppAction::listenA);
+   #endif
    #endif
 }
 
@@ -248,13 +255,13 @@ bool KirinHyphaProcessorBase::selectReferenceCheck (const juce::String& id)
    #endif
 }
 
-bool KirinHyphaProcessorBase::selectReferenceCandidate (const juce::String& id)
+bool KirinHyphaProcessorBase::selectReferenceCandidate (const juce::String& id, const juce::String& expectedRevision)
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     return licenseIsOs() && referenceAuditionController != nullptr
-        && referenceAuditionController->selectCandidate (id);
+        && referenceAuditionController->selectCandidate (id, expectedRevision);
    #else
-    juce::ignoreUnused (id);
+    juce::ignoreUnused (id, expectedRevision);
     return false;
    #endif
 }
@@ -325,24 +332,27 @@ bool KirinHyphaProcessorBase::requestReferenceRecovery()
    #endif
 }
 
-bool KirinHyphaProcessorBase::startReferenceBlind (double aIntegratedLoudness,
-                                                   double aMaximumTruePeakDbtp)
+std::uint64_t KirinHyphaProcessorBase::requestReferenceBlind (
+    hypha::reference_audition::ReferenceStartIntent::Press press, bool approveLower)
 {
     refreshLicenseForUserAction();
    #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (! licenseIsOs())
-    {
-        if (referenceAuditionController != nullptr)
-            referenceAuditionController->suspendAudition();
-        return false;
-    }
-    return referenceAuditionController != nullptr
-        && referenceAuditionController->startBlind (
-            aIntegratedLoudness, aMaximumTruePeakDbtp);
+    if (!referenceAuditionController) return 0;
+    if (! licenseIsOs()) { referenceAuditionController->suspendAudition(); return 0; }
+    const auto id = referenceAuditionController->requestBlind (press, approveLower, heartbeatLive());
+    if (id) { requestServiceTimer(); serviceReferencePendingAudition(); }
+    return id && referenceAuditionController->startView().id == id ? id : 0;
    #else
-    juce::ignoreUnused (aIntegratedLoudness, aMaximumTruePeakDbtp);
-    return false;
+    juce::ignoreUnused (press, approveLower); return 0;
    #endif
+}
+
+hypha::reference_audition::ReferenceStartIntent::View KirinHyphaProcessorBase::referenceStartView() const
+{
+   #if ! KIRIN_HYPHA_PRE_DISPLAY
+    if (referenceAuditionController) return referenceAuditionController->startView();
+   #endif
+    return {};
 }
 
 bool KirinHyphaProcessorBase::selectReferenceBlindStimulus (int stimulus)
@@ -359,26 +369,6 @@ bool KirinHyphaProcessorBase::selectReferenceBlindStimulus (int stimulus)
         && referenceAuditionController->selectBlindStimulus (stimulus);
    #else
     juce::ignoreUnused (stimulus);
-    return false;
-   #endif
-}
-
-bool KirinHyphaProcessorBase::approveReferenceBlindLowerA (
-    double aIntegratedLoudness, double aMaximumTruePeakDbtp)
-{
-    refreshLicenseForUserAction();
-   #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if (! licenseIsOs())
-    {
-        if (referenceAuditionController != nullptr)
-            referenceAuditionController->suspendAudition();
-        return false;
-    }
-    return referenceAuditionController != nullptr
-        && referenceAuditionController->approveBlindLowerAAndStart (
-            aIntegratedLoudness, aMaximumTruePeakDbtp);
-   #else
-    juce::ignoreUnused (aIntegratedLoudness, aMaximumTruePeakDbtp);
     return false;
    #endif
 }
@@ -418,28 +408,32 @@ bool KirinHyphaProcessorBase::revealReferenceBlind()
    #endif
 }
 
-void KirinHyphaProcessorBase::endReferenceBlind()
+void KirinHyphaProcessorBase::endReferenceBlind (std::uint64_t id)
 {
    #if ! KIRIN_HYPHA_PRE_DISPLAY
     if (referenceAuditionController != nullptr)
-        referenceAuditionController->endBlind();
+        referenceAuditionController->endBlindRequest (id);
+   #else
+    juce::ignoreUnused (id);
    #endif
 }
 
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 void KirinHyphaProcessorBase::createReferenceAuditionController()
 {
+    const bool deferInitialMedia = hypha::reference_audition::deferInitialReferenceMedia (
+       #if JUCE_MAC
+        true,
+       #else
+        false,
+       #endif
+        role == Role::Post, wrapperType);
     referenceAuditionController = std::make_shared<hypha::reference_audition::ReferenceComparisonController> (
-        hypha::reference_audition::RuntimeV2Repository::transportRoot(), [this] (bool active)
-        {
-            const juce::ScopedLock gateLock (handleLock);
-            return hyphaHandle != nullptr
-                && kirin_hypha_set_reference_audition_active (hyphaHandle, active);
-        }, [this](bool active) {
-            const juce::ScopedLock lock(handleLock);
-            return hyphaHandle && kirin_hypha_set_version_blind_capture_exclusion(hyphaHandle,active);
-        }, [this] { captureStateNotification.changed(); }, [this] { return externalOutputStates(); },
-        [this] { requestServiceTimer(); });
+        hypha::reference_audition::RuntimeV2Repository::transportRoot(),
+        [this] (bool active) { return setReferenceAuditionGate (active); },
+        [this] (bool active) { return setVersionBlindExclusion (active); }, [this] { captureStateNotification.changed(); }, [this] { return externalOutputStates(); },
+        [this] { requestServiceTimer(); }, deferInitialMedia);
+    if (liveCompare.trace) referenceAuditionController->enableVersionTrace();
 }
 #endif
 
@@ -460,6 +454,7 @@ void KirinHyphaProcessorBase::configureReferenceAudition()
     identity.hyphaVersion = JucePlugin_VersionString;
     referenceAuditionController->setAnalysisOwner(kirin_hypha_reference_analysis_owner(hyphaHandle));
     referenceAuditionController->configure (identity, preparedFormat.sampleRate, static_cast<int> (preparedFormat.channelRoles.size()));
+    holdReferenceForFormatChange (false);
    #endif
 }
 
@@ -483,13 +478,13 @@ bool KirinHyphaProcessorBase::changeReferenceTarget (const hypha::reference_audi
     using Action = hypha::reference_audition::TargetRequest::Action;
     switch (request.action)
     {
-        case Action::importFiles: return targets.importFiles (request.files);
-        case Action::make: return controller.makeTarget();
+        case Action::importFiles: return targets.importFiles (request.files, request.restoreEpoch);
+        case Action::make: return controller.makeTarget (request.restoreEpoch);
         case Action::select: return controller.chooseTarget (request.id, request.restoreEpoch);
         case Action::remove:
-            if (! controller.removeTarget (request.id)) return false;
+            if (request.restoreEpoch == 0 || ! controller.removeTarget (request.id, request.restoreEpoch)) return false;
             captureStateNotification.changed(); return true;
-        case Action::cancel: targets.cancel(); return true;
+        case Action::cancel: return targets.cancel (request.restoreEpoch);
     }
    #else
     juce::ignoreUnused (request);

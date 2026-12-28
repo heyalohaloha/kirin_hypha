@@ -26,8 +26,8 @@ template<class Require> void verifyTailSurvivesPairChange (Require require)
     require (post.setPairCandidate (host.pre2().instanceId(), "Source"), "select a different PRE");
     host.pre1Enabled = false; // the selected PRE is no evidence that the original input drained
     host.render (10, false, false, false);
-    require (post.candidateTailPending() && ! post.keepPair() && post.keepPhase() == KIRIN_KEEP_PHASE_IDLE,
-             "a pair change cannot clear downstream audio or start Keep");
+    require (post.candidateTailPending(),
+             "a pair change cannot clear downstream audio or start Record");
     require (post.startLiveCompare() == StartResult::started, "LISTEN continues on the new pair");
     post.selectLiveComparePre (true);
    #if defined (KIRIN_HYPHA_TEST_WALL_CLOCK)
@@ -53,8 +53,7 @@ template<class Require> void verifyTailSurvivesPairChange (Require require)
     require (tailEstimateCalls > 0, "content monitoring resumes only after the tail clears");
    #endif
     post.finishLiveCompare(); host.render (40, false, false, false);
-    require (!post.keepPair (oldTicket), "the old pair's waiting press stays cancelled after drainage");
-    host.requireKeep (post, "a fresh Keep starts on the new pair after drainage");
+    require (post.restoreOrPairTicket() != oldTicket, "the old pair ticket remains invalid after drainage");
     candidateBroadband = false;
 }
 template<class Require> void verifyCandidateLongReturn (Require require)
@@ -73,7 +72,7 @@ template<class Require> void verifyCandidateLongReturn (Require require)
              "PRE2 actually substitutes input before POST can accept out-of-ring PCM");
     post.finishLiveCompare(); host.render (20, true, false, false);
     host.render (880, false, false, false);
-    require (post.candidateMeasurementIsolated() && !post.keepPair(),
+    require (post.candidateMeasurementIsolated(),
              "a long chain keeps delayed comparison input isolated before the overall deadline");
     // The marker would pass only a delay after END and then need the delay again plus settling.
     // The return still has one overall deadline: ten seconds after END, normal measurement resumes.
@@ -81,22 +80,21 @@ template<class Require> void verifyCandidateLongReturn (Require require)
     require (!post.candidateMeasurementIsolated() && !post.candidateReturning(),
              "the overall deadline restores normal measurement even while a long chain is draining");
     // INV-AB6: B still plays the comparison's audio for its 30 s. Measurement and LISTEN go on, but
-    // nothing of it is kept: Keep starts only once an ordinary marker has passed the chain and settled.
+    // nothing of it is kept: Record starts only once an ordinary marker has passed the chain and settled.
     const auto& state = LiveTimingFixtureAccess::candidateStateForTest (post);
-    require (state.tail.load() != 0 && ! post.keepPair() && ! post.keepAll() && post.keepPhase() == KIRIN_KEEP_PHASE_IDLE
-             && ! post.isRecording(), "Keep does not start while B may still carry the comparison's audio");
+    require (state.tail.load() != 0
+             && ! post.isRecording(), "Record remains isolated while B may still carry the comparison's audio");
     host.render (1400, false, false, false); // 25.5 s after END: the comparison's audio is still in B
-    require (state.tail.load() != 0 && ! post.keepPair() && post.keepPhase() == KIRIN_KEEP_PHASE_IDLE,
-             "Keep keeps waiting for the whole of B's delay");
+    require (state.tail.load() != 0,
+             "the tail remains pending through the full delay");
     // The marker needs PRE's run to reach 30 s back before it counts, then passes the chain's 30 s.
     int blocks = 0;
     for (; blocks < 7000 && state.tail.load() != 0; ++blocks) host.render (1, false, false, false);
-    std::printf ("A/B deadline tail: Record and Keep are accepted %.1f s after END\n", 25.5 + blocks * 512.0 / 48000.0);
+    std::printf ("A/B tail settled %.1f s after END\n", 25.5 + blocks * 512.0 / 48000.0);
     require (state.tail.load() == 0, "an ordinary marker passes the chain and settles");
     // This B's own output stays silent for its first 30 s; measure once it carries the signal.
     host.render (40, false, false); awaitAnalysisInput (post); awaitAnalysisExchange (post, true);
     require (measurementActiveAfterCallback (post, [&] { host.render (1, false, false); }), "normal POST measurement resumes");
-    host.requireKeep (post, "the real Keep entry is available once the ordinary path is proven");
 }
 
 // A stop restarts the four-second count, so playback in short runs never completes it. The
@@ -131,18 +129,13 @@ template<class Require> void verifyCandidateReturnDeadline (Require require)
     host.render (40, false, false); awaitAnalysisInput (post); awaitAnalysisExchange (post, true);
     require (measurementActiveAfterCallback (post, [&] { host.render (1, false, false); }),
              "normal POST measurement resumes in a new window");
-    // The deadline alone proved nothing about B's input: Keep waits for the ordinary path (INV-AB6).
-    require (state.tail.load() != 0 && ! post.keepPair() && post.keepPhase() == KIRIN_KEEP_PHASE_IDLE,
-             "Keep does not start before the ordinary path is proven");
+    // The deadline alone proved nothing about B's input: Record waits for the ordinary path (INV-AB6).
+    require (state.tail.load() != 0,
+             "Record remains isolated before the ordinary path is proven");
     int settle = 0;
     for (; settle < 800 && state.tail.load() != 0; ++settle) host.render (1, false, false);
     require (state.tail.load() == 0 && settle > 300, "four seconds of ordinary playback end the wait");
     host.render (40, false, false); awaitAnalysisInput (post); awaitAnalysisExchange (post, true);
-    host.requireKeep (post, "Keep starts once the ordinary path is proven");
-    for (int i = 0; i < 24 && !post.isRecording(); ++i)
-    { host.render (1, false, false); for (auto& processor : host.instances) awaitAnalysisExchange (*processor, true); }
-    post.stopPair(); host.render (20, false, false);
-    for (auto& processor : host.instances) awaitAnalysisExchange (*processor, true);
     require (post.startCandidateCompare (host.pre2().instanceId(), true) == StartResult::started, "the next A/B starts");
     host.render (100, true, false);
     require (post.liveCompareStatus().verdict == Verdict::accepted, "the next A/B proves its own clock positions");
@@ -168,7 +161,7 @@ template<class Require> void verifyCandidateDeadlineTail (Require require)
     // Another reader of PRE1 (a POST of the same pair's analysis) keeps its PCM run going throughout,
     // so the LISTEN below can read PRE 12 s back from its first block.
     SharedRingMapping reader;
-    require (reader.open (pairKeyForPreInstance (host.pre1().instanceId().toStdString()), 48000), "another reader demands PRE1's PCM");
+    require (reader.open (runtimePairKey (host.pre1().instanceId().toStdString(), w5ProcessId()), 48000), "another reader demands PRE1's PCM");
     host.render (1200, false, false, false);
     require (post.startCandidateCompare (host.pre2().instanceId(), true) == StartResult::started, "the long-B candidate starts");
     host.render (180, true, false, false);

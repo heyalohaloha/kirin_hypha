@@ -100,7 +100,6 @@ POSTのREF入口はOS権限を確認できない状態でも開け、Reference�
 公式製品ページは英語と日本語の明示選択で開き、購入処理や外部通信を自動開始しない。
 画面の言語（英語／日本語）はこの選択と独立しており、どちらの画面からも両方の公式ページを選べる（INV-S40）。
 所有者向け案内ではローカルlicenseの明示再確認を提供し、確認できないことを「未購入」と断定しない。
-Keep／All Keepは消さずdisabled表示にする。
 ReferenceはKirin OSが保存済みプリセットを自動配信し、POSTが受信する独立した経路である。
 INSPECT、Guide、Work接続、PRE/POSTペア選択をReference接続の前提にしない。
 OS所有・未受信でも通常画面への操作（選択欄とA・B・C・Vのボタン）を覆わない。
@@ -115,7 +114,7 @@ REFの案内画面は試聴の許可ではない。
 登録ReferenceのB／BlindはUIだけでなく、利用者操作の入口とAudio ThreadのB出力条件でもOS entitlementを再確認する。
 進行中の比較や減衰保持からの復帰操作を案内画面で覆わない。
 ローカルPRE/POST BlindはHypha単体機能として承認済みだが、このReference案内の実装では音声経路へ接続しない。
-Keep／Record開始は既存のRust側license gateを正本とし、UI状態だけで許可を推測しない。
+Record開始は既存のRust側license gateを正本とし、UI状態だけで許可を推測しない。
 FooterのGuide context、TIME上のGuide時刻、FREQ上のGuide帯域、WorkへのCapture添付、Work名、CaptureへのGuide包含はOS所有時だけ利用できる。
 LEVEL、TIME、FREQ、SPACE、通常のPRE/POST差分と解析、ローカル高解像度Capture、自由リサイズは制限しない。
 
@@ -204,7 +203,7 @@ BS.1770-5はobject-based audio用Annex 4と高度音響方式の構成を更新�
 
 依存crateは`ebur128 0.1.10`で固定する。公式test set全70素材は完走済みだが、mono/stereoの製品範囲を越えた適合を暗示しないため、UIとCaptureは版番号を付けない`ITU-R BS.1770`を表示する。
 
-HyphaはMaximum Mを製品契約に含める。Maximum SとEBU +9/+18 scaleは含めないため、製品全体を`EBU Mode`とは表示せず、EBU R 128 logoも使用しない。
+HyphaはMaximum Mを製品契約に含める。Maximum Sは一番小さい表示の`MAX S`だけで、EBU +9/+18 scaleは含めないため、製品全体を`EBU Mode`とは表示せず、EBU R 128 logoも使用しない。
 
 規格版、計測式、単位、丸め、更新周期を一つの測定仕様に固定し、GUIとexportが同じsnapshotを読む構造にする。
 
@@ -307,8 +306,10 @@ LR、MID、SIDEへ戻ればΔを再び選択でき、targetやpairの状態を�
 
 SPACEはPRE／POSTとも自身の絶対観測を持ち、correlationのPRE／POST差分を作らない。
 画面の主表示は、元のA入力の最新80 msを各audio blockで公開する表示専用の点群とする。
-縦は`(L+R)/2`、横は`(L-R)/2`を符号付き平方根で圧縮した連続座標とし、固定cellへ丸めない。
-点は物理pixelの部分被覆で描き、古い点ほど薄くする。再描画は60 Hz、背景と筐体は静止する。
+縦は`(L+R)/2`、横は`(R-L)/2`の連続座標で、向きと形は変えず固定cellへ丸めない。全体を同じ倍率（3 dB刻み、1〜64倍）で大きくし、直近80 msの大きい所が枠の6〜7割を使うようにする。大きくなった時はすぐ倍率を下げ、小さくなった時は約1.5秒続いてから約300 msかけて連続に上げる。無音では動かさない。
+向きは一般のvectorscopeと同じく、Lだけの音は左上、Rだけの音は右上、左右に共通する音は上下へ伸びる。
+公開の3秒FIELD（横は`(L-R)/2`）は値を変えず、描く時に左右を返す。
+標本は描画用の格子（最大200×200）へ部分被覆で貯め、なめらかな濃淡（密度）にして描く。ぼかしの幅は形の細い方の広がりから決める。古い標本ほど薄くし、点の粒は描かない。再描画は60 Hz、背景と筐体は静止する。
 MID／SIDEの軸名・符号ラベル、中央と右上のFIELD札を描かず、図を指した説明を日英で残す。
 
 表示tapは事前確保した固定領域へのcopyとlock-free atomic公開だけをAudio Threadで行う。
@@ -333,7 +334,7 @@ MID/SIDE densityで、25×25の固定fieldへ各観測最大1024点を蓄積す�
 この正規化はstereo形状の事実だけを表し、絶対音量はLEVELが所有する。
 Captureの静止密度とその観測数／未成立表示はこの公開値を使い、表示専用tapを保存しない。
 correlationとL/R balanceも従来のrolling 3秒窓と100 ms公開のまま維持する。
-Record／Keep、保存形式、Kirin OSへ渡す値と3秒統計を変えない。発光や点の色を品質判定へ使わない。
+Record、保存形式、Kirin OSへ渡す値と3秒統計を変えない。発光や点の色を品質判定へ使わない。
 
 ATTACKはTRACK／STEMのDRUMに限定する。pair時のHISTORYはexact PRE/POSTを重ね、
 TRANSIENT／STRENGTH／CREST／SHARPNESSの四laneは、POSTをPREのonsetで同じ窓のまま測り直した打音ごとの`POST−PRE`を描く（B-1016）。
@@ -456,9 +457,9 @@ UIを閉じてもプラグインinstanceが生存する限りSessionを保持す
 
 `RESET`だけが現在のSession統計、generation、履歴をまとめて明示的に破棄する。
 
-Hybrid VUの`CLEAR`はSession破棄ではない。左右の保持TPとVU専用clip表示ラッチだけを解除し、現在TP、VU平均、I、LRA、MaxTP、PLR、LEVEL／CaptureのL/R Session累積clip event、TIME履歴、Record／Keepを維持する。解除時点でもclipが続いている場合は次の100 ms観測で表示だけ再点灯し、同じ連続runをSessionへ二重算入しない。
+Hybrid VUの`CLEAR`はSession破棄ではない。左右の保持TPとVU専用clip表示ラッチだけを解除し、現在TP、VU平均、I、LRA、MaxTP、PLR、LEVEL／CaptureのL/R Session累積clip event、TIME履歴、Recordを維持する。解除時点でもclipが続いている場合は次の100 ms観測で表示だけ再点灯し、同じ連続runをSessionへ二重算入しない。
 
-Record、Keep、Kirin OS接続の状態はMeter Sessionに影響しない。
+Record、Kirin OS接続の状態はMeter Sessionに影響しない。
 
 プロジェクトreloadまたはplugin runtime再生成後は、新しいMeter Sessionを開始する。
 
@@ -502,7 +503,7 @@ L/R Sample Peakのhold markerはMeter Session開始後のチャンネル別最�
 
 L/R Sample Peakのhold markerは`RESET`だけが解除する。Hybrid VUのL/R HOLD TPとVU専用clip表示ラッチは`CLEAR`でも解除できるが、Sample Peak holdとMeter Session正本のL/R累積clip eventは変更しない。
 
-`BAL`は`10 log10(E_L / E_R)`の符号付き値とし、正値をL、負値をRとしてラベルにも明示する。
+`BAL`は`10 log10(E_L / E_R)`の符号付き値とする。SPACEの画面は大きい側の字と差の大きさに単位を付けて出す（正値は`L +1.1 dB`、負値は`R +1.1 dB`、0.0は字を付けない）。
 
 `CORR`は`sum(LR) / sqrt(sum(L²) sum(R²))`の固定式とする。
 
@@ -526,13 +527,13 @@ L/R同時clipは各チャンネルの独立eventとして数え、総数へ暗�
 
 M、S、TP、PSR、CORRを10 Hzで10分、1 Hzで2時間、0.1 Hzで24時間保持する。
 
-TIME HISTORYは主面にM、S、TPを置き、その下の一段にPSR（400 msのsample peak − S）の推移を描く。PSRは曲の中で動くので、Sessionの間ほとんど動かないPLRとCORRは同じ段の数字だけにする。CORRは3 s相関が0を下回った連続区間ごとに、主面の床へ最小点の印を一つ置く（2026-10-06）。PLRはSession全体の値であり、各履歴点には持たない。
+TIME HISTORYは主面にM、S、TPを置き、その下の一段にPSR（同じ3秒の最大True Peak − LUFS-S、2026-12-23利用者決定で旧式を更新）の推移を描く。PSRは曲の中で動くので、Sessionの間ほとんど動かないPLRとCORRは同じ段の数字だけにする。CORRは3 s相関が0を下回った連続区間ごとに、主面の床へ最小点の印を一つ置く（2026-10-06）。PLRはSession全体の値であり、各履歴点には持たない。
 
 ペア時のPSRはmain POST／Δとは独立したtarget・cutoff・proofで自動Δを表示する。PLR／CORRはmainに従う。source・proofが同じmainボタンのPOST／Δ切替ではmainだけを空にして新targetを待ち、PSRのscope・値・履歴と元の完了期限を保持する。PSRを再取得したり期限を延ばしたりせず、source・range・domain変更の退役条件は維持する。
 
 2026-10-08の利用者決定により、PSRは補助情報として主面のM／S／TPを超える大きさ・太さで強調しない。全sizeでlegendと同じ固定font、通常weight、secondary色を使い、`Δ −3.3 dB`／`POST 10.1 dB`のtargetと数値を維持する。計算式は主面に置かず、意味は説明入口で読める。
 
-RUNは選択中のTIME resolutionだけを`generation + run_id`で集約し、別の履歴や永続化を作らない。表示範囲内の経過時間、M min/max、Max TP、L/R clip数を出す。見出しの下に「再生1回ごとに1行（再生から停止まで）」の一文を置き、幅のある行（520 px以上）では列の見出し（RUN、LENGTH、M RANGE LUFS、TP MAX dBTP、CLIPS）を添える。行は読める高さまでとし、少ないrunを画面全体へ引き伸ばさない。clip数の欄は表示する書体の文字幅から決め、300%でも切らない。DAW sample endpointが全点で成立する時は`RUNS IN VIEW`、clock不明のホストでは捏造した区切りを足さず`SESSION RUN`として1本を表示する。resolution混在、不完全なsample endpoint、非単調sample位置は表示しない。PRE/POST間でrun_idを同一識別子として扱わず、RUNのΔは初期契約に含めない。
+RUNは選択中のTIME resolutionだけを`generation + run_id`で集約し、別の履歴や永続化を作らない。run_idは停止、位置の飛び、3秒（`silenceWindowSeconds`、LUFS-Sの窓）続く無音で切り替わる。長さは最後の音の後の約3秒を含む。表示範囲内の経過時間、M の最大（最小は無音まで含むので出さない）、Max TP、L/R clip数を出す。見出しの下に「再生ごとに1行。3秒以上の無音でも区切ります」の一文（入らない幅では「3秒以上の無音でも区切ります」）を置き、幅のある行（520 px以上）では列の見出し（RUN、LENGTH、M MAX LUFS、TP MAX dBTP、CLIPS）を添える。行は読める高さまでとし、少ないrunを画面全体へ引き伸ばさない。clip数の欄は表示する書体の文字幅から決め、300%でも切らない。最新の run は上の大きな面に出し（主の値は M の最大。run ごとの LUFS-I は測定に無いので出さない）、M MAX LUFS・TP MAX dBTP・LENGTH・CLIP の見出しをどの幅でも添える。前の run はその下に新しい順で置く。DAW sample endpointが全点で成立する時は`RUNS IN VIEW`、clock不明のホストでは捏造した区切りを足さず`SESSION RUN`として1本を表示する。resolution混在、不完全なsample endpoint、非単調sample位置は表示しない。PRE/POST間でrun_idを同一識別子として扱わず、RUNのΔは初期契約に含めない。
 
 10 Hz層は既存Watch snapshotのexact sample endpointを保持する。
 
@@ -541,6 +542,8 @@ RUNは選択中のTIME resolutionだけを`generation + run_id`で集約し、�
 各100 ms観測はDAW presentation sample endpointとtransport run IDを保持する。
 
 一つの観測がtransport jumpをまたいだ場合、その観測に虚偽のendpointを付けずhistoryだけをskipし、次の完全な100 msから新runとして再開する。
+
+100 msに満たない区切りはTIMEの点にしないが、そこで数えたclip回数は同じrunの次の点へ持ち越し、LEVELのSession累積とRUNの回数を合わせる。停止の前の端（まだ点になっていない区切り）と、再生が変わって次の点が無くなった持ち越し分は、履歴の点・保存・CSVの行を変えず、再生ごとの表示用の足し分（CLIPの回数と停止の端のTrue Peak、新しい方から6回分の再生）としてRUNの要約の行に足す。停止の端でまだ観測していない回数はLEVELのCLIPにも足し、観測した時に二重に数えない。欠けた入力で端の音を捨てた時はその回数を両方から外し、RESETで全部消す。
 
 hostがsample座標を供給しない場合はDAW endpointを`Unavailable`にしたまま、Meter Session相対endpointによる履歴を保持する。
 
@@ -613,7 +616,7 @@ channel数、名前、routing、levelからcontextを推測または自動変更
 Footer（100%と125%では上段2行目）へ置く`VU`ボタンは通常時もHybrid VUを全sizeで前面表示し、同じボタンで選択domainを変更せず元の画面へ戻す。手動選択は読み込まれたplugin instanceのeditorを閉じて再表示しても保持するが、DAW project stateへは保存しない。
 DAW hostがRecordを通知している間は、選択domainやPOST/Δを変更せず、一時的なHybrid VU面を全sizeで前面表示する。
 停止後はRecord前の画面へ復帰する。
-情報メニューの`Show Hybrid VU while recording`は既定ONとし、DAWのplugin stateへ保存する。OFFではRecord中も選択中のdomainを維持する。ONでもHybrid VUの役割表示から情報メニューを開き、`Show selected view for this recording`を選ぶと、そのRecord区間だけ自動表示を解除できる。次のRecord開始時には再びHybrid VUを表示する。
+情報メニューの`Hybrid VU during DAW recording`（v33z268 の前は`Show Hybrid VU while recording`）は既定ONとし、DAWのplugin stateへ保存する。OFFではRecord中も選択中のdomainを維持する。ONでもHybrid VUの役割表示から情報メニューを開き、`Show selected view for this recording`を選ぶと、そのRecord区間だけ自動表示を解除できる。次のRecord開始時には再びHybrid VUを表示する。
 Hybrid VUのlive針は全波整流した線形振幅へ2次系（ζ=0.8127169864、ω=13.5119125625 rad/s、DC gain=1）を掛け、上昇・戻りとも99%へ300 ms、半分へ約112 ms、行き過ぎ1.25%とする。係数はprepare時に求め、44.1〜192 kHzで同じ時間応答とする。針の状態と速度をblockごとに公開し、callbackが途切れたhostでもUIが同じ0入力応答を継続する。公開状態の単調時刻と処理済み音声の先行時間を使い、非表示中の経過を再表示に反映し、正常なcallbackのまとめ処理では戻りを始めない。非有限入力を含むblockは全時間を左右とも0入力で進め、有限入力で自動復帰する。100 msの公開VUへ戻して針を止めない。公開の300 ms矩形平均VU、Capture、Record、足元の数値と校正は変更しない。既存の目盛り座標は保持する。Hybrid VUはこの左右の針、左右100 ms True Peak rail、Session開始または直近`CLEAR`以降の左右最大TP marker、Session累積clip eventから独立した解除可能なclip indicator、M/S・TP・Crestの三値を同時表示し、音種別の目標帯や品質判定を表示しない。`CLEAR`は同じ面の既存button styleで置き、新しい画面を作らない。
 通知は150%以上で既存の足元左（LIVE／HOLDの位置）に固定し、長文でもLRや解析図の上へ持ち上げない。100%／125%は既存の最下部stripを維持する。短い通知は足元のaction fontで一行に収める。2026-10-09の利用者選択により、同じ通知boundsへaction fontで入りきらない長文だけ既存legend font（最大16 px、最小11 px）を使う。LIVE／HOLD／CHAIN LOADと右のボタンは既存action font（最大18 px）を維持する。小さい文字でも入りきらない末尾は省略表示し、既存tooltipとクリックによる詳細には全文を保持する。Hybrid VUでは同じ最下部行の左通知と中央校正のboundsを分離し、針・LR・三つの測定値の描画領域と校正の中心位置を保持する。
 
@@ -622,17 +625,17 @@ VUのまま操作も出さず、保存した選びは保つ。左の盤は−18�
 Integrated、無ければ曲全体。試聴のgainは足さない）。数の目標は持たない。選んだセットの曲のp10〜p90を帯、FOLLOW Aの間は同じ位置の
 曲の音量を針（M／S）、POSTでは確かめた同時刻のPREを細い針と`POST − PRE`の字で出す。針は選んだ値そのもの（60 msのならしだけ）。
 PREはReferenceを持たないので、同じチェーンのPOSTがこのcomputerで共有する0と帯を読む。面と窓はDAWのprojectへ保存する。表示だけで、
-音声・計測・Record／Keep・Referenceの試聴は変えない。字は全sizeで12 px以上。
+音声・計測・Record・Referenceの試聴は変えない。字は全sizeで12 px以上。
 
-Hybrid VU下部の`0 VU = −18 dBFS`を全sizeでクリックし、−12／−14／−16／−18／−20 dBFSから選ぶ。左右は共通の一値とし、exactなPRE／POST pairは同じ基準を使う。選択中の値をcheck markで示す。新しいノブや音量操作は置かない。校正はdBFS値から針位置へ換算する表示設定で、300 msの測定窓・針の時間応答、音声、LUFS、Peak／TP、Session、Record／Keep、plugin_dataとwork.jsonは変更しない。
+Hybrid VU下部の`0 VU = −18 dBFS`を全sizeでクリックし、−12／−14／−16／−18／−20 dBFSから選ぶ。左右は共通の一値とし、exactなPRE／POST pairは同じ基準を使う。選択中の値をcheck markで示す。新しいノブや音量操作は置かない。校正はdBFS値から針位置へ換算する表示設定で、300 msの測定窓・針の時間応答、音声、LUFS、Peak／TP、Session、Record、plugin_dataとwork.jsonは変更しない。
 基準の全文とクリック範囲は既存のlegend領域に収める。LEVELのLRA待機文字も自身のカード内で幅・高さを合わせ、隣カードやグラフへ描かない。数値・単位の定義は変えない。
 校正の永続正本は、このcomputerのuser設定領域にあるexact project＋PRE instanceごとの小さい設定fileとする。識別子はlength-delimited keyのSHA-256でpath化し、別chainへ流用しない。PREは自身の解決済みidentity、POSTは選択したPREのexact locator、unpaired POSTは自身のidentityを使う。初期値は−18。identityの取得が一時的に競合する場合は採用済み基準を保持し選択を無効にする。新しいscopeの取得成功後にそのchainの設定を採用する。合法64-byte identityは専用additive getterで完全に取得し、旧DTOの切詰めを共有に使わない。message threadだけが250 ms間隔で設定を読み、明示選択だけが完全なtemporary siblingをatomic置換する。保存失敗は旧値を保持して理由を通知する。不在／破損／未知値は既定−18。pair変更と再openはそのchainの設定を読み直し、DAW state restoreは共有fileへ書かず古い値で他側を巻き戻さない。校正fileはDAW chunkへ含めないので、このcomputerのchain別表示設定として扱う。
 host callbackが350 ms以上停止した場合はRecord通知を失効させ、古いREC表示を保持しない。
 
 Recordの中間I／LRAは同じ処理済みprefixのexact-energy cacheを使い、入力blockごとの全履歴走査を避ける。補助cacheはengineごとに65,536 distinct nodesを上限とし、上限／丸め曖昧gateではcanonical exactへ戻る。Max TPと値の有無・表示期限は変えない。Stopは従来のtight-drainとcanonical finalizeを使い、保存Recordの数値・schema・範囲を変えない。
-接続・pair変更・state復元だけでは、過去のLISTEN退役原因を足元の常設案内やMENU見出しにしない。実際に動作していたLISTENの正常音量での中断は既存の3秒通知で理由と再開先を示し、その後LIVE／HOLDへ戻す。現在の待機・content hold・終了時のaudio callback待ち・未解除の減衰とRETURNは、必要な間表示する。Keepのidle自動停止も一度だけ受け取る3秒通知とし、再pollや再openで古い完了を復活させない。
+接続・pair変更・state復元だけでは、過去のLISTEN退役原因を足元の常設案内やMENU見出しにしない。実際に動作していたLISTENの正常音量での中断は既存の3秒通知で理由と再開先を示し、その後LIVE／HOLDへ戻す。現在の待機・content hold・終了時のaudio callback待ち・未解除の減衰とRETURNは、必要な間表示する。Recordのidle自動停止も一度だけ受け取る3秒通知とし、再pollや再openで古い完了を復活させない。
 
-Keep／Record終了の状態は既存の最下部通知領域へ示す。保持した6つの結果factは既存LEVELから確認し、TIME／FREQ／SPACEの選択面やタブへ結果見出しを重ねない。明示操作の保存失敗は従来どおり理由を通知する。
+Record終了の状態は既存の最下部通知領域へ示す。保持した6つの結果factは既存LEVELから確認し、TIME／FREQ／SPACEの選択面やタブへ結果見出しを重ねない。明示操作の保存失敗は従来どおり理由を通知する。
 Recordの音声対応では、主時計・presentation・source・latencyが連続し、補助時計だけが切り替わったとproducerが確認した境界を、真の音声欠落と区別する。比較時計のepochは引き続き切る。seek、強制cut、source変更、未知latencyを連続音声として承認せず、欠落の補間やcompleteの偽装を行わない。
 
 確定TRACEは、選択takeのproducer証拠でgeneration・epoch範囲・source・latency・raw/presentation端点が一致した観測だけを継続区間へ含める。比較epochとraw観測を変更せず、現在・直前のtakeの固定2枠を超えて証拠を保持しない。WAV未結合は`expected_wav_ready=false`のままとし、producerが全sample数とTRACEを証明したrender-clock takeのcomplete判定とは分ける。sample数を証明できない場合のfallback理由を維持する。
@@ -756,7 +759,7 @@ Tech 3341のM、S、I、Max M、Max S、TP、Tech 3342のLRAと4 reference/align
 mono／stereoに加え、役割順が`L, R, C, LFE, Ls, Rs`と一致するexact 5.1を
 **計測専用**で受理するmodeを計測coreに持つ。2026-10-06から、サラウンドの受入が済むまで
 plugin wrapperは5.1を受け付けない（INV-S33）。開いたときに5.1で提供する製品面はLEVEL／TIME、6役割別Peak／True Peak／Clip、
-共通のLoudness／LRA／PLRである。Record／Keep、Reference、PRE／POST Blind、Hybrid VU、
+共通のLoudness／LRA／PLRである。Record、Reference、PRE／POST Blind、Hybrid VU、
 FREQ、SPACEはmono／stereo専用のままにし、5.1では入口を表示しない。5.0、役割不明の6ch、
 7.1.4は受理しない。公式5.0/5.1素材のdecode確認と、製品で開いたexact 5.1の数値適合を
 混同しない。
@@ -837,12 +840,12 @@ Kimera KMR Waldenburg Bookは任意で追加できる。OTFを埋め込む場合
 2026-10-09の性能修正では、非RTの参照音源rate変換で左右共通係数の重複計算だけを除く。出力PCM、測定値、操作、針や曲線の応答は保持する。FREQの6秒履歴が奥へ流れる表現と表示cadenceを維持し、単体converterの改善を実DAW全体の性能受入へ読み替えない。根拠は[G3 receipt](planning/hypha_drum_psr_g3_20261008/validation-receipt.json)。
 
 LEVEL/TIMEのcurrent Δはoptional presentation latency未報告のhostでも、同じrunの双方の実frameで400 ms／3秒窓を確認して公開する。再生中のtry-lock競合は新frame無しとして整合した直前値を保持し、実データ欠測と区別する。停止事実はAudio／Measure側から出し、IO比較の更新が遅れたり取得できなくてもLEVEL／observatoryの絶対frameを止めない。値の範囲・精度を保ち停止中として表示し、その間のΔには「POST停止中 — 比較更新待ち」の理由を出す。exact pairが残る限り、IOのNoPre／Stale到着後もPOST停止はLOCAL_INACTIVEを維持し、PRE選び直しを案内しない。PREだけの停止はPRE_INACTIVE。PRE名が空でもexact instanceの選択は有効で、本当に束縛がない場合だけNO_PAIRとする。LEVEL／TIMEの停止理由とFREQ自身の停止・pair判定を合わせ、FREQをLEVELの計測鮮度で切り替えない。
-非表示editorではAUTO追従を停止し、承認済みgainを保つ。再表示時に先行する操作通知の表示を保って停止を通知し、自動再開しない。KeepとCapture Work添付のeditor通知も再表示まで遅れる。
+非表示editorではAUTO追従を停止し、承認済みgainを保つ。再表示時に先行する操作通知の表示を保って停止を通知し、自動再開しない。RecordとCapture Work添付のeditor通知も再表示まで遅れる。
 
 AUTOの非表示停止通知は、同じ比較が存続しAUTOが停止したままの場合だけ、先行する操作通知の後に一度示す。通知待ちの間に明示AUTO再開・新しい中断・比較終了があれば古い通知を破棄し、現在のAUTOや通常計測を停止中と誤表示しない。承認gainと現在の安全性の案内は維持する。
 
 2026-10-10利用者選択：LEVEL／TIMEの同run比較currentは元の一致slot完了から1秒未満、local軸の差も1秒未満の通常PRE公開遅れの間、値とActiveを保持する。1000 ms以上で既存のSTALE／HOLDING／MEASURINGへ戻り、再poll／再joinで延長しない。seek／loop頭への復帰／run変更／停止／pause／pair・authority・layout変更と後続の確定欠測は即時失効する。絶対currentの400 ms期限、M／TPの400 msとS／PSRの3秒測定窓は維持する。FREQはLEVELの計測鮮度で状態行やMARKを切り替えず、pairのNoPair／PreBypassed／PreInactive／LayoutMismatch／LayoutUnknown／AuditionActive／未対応理由だけを使用する。FREQのΔ可用性は独立したspectrum状態に従う。
 
-Keepの結果のLEVEL Δは、そのKeep世代で最後に成立した同じ測定窓のPRE／POSTの差を保持する。未証明の窓の欄を旧値で補わず、停止後も同じ世代の値を維持する。Measure ThreadはWatchの残りを処理してから、Keepの観測spanと処理済みframeの境界を保存する。その境界より後の同じspanのexact点だけを当該世代へ採用し、Watchや前のKeepのActive点を新世代へ持ち越さない。明示的なMeter Sessionのリセットでは、すでに計測に入った継続中のKeepだけをリセット後のspanと観測境界へ結び直す。準備前のKeepへ境界を作らず、旧spanの点は採用しない。その世代でexactな差が一度も成立しなかった場合は従来のΔを表示する。保存RecordとTRACEの数値・形式、状態行の文言は変更しない。
+Recordの結果のLEVEL Δは、そのRecord世代で最後に成立した同じ測定窓のPRE／POSTの差を保持する。未証明の窓の欄を旧値で補わず、停止後も同じ世代の値を維持する。Measure ThreadはWatchの残りを処理してから、Recordの観測spanと処理済みframeの境界を保存する。その境界より後の同じspanのexact点だけを当該世代へ採用し、Watchや前のRecordのActive点を新世代へ持ち越さない。明示的なMeter Sessionのリセットでは、すでに計測に入った継続中のRecordだけをリセット後のspanと観測境界へ結び直す。準備前のRecordへ境界を作らず、旧spanの点は採用しない。その世代でexactな差が一度も成立しなかった場合は従来のΔを表示する。保存RecordとTRACEの数値・形式、状態行の文言は変更しない。
 
 HeaderのMeter Context（2MIX／TRACK/STEM）の右にREFを同じcontrol styleで置き、開いている間は選択状態を示す。PREも同じ位置に無効表示する。計測タブとdomain menuはLEVEL／TIME／FREQ／SPACEの順とし、利用できないPREのFREQは無効のまま。REFのページ、license gate、ショートカットは変えない。POST／Δを並べる場合は同じ幅とする。足元のホバー説明だけを象牙色へ上げ、他の文字階層は保持する。

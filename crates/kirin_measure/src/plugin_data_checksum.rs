@@ -8,13 +8,20 @@ use hmac::Mac;
 /// が startup sweep 時に再計算で利用する。HMAC 鍵 (`hmac_key`) は plugin_data
 /// 内で閉じたままにしたいため `pub` ではなく `pub(crate)`。
 pub(crate) fn compute_checksum(data: &PluginDataFile) -> Result<String, serde_json::Error> {
+    Ok(checksum_of(&unsigned_bytes(data)?))
+}
+
+fn unsigned_bytes(data: &PluginDataFile) -> Result<Vec<u8>, serde_json::Error> {
     let mut clone = data.clone();
     clone.checksum = String::new();
-    let bytes = serde_json::to_vec(&clone)?;
+    serde_json::to_vec(&clone)
+}
+
+fn checksum_of(bytes: &[u8]) -> String {
     let mut mac =
         HmacSha256::new_from_slice(hmac_key()).expect("HMAC-SHA256 accepts any key length");
-    mac.update(&bytes);
-    Ok(hex::encode(mac.finalize().into_bytes()))
+    mac.update(bytes);
+    hex::encode(mac.finalize().into_bytes())
 }
 
 /// HMAC 鍵（identity.rs と同じ方針。ビルド時埋め込み）。
@@ -29,10 +36,22 @@ const DEFAULT_HMAC_KEY: &[u8] = b"kirin-hypha-phase1.0-hmac-key-deterrent-level-
 
 /// 検証用: 読み込んだ `PluginDataFile` の `checksum` が整合するか。
 pub fn verify_checksum(data: &PluginDataFile) -> bool {
-    match compute_checksum(data) {
-        Ok(expected) => constant_time_eq(expected.as_bytes(), data.checksum.as_bytes()),
-        Err(_) => false,
+    let Ok(mut bytes) = unsigned_bytes(data) else {
+        return false;
+    };
+    if constant_time_eq(checksum_of(&bytes).as_bytes(), data.checksum.as_bytes()) {
+        return true;
     }
+    // Records signed before the field was omitted carry `"psb_snapshots":null`.
+    let key: &[u8] = b"\"annotations\":";
+    if data.psb_snapshots.is_some() {
+        return false;
+    }
+    let Some(at) = bytes.windows(key.len()).position(|w| w == key) else {
+        return false;
+    };
+    bytes.splice(at..at, b"\"psb_snapshots\":null,".iter().copied());
+    constant_time_eq(checksum_of(&bytes).as_bytes(), data.checksum.as_bytes())
 }
 
 /// 定数時間比較。

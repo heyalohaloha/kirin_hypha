@@ -1,3 +1,4 @@
+#include <memory>
 #include "ContentAnalysisProductFixture.h"
 #include "LogicCycleProductTest.h"
 #include "MidSideContinuityProductTest.h"
@@ -26,20 +27,54 @@ void recoverProof (Fixture& fixture, bool spectrum)
     fixture.until ([&] { return fixture.zeroDelta (spectrum); }, "fresh data after proof recovery");
 }
 
+// Playback was already inside the Cycle when Hypha first saw it: nothing says which lap each side is on.
 void unverifiedCycle (Fixture& fixture, bool spectrum)
 {
     int localObservations = 0;
-    for (int i = 0; i < 900; ++i)
+    for (int i = 0; i < 400; ++i)
     {
-        fixture.block(); fixture.noDelta (spectrum); fixture.cycleGuidance();
-        KirinSpectrumBatch batch {};
-        if (spectrum && i >= 80 && fixture.post->pollSpectrumBatch (batch))
+        KirinSpectrumStats before {}, after {};
+        const bool dropObserved = spectrum && i >= 80 && fixture.post->spectrumStats (before);
+        fixture.block(); fixture.cycleGuidance();
+        if (!spectrum) { fixture.noDelta (false); continue; }
+        auto batchHeap = std::make_unique<KirinSpectrumBatch>();
+        auto& batch = *batchHeap;
+        std::uint64_t postContinuity = 0, deltaContinuity = 0;
+        const bool received = fixture.post->pollSpectrumBatch (batch, &postContinuity, &deltaContinuity);
+        require (!received || batch.latest.has_data == 0, "lost proof clears FREQ");
+        if (i < 80 || !received) continue;
+        if (batch.latest.post_has_data == 0)
         {
-            require (batch.latest.post_has_data != 0, "unverified paired AU Cycle keeps POST FREQ");
-            ++localObservations;
+            const bool haveDrop = dropObserved && fixture.post->spectrumStats (after);
+            const auto drops = haveDrop && after.dropped_blocks >= before.dropped_blocks
+                ? static_cast<std::int64_t> (after.dropped_blocks - before.dropped_blocks) : -1;
+            const auto clock = LiveTimingFixtureAccess::aaxLocalClock (*fixture.post);
+            std::cerr << "POST FREQ first missing block=" << fixture.callbacks << " cycleBlock=" << i
+                      << " status=" << int (batch.latest.status) << " delta=" << int (batch.latest.has_data)
+                      << " postContinuity=" << postContinuity << " deltaContinuity=" << deltaContinuity
+                      << " batchCount=" << batch.count << " endSample=" << batch.latest.presentation_end_samples
+                      << " postDropChange=" << drops << " localClock=" << clock.valid
+                      << " causeEvidence=" << (!clock.valid ? "local-clock-unavailable" : drops > 0
+                          ? "input-drop-observed" : "no-local-drop-observed") << '\n';
         }
+        require (batch.latest.post_has_data != 0, "unverified paired AU Cycle keeps POST FREQ");
+        ++localObservations;
     }
-    require (! spectrum || localObservations > 700, "POST FREQ is sustained during unverified Cycle");
+    require (! spectrum || localObservations > 250, "POST FREQ is sustained during unverified Cycle");
+}
+
+// What the guidance asks for, with the Cycle still on: both sides start in the same lap, away from its edges.
+void restartPlaybackInCycle (Fixture& fixture)
+{
+    fixture.preClock.playing = fixture.postClock.playing = false;
+    const auto length = fixture.preClock.loopSamples;
+    const auto inside = [&]
+    {
+        const auto at = positiveModulo (fixture.preClock.content, length);
+        return at > length / 4 && at < length / 2;
+    };
+    for (int i = 0; i < 24 || ! inside(); ++i) fixture.block();
+    fixture.preClock.playing = fixture.postClock.playing = true;
 }
 
 void cycleListenRecovery (Fixture& fixture, bool spectrum, bool blind)
@@ -55,7 +90,7 @@ void cycleListenRecovery (Fixture& fixture, bool spectrum, bool blind)
     }
     fixture.until ([&] { return post.liveCompareStatus().prolongedWait; }, "Cycle wait reaches guidance boundary");
     require (juce::String (hypha::live_compare_ui::namedRecovery (post.liveCompareStatus()))
-        == "Turn Cycle off to compare (POST)", "prolonged LISTEN has the callback's Cycle reason");
+        == "Restart playback once to compare (POST)", "prolonged LISTEN has the callback's Cycle reason");
     if (blind)
     {
         require (post.beginLiveBlind() == StartResult::started, "BLIND may prepare but not audition an unverified Cycle");
@@ -65,24 +100,31 @@ void cycleListenRecovery (Fixture& fixture, bool spectrum, bool blind)
             const auto state = post.liveBlindStatus();
             require (state.stage == BlindStage::preparing && ! state.trial.active,
                      "initial Cycle wait never starts an anonymous trial");
-            require (hypha::live_blind_ui::screenFor (state, true, 1.0f).recovery == "Turn Cycle off to compare",
+            require (hypha::live_blind_ui::screenFor (state, true, 1.0f).recovery == "Restart playback once to compare",
                      "BLIND preparing has Cycle guidance");
         }
     }
     post.finishLiveCompare();
     fixture.until ([&] { return ! post.liveCompareStatus().finishing; }, "END completes during the Cycle wait");
-    fixture.preClock.loop = fixture.postClock.loop = false;
-    fixture.until ([&] { return fixture.zeroDelta (spectrum) && ! post.analysisPairingLoopBlocked(); }, "Cycle off restores delta");
-    require (post.startLiveCompare() == StartResult::started, "linear LISTEN starts again");
+    restartPlaybackInCycle (fixture);
+    fixture.until ([&] { return fixture.zeroDelta (spectrum) && ! post.analysisPairingLoopBlocked(); },
+                   "playing again restores delta inside the Cycle");
+    require (post.startLiveCompare() == StartResult::started, "LISTEN starts inside the Cycle");
+    // From here every POST sample is compared with the physical-delay input: another lap cannot pass.
     post.selectLiveComparePre (true); fixture.auditionAllowed = true;
-    fixture.until ([&] { return post.liveCompareStatus().preAudible; }, "linear proof restores PRE audition");
+    fixture.until ([&] { return post.liveCompareStatus().preAudible; }, "the seen start gives PRE audition");
+    const auto audibleFrom = fixture.callbacks;
+    const auto lap = static_cast<std::uint64_t> (fixture.preClock.loopSamples / fixture.frames);
+    std::uint64_t audible = 0;
+    while (fixture.callbacks < audibleFrom + 2 * lap) { fixture.block(); audible += post.liveCompareStatus().preAudible; }
+    require (audible > 2 * lap * 9 / 10, "PRE stays audible round the Cycle");
     if (blind)
     {
-        require (post.beginLiveBlind() == StartResult::started, "BLIND can begin again after Cycle off");
+        require (post.beginLiveBlind() == StartResult::started, "BLIND begins inside the Cycle");
         // MATCH needs at least three seconds of actual input history, not three wall seconds.
         // Its worker still gets wall time via block pacing; no history or receipt is fabricated.
         fixture.until ([&] { post.serviceLiveBlind(); return post.liveBlindStatus().stage == BlindStage::active; },
-                       "linear proof and MATCH restore BLIND");
+                       "MATCH and BLIND work inside the Cycle");
     }
     post.finishLiveCompare();
     fixture.until ([&] { return ! post.liveCompareStatus().finishing; },
@@ -90,9 +132,28 @@ void cycleListenRecovery (Fixture& fixture, bool spectrum, bool blind)
     fixture.auditionAllowed = false;
 }
 
-void run (Fixture& fixture, const juce::String& phase, bool au, bool included)
+void run (Fixture& fixture, const juce::String& phase, bool au)
 {
+    const bool cycleWait = phase == "cycle_listen" || phase == "cycle_blind";
+    fixture.preClock.loop = fixture.postClock.loop = cycleWait; // already going round when the pair is made
     fixture.until ([&] { return fixture.post->setPairCandidate (fixture.pre->instanceId(), {}); }, "select PRE");
+    if (cycleWait)
+    {
+        for (bool spectrum : { true, false })
+        {
+            hypha::analysis::Demand demand;
+            demand.kind = spectrum ? hypha::analysis::Kind::spectrum : hypha::analysis::Kind::sharpDelta;
+            require (fixture.post->setAnalysisDemand (fixture.owner, demand), "demand accepted");
+            for (int i = 0; i < 16; ++i) fixture.block();
+            if (spectrum)
+            {
+                unverifiedCycle (fixture, spectrum);
+                cycleListenRecovery (fixture, spectrum, phase == "cycle_blind");
+            }
+            else warmup (fixture, spectrum); // the seen start holds for the other view too
+        }
+        return;
+    }
     for (bool spectrum : { true, false })
     {
         std::cerr << (spectrum ? "FREQ" : "SHARP/PSB") << " " << phase << std::endl;
@@ -117,22 +178,29 @@ void run (Fixture& fixture, const juce::String& phase, bool au, bool included)
         }
         else
         {
-            if (au)
-            {
-                // An initial AU Cycle must not borrow a previously linear occurrence proof.
-                loseProof (fixture, spectrum);
-            }
+            // Cycle turned on in playback. The distance proven before is the physical delay, checked again after a
+            // lost clock: the difference stays zero and comes back after every wrap.
+            if (au) loseProof (fixture, spectrum);
             fixture.preClock.loop = fixture.postClock.loop = true;
-            if (phase == "cycle_listen" || phase == "cycle_blind")
-                cycleListenRecovery (fixture, spectrum, phase == "cycle_blind");
-            else if (au && ! included) unverifiedCycle (fixture, spectrum);
-            else
-            {
-                warmup (fixture, spectrum);
-                fixture.verifyAvailability (spectrum);
-                recoverProof (fixture, spectrum);
-            }
+            warmup (fixture, spectrum);
+            fixture.verifyAvailability (spectrum);
+            recoverProof (fixture, spectrum);
         }
+    }
+}
+
+// Both sides re-prepare in playback, as after a buffer change: FREQ, SHARP and PSB come back.
+void verifyReprepareProduct (Fixture& fixture)
+{
+    for (auto* processor : { fixture.pre.get(), fixture.post.get() })
+        fixture.reprepare (*processor, fixture.frames * 2);
+    for (bool spectrum : { true, false })
+    {
+        hypha::analysis::Demand demand;
+        demand.kind = spectrum ? hypha::analysis::Kind::spectrum : hypha::analysis::Kind::sharpDelta;
+        require (fixture.post->setAnalysisDemand (fixture.owner, demand), "demand accepted");
+        fixture.preClock.loop = fixture.postClock.loop = false;
+        fixture.until ([&] { return fixture.zeroDelta (spectrum); }, "analysis publishes again after both re-prepare");
     }
 }
 }
@@ -177,10 +245,17 @@ try
     {
         if (layout == "stereo" && scenario == "zero" && host == "content" && phase == "linear")
         { verifyMidSideContinuityProduct (fixture); verifySpectrumContinuityProduct (fixture); }
+        if (layout == "stereo" && scenario == "zero" && host == "au" && phase == "linear")
+            verifySpectrumContinuityProduct (fixture);
         if (host == "logic")
             verifyLogicCycleProduct (fixture, phase == "logic_blind" ? LogicCyclePart::blind
                 : phase == "logic_sharp_listen" ? LogicCyclePart::sharpListen : LogicCyclePart::freqListen);
-        else run (fixture, phase, host == "au", scenario == "included");
+        else run (fixture, phase, host == "au");
+        if (layout == "stereo" && scenario == "zero" && (host == "content" || host == "au") && phase == "linear")
+        {
+            verifyReprepareProduct (fixture);
+            verifySpectrumHistoryEndsProduct (fixture);
+        }
         require (argc == 6 || fixture.injectedDelay.injections >= 3, "jitter regression must actually inject delays");
         require (argc != 7 || (fixture.preIntervals.gaps == 0 && fixture.postIntervals.gaps == 0),
                  "jitter must remain below the gap threshold on both PRE and POST");

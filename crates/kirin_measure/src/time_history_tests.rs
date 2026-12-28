@@ -1,3 +1,6 @@
+fn energy(values: &[f64]) -> f64 {
+    10. * (values.iter().map(|v| 10_f64.powf(*v / 10.)).sum::<f64>() / values.len() as f64).log10()
+}
 use super::*;
 
 fn point(history: &mut MeterHistory, observed: u64, value: Option<f64>) {
@@ -48,7 +51,7 @@ fn two_hours_at_one_hz_needs_two_representable_export_buckets() {
     );
     let legacy = history.recent_decimated(MeterHistoryResolution::Hz1, 7200, 1);
     assert_eq!(legacy[0].observation_count, 65535);
-    assert_eq!(legacy[0].lufs_m.mean, Some(15.0));
+    assert!((legacy[0].lufs_m.mean.unwrap() - energy(&[10., 20.])).abs() < 1e-12);
     assert!(history
         .time_range(MeterHistoryResolution::Hz1, 0, 345600000, 0)
         .unwrap()
@@ -113,7 +116,7 @@ fn both_partial_boundaries_use_exact_prefix_and_missing_retention_is_a_gap() {
     assert_eq!(prefix[0].first_observed_frames, 200);
     assert_eq!(prefix[0].last_observed_frames, 500);
     assert_eq!(prefix[0].lufs_m.max, Some(5.0));
-    assert_eq!(prefix[0].lufs_m.mean, Some(3.5));
+    assert!((prefix[0].lufs_m.mean.unwrap() - energy(&[2., 3., 4., 5.])).abs() < 1e-12);
     assert_eq!(prefix[0].valid_count[0], 4);
     let main = history
         .time_range(MeterHistoryResolution::Hz1, 0, 1000, 1200)
@@ -165,7 +168,7 @@ fn valid_denominators_and_1200_budget_have_independent_expected_values() {
 }
 
 #[test]
-fn legacy_thirty_two_slots_keep_ten_ten_ten_two_and_time_splits_correlation_warmup() {
+fn legacy_thirty_two_slots_record_ten_ten_ten_two_and_time_splits_correlation_warmup() {
     let mut history = MeterHistory::new();
     history.set_step_frames(100);
     for slot in 1..=32 {
@@ -225,9 +228,14 @@ fn legacy_thirty_two_slots_keep_ten_ten_ten_two_and_time_splits_correlation_warm
         .unwrap();
     assert_eq!(time_ten.len(), 2);
     assert_eq!(time_ten[0].observation_count, 29);
-    assert_eq!(time_ten[0].lufs_m.mean, Some(15.0));
+    assert!(
+        (time_ten[0].lufs_m.mean.unwrap()
+            - energy(&(1..=29).map(|x| x as f64).collect::<Vec<_>>()))
+        .abs()
+            < 1e-12
+    );
     assert_eq!(time_ten[1].observation_count, 3);
-    assert_eq!(time_ten[1].lufs_m.mean, Some(31.0));
+    assert!((time_ten[1].lufs_m.mean.unwrap() - energy(&[30., 31., 32.])).abs() < 1e-12);
 }
 
 #[test]
@@ -241,7 +249,10 @@ fn mixed_exact_eviction_keeps_legacy_facts_but_time_cannot_invent_the_gap() {
     assert_eq!(legacy.len(), 1);
     assert_eq!(legacy[0].observation_count, 10);
     assert_eq!(legacy[0].valid_count[0], 9);
-    assert_eq!(legacy[0].lufs_m.mean, Some(50.0 / 9.0));
+    assert!(
+        (legacy[0].lufs_m.mean.unwrap() - energy(&[1., 2., 3., 4., 6., 7., 8., 9., 10.])).abs()
+            < 1e-12
+    );
     assert_eq!(legacy[0].segment_id, 0);
     assert!(history
         .time_range(MeterHistoryResolution::Hz1, 0, 1000, 1200)
@@ -275,7 +286,7 @@ fn mixed_partial_bucket_refines_known_none_without_the_future_suffix_mean() {
     assert_eq!(prefix.len(), 2);
     assert_eq!(prefix[0].first_observed_frames, 200);
     assert_eq!(prefix[0].last_observed_frames, 400);
-    assert_eq!(prefix[0].lufs_m.mean, Some(3.0));
+    assert!((prefix[0].lufs_m.mean.unwrap() - energy(&[2., 3., 4.])).abs() < 1e-12);
     assert_eq!(prefix[0].lufs_m.max, Some(4.0));
     assert_eq!(prefix[0].valid_count[0], 3);
     assert_eq!(prefix[1].first_observed_frames, 500);
@@ -300,7 +311,7 @@ fn external_mixed_bucket_is_rejected_without_joining_surviving_neighbours() {
 }
 
 #[test]
-fn exact_cursor_boundaries_keep_retained_suffix_and_ignore_non_slot_cutoff() {
+fn exact_cursor_boundaries_record_retained_suffix_and_ignore_non_slot_cutoff() {
     let mut history = MeterHistory::with_config(2, 20, 20, 10, 100);
     history.set_step_frames(100);
     for slot in 1..=10 {
@@ -313,7 +324,7 @@ fn exact_cursor_boundaries_keep_retained_suffix_and_ignore_non_slot_cutoff() {
     assert_eq!(suffix[0].observation_count, 2);
     assert_eq!(suffix[0].first_observed_frames, 900);
     assert_eq!(suffix[0].last_observed_frames, 1000);
-    assert_eq!(suffix[0].lufs_m.mean, Some(9.5));
+    assert!((suffix[0].lufs_m.mean.unwrap() - energy(&[9., 10.])).abs() < 1e-12);
     let between_slots = history
         .time_range(MeterHistoryResolution::Hz1, 850, 950, 1200)
         .unwrap();
@@ -374,5 +385,85 @@ fn unrelated_cursor_identities_do_not_retire_middle_source_exact_facts() {
     assert_eq!(retained[0].lufs_m.mean, Some(1.0));
     assert_eq!(retained[1].lufs_m.mean, None);
     assert_eq!(retained[2].observation_count, 2);
-    assert_eq!(retained[2].lufs_m.mean, Some(3.5));
+    assert!((retained[2].lufs_m.mean.unwrap() - energy(&[3., 4.])).abs() < 1e-12);
+}
+
+#[test]
+fn independent_history_boundaries_and_db_mean() {
+    let mut history = MeterHistory::new();
+    history.set_step_frames(4800);
+    for i in 1..=3002u64 {
+        let value = if i <= 30 {
+            None
+        } else if i == 3001 {
+            Some(-10.0)
+        } else {
+            Some(-30.0)
+        };
+        point(&mut history, i * 4800, value);
+    }
+    let lower = 4800 * 2;
+    let cutoff = 4800 * 3002;
+    let rows = history
+        .time_range(MeterHistoryResolution::Hz10, lower, cutoff, 1200)
+        .unwrap();
+    assert_eq!(rows.first().unwrap().first_observed_frames, lower);
+    assert_eq!(rows.last().unwrap().last_observed_frames, cutoff);
+    let valid: u64 = rows.iter().map(|x| u64::from(x.valid_count[0])).sum();
+    assert_eq!(valid, 2972);
+    let sum: f64 = rows
+        .iter()
+        .filter_map(|x| {
+            x.lufs_m
+                .mean
+                .map(|db| 10_f64.powf(db / 10.) * f64::from(x.valid_count[0]))
+        })
+        .sum();
+    let expected = 10. * ((2971. * 10_f64.powf(-3.) + 10_f64.powf(-1.)) / 2972.).log10();
+    assert!((10. * (sum / valid as f64).log10() - expected).abs() < 1e-10);
+    assert!(rows.iter().any(|x| x.lufs_m.max == Some(-10.0)));
+    assert!(rows
+        .iter()
+        .any(|x| x.valid_count[0] == 0 && x.lufs_m.mean.is_none()));
+}
+
+#[test]
+fn independent_retained_peak_across_10min_1h_and_8h() {
+    for (seconds, resolution) in [
+        (600u64, MeterHistoryResolution::Hz10),
+        (3600, MeterHistoryResolution::Hz1),
+        (28800, MeterHistoryResolution::Hz0_1),
+    ] {
+        let mut history = MeterHistory::new();
+        history.set_step_frames(4800);
+        let n = seconds * 10;
+        for i in 1..=n {
+            history.push(
+                11,
+                1,
+                1,
+                i * 4800,
+                (Some((i * 4800) as i64), CaptureClockSource::ProjectTimeline),
+                &MeasureResult {
+                    true_peak: Some(if i == n / 2 { -0.125 } else { -30. }),
+                    ..Default::default()
+                },
+                MeterHistoryAux::default(),
+            );
+        }
+        let rows = history
+            .time_range(resolution, 4800, n * 4800, 1200)
+            .unwrap();
+        assert!(rows.iter().any(|x| x.true_peak.max == Some(-0.125)));
+        let peak = rows
+            .iter()
+            .filter_map(|x| x.true_peak.mean)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let count = rows
+            .iter()
+            .map(|x| u64::from(x.valid_count[2]))
+            .sum::<u64>();
+        assert_eq!(count, n);
+        assert_eq!(peak, -0.125);
+    }
 }

@@ -1,9 +1,9 @@
 //! B-127 (G-115-364/365/366): per-PRE reservation — cross-process safe atomic claim。
 //!
 //! 記録 cap は **distinct pairing** 単位（[`crate::exclusion`]）。active marker が io_thread に
-//! よって書かれるのは keep 確定の **後** であり、その間（keep→writer_start）に複数の keep が
+//! よって書かれるのは 収録の確定の **後** であり、その間（収録開始→writer_start）に複数の収録 が
 //! 同じ count を読んで cap を超過する TOCTOU 窓があった（B-127 1309b9d が自認）。reservation は
-//! keep 確定時に同期的に枠ファイルを **atomic claim**（tempfile + `hard_link` の EEXIST 排他 /
+//! 収録の確定時に同期的に枠ファイルを **atomic claim**（tempfile + `hard_link` の EEXIST 排他 /
 //! G-115-366 (A)）し、その窓を cross-process（同一 `~/Library/Application Support/Kirin OS/
 //! plugin_data/` を共有する別 DAW/別プロセス含む）で閉じる。final 枠は link するまで dir entry を
 //! 持たないため、reserve 進行中に sweep/count が「0-byte/incomplete な final」を観測する窓が無い。
@@ -15,7 +15,7 @@
 //!   marker JSON は参照しない（第二の独立 count を持たない）/ parse もしない（壊れ枠も存在側で
 //!   数える＝under-count しない）/ TTL を count から引かない（古い枠も存在すれば数える）。
 //! - POST IO thread は所有する1ファイルの mtime lease だけを更新する。孤児回収はプラグイン起動時の
-//!   全履歴 sweep ではなく、利用者の Keep 操作時に現在 project の予約棚（上限12件）だけを確認する。
+//!   全履歴 sweep ではなく、利用者の Record 操作時に現在 project の予約棚（上限12件）だけを確認する。
 //! - 解放: POST stop（[`crate::record_signal`] 経路）で明示削除 + 孤児は grace-based sweep。
 
 use chrono::{DateTime, Utc};
@@ -30,7 +30,7 @@ use crate::plugin_data::{PluginDataFile, Role as PluginDataRole, Status};
 /// `{project_hash}/` 直下の予約サブディレクトリ名（instance_id ではない / exclusion scan は skip）。
 pub const RESERVATION_SUBDIR: &str = "record_reservation";
 
-/// reservation が枠を保持できる最大秒数。active marker が現れる窓（keep→writer_start, 通常 1 tick
+/// reservation が枠を保持できる最大秒数。active marker が現れる窓（収録開始→writer_start, 通常 1 tick
 /// =100ms 程度）を十分覆う保守値。超過は孤児として count 除外 + sweep 対象。`STALE_SECONDS` と同値。
 pub const RESERVATION_TTL_SECS: i64 = 60;
 
@@ -129,7 +129,7 @@ pub fn reserve_pairing_at(
 ) -> std::io::Result<ReserveOutcome> {
     let dir = reservation_dir(base_dir, project_hash);
     let _project_lock = ProjectLock::acquire(&dir)?;
-    // Explicit Keep is the only recovery boundary. The registry is capped at 12 live entries,
+    // Explicit Record is the only recovery boundary. The registry is capped at 12 live entries,
     // so this work is bounded by the product contract and never scales with stored history.
     reclaim_stale_project_reservations_unlocked(base_dir, project_hash, now);
     if crate::project_audition_lease::ProjectAuditionLease::active_while_registry_locked(&dir)? {
@@ -207,7 +207,7 @@ pub fn release_pairing(base_dir: &Path, project_hash: &str, pre_iid: &str, post_
 
 /// Refresh one active reservation without rewriting JSON or enumerating any directory.
 /// The owner check and mtime update happen while holding the project registry lock. A failed
-/// refresh never stops Record; it merely allows a later explicit Keep to reclaim the lease.
+/// refresh never stops Record; it merely allows a later explicit Record to reclaim the lease.
 pub fn refresh_pairing(base_dir: &Path, project_hash: &str, pre_iid: &str, post_iid: &str) -> bool {
     refresh_pairing_at(base_dir, project_hash, pre_iid, post_iid, SystemTime::now())
 }
@@ -354,7 +354,7 @@ fn is_record_marker_candidate(path: &Path) -> bool {
 }
 
 /// 孤児 reservation 枠を `base_dir` 全 project_hash 横断で回収する（B-103/B-119 startup sweep 合流）。
-/// G-115-365/366: 回収条件 = 枠 age > [`RESERVATION_TTL_SECS`]（keep→writer_start 窓の grace）**かつ**
+/// G-115-365/366: 回収条件 = 枠 age > [`RESERVATION_TTL_SECS`]（収録開始→writer_start 窓の grace）**かつ**
 /// その pairing に fresh active marker が無い（= 録音継続していない / crash・終了）。長時間 Record
 /// （marker fresh）は age 超過でも保持する（pure-age 回収による誤剥がしを防ぐ）。reserved_at parse
 /// 不能の枠は **mtime grace 超過のときのみ**回収する（G-115-366 (B) / 最近 mtime の枠は保持）。
@@ -377,7 +377,7 @@ pub fn sweep_stale_reservations_in(base_dir: &Path, now: DateTime<Utc>) -> usize
 
 /// Reclaim only the current project's bounded reservation registry. New lease-v2 files are
 /// decided exclusively by their exact mtime. Legacy files retain the old marker compatibility
-/// check, but only during an explicit Keep and never from startup, UI polling or a timer.
+/// check, but only during an explicit Record and never from startup, UI polling or a timer.
 pub fn reclaim_stale_project_reservations(
     base_dir: &Path,
     project_hash: &str,

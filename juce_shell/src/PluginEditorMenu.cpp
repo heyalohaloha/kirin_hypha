@@ -1,4 +1,5 @@
 #include "HyphaPairLabels.h"
+#include "HyphaLanguage.h"
 #include "PluginEditor.h"
 #include "HyphaGuideInformationFacts.h"
 #include "HyphaSurfacePresentation.h"
@@ -35,38 +36,80 @@ void KirinHyphaEditor::showCandidateMenu()
     // stalled heartbeat does not lock (false-release prevention; signal_state is silence-conflated).
     const bool pairLocked = playing && processorRef.heartbeatLive()
         && processorRef.pairStatus() != KIRIN_PAIR_STATUS_UNPAIRED;
-    const auto cands = processorRef.enumeratePreCandidatesForMenu();
-    const auto claims = processorRef.enumeratePostPairClaims();
+    const auto ticket = processorRef.restoreOrPairTicket(); // bind the candidate snapshot, not a later menu epoch
+    bool preComplete = false, claimsComplete = false;
+    const auto cands = processorRef.enumeratePreCandidatesForMenu (&preComplete);
+    const auto claims = processorRef.enumeratePostPairClaims (&claimsComplete);
+    const bool choicesComplete = preComplete && claimsComplete;
     const juce::String ownInstanceId = processorRef.instanceId();
 
-    juce::StringArray labels;
+    juce::StringArray labels, details;
     juce::Array<bool> labelEnabled;
     juce::Array<bool> labelChecked;
     const juce::String currentPreInstanceId = resolvedOwnPreInstanceId (
         ownInstanceId, processorRef.pairedPreInstanceId(), claims);
+    const hypha::pair_labels::MenuLabelIndex labelIndex (cands);
+    const hypha::pair_labels::ClaimIndex claimIndex (ownInstanceId, claims);
     for (const auto& c : cands)
     {
         const bool selected = currentPreInstanceId.isNotEmpty()
                            && c.instanceId == currentPreInstanceId;
-        const bool inUse = claimedByOtherPost (c, ownInstanceId, claims);
-        const auto shown = hypha::pair_labels::menuLabel (cands, c);
-        labels.add ((inUse ? "In use by another POST: " : hypha::pair_labels::menuPrefix) + shown);
-        labelEnabled.add (! inUse);
-        labelChecked.add (selected && ! inUse);
+        const bool inUse = claimIndex.claimed(c);
+        juce::String fullDetails;
+        const juce::String prefix = inUse ? juce::String ("In use by another POST: ")
+            : choicesComplete ? juce::String (hypha::pair_labels::menuPrefix)
+                              : hypha::i18n::tr ("Availability unconfirmed: ");
+        const auto shown = labelIndex.label (c, false, &fullDetails);
+        labels.add (prefix + shown);
+        details.add (prefix + fullDetails);
+        labelEnabled.add (choicesComplete && ! inUse);
+        labelChecked.add (choicesComplete && selected && ! inUse);
     }
 
     juce::PopupMenu menu;
     menu.setLookAndFeel (&pairMenuLookAndFeel());
     const bool pairSelected = processorRef.pairStatus() != KIRIN_PAIR_STATUS_UNPAIRED;
     menu.addSectionHeader ("PRE connection");
+    if (! choicesComplete)
+        menu.addSectionHeader (hypha::i18n::tr ("Incomplete PRE list. Reopen the list to check connections."));
+    if (choicesComplete && isPost && processorRef.pairStatus() != KIRIN_PAIR_STATUS_PAIRED && ! informationBlockedByBlind())
+    {
+        if (processorRef.restoredPairNeedsChoice())
+            menu.addSectionHeader (hypha::i18n::tr ("Choose PRE for this restored project or preset."));
+        else if (! pairSelected && ! cands.isEmpty() && ! pairLocked)
+        {
+            menu.addSectionHeader (hypha::i18n::tr ("Put PRE before processing and POST after it."));
+            menu.addSectionHeader (hypha::i18n::tr ("Choose the PRE on that track below."));
+        }
+    }
     if (pairLocked)
         menu.addItem (2, "Stop playback to change connection", false, false);
     menu.addItem (11, "Unpair", ! pairLocked && pairSelected, false);
     if (cands.isEmpty())
-        menu.addItem (3, "No available PRE", false, false); // explicit result of user action
+    {
+        if (choicesComplete) menu.addItem (3, "No available PRE", false, false);
+        if (choicesComplete && isPost && ! informationBlockedByBlind())
+            menu.addSectionHeader (hypha::i18n::tr (hypha::pair_labels::emptyMenuNextStep (
+                observatoryView.autoPresented() || observatoryView.measureResponsePresented())));
+    }
     else
+    {
+        juce::PopupMenu connectionDetails;
+        if (choicesComplete && labelEnabled.contains (false) && ! informationBlockedByBlind())
+            menu.addSectionHeader (hypha::i18n::tr (hypha::pair_labels::occupiedNextStep));
+        if (auto* hint = hypha::pair_labels::locationHint (cands))
+            menu.addSectionHeader (hypha::i18n::tr (hint));
         for (int i = 0; i < labels.size(); ++i)
+        {
             menu.addItem (100 + i, labels[i], ! pairLocked && labelEnabled[i], labelChecked[i]);
+            connectionDetails.addItem (2000 + i, details[i], false);
+            if (! informationBlockedByBlind())
+                if (const auto* missing = hypha::pair_labels::locationDetail (
+                        cands[i].hostName.trim().isNotEmpty(), cands[i].chainPosition))
+                    connectionDetails.addItem (3000 + i, hypha::i18n::tr (missing), false);
+        }
+        menu.addSubMenu ("Connection details", connectionDetails);
+    }
 
     auto* anchor = static_cast<juce::Component*> (&pairDropdown);
    #if ! KIRIN_HYPHA_PRE_DISPLAY
@@ -79,10 +122,18 @@ void KirinHyphaEditor::showCandidateMenu()
                              .withMaximumNumColumns (ui::pairMenuMaximumColumns)
                              .withStandardItemHeight (ui::pairMenuItemHeight);
     juce::Component::SafePointer<KirinHyphaEditor> safeThis (this);
-    menu.showMenuAsync (options, [safeThis, candidates = cands] (int result)
+    menu.showMenuAsync (options, [safeThis, candidates = cands, choicesComplete, ticket] (int result)
     {
-        if (safeThis != nullptr)
-            safeThis->handleCandidateMenu (result, candidates);
+        if (safeThis == nullptr) return;
+        if (! choicesComplete && result >= 100 && result < 100 + candidates.size()) return;
+        if (hypha::pair_labels::isPairMenuChange (result, candidates.size())
+            && ticket != safeThis->processorRef.restoreOrPairTicket())
+        {
+            if (! safeThis->informationBlockedByBlind())
+                safeThis->showRefusal ("The PRE pair changed. Open the PRE list again.");
+            return;
+        }
+        safeThis->handleCandidateMenu (result, candidates);
     });
 }
 
@@ -129,9 +180,9 @@ void KirinHyphaEditor::showDomainMenu()
     juce::Component::SafePointer<KirinHyphaEditor> safe (this);
     menu.showMenuAsync (options, [safe] (int result)
     {
-        if (safe == nullptr || result < 300 || result >= 304) return;
-        safe->requestObservatoryDomain (
-            static_cast<hypha::observatory::Domain> (result - 300));
+        constexpr auto choices = hypha::surface_presentation::measurementDomains;
+        if (safe == nullptr || result < 300 || static_cast<size_t> (result - 300) >= choices.size()) return;
+        safe->requestObservatoryDomain (choices[static_cast<size_t> (result - 300)]);
     });
 }
 
@@ -212,7 +263,7 @@ void KirinHyphaEditor::showGuideInformationMenu()
     if (processorRef.pendingPreDisplayConnection().validAt (juce::Time::currentTimeMillis()))
     {
         if (! processorRef.acceptPreDisplayConnection())
-            showToast (processorRef.licenseIsOs() ? "Connection request is no longer available"
+            showRefusal (processorRef.licenseIsOs() ? "Connection request is no longer available\nConnect from Kirin OS"
                                                   : "Kirin OS is required for Work connection");
         return;
     }
@@ -220,7 +271,7 @@ void KirinHyphaEditor::showGuideInformationMenu()
     const auto guide = processorRef.guidePresentationSnapshot();
     if (! guide.guideAvailable && display.primary.isEmpty() && display.detail.isEmpty())
     {
-        showActionNotice ("No OS Guide from Kirin OS yet");
+        showActionNotice ("No Guide received from Kirin OS. Check Guide in Kirin OS.");
         return;
     }
     juce::PopupMenu menu;
@@ -240,67 +291,64 @@ void KirinHyphaEditor::showGuideInformationMenu()
 
 void KirinHyphaEditor::showFeedbackInformationMenu()
 {
-    if (observatoryView.feedback().isEmpty()) return;
+    const auto id = feedbackStrip.faultReported(); // a card keeps its text to itself; a page tells its own
+    if (id == hypha::fault::Id::none && observatoryView.feedback().isEmpty()) return;
     juce::PopupMenu menu;
     menu.setLookAndFeel (&pairMenuLookAndFeel());
     menu.addSectionHeader ("Status");
-    menu.addItem (600, observatoryView.feedback(), false);
+    if (const auto* item = hypha::fault::find (id))
+    {
+        menu.addItem (600, item->code, false);
+        menu.addItem (602, "Copy diagnostic code");
+        menu.addItem (603, "Save diagnostic code");
+    }
+    else menu.addItem (600, observatoryView.feedback(), false);
     for (const auto& line : statusStory()) menu.addItem (601, line, false); // the cause, then what to do
     menu.showMenuAsync (juce::PopupMenu::Options()
         .withTargetComponent (feedbackStrip.isVisible() ? static_cast<juce::Component*> (&feedbackStrip)
                                                         : &observatoryView.feedbackDetailsAnchor())
         .withDeletionCheck (*this).withMinimumWidth (juce::jlimit (300, 440, getWidth()))
         .withMaximumNumColumns (1).withStandardItemHeight (ui::pairMenuItemHeight),
-        [] (int) {});
+        [safe = juce::Component::SafePointer<KirinHyphaEditor> (this), id] (int selected)
+        {
+            if (! safe || safe->informationBlockedByBlind()) return;
+            if (const auto* item = hypha::fault::find (id))
+            {
+                if (selected == 602) juce::SystemClipboard::copyTextToClipboard (item->code);
+                if (selected == 603) safe->saveDiagnosticCode (id);
+            }
+        });
 }
 
 void KirinHyphaEditor::handleCandidateMenu (
     int result, const juce::Array<KirinHyphaProcessorBase::PreCandidate>& candidates)
 {
-    if (result == 4 && processorRef.pairStatus() == KIRIN_PAIR_STATUS_UNPAIRED)
-    {
-        showToast (hypha::pair_labels::choose);
-        showCandidateMenu();
-        return;
-    }
-   #if ! KIRIN_HYPHA_PRE_DISPLAY
-    if ((result == 1 || result == 4)
-        && waitsForAbTail (hypha::output_owner::Activity::recordKeep, result == 1 ? hypha::live_compare_ui::AfterTail::keepAll
-                                                                                 : hypha::live_compare_ui::AfterTail::keepPair))
-        return;
-   #endif
-    if ((result == 1 || result == 4) && outputRefused (hypha::output_owner::Activity::recordKeep)) return;
-    if (result == 1)
-        requestKeepAll ({});
-    else if (result == 2)
+    if (result == 2)
     {
         dropWaitingRequests();
         processorRef.stopAll();
     }
-    else if (result == 4)
-        requestKeepPair (false);
     else if (result == 5)
     {
-        dropWaitingRequests(); // Stop also ends a Keep that waits for PRE
+        dropWaitingRequests();
         processorRef.stopPair();
     }
     else if (result == 10)
     {
         auto& preference = hypha::HoverHelpPreference::shared();
         const bool enabled = ! preference.isEnabled();
-        const bool persisted = preference.setEnabled (enabled);
+        pendingHoverHelpWrite = preference.setEnabledDeferred(enabled);
         if (! enabled)
             tooltip.hideTip();
-        if (! persisted)
-            showToast ("Hover help changed for this session only");
     }
     else if (result == jungleModeMenuAction)
         requestJungleChoice (! observatoryView.jungleAppearanceEnabled());
     else if (result == 11)
     {
         if (processorRef.pairStatus() != KIRIN_PAIR_STATUS_UNPAIRED && processorRef.isPlaying() && processorRef.heartbeatLive())
-        { showToast ("Stop playback to change connection"); return; }
+        { showRefusal ("Stop playback to change connection"); return; }
         processorRef.clearPairCandidate(); automaticPairNotice = false;
+        processorRef.dismissRestoredPairChoice();
        #if ! KIRIN_HYPHA_PRE_DISPLAY
         spectrumView.clearSnapshot();
         perceptualView.clearSnapshot();
@@ -317,12 +365,30 @@ void KirinHyphaEditor::handleCandidateMenu (
             if (processorRef.pairStatus() != KIRIN_PAIR_STATUS_UNPAIRED
                 && processorRef.isPlaying() && processorRef.heartbeatLive())
             {
-                if (candidate.instanceId != processorRef.pairedPreInstanceId()) showToast ("Stop playback to change connection");
+                if (candidate.instanceId != processorRef.pairedPreInstanceId()) showRefusal ("Stop playback to change connection");
                 return;
             }
-            const juce::String name = candidate.hasName ? candidate.name : juce::String();
-            if (processorRef.setPairCandidate (candidate.instanceId, name))
+            // The menu was built earlier. A vanished or already claimed row must not
+            // invalidate the current live pair merely by being clicked. The actual
+            // transaction still verifies identity and claims after this precheck.
+            bool preComplete = false, claimsComplete = false;
+            const auto current = processorRef.enumeratePreCandidates (&preComplete);
+            const auto claims = processorRef.enumeratePostPairClaims (&claimsComplete);
+            const auto chosen = std::find_if (current.begin(), current.end(), [&] (const auto& item) {
+                return item.instanceId == candidate.instanceId;
+            });
+            if (! preComplete || candidate.instanceId.isEmpty() || chosen == current.end()
+                || ! claimsComplete || claimedByOtherPost (*chosen, processorRef.instanceId(), claims))
             {
+                if (processorRef.pairStatus() == KIRIN_PAIR_STATUS_UNPAIRED)
+                    processorRef.noteFailedManualPair (candidate.instanceId);
+                showRefusal ("PRE is no longer available. Open the PRE list again.");
+                return;
+            }
+            const juce::String name = chosen->hasName ? chosen->name : juce::String();
+            if (processorRef.setPairCandidate (chosen->instanceId, name))
+            {
+                // Candidate registration does not guarantee that its connection succeeded.
                 automaticPairNotice = false; comparisonActionAwaitingResult = true;
                 comparisonActionAfterGeneration = comparisonObservedGeneration;
                #if ! KIRIN_HYPHA_PRE_DISPLAY
@@ -334,8 +400,8 @@ void KirinHyphaEditor::handleCandidateMenu (
             }
             else
             {
-                const juce::String notice = processorRef.drainKeepActionNotice();
-                showToast (notice.isNotEmpty() ? notice : juce::String ("PRE no longer available"));
+                const juce::String notice = processorRef.drainPairActionNotice();
+                showRefusal (notice.isNotEmpty() ? notice : juce::String ("PRE not found. Choose another PRE"));
             }
         }
     }

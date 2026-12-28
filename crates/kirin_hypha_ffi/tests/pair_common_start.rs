@@ -1,13 +1,13 @@
 //! Unreported input latency: transport starts recover a real paired exchange after a late insert.
 #[allow(dead_code)]
-mod keep_loop_host;
-use keep_loop_host::callbacks::{push_configured, Clock, PreCallback};
-use keep_loop_host::*;
+mod record_loop_host;
 use kirin_hypha_ffi::{
     channel_abi::ChannelLayout, kirin_hypha_poll_observatory_frame, KirinHyphaEngine,
     KirinObservatoryFrame,
 };
 use kirin_measure::{AuxiliaryClockSource, PresentationLatencySamples, PresentationLatencySource};
+use record_loop_host::callbacks::{push_configured, Clock, PreCallback};
+use record_loop_host::*;
 use std::{
     thread::sleep,
     time::{Duration, Instant},

@@ -67,19 +67,19 @@ constexpr const char* scopeHelp (Metric metric) noexcept
         case Metric::shortTerm:
             return "Short-term loudness (S): the loudness over 3 seconds, phrase by phrase. Compare sections such as verse and chorus.";
         case Metric::integrated:
-            return "Integrated loudness (I): the whole song since the last Meter Session reset. Compare it with a delivery target such as -14 LUFS.";
+            return "I counts playback in the order heard, including each loop. For the whole song, choose Reset Meter Session and play once from start to end.";
         case Metric::maximumTruePeak:
-            return "Highest true peak (MAX TP) since the last Meter Session reset, inter-sample peaks included. Compare it with a ceiling such as -1 dBTP.";
+            return u8"Highest true peak (MAX TP) since Meter Session reset, including inter-sample peaks. A value with ≥ is a lower bound.";
         case Metric::loudnessRange:
-            return "Loudness range (LRA): how far the loudness moves within the song since the reset. Compare PRE and POST to see how much compression narrowed it.";
+            return "Loudness range (LRA) since Meter Session reset. It needs 60 s of playback; until then the time left shows. A dash is not zero.";
         case Metric::plr:
-            return "Average dynamics of the song (PLR): the highest true peak minus integrated loudness. Compare PRE and POST to see how much limiting reduced it.";
+            return "Average song dynamics (PLR): highest true peak minus integrated loudness. Compare PRE and POST to see how much limiting reduced it.";
         case Metric::truePeak:
             return "True peak (TP) in the current window, inter-sample peaks included. Watch it against a ceiling such as -1 dBTP.";
         case Metric::crest:
-            return "Crest factor (CREST): peak minus RMS in this window, the dynamics of the moment. Compare PRE and POST to see how much transients were reduced.";
+            return "Crest factor (CREST): peak minus RMS, the dynamics of the moment. Compare PRE and POST to see how much transients were reduced.";
         case Metric::psr:
-            return "Peak to short-term loudness (PSR) in the current window: the dynamics heard now. Compare PRE and POST to see how much they were reduced.";
+            return "PSR is the highest True Peak minus LUFS-S, both over the same 3 seconds. Compare PRE and POST to see how much dynamics were reduced.";
     }
     return "";
 }

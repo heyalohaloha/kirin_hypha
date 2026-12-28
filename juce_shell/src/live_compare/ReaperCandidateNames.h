@@ -1,6 +1,7 @@
 #pragma once
 #include <juce_core/juce_core.h>
 #include <vector>
+#include <map>
 
 namespace hypha::live_compare
 {
@@ -32,12 +33,20 @@ inline juce::String candidateIdentityFromChunk (const juce::String& encoded)
 template<class Candidates>
 void describeCandidateNames (Candidates& candidates, const std::vector<ReaperCandidateName>& names)
 {
+    std::map<juce::String, const ReaperCandidateName*> byInstance;
+    for (const auto& name : names)
+    {
+        auto [it, inserted] = byInstance.emplace (name.instance, &name);
+        if (!inserted) it->second = nullptr; // duplicate saved ID: do not guess a location
+    }
     for (auto& candidate : candidates)
     {
-        const ReaperCandidateName* found = nullptr;
-        int count = 0;
-        for (const auto& name : names) if (name.instance == candidate.instanceId) { found = &name; ++count; }
-        if (count == 1) { candidate.hostName = found->name; candidate.chainPosition = found->position; }
+        const auto found = byInstance.find (candidate.instanceId);
+        if (found != byInstance.end() && found->second != nullptr)
+        {
+            candidate.hostName = found->second->name;
+            candidate.chainPosition = found->second->position;
+        }
     }
     std::stable_sort (candidates.begin(), candidates.end(), [] (const auto& a, const auto& b)
     {

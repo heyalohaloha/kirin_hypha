@@ -5,8 +5,8 @@
 #include "HyphaObservationEquality.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTextStyle.h"
+#include "HyphaLanguage.h"
 #include <utility>
-
 namespace hypha::observatory
 {
 namespace
@@ -24,6 +24,7 @@ const char* domainName (Domain domain)
         case Domain::frequency: return "FREQ";
         case Domain::space:     return "SPACE";
         case Domain::reference: return "REF";
+        case Domain::measure:   return "MEASURE";
     }
     return "LEVEL";
 }
@@ -33,28 +34,27 @@ void drawPanel (juce::Graphics& g, juce::Rectangle<int> area,
     const auto opacity = family == ExperienceFamily::compactMeter ? 0.96f : 0.76f;
     surface_material::paintPanel (g, area.toFloat(), opacity, corner);
 }
-void styleButton (juce::TextButton& button)
-{
-    button.setMouseCursor (juce::MouseCursor::PointingHandCursor);
-}
-}
+#include "HyphaObservatoryViewButtonStyle.h"
 
-View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> candidateChassis) : role (roleIn)
+}
+View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> candidateChassis,
+            metric_face::Selection::ChassisProvider chassisProvider) : role (roleIn)
 {
     metricSelection.candidateChassis = std::move (candidateChassis);
+    metricSelection.chassisProvider = chassisProvider;
     setOpaque (true);
     setMouseClickGrabsKeyboardFocus (false);
     initializeLevelHistoryControls(); initializeVuCalibrationControl();
     addAndMakeVisible (informationButton);
     informationButton.setExplicitFocusOrder (1);
     informationButton.onClick = [this] { if (onInformation) onInformation(); };
-    for (auto* button : { &levelButton, &timeButton, &frequencyButton, &spaceButton,
+    for (auto* button : { &levelButton, &timeButton, &frequencyButton, &spaceButton, &measureButton,
                           &referenceButton,
                           &domainCycleButton, &targetButton, &deltaButton, &timeRangeButton, &timeRangeMenuButton,
                           &compactLoudnessButton, &compactRangeButton,
                           &trackButton, &twoMixButton, &scaleButton, &sizeButton, &operationsButton,
                           &stopButton, &guideButton, &statusButton, &hybridVuButton,
-                          &clearPeakClipButton, &resetButton, &noteButton, &captureButton })
+                          &clearPeakClipButton, &resetButton, &captureButton })
     {
         styleButton (*button);
         addAndMakeVisible (*button);
@@ -63,10 +63,13 @@ View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> c
     timeButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::time); };
     frequencyButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::frequency); };
     spaceButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::space); };
+    measureButton.onClick = [this] { if (onDomainChange) onDomainChange (Domain::measure); };
+    measureButton.setComponentID ("observatory-measure");
+    attachMeasureControls();
     configureHeaderSelectors();
     int focusOrder = 2;
     for (auto* button : { &trackButton, &twoMixButton, &referenceButton, &levelButton, &timeButton,
-                          &frequencyButton, &spaceButton, &domainCycleButton, &targetButton, &deltaButton })
+                          &frequencyButton, &spaceButton, &measureButton, &domainCycleButton, &targetButton, &deltaButton })
         button->setExplicitFocusOrder (focusOrder++);
     referenceButton.setComponentID ("observatory-reference");
     levelButton.setComponentID ("observatory-level"); timeButton.setComponentID ("observatory-time");
@@ -107,16 +110,16 @@ View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> c
         const auto next = meter_context::nextScale (selectedScaleMode);
         if (onScaleChange) onScaleChange (next); else setScaleMode (next);
     };
-    compactLoudnessButton.setTooltip ("Switch Momentary / Short-term loudness"); compactRangeButton.setTooltip ("Switch current / session maximum values");
+    compactLoudnessButton.setTooltip ("Switch loudness: M (400 ms) / S (3 s)"); compactRangeButton.setTooltip ("Switch current / session maximum values");
     scaleButton.setTooltip ("Switch WIDE / FOCUS loudness scale");
     sizeButton.onClick = [this] { if (onSizeMenu) onSizeMenu(); else cycleSize(); };
     sizeButton.setTooltip ("Choose an exact editor size");
-    operationsButton.setTooltip ("Keep, measurement, and display controls");
+    operationsButton.setTooltip ("Measurement and display controls");
     operationsButton.setComponentID ("observatory-menu");
     operationsButton.onClick = [this] { if (onOperationsMenu) onOperationsMenu(); };
     stopButton.setColour (juce::TextButton::textColourOffId, COL_FLORA_BR);
     stopButton.setComponentID ("observatory-stop");
-    stopButton.setTooltip ("Stop the selected PRE / POST Keep");
+    stopButton.setTooltip ("Stop the selected PRE / POST Record");
     stopButton.onClick = [this] { if (onStop) onStop(); };
     guideButton.setColour (juce::TextButton::textColourOffId, COL_GUIDE_BR);
     guideButton.setTooltip ("Open the received Kirin OS Guide details");
@@ -125,35 +128,33 @@ View::View (Role roleIn, std::shared_ptr<const metric_face::MetricChassisPair> c
     statusButton.onClick = [this] { if (onFeedbackDetails) onFeedbackDetails(); };
     hybridVuButton.setComponentID ("observatory-hybrid-vu");
     hybridVuButton.setTitle ("Hybrid VU");
-    hybridVuButton.setDescription ("Show or hide the Hybrid VU without changing measurement");
-    hybridVuButton.setTooltip (hybridVuButton.getDescription());
+    hybridVuButton.setDescription (i18n::tr ("Show or hide VU. Needles: left and right, or one in mono. Bars: True Peak. Numbers update about twice per second."));
+    hybridVuButton.setTooltip (i18n::tr ("Show or hide VU. Needles: L/R. Bars: True Peak.")); // one line in the footer; the description has it all
     hybridVuButton.onClick = [this] { requestHybridVuToggle(); };
     clearPeakClipButton.setComponentID ("observatory-clear-peak-clip");
     clearPeakClipButton.setTitle ("Clear True Peak and Clip holds");
     clearPeakClipButton.setDescription (
         "Clear held channel True Peak and Clip indicators; keep current values and history");
-    clearPeakClipButton.setTooltip (clearPeakClipButton.getDescription());
+    clearPeakClipButton.setTooltip ("Clear peak/clip holds only; history stays");
     clearPeakClipButton.onClick = [this]
     {
         if (onClearPeakClipHolds) onClearPeakClipHolds();
     };
     resetButton.onClick = [this] { if (onReset) onReset(); };
-    noteButton.onClick = [this] { if (onNote) onNote(); };
-    noteButton.setComponentID ("observatory-note");
+    noteButton.setComponentID ("observatory-note"); addChildComponent (noteButton); // identity only
     captureButton.setComponentID ("observatory-capture");
     captureButton.onClick = [this] { if (onCapture) onCapture(); };
     configureComparisonEntries();
     updateControls();
 }
-
 void View::setDomain (Domain value)
 {
     value = sanitizeDomain (role, value);
     if (measurementOnlySurround
         && value != Domain::level && value != Domain::time)
         value = Domain::level;
-    if (selectedDomain == value)
-        return;
+    if (selectedDomain == value) return;
+    if (selectedDomain == Domain::measure) leaveMeasurePresentation();
     retireTimePresentation (true);
     invalidateSessionPresentation();
     selectedDomain = value;
@@ -166,7 +167,6 @@ void View::setDomain (Domain value)
     resized();
     repaint();
 }
-
 void View::setTimeRange (TimeRange value)
 {
     if (timeRange == value)
@@ -175,31 +175,29 @@ void View::setTimeRange (TimeRange value)
     invalidateSessionPresentation();
     timeRange = value;
     history.clear();
-    runSummary = {};
+    clearRunSummary();
     levelHistoryPointer.reset();
     hoveredLevelHistoryIndex.reset();
     updateControls();
     repaint (bodyArea);
 }
-
 void View::setTarget (ObservationTarget value)
 {
-    if (! targetAllowed (role, value) || selectedTarget == value)
-        return;
+    if (! targetAllowed (role, value) || selectedTarget == value) return;
+    levelSplit.finishDrag();
     timePresentation.selectMainTarget (static_cast<std::uint8_t> (value == ObservationTarget::delta ? KIRIN_TIME_DELTA
         : role == Role::pre ? KIRIN_TIME_PRE : KIRIN_TIME_POST));
     invalidateSessionPresentation();
     selectedTarget = value;
     levelInspection.clear();
     history.clear();
-    runSummary = {};
+    clearRunSummary();
     levelHistoryPointer.reset();
     hoveredLevelHistoryIndex.reset();
     updateControls();
     resized();
     repaint();
 }
-
 void View::setDeltaTargetEnabled (bool enabled)
 {
     if (deltaTargetEnabled == enabled)
@@ -207,7 +205,6 @@ void View::setDeltaTargetEnabled (bool enabled)
     deltaTargetEnabled = enabled;
     updateControls();
 }
-
 void View::setConnection (juce::String text, juce::Colour colour, ConnectionState state)
 {
     if (connectionText == text && connectionColour == colour && connectionState == state)
@@ -284,11 +281,12 @@ void View::clearGuide()
 
 void View::setHistory (std::vector<KirinMeterHistoryEntry> entries)
 {
+    if (! entries.empty()) observeLatestHistoryEntry (entries.back());
     if (history.size() == entries.size()
         && std::equal (history.begin(), history.end(), entries.begin(),
                        [] (const auto& a, const auto& b) { return observation_equality::same (a, b); }))
         return;
-    history = std::move (entries);
+    history = std::move (entries); runHistoryRevision.reset();
     runSummary = target() == ObservationTarget::absolute
         ? run_summary::summarize (history) : run_summary::Result {};
     refreshLevelHistoryHover();
@@ -304,7 +302,7 @@ View::HistoryRequest View::historyRequest() const noexcept
         128, 1'200, juce::jmax (1, bodyArea.getWidth()) * 2));
     switch (timeRange)
     {
-        case TimeRange::seconds30: return { KIRIN_METER_HISTORY_10_HZ, 300, maxOutput, "30 S" };
+        case TimeRange::seconds30: return { KIRIN_METER_HISTORY_10_HZ, 300, maxOutput, "30 s" };
         case TimeRange::minutes2:  return { KIRIN_METER_HISTORY_10_HZ, 1'200, maxOutput, "2 MIN" };
         case TimeRange::minutes10: return { KIRIN_METER_HISTORY_10_HZ, 6'000, maxOutput, "10 MIN" };
         case TimeRange::hours2:    return { KIRIN_METER_HISTORY_1_HZ, 7'200, maxOutput, "2 H" };
@@ -338,7 +336,7 @@ void View::cycleTimeRange()
         onTimeRangeChange (timeRange);
     updateControls();
     history.clear();
-    runSummary = {};
+    clearRunSummary();
     repaint (bodyArea);
 }
 
@@ -351,6 +349,7 @@ void View::updateControls()
     frequencyButton.setToggleState (selectedDomain == Domain::frequency, juce::dontSendNotification);
     spaceButton.setToggleState (selectedDomain == Domain::space, juce::dontSendNotification);
     referenceButton.setToggleState (selectedDomain == Domain::reference, juce::dontSendNotification);
+    measureButton.setToggleState (selectedDomain == Domain::measure, juce::dontSendNotification);
     domainCycleButton.setToggleState (true, juce::dontSendNotification);
     domainCycleButton.setButtonText (domainName (selectedDomain));
     const bool fullCockpit = isFullDensity (currentPreset().density);
@@ -398,7 +397,7 @@ void View::updateControls()
     guideButton.setToggleState (guideEmphasized, juce::dontSendNotification);
     guideButton.setTooltip ((guidePrimary + "  " + guideDetail).trim());
     statusButton.setButtonText (feedbackText);
-    statusButton.setTooltip (feedbackText);
+    refreshFeedbackLanguage();
     hybridVuButton.setToggleState (hybridVuVisible(), juce::dontSendNotification);
 }
 
@@ -413,10 +412,11 @@ juce::Rectangle<int> View::spaceTraceBounds() const
 void View::paint (juce::Graphics& g)
 {
     metricHelpCount = 0;
+    readoutReasons.clear();
     const key_light::Scope light (*this);
     if (hybridVuVisible())
     {
-        paintHybridVu (g);
+        paintHybridVu (g); paintLiveNow (g, liveNowArea, liveCompareState, presentationContext());
         return;
     }
     const auto state = worldState();
@@ -440,16 +440,19 @@ void View::paint (juce::Graphics& g)
         paintRecordDisplay (g, bodyArea);
     else if (selectedDomain == Domain::level && (captureFrame || fullCockpit()))
         paintLevelWithHistory (g, bodyArea);
-    else if (selectedDomain == Domain::level) paintLevel (g, bodyArea);
+    else if (selectedDomain == Domain::level) paintLevel (g, levelMeterBounds());
     else if (selectedDomain == Domain::time && ! externalAnalysisBodyActive)
         paintTime (g, bodyArea);
+    else if (selectedDomain == Domain::measure)
+        paintMeasureBody (g, bodyArea);
     else if (selectedDomain == Domain::space)
         space_field::paint (g, bodyArea, observatoryFrame.meter, monoSumHistory,
-                            currentFactsAvailable(),
+                            currentFactsAvailable(), frameAvailable,
                             contract.family == ExperienceFamily::compactMeter,
                             presentationContext(), spaceLive.attached() ? &spaceLive : nullptr);
     else drawPanel (g, bodyArea, contract.family);
     paintFooter (g, layout);
+    paintLiveNow (g, liveNowArea, liveCompareState, presentationContext(), livePreButton.isVisible() && livePostButton.isVisible() ? livePreButton.getBounds().getUnion (livePostButton.getBounds()) : juce::Rectangle<int>());
     observatory_world::paintPlateFrame (g, getLocalBounds(), state);
 }
 

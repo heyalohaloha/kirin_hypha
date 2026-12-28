@@ -70,7 +70,7 @@ jobs:
           echo "SOURCE_LINE_BUDGET_BASE_REF=$SOURCE_LINE_BUDGET_EVENT_BASE" >> "$GITHUB_ENV"
 
       - name: Test public CI security boundary
-        run: node --test scripts/ci_security.test.mjs
+        run: node --test scripts/ci_security.test.mjs scripts/ci_job_inventory.test.mjs
 
       - name: Test lightweight source contract
         run: bash scripts/test_lightweight_contract.sh
@@ -79,6 +79,28 @@ jobs:
         run: |
           node --test scripts/public_history.test.mjs
           node scripts/check_public_history.mjs --tip HEAD
+
+  rust-vendor-oracle:
+    name: ebur128 private fork regression
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || contains(github.event.head_commit.message, '[ci full]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
+        with:
+          toolchain: stable
+      # Keep this test-only graph out of product builds and deliveries.
+      - name: Run the vendor-private loudness tests with captured test lock
+        run: bash scripts/test_vendor_ebur128_hypha.sh --candidate-lock
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ always() }}
+        with:
+          name: ebur128-oracle-lock-and-logs
+          path: '${{ runner.temp }}/hypha-ebur128-oracle.*/*.txt'
+          if-no-files-found: error
 
   scope:
     # Pull requests that change only documentation skip the native, Rust and host jobs
@@ -119,25 +141,27 @@ jobs:
     # Three shards would need ~46 min of tests per job. Keep checks 15+10, Rust 20+10,
     # ignored FFI 20+10 min estimates until the next authorized hosted measurements.
     # 2026-11-16: under hosted macOS capacity limits the native build alone took about 70 min
-    # and native3 hit 75 min twice, so each native shard has 150 min. No test is skipped.
+    # and native3 hit 75 min twice, so each native shard got 150 min. No test is skipped.
+    # 2026-12-28: 749 native and 3,085 kirin_measure tests (593 and 2,472 on 2026-12-18): native 210, Rust 100.
+    # The first full Rust run took 74 min; 150 leaves room for a slow runner or a cold cache.
     strategy:
       fail-fast: false
       matrix:
         include:
           - phase: checks
-            minutes: 25
+            minutes: 45
           - phase: rust
-            minutes: 30
+            minutes: 150
           - phase: ffi
-            minutes: 30
+            minutes: 60
           - phase: native1
-            minutes: 150
+            minutes: 210
           - phase: native2
-            minutes: 150
+            minutes: 210
           - phase: native3
-            minutes: 150
+            minutes: 210
           - phase: native4
-            minutes: 150
+            minutes: 210
     timeout-minutes: ${{ matrix.minutes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -167,7 +191,14 @@ jobs:
         if: env.RUN_PHASE == 'true'
         env:
           RELEASE_SOURCE_PHASE: ${{ matrix.phase }}
-        run: bash scripts/test_release_source.sh --phase "$RELEASE_SOURCE_PHASE"
+        run: |
+          # The two stopped-result cases need the pinned EBU v05 archive, which a hosted runner does not
+          # have and must not download: they report "Skipped" here. The release runs them on a machine
+          # with the archive and KIRIN_REQUIRE_PATH2_PROOF=1, where a missing archive is a failure.
+          checkout="$(git rev-parse HEAD)"
+          test "$checkout" = "$GITHUB_SHA"
+          printf 'checkout_sha=%s\n' "$checkout"
+          bash scripts/test_release_source.sh --phase "$RELEASE_SOURCE_PHASE"
 
   test:
     # Preserve the protected check name and release provenance consumer. A skipped,
@@ -223,6 +254,9 @@ jobs:
             -DKIRIN_HYPHA_BUILD_AUDIO_TRANSPARENCY_TESTS=ON
           cmake --build juce_shell/build-arm64 --config Release
 
+      - name: Check isolated REAPER rate and VU delay on macOS
+        run: ctest --test-dir juce_shell/build-arm64 -C Release --no-tests=error --output-on-failure -R '^kirin_isolated_(reaper_rate|vu_delay|vu49_projection|saved_disconnect_flag|stopped_pilot_receive_v2|measured_stopped_plan_v2|measured_stopped_cadence_v2|stopped_pilot_native_prereq_v2|measured_stopped_pair_input_v2|stopped_pilot_fenced_v2|stopped_cadence_wire_v2|stopped_pilot_handoff_v2|held_format_timer|vu_unpositioned_local|mac_diagnostic_buffer_cache|time_page_state|windows_host_identity_probe|post_app_current_level_text|blind_revealed_gain_order|stopped_time_history|measure_stop_reason_feedback|reaper_direct_send|reaper_sole_way_out|reaper_stopped_host_alias|sonar_diagnostic_label|live_compare_fresh_peak|reference_match_basis|spectrum_probe_support|playback_host_observation|time_latest_run_focus|playback_ingress_owner|vu_frame_cadence|measure_compact_inventory|stopped_cadence_registry_v2|confirmed_device_buffer|u07_receipt_coverage|stopped_vst_notice|current_format_notice|post_helper_quiesce_shutdown|win_app_capture_terminal|post_helper_idle_wait|measure_windows_path|stopped_callback_matrix|reaper_stopped_topology|cubase_admission_stages|audit_physical_path|auto_result_scope|auto_end_reason|witness_diagnosis|stopped_pair_threads|auto_cpu_window_count|auto_load_window|stopped_cadence_idle|measure_feedback_mode|device_buffer_offer|auto_result_heading|app_display_name_line|stopped_callback_lifecycle|paired_clock_worker_handoff)$'
+
       - name: Validate Kirin OS Reference preview renderer (arm64)
         run: ctest --test-dir juce_shell/build-arm64 -C Release --output-on-failure -R '^kirin_hypha_reference_preview_renderer$'
 
@@ -248,6 +282,9 @@ jobs:
           for r in PRE POST; do
             rm -rf "$DST/Kirin Hypha $r.component"
             cp -R "juce_shell/build-arm64/KirinHypha${r}_artefacts/Release/AU/Kirin Hypha $r.component" "$DST/"
+            # auval reads the registered copy: stop unless it is byte-for-byte the build under test.
+            test ! -e "/Library/Audio/Plug-Ins/Components/Kirin Hypha $r.component"
+            cmp "juce_shell/build-arm64/KirinHypha${r}_artefacts/Release/AU/Kirin Hypha $r.component/Contents/MacOS/Kirin Hypha $r" "$DST/Kirin Hypha $r.component/Contents/MacOS/Kirin Hypha $r"
           done
           lipo -info "$DST/Kirin Hypha PRE.component/Contents/MacOS/Kirin Hypha PRE"
           # Force AudioComponentRegistrar to rescan the freshly-copied components.
@@ -269,12 +306,16 @@ jobs:
       # Individual auval per AU (NOT `auval -a`: that scans every AU on the system and can crash
       # on unrelated third-party AUs, e.g. iZotope). Gate on "AU VALIDATION SUCCEEDED".
       - name: auval PRE (aufx Khpr Kirn)
+        shell: bash
         run: |
+          set -o pipefail
           auval -v aufx Khpr Kirn | tee /tmp/auval-pre.log
           grep -q "AU VALIDATION SUCCEEDED" /tmp/auval-pre.log
 
       - name: auval POST (aufx Khpo Kirn)
+        shell: bash
         run: |
+          set -o pipefail
           auval -v aufx Khpo Kirn | tee /tmp/auval-post.log
           grep -q "AU VALIDATION SUCCEEDED" /tmp/auval-post.log
 
@@ -289,14 +330,39 @@ jobs:
     # Estimate 34 build + 17 tests + 9 verification/packaging + 15 setup/runner/cache margin
     # = 75 min; the last measured hosted run took 64 min. The pre-build installer check and
     # the previous-release upgrade phase add about 8 min, so the budget was 90 min. The hosted
-    # run took 73 min on 2026-11-15 and the product tests grew since, so the budget is 110 min.
-    # No deadline or matrix coverage is relaxed by this job budget.
-    timeout-minutes: 110
+    # run took 73 min on 2026-11-15 and the product tests grew since, so the budget was 110 min.
+    # On 2026-11-24 the same commit finished in 86 min once and was cut off by the 110 min limit
+    # twice on slower hosted machines, so the limit was 150 min. The tests grew again by
+    # 2026-12-28, so the limit is 240 min.
+    # No test is removed, and no deadline or matrix coverage is relaxed by this job limit.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           submodules: recursive # JUCE is required for the Windows VST3 shell build.
+
+      - name: Require the same event checkout commit (Windows)
+        shell: pwsh
+        run: |
+          $checkout = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $checkout -ne $env:GITHUB_SHA) {
+            throw 'Windows checkout does not match this event commit'
+          }
+          Write-Host "checkout_sha=$checkout"
+
+      - name: Check cross-platform source contracts (Windows)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --version
+          if ($LASTEXITCODE -ne 0) { throw "Node is not available: $LASTEXITCODE" }
+          node --test scripts/check_held_format_lock_scope.test.mjs scripts/check_app_helper_entry_isolation.test.mjs scripts/ls_release/pkg_payload_modes.test.mjs scripts/check_n871_isolated_contract_inventory.test.mjs scripts/check_measure_save_requires_receipt.test.mjs scripts/measure_signal_menu_resume_source.test.mjs scripts/check_reference_cue_rate_reason.test.mjs scripts/check_studio_bypass_live_processing.test.mjs scripts/measure_notice_error_row.test.mjs scripts/check_restored_named_pre_choice.test.mjs scripts/check_app_visible_menu_name.test.mjs scripts/check_measure_pending_open_reason.test.mjs scripts/check_n862_auto_action_width.test.mjs scripts/check_n869_stopped_help_and_blind_layout.test.mjs scripts/measure_auto_menu_source.test.mjs scripts/measure_stopped_setup_guidance.test.mjs scripts/meter_material_wiring.test.mjs scripts/windows/installer_same_scope_recovery.test.mjs scripts/windows/installer_preserve_fresh_lifecycle.test.mjs scripts/device_round.test.mjs scripts/n1244_ableton_host_status_notice.test.mjs scripts/n1245_bitwig_host_status_notice.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Windows Node source contracts failed: $LASTEXITCODE" }
+          python -c "import sys; print(sys.version); sys.exit(0 if sys.version_info >= (3, 11) else 1)"
+          if ($LASTEXITCODE -ne 0) { throw "Python 3.11+ is required: $LASTEXITCODE" }
+          python -B scripts/qa_vu_time_review_test.py
+          if ($LASTEXITCODE -ne 0) { throw "Windows VU evidence scorer contracts failed: $LASTEXITCODE" }
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@89b12181fb390509a0842a86cc55eeb8eb928c1d # stable
@@ -318,7 +384,9 @@ jobs:
           Push-Location $downloadDir
           try {
             gh release download is-6_7_3 --repo jrsoftware/issrc --pattern 'innosetup-6.7.3.exe'
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup download failed (exit $LASTEXITCODE)" }
             gh release verify-asset is-6_7_3 'innosetup-6.7.3.exe' --repo jrsoftware/issrc
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup asset verification failed (exit $LASTEXITCODE)" }
             $installer = Join-Path $downloadDir 'innosetup-6.7.3.exe'
             $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /PORTABLE=1 /DIR=`"$installDir`" /LOG=`"$installLog`""
             $process = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
@@ -352,15 +420,27 @@ jobs:
         run: |
           set -uo pipefail
           failed=0
+          # A Cargo filter selecting no tests exits successfully. Check the selected
+          # inventory before accepting the run; preserve the exit from either command.
+          run_required() {
+            local inventory
+            inventory="$(cargo test -p "$1" --locked "${@:2}" -- --list)" || return 1
+            if ! grep -Eq ': test$' <<<"$inventory"; then
+              echo "::error::No tests selected for $*"; return 1
+            fi
+            cargo test -p "$1" --locked "${@:2}"
+          }
           for args in \
-            "exactly_two_post_analysis_runtimes_are_active_per_process_lease" \
+            "eight_post_analysis_runtimes_share_the_process_lease_and_the_ninth_waits" \
             "absolute_mode_" \
             "post_absolute_timeline_needs_no_pair" \
             "perceptual_pair_arms_one_future_epoch_and_joins_only_continuous_state" \
             "--test perceptual_delta_mosqito_golden"; do
             # shellcheck disable=SC2086
-            cargo test -p kirin_measure --locked $args || { echo "::error::cargo test -p kirin_measure $args failed"; failed=1; }
+            run_required kirin_measure $args || { echo "::error::cargo test -p kirin_measure $args failed"; failed=1; }
           done
+          run_required kirin_measure --lib changed_epoch_with_same_frames_and_clock_never_reuses_previous_level || failed=1
+          run_required kirin_hypha_ffi --lib sound_refuses_blank_host_or_product_labels_without_consuming_the_result || failed=1
           exit "$failed"
 
       - name: Windows preflight gate
@@ -415,20 +495,23 @@ jobs:
           --build-dir $env:HYPHA_WINDOWS_BUILD_DIR --config Release --targets
           KirinUpdate_manifest_Tests KirinUpdate_store_Tests KirinUpdate_checker_Tests KirinUpdate_http_response_Tests
           KirinUpdateRuntimeIntegrationTests KirinUiRenderContractTests KirinHostIdentityTests KirinSnapshotAbiContractTests
+          KirinAppCompareFactsTests KirinAppCompareReceiverTests KirinAppHelperCaptureQueueTests KirinWinAppPacketContinuityTests KirinAppCompareSmallPacketsTests
+          KirinAppCompareRefOutputTests KirinPostAppRateConverterTests KirinAppCompareMeasurementTests KirinVuNeedleMotionTests
+          KirinMeasureSurfaceContractTests KirinMeasureFileWorkerContractTests KirinMeasureRecoveryWorkerContractTests
           KirinAttackUiContractTests KirinHyphaReferencePreviewRenderer KirinLocalBlindCaptureTests KirinLocalBlindCaptureServiceTests
           KirinLocalBlindCapturePairComparisonTests KirinLocalBlindPdcValidationDelayTests KirinLocalBlindTrialTests KirinLocalBlindPreparationTests
-          KirinLocalBlindHostContextTests KirinLocalBlindProductTests KirinEditorSurfaceProductTests KirinShortcutPRETests KirinShortcutPOSTTests KirinLiveCompareCorrespondenceTests
+          KirinLocalBlindHostContextTests KirinLocalBlindProductTests KirinEditorSurfaceProductTests KirinLayoutSliceCoverage KirinShortcutPRETests KirinShortcutPOSTTests KirinLiveCompareCorrespondenceTests
           KirinLiveCompareTimingTests KirinLiveCompareSessionTests KirinLiveCompareMatchTests KirinLiveCompareLoopTests
           KirinLiveCompareLoopFeasibilityTests KirinLiveCompare_reentry_Tests KirinLiveCompare_gain_snapshot_Tests Kirin_live_blind_session_Tests
           Kirin_live_compare_completion_Tests Kirin_live_compare_authority_Tests Kirin_reaper_clock_Tests Kirin_reaper_correspondence_Tests
           Kirin_reaper_fault_Tests Kirin_reaper_loop_entry_Tests KirinReaperListenProductTests KirinChainTraceTests KirinListenTextLayoutTests
-          KirinHostContentClockPolicyTests KirinLiveComparePinProductTests KirinLiveCompareOffsetProductTests KirinLiveCompareAaxGroupProductTests
+          KirinHostContentClockPolicyTests KirinContentTimingProductTests KirinLiveComparePinProductTests KirinLiveCompareOffsetProductTests KirinLiveCompareAaxGroupProductTests
           KirinLiveTimingProductTests KirinLiveBlindProductTests KirinLiveRecoveryProductTests KirinLiveCompareLifecycleTests
           KirinLiveChainTimingProductTests KirinLiveReentryProductTests KirinCaptureWorkAttachmentTests KirinReferenceAuditionRuntimeTests
           KirinReferenceAudioPagesTests KirinReferenceAudioStreamingTests KirinReferenceContentCorrelationTests KirinOutputOwnershipTests
           KirinPairPreviewLifetimeTests KirinAudioTransparencyContractTests KirinProcessorWallClockTests
           KirinLivePublicationPRETests KirinLivePublicationPOSTTests
-          KirinAutomaticPairProductTests KirinAutomaticPairGuardTests KirinAutomaticPairOrderTests
+          KirinAutomaticPairProductTests KirinAutomaticPairContentionTests KirinAutomaticPairGuardTests KirinAutomaticPairOrderTests
 
       - name: Build JUCE VST3 shell (Windows)
         id: native-build
@@ -442,17 +525,22 @@ jobs:
       - name: Validate Windows publication and duplicate identity
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --no-tests=error -R '^kirin_live_publication_(PRE|POST)_(state-only|shared-ring|storage-only|duplicate)$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-windows-publication-and-duplicate-identity-1.xml" --no-tests=error -R '^kirin_live_publication_(PRE|POST)_(state-only|shared-ring|storage-only|duplicate)$'
 
       - name: Validate Windows offline update services
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --no-tests=error -R '^kirin_update_((manifest|store|checker|http_response)$|runtime_)'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-windows-offline-update-services-1.xml" --no-tests=error -R '^kirin_update_((manifest|store|checker|http_response)$|runtime_)'
+
+      - name: Validate Windows MEASURE local-file worker
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        run: |
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-windows-measure-local-file-worker-1.xml" --no-tests=error -R '^(kirin_measure_file_worker_contract|kirin_measure_recovery_worker_contract|kirin_measure_recovery_worker_independence)$'
 
       - name: Validate Windows UI render contract
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure -R '^(kirin_ui_render_contract|kirin_host_identity|kirin_snapshot_abi_contract)$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-windows-ui-render-contract-1.xml" --no-tests=error -R '^(kirin_ui_render_contract|kirin_host_identity|kirin_snapshot_abi_contract|kirin_measure_current_terrain_hint|kirin_auto_readonly_delta_chart|kirin_auto_readonly_top_five)$'
 
       # The DRUM (TIME > ATTACK) surface is rendered by the Windows JUCE graphics stack as well, and
       # its previews are kept so the Windows screen can be inspected for every change.
@@ -472,7 +560,7 @@ jobs:
           KIRIN_ATTACK_UI_IDENTITY_PREVIEW_PATH: ${{ github.workspace }}\drum-ui-preview\identity.png
         run: |
           New-Item -ItemType Directory -Force -Path drum-ui-preview | Out-Null
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure -R '^kirin_attack_ui_contract$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-windows-drum-ui-contract-1.xml" --no-tests=error -R '^kirin_attack_ui_contract$'
 
       - name: Check embedded material distribution permissions
         id: provenance-assets
@@ -490,27 +578,105 @@ jobs:
       - name: Validate Kirin OS Reference preview renderer (Windows)
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure -R '^kirin_hypha_reference_preview_renderer$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-kirin-os-reference-preview-renderer-windows-1.xml" --no-tests=error -R '^kirin_hypha_reference_preview_renderer$'
 
       - name: Validate local PRE/POST Blind and complete product flow
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --no-tests=error -R '^(kirin_local_blind_.*|kirin_editor_surface_product|kirin_shortcut_(pre|post)_actions)$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-local-pre-post-blind-and-complete-product-flow-1.xml" --no-tests=error -R '^(kirin_local_blind_.*|kirin_editor_surface_product|kirin_editor_ordinary_.*|kirin_editor_layout_slice_coverage|kirin_shortcut_(pre|post)_actions|kirin_shortcut_windows_space_model|kirin_watch_transient_editor|kirin_watch_transient_view)$'
+
+      - name: Validate stopped-result product fixtures (Windows)
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          # Registered and enabled is checked here. Without the pinned EBU archive the bodies report "Skipped".
+          $pattern = '^kirin_path2_(full|quick)_post_stopped_ui$'
+          $expected = @('kirin_path2_full_post_stopped_ui', 'kirin_path2_quick_post_stopped_ui')
+          $inventory = ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --show-only=json-v1 -R $pattern
+          if ($LASTEXITCODE -ne 0) { throw 'Path 2 CTest inventory could not be read' }
+          $registered = (($inventory -join [Environment]::NewLine) | ConvertFrom-Json).tests
+          foreach ($name in $expected) {
+            $resolved = @($registered | Where-Object { $_.name -ceq $name })
+            if ($resolved.Count -eq 1 -and @($resolved[0].properties | Where-Object { $_.name -ceq 'DISABLED' -and $_.value -eq $true }).Count -gt 0) {
+              throw "Required CTest is registered but disabled: $name"
+            }
+            if ($resolved.Count -ne 1) {
+              throw "Missing or duplicate Path 2 CTest: $name"
+            }
+          }
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-stopped-result-product-fixtures-windows-1.xml" --no-tests=error -R $pattern
+          if ($LASTEXITCODE -ne 0) { throw 'Windows Path 2 stopped-result fixtures failed' }
+
+      - name: Check isolated REAPER rate and VU delay on Windows
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # KirinWindowsPreflight has already built the registered executables.
+          $pattern = '^kirin_isolated_(reaper_rate|vu_delay|vu49_projection|saved_disconnect_flag|stopped_pilot_receive_v2|measured_stopped_plan_v2|measured_stopped_cadence_v2|stopped_pilot_native_prereq_v2|measured_stopped_pair_input_v2|stopped_pilot_fenced_v2|stopped_cadence_wire_v2|stopped_pilot_handoff_v2|held_format_timer|vu_unpositioned_local|mac_diagnostic_buffer_cache|time_page_state|windows_host_identity_probe|post_app_current_level_text|blind_revealed_gain_order|stopped_time_history|measure_stop_reason_feedback|reaper_direct_send|reaper_sole_way_out|reaper_stopped_host_alias|sonar_diagnostic_label|live_compare_fresh_peak|reference_match_basis|spectrum_probe_support|playback_host_observation|time_latest_run_focus|playback_ingress_owner|vu_frame_cadence|measure_compact_inventory|stopped_cadence_registry_v2|confirmed_device_buffer|u07_receipt_coverage|stopped_vst_notice|current_format_notice|post_helper_quiesce_shutdown|win_app_capture_terminal|post_helper_idle_wait|measure_windows_path|stopped_callback_matrix|reaper_stopped_topology|cubase_admission_stages|audit_physical_path|auto_result_scope|auto_end_reason|witness_diagnosis|stopped_pair_threads|auto_cpu_window_count|auto_load_window|stopped_cadence_idle|measure_feedback_mode|device_buffer_offer|auto_result_heading|app_display_name_line|stopped_callback_lifecycle|paired_clock_worker_handoff)$'
+          $inventory = ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --show-only=json-v1 -R $pattern
+          if ($LASTEXITCODE -ne 0) { throw 'Windows isolated CTest inventory could not be read' }
+          $registered = (($inventory -join [Environment]::NewLine) | ConvertFrom-Json).tests
+          foreach ($name in @('kirin_isolated_reaper_rate', 'kirin_isolated_vu_delay', 'kirin_isolated_vu49_projection', 'kirin_isolated_saved_disconnect_flag', 'kirin_isolated_stopped_pilot_receive_v2', 'kirin_isolated_measured_stopped_plan_v2', 'kirin_isolated_measured_stopped_cadence_v2', 'kirin_isolated_stopped_pilot_native_prereq_v2', 'kirin_isolated_measured_stopped_pair_input_v2', 'kirin_isolated_stopped_pilot_fenced_v2', 'kirin_isolated_stopped_cadence_wire_v2', 'kirin_isolated_stopped_pilot_handoff_v2', 'kirin_isolated_held_format_timer', 'kirin_isolated_vu_unpositioned_local', 'kirin_isolated_mac_diagnostic_buffer_cache', 'kirin_isolated_time_page_state', 'kirin_isolated_windows_host_identity_probe', 'kirin_isolated_post_app_current_level_text', 'kirin_isolated_blind_revealed_gain_order', 'kirin_isolated_stopped_time_history', 'kirin_isolated_measure_stop_reason_feedback', 'kirin_isolated_reaper_direct_send', 'kirin_isolated_reaper_sole_way_out', 'kirin_isolated_reaper_stopped_host_alias', 'kirin_isolated_sonar_diagnostic_label', 'kirin_isolated_live_compare_fresh_peak', 'kirin_isolated_reference_match_basis', 'kirin_isolated_spectrum_probe_support', 'kirin_isolated_playback_host_observation', 'kirin_isolated_time_latest_run_focus', 'kirin_isolated_playback_ingress_owner', 'kirin_isolated_vu_frame_cadence', 'kirin_isolated_measure_compact_inventory', 'kirin_isolated_stopped_cadence_registry_v2', 'kirin_isolated_confirmed_device_buffer', 'kirin_isolated_u07_receipt_coverage', 'kirin_isolated_stopped_vst_notice', 'kirin_isolated_current_format_notice', 'kirin_isolated_post_helper_quiesce_shutdown', 'kirin_isolated_win_app_capture_terminal', 'kirin_isolated_post_helper_idle_wait', 'kirin_isolated_measure_windows_path', 'kirin_isolated_stopped_callback_matrix', 'kirin_isolated_reaper_stopped_topology', 'kirin_isolated_cubase_admission_stages', 'kirin_isolated_audit_physical_path', 'kirin_isolated_auto_result_scope', 'kirin_isolated_auto_end_reason', 'kirin_isolated_witness_diagnosis', 'kirin_isolated_stopped_pair_threads', 'kirin_isolated_auto_cpu_window_count', 'kirin_isolated_auto_load_window', 'kirin_isolated_stopped_cadence_idle', 'kirin_isolated_measure_feedback_mode', 'kirin_isolated_device_buffer_offer', 'kirin_isolated_auto_result_heading', 'kirin_isolated_app_display_name_line', 'kirin_isolated_stopped_callback_lifecycle', 'kirin_isolated_paired_clock_worker_handoff')) {
+            $resolved = @($registered | Where-Object { $_.name -ceq $name })
+            if ($resolved.Count -ne 1 -or @($resolved[0].properties | Where-Object { $_.name -ceq 'DISABLED' -and $_.value -eq $true }).Count -gt 0) {
+              throw "Missing, duplicate or disabled Windows CTest: $name"
+            }
+          }
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --no-tests=error --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-check-isolated-reaper-rate-and-vu-delay-on-windows-1.xml" -R $pattern
+          if ($LASTEXITCODE -ne 0) { throw 'Windows isolated regressions failed' }
 
       - name: Validate automatic PRE/POST pairing
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --no-tests=error -R '^kirin_automatic_pair_'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-automatic-pre-post-pairing-1.xml" --no-tests=error -R '^kirin_automatic_pair_'
 
       - name: Validate live PRE/POST compare correspondence
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --no-tests=error -R '^(kirin_live_compare_(correspondence|timing|session|match|loop|loop_feasibility|completion|authority|reentry|gain_snapshot)|kirin_live_blind_session)$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-live-pre-post-compare-correspondence-1.xml" --no-tests=error -R '^(kirin_live_compare_(correspondence|timing|session|match|loop|loop_feasibility|completion|authority|reentry|gain_snapshot)|kirin_live_blind_session)$'
+
+      - name: Validate stopped callback format and buffer transitions (Windows)
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        run: |
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-stopped-callback-format-and-buffer-transitions-windows-1.xml" --no-tests=error -R '^kirin_stopped_format_transition$'
+
+      - name: Validate Windows content timing and saved view contract
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        run: |
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-windows-content-timing-and-saved-view-contract-1.xml" --no-tests=error -R '^kirin_content_timing_product$'
+
+      - name: Validate Windows APP and measurement release contracts
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $expected = @(
+            'kirin_app_compare_facts', 'kirin_app_compare_ref_output', 'kirin_app_compare_ref_processor',
+            'kirin_app_compare_ref_return_interleave', 'kirin_app_compare_ref_no_control_locks', 'kirin_post_app_rate_converter',
+            'kirin_app_compare_ref_small_packets', 'kirin_app_compare_receiver_soak_virtual_hour_reuse', 'kirin_app_helper_capture_queue', 'kirin_win_app_packet_continuity',
+            'kirin_app_native_rate_buffer_matrix', 'kirin_measure_surface_contract', 'kirin_vu_needle_motion',
+            'kirin_all_surface_text_v3', 'kirin_measure_app_text_matrix'
+          )
+          $pattern = '^(' + ($expected -join '|') + ')$'
+          $inventory = ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --show-only=json-v1 -R $pattern
+          if ($LASTEXITCODE -ne 0) { throw 'Windows APP and measurement test inventory could not be read' }
+          $registered = (($inventory -join [Environment]::NewLine) | ConvertFrom-Json).tests
+          foreach ($name in $expected) {
+            $resolved = @($registered | Where-Object { $_.name -ceq $name })
+            if ($resolved.Count -eq 1 -and @($resolved[0].properties | Where-Object { $_.name -ceq 'DISABLED' -and $_.value -eq $true }).Count -gt 0) {
+              throw "Required CTest is registered but disabled: $name"
+            }
+            if ($resolved.Count -ne 1) {
+              throw "Missing or duplicate Windows release contract: $name"
+            }
+          }
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-windows-app-and-measurement-release-contracts-1.xml" --no-tests=error -R $pattern
+          if ($LASTEXITCODE -ne 0) { throw 'Windows APP and measurement release contracts failed' }
 
       - name: Validate REAPER LISTEN contracts and product flow
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --no-tests=error -R '^(kirin_reaper_clock|kirin_reaper_correspondence|kirin_reaper_fault|kirin_reaper_loop_entry|kirin_reaper_wrap|kirin_reaper_listen_mono_product|kirin_reaper_listen_stereo_product|kirin_chain_trace|kirin_listen_text_layout|kirin_listen_text_layout_(keep_tail|footer|blind_ui|blind_image|footer_restore|blind_trial_([0-9]|1[0-6])|paint_([0-9]|1[01]))|kirin_host_content_clock_policy)$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-reaper-listen-contracts-and-product-flow-1.xml" --no-tests=error -R '^(kirin_reaper_clock|kirin_reaper_correspondence|kirin_reaper_fault|kirin_reaper_loop_entry|kirin_reaper_wrap|kirin_reaper_listen_mono_product|kirin_reaper_listen_stereo_product|kirin_chain_trace|kirin_listen_text_layout|kirin_listen_text_layout_(return_tail|footer|blind_ui|blind_image|footer_restore|blind_trial_([0-9]|1[0-6])|paint_([0-9]|1[01]))|kirin_host_content_clock_policy)$'
 
       # The Windows live ring end to end: the real PRE and POST processors, pair discovery, the
       # named section, the product editor, PIN to Blind and the offset warning.
@@ -519,22 +685,22 @@ jobs:
       - name: Validate live PRE/POST compare product flow
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --no-tests=error --repeat until-pass:2 -R '^kirin_live_.*(product|restore-active|restore-invalid|restore-preparing|restore-approval|held|finishing|out-of-range|reuse-held|restore-matched-listen)$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-live-pre-post-compare-product-flow-1.xml" --no-tests=error --repeat until-pass:2 -R '^kirin_live_.*(product|restore-active|restore-invalid|restore-preparing|restore-approval|held|finishing|out-of-range|reuse-held|restore-matched-listen)$'
 
       - name: Validate Work attachment transport
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --no-tests=error -R '^kirin_capture_work_attachment$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-work-attachment-transport-1.xml" --no-tests=error -R '^kirin_capture_work_attachment$'
 
       - name: Validate Reference audition session contract
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --no-tests=error -R '^(kirin_reference_audition_runtime|kirin_reference_page_switch|kirin_reference_page_first|kirin_reference_page_seek_publication|kirin_reference_page_range|kirin_reference_page_wait|kirin_reference_audio_pages|kirin_reference_audio_streaming|kirin_reference_content_correlation|kirin_output_ownership|kirin_pair_preview_lifetime|kirin_reference_source_ctime|kirin_reference_source_observed_swap|kirin_reference_source_mtime|kirin_reference_source_page_race|kirin_reference_source_render_race|kirin_reference_source_reader_swap|kirin_reference_source_pending|kirin_reference_source_hash_race|kirin_reference_source_contents|kirin_reference_source_replacement|kirin_reference_source_authority)$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-reference-audition-session-contract-1.xml" --no-tests=error -R '^(kirin_reference_audition_runtime|kirin_reference_page_switch|kirin_reference_page_first|kirin_reference_page_seek_publication|kirin_reference_page_range|kirin_reference_page_wait|kirin_reference_audio_pages|kirin_reference_audio_streaming|kirin_reference_content_correlation|kirin_output_ownership|kirin_pair_preview_lifetime|kirin_reference_version_reattach_intent|kirin_reference_source_ctime|kirin_reference_source_observed_swap|kirin_reference_source_mtime|kirin_reference_source_page_race|kirin_reference_source_render_race|kirin_reference_source_reader_swap|kirin_reference_source_pending|kirin_reference_source_hash_race|kirin_reference_source_contents|kirin_reference_source_replacement|kirin_reference_source_authority)$'
 
       - name: Validate Windows double precision and LISTEN
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
         run: |
-          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --no-tests=error -R '^kirin_double_precision(_listen)?$'
+          ctest --test-dir $env:HYPHA_WINDOWS_BUILD_DIR -C Release --output-on-failure --output-junit "$env:HYPHA_WINDOWS_BUILD_DIR/ci-validate-windows-double-precision-and-listen-1.xml" --no-tests=error -R '^kirin_double_precision(_listen)?$'
 
       - name: Validate Windows VST3 audio transparency
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
@@ -625,7 +791,10 @@ jobs:
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'pluginval.exe not found in verified archive' }
           $bundles = @(Get-ChildItem -Path $env:HYPHA_WINDOWS_BUILD_DIR -Recurse -Directory -Filter *.vst3)
           if ($bundles.Count -ne 2) { throw "expected exactly 2 VST3 bundles, found $($bundles.Count)" }
-          foreach ($b in $bundles) {
+          foreach ($role in @('PRE', 'POST')) {
+            $matched = @($bundles | Where-Object { $_.Name -ceq "Kirin Hypha ${role}.vst3" })
+            if ($matched.Count -ne 1) { throw "expected exactly one Windows VST3 for $role" }
+            $b = $matched[0]
             Write-Host "pluginval --strictness-level 5 $($b.FullName)"
             # pluginval.exe is a GUI-subsystem app: `& $exe` neither waits for it nor populates
             # $LASTEXITCODE, so the exit code must be read via Start-Process -Wait -PassThru (B-200).
@@ -633,6 +802,7 @@ jobs:
             # auto-quote, so the path MUST be wrapped in embedded double quotes or it is split (B-201).
             $proc = Start-Process -FilePath $exe -ArgumentList "--strictness-level 5 `"$($b.FullName)`"" -NoNewWindow -Wait -PassThru
             if ($proc.ExitCode -ne 0) { throw "pluginval failed for $($b.FullName) (exit $($proc.ExitCode))" }
+            Write-Host "PLUGINVAL_SCOPE format=VST3 role=$role strictness=5 tool=v1.0.4 gui_filter=not-requested exit=0"
           }
 
       # Legacy provenance identifier retained for existing artifact consumers.
@@ -671,6 +841,11 @@ jobs:
             -Manifest "$($installer[0].FullName).json" `
             -PreviousInstallerDir "$env:RUNNER_TEMP/hypha-previous-installers"
           if ($LASTEXITCODE -ne 0) { throw "installer lifecycle or upgrade verification failed: $LASTEXITCODE" }
+
+      - name: Summarize Windows failed native contracts
+        if: ${{ always() }}
+        shell: pwsh
+        run: node scripts/ci_job_inventory.mjs --ctest-summary "$env:HYPHA_WINDOWS_BUILD_DIR" "$env:GITHUB_STEP_SUMMARY"
 
       # Diagnostic binaries remain held pending reviewed actual delivery evidence.
       - name: Upload primary Windows installer

@@ -1,5 +1,6 @@
 #include "HyphaReferenceNavigationModel.h"
 #include "HyphaReferenceVersionPage.h"
+#include "HyphaUnavailableReason.h"
 
 // What the keys and the buttons of REF ask for (PluginEditorShortcutDispatch.cpp). A move goes through
 // the callback a mouse choice uses, so a song still preparing is chosen and reported the same way. It
@@ -9,7 +10,10 @@ namespace hypha::reference_ui
 {
 namespace
 {
-constexpr const char* notHere = "Not available on this page";
+const char* notHere (const State& state)
+{
+    return isBlindSession (state.blindPhase) ? "End Blind Compare first" : "Not ready. Check the REF status";
+}
 
 struct Step
 {
@@ -61,10 +65,12 @@ juce::String choose (const Step& step, const std::function<void (const juce::Str
 juce::String Component::requestRole (int slot)
 {
     const auto& button = slot == 1 ? bButton : slot == 2 ? cButton : slot == 3 ? refButton : aButton;
-    if (! button.isVisible() || ! button.isEnabled()) return notHere;
+    if (! button.isVisible() || ! button.isEnabled()) return notHere (current);
+    checkChangeNotice.clear();
+    statusStrip.repaint();
     if (slot == 0) { if (onSelectA) onSelectA(); }
     else if (slot == 3) { if (! explainReference() && onSelectRef) onSelectRef(); }
-    else if (! openLarge (slot) && ! explainUnavailable (slot == 1))
+    else if (! explainUnavailable (slot == 1))
     {
         if (slot == 1 && onSelectB) onSelectB();
         if (slot == 2 && onSelectC) onSelectC();
@@ -77,30 +83,48 @@ juce::String Component::requestCheckMatch()
 {
     if (! current.separateComparisons || current.comparisonSlot != 2) return "Available in C";
     if (current.bSelected && current.audibleComparisonSlot == 2) { if (onMatch) onMatch(); }
-    else if (! openLarge (2) && ! explainUnavailable (false) && onSelectC) onSelectC();
+    else if (! explainUnavailable (false) && onSelectC) onSelectC();
     return {};
 }
 
 juce::String Component::requestVersionBlind()
 {
-    if (! blindButton.isVisible() || ! blindButton.isEnabled()) return "Choose a Version in V";
+    const bool chosen = versionPage() && current.versionId.isNotEmpty();
+    if (! blindButton.isVisible() && ! chosen) return "Choose a Version in V";
+    if (versionPage() && ! blindButton.isVisible() && ! versionDetailsOpen
+        && current.versionId.isNotEmpty() && current.libraryReceived && current.osAccess != os_access::State::unowned)
+    {
+        if (! referenceInputPresented() || ! detailsButton.isVisible() || ! detailsButton.isEnabled()) return notHere (current);
+        if (pageCurrent && ! pageCurrent (current.comparisonSlot)) return notHere (current);
+        detailsButton.onClick();
+    }
+    if (! blindButton.isVisible())
+    {
+        if (! blindButton.isEnabled())
+            if (const auto reason = unavailable::reasonAt (&blindButton); reason.isNotEmpty()) return reason;
+        return notHere (current);
+    }
+    if (! blindButton.isEnabled())
+        if (const auto reason = unavailable::reasonAt (&blindButton); reason.isNotEmpty()) return reason;
+    if (! blindButton.isVisible() || ! blindButton.isEnabled()) return notHere (current);
     if (onStartBlind) onStartBlind();
     return {};
 }
 
 juce::String Component::stepSong (int direction)
 {
-    if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere;
+    if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere (current);
     if (current.comparisonSlot == 3)
     {
         return choose (stepIn (idsOf (current.songs), current.songId, direction), onSelectSong);
     }
     if (current.comparisonSlot == 2)
     {
-        checkChangeNotice.clear(); checkChangeTarget.clear();
         const auto groups = checkGroups (current.checks);
         const auto* group = currentGroup (groups, current.checkId);
-        return choose (stepIn (group != nullptr ? idsOf (group->songs) : juce::StringArray(), current.checkId, direction), onSelectCheck);
+        const auto step = stepIn (group != nullptr ? idsOf (group->songs) : juce::StringArray(), current.checkId, direction);
+        if (step.id.isNotEmpty() && onSelectCheck) checkChangeNotice.clear();
+        return choose (step, onSelectCheck);
     }
     // V：曲ごとに、Kirin OS の順。次の曲はその曲の最初の Version から。
     const auto rows = sourceOrder (current.versions);
@@ -114,7 +138,7 @@ juce::String Component::stepSong (int direction)
 
 juce::String Component::stepVersion (int direction)
 {
-    if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere;
+    if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere (current);
     if (current.comparisonSlot != 1) return "Available in V";
     const auto rows = sourceOrder (current.versions);
     const auto work = workOf (rows, current.versionId);
@@ -126,7 +150,7 @@ juce::String Component::stepVersion (int direction)
 
 juce::String Component::stepTab (int direction)
 {
-    if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere;
+    if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere (current);
     juce::StringArray ids;
     juce::String selected;
     if (current.comparisonSlot == 1)
@@ -148,7 +172,7 @@ juce::String Component::stepTab (int direction)
 
 juce::String Component::stepCue (int direction)
 {
-    if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere;
+    if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere (current);
     if (current.comparisonSlot != 2) return "Available in C";
     if (current.candidatePreparationPending) return "Preparing the song; try again in a moment";
     return choose (stepIn (idsOf (current.cues), current.cueId, direction), onSelectCue);
@@ -156,8 +180,13 @@ juce::String Component::stepCue (int direction)
 
 juce::String Component::stepSet (int direction)
 {
-    if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere;
-    if (current.comparisonSlot != 3) { checkChangeNotice.clear(); checkChangeTarget.clear(); return choose (stepIn (idsOf (current.presets), current.presetId, direction), onSelectPreset); }
+    if (isBlindSession (current.blindPhase) || ! current.separateComparisons) return notHere (current);
+    if (current.comparisonSlot != 3)
+    {
+        const auto step = stepIn (idsOf (current.presets), current.presetId, direction);
+        if (step.id.isNotEmpty() && onSelectPreset) checkChangeNotice.clear();
+        return choose (step, onSelectPreset);
+    }
     return choose (stepIn (idsOf (current.songSets), current.songSetId, direction), onSelectSongSet);
 }
 }

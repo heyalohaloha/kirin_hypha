@@ -13,7 +13,19 @@ use kirin_measure::channel_layout::MAX_ABI_CHANNELS;
 
 use crate::{KIRIN_MONO_SUM_BAND_COUNT, KIRIN_STEREO_FIELD_BINS};
 
-/// Record/Keepから独立した常設メーター。current/session値は同じ`observed_frames`境界、値なしはNaN。
+pub const KIRIN_METER_RUN_EXTRAS: usize = kirin_measure::meter_session::METER_RUN_EXTRA_CAPACITY;
+
+/// RUN の 1 行へ足す、点の合計に入らない分。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KirinMeterRunExtra {
+    pub run_id: u64,
+    /// 停止の前の端の True Peak（dBTP）。値なしは NaN。
+    pub true_peak_dbtp: f64,
+    pub clip_events: [u32; MAX_ABI_CHANNELS],
+}
+
+/// Recordから独立した常設メーター。current/session値は同じ`observed_frames`境界、値なしはNaN。
 #[repr(C)]
 pub struct KirinMeterSession {
     pub generation: u64,
@@ -21,6 +33,7 @@ pub struct KirinMeterSession {
     pub observed_frames: u64,
     pub sample_rate: u32,
     pub state: u8,
+    /// [0]: 現在の再生区間に完成した観測がある（1）。停止・再開で0に戻る。[1..]は0。
     pub reserved: [u8; 3],
     pub lufs_m: f64,
     pub lufs_s: f64,
@@ -72,7 +85,11 @@ pub struct KirinMeterSession {
     pub layout_reserved: [u8; 7],
     /// 測定区間。engine が別の layout / sample rate で作られるたびに進む識別子であり、時刻ではない。
     pub measurement_epoch: u64,
-    /// 曲の PSR：reset からの最大の 400 ms sample peak − 最大の S。曲全体で 1 つ、一番大きい所で読む。
+    /// 曲の PSR：reset からの最も大きい S の同じ3秒窓の最大True Peak − S。曲全体で 1 つ、一番大きい所で読む。
     /// 値なしは NaN。末尾への追加（ABI 8）。
     pub song_psr: f64,
+    /// 停止の前の端で、まだ観測していない頭打ちの回数（ABI 9）。表示で `clip_events` に足す。
+    pub tail_clip_events: [u64; MAX_ABI_CHANNELS],
+    /// RUN の行に足す分（古い順。`run_id` が 0 は空き）。`clip_events` と履歴の点は変えない。
+    pub run_extras: [KirinMeterRunExtra; KIRIN_METER_RUN_EXTRAS],
 }

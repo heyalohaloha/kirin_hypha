@@ -1,5 +1,5 @@
 #pragma once
-#include "../../src/live_compare/LiveCompareCorrespondence.h"
+#include "../../src/live_compare/LiveCompareSession.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -82,6 +82,7 @@ public:
           delayLine (static_cast<std::size_t> (delay + maximumBlock + 1) * 2, 0.0f)
     {
         ring->initialise (key, rate);
+        ring->header.demand.store (1);
         // Start the comparison in an already-running loop. Populate the physical delay with
         // the earlier emitted audio, but do not pre-populate the product PRE ring or its K.
         emitted = 2 * length + length / 3;
@@ -155,7 +156,7 @@ public:
             }
         const float* in[] { input[0].data(), input[1].data() };
         float* out[] { actual[0].data(), actual[1].data() };
-        publisher.publish (*ring, o.pre, in, 2);
+        feeder.feed (*ring, o.pre, in, 2);
         const auto d = consumer.process (*ring, key, rate, o.post, out, 2);
         ++result.blocks;
         result.totalFrames += static_cast<unsigned> (frames);
@@ -227,7 +228,7 @@ private:
     bool repeatProject, looping;
     bool enabledDuringRun = false;
     std::unique_ptr<Ring> ring;
-    Publisher publisher;
+    PreFeeder feeder; // as the product: PRE reports its place beside its sound
     Consumer consumer;
     std::vector<float> delayLine;
     std::array<std::array<float, maximumBlock>, 2> input {}, expected {}, actual {};

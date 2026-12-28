@@ -326,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn timing_categories_keep_kick_hat_and_other_separate() {
+    fn timing_categories_record_kick_hat_and_other_separate() {
         let mut errors = CategoryErrors::default();
         push_category(&mut errors, 0.001, &label(&[36]));
         push_category(&mut errors, 0.002, &label(&[42, 46]));

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 export const SHORT_SLEEP_LIMIT_MS = 50;
 
-const CPP = /sleep_for\s*\(\s*std::chrono::(milliseconds|microseconds|nanoseconds)\s*\(\s*(\d+)\s*\)\s*\)/g;
+const CPP = /sleep_for\s*\(\s*(?:std::)?(?:chrono::)?(milliseconds|microseconds|nanoseconds)\s*\(\s*(\d+)\s*\)\s*\)/g;
 const CPP_LITERAL = /sleep_for\s*\(\s*(\d+)\s*(ms|us|ns)\s*\)/g;
 const JUCE = /(?:juce::)?Thread::sleep\s*\(\s*(\d+)\s*\)/g;
 const RUST = /sleep\s*\(\s*(?:std::time::)?Duration::from_(millis|micros|nanos)\s*\(\s*(\d+)\s*\)\s*\)/g;

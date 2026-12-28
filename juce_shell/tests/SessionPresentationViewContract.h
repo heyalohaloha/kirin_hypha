@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaObservatoryView.h"
 namespace hypha::tests
 {
@@ -6,7 +7,8 @@ template<class Require> void verifySessionPresentationViewContract (Require requ
 {
     int count = 0;
     const auto check = [&](bool ok, const char* message) { ++count; require (ok, message); };
-    observatory::View view (observatory::Role::post);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+    auto& view = *viewHeap;
     view.setSize (600, 400);
     view.setDomain(observatory::Domain::level);
     view.setTarget(observatory::ObservationTarget::absolute);

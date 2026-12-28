@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createPlan, executePlan, parseArgs, sourceSnapshot, PROJECT_ROOT } from './build_hypha.mjs';
-import { expectedArtifacts, inspectPe, rejectSignedArtifacts, verifyArtifacts } from './hypha_build_artifacts.mjs';
+import { assertNoJuceExports, expectedArtifacts, inspectPe, rejectSignedArtifacts, verifyArtifacts } from './hypha_build_artifacts.mjs';
 import { universalFixture } from './updates/update_binary_fixture.mjs';
 
 function fixture(t) {
@@ -40,6 +40,7 @@ function populate(plan, platform = plan.platform) {
 function inspectionRunner(tool, args) {
   if (tool === 'plutil') return JSON.stringify({ KirinHyphaUpdateKeySha256: '', AudioComponents: [{ resourceUsage: { 'temporary-exception.files.all.read-write': true } }] });
   if (tool === 'lipo') return 'x86_64 arm64';
+  if (tool === 'nm') return '00000000000078ac T _JuceAUFactory\n';
   if (tool === 'powershell.exe') return '{"File":"1.2.3","Product":"1.2.3"}';
   if (tool === '/usr/libexec/PlistBuddy') {
     if (args[1].includes('CFBundleShortVersionString')) return '1.2.3';
@@ -52,6 +53,44 @@ function inspectionRunner(tool, args) {
 
 const snapshot = () => ({ commit: 'a'.repeat(40), bNumber: 'B-1', state: 'clean source', fingerprint: 'b'.repeat(64) });
 
+test('nm accepts plug-in entry points and rejects JUCE exports beyond just RTTI', () => {
+  const clean = '00000000000078ac T _JuceAUFactory\n00000000000078fc T _GetPluginFactory\n';
+  assert.doesNotThrow(() => assertNoJuceExports('PRE AU', 'arm64', clean));
+  for (const name of ['__ZTIN4juce18URLConnectionStateE', '__ZTSN4juce18URLConnectionStateE',
+    '__ZN4juce6StringD1Ev']) {
+    assert.throws(() => assertNoJuceExports('POST VST3', 'x86_64', clean + '0000000000e41458 S ' + name),
+      new RegExp('POST VST3 .*x86_64.*' + name));
+  }
+});
+
+test('macOS inspects both slices of every role and format and rejects a single leaking slice on recheck', t => {
+  const f = fixture(t);
+  const p = createPlan(f.options, { root: f.root, host: 'darwin' });
+  populate(p);
+  const calls = [];
+  const run = (tool, args, options) => {
+    if (tool === 'nm') {
+      assert.deepEqual(options, { capture: true });
+      calls.push(args);
+    }
+    return inspectionRunner(tool, args);
+  };
+  const artifacts = verifyArtifacts(p, run);
+  assert.equal(artifacts.length, 6);
+  assert.deepEqual(calls, artifacts.flatMap(a =>
+    ['arm64', 'x86_64'].map(arch => ['-arch', arch, '-gU', a.executable])));
+  executePlan(p, f.options, { run: () => {}, snapshot, verify: () => artifacts, log: () => {} });
+  const target = artifacts.find(a => a.role === 'POST' && a.format === 'AAX');
+  const leak = (tool, args) => tool === 'nm' && args[1] === 'x86_64' && args[3] === target.executable
+    ? '0000000000e414d0 S __ZTIN4juce18URLConnectionState13DelegateClassE\n' : inspectionRunner(tool, args);
+  assert.throws(() => executePlan(p, { ...f.options, verifyOnly: true }, { run: leak, snapshot }),
+    /POST AAX .*x86_64.*DelegateClass/);
+  assert.throws(() => verifyArtifacts(p, (tool, args) => {
+    if (tool === 'nm') throw new Error('nm failed');
+    return inspectionRunner(tool, args);
+  }), /nm failed/);
+});
+
 test('macOS plans two FFI architectures and all six targets in one incremental native graph', (t) => {
   const f = fixture(t); const p = createPlan(f.options, { root: f.root, host: 'darwin' });
   assert.equal(p.commands.filter(c => c.tool === 'cargo').length, 2);
@@ -59,6 +98,7 @@ test('macOS plans two FFI architectures and all six targets in one incremental n
   const build = p.commands.at(-1).args;
   assert.equal(build.filter(a => /^KirinHypha(?:PRE|POST)_/.test(a)).length, 6);
   assert.ok(p.commands.find(c => c.tool === 'cmake').args.includes('-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64'));
+  assert.ok(p.commands.find(c => c.tool === 'cmake').args.includes('-DKIRIN_HYPHA_APP_REF_TRIAL=ON'));
   assert.ok(!JSON.stringify(p).includes('--clean-first'));
   assert.ok(!JSON.stringify(p).includes('wraptool'));
   assert.equal(p.commands.find(c => c.tool === 'cmake').env.KIRIN_HYPHA_UPDATE_PUBLIC_KEY_INPUT, '');
@@ -69,6 +109,7 @@ test('Windows plans explicit MSVC x64, four targets, one FFI build, and no AU', 
   assert.equal(p.commands.filter(c => c.tool === 'cargo').length, 1);
   assert.ok(p.commands[0].args.includes('x86_64-pc-windows-msvc'));
   assert.ok(p.commands.find(c => c.tool === 'cmake').args.includes('Visual Studio 17 2022'));
+  assert.ok(!p.commands.find(c => c.tool === 'cmake').args.some(arg => arg.startsWith('-DKIRIN_HYPHA_APP_REF_TRIAL=')));
   assert.equal(p.commands.at(-1).args.filter(a => /^KirinHypha(?:PRE|POST)_/.test(a)).length, 4);
   assert.ok(!p.commands.at(-1).args.some(a => a.endsWith('_AU')));
 });

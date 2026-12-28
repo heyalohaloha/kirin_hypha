@@ -1,3 +1,5 @@
+#include "HyphaFaultTriggers.h"
+#include "HyphaFaultNotice.h"
 #include "HyphaLocalBlindComponent.h"
 #include "HyphaLocalBlindFailureText.h"
 #include "HyphaLocalBlindAdmissionText.h"
@@ -64,7 +66,7 @@ juce::String sourceName (int stimulus)
 
 juce::String namedGain (double db)
 {
-    return std::abs (db) < 0.05 ? juce::String() : " " + juce::String (db > 0.0 ? "+" : "") + juce::String (db, 1) + " dB";
+    return std::abs (db) < 0.05 ? juce::String() : " " + juce::String (db > 0.0 ? "+" : "") + hypha::display_number::fixed (db, 1) + " dB";
 }
 }
 
@@ -214,6 +216,15 @@ void Component::refreshPresentation()
         result = rangeText (current);
     if (canChooseContext() && preflightPair.isNotEmpty()) result = preflightPair;
     if (actionNotice.isNotEmpty()) result = actionNotice;
+    const auto captureFault = fault::fromNotice (detail) == fault::Id::capture
+        || fault::fromNotice (result) == fault::Id::capture;
+    if (captureFault && canChooseContext())
+    {
+        const auto words = fault::copy (fault::Id::capture);
+        status = words.first;
+        detail = words.next;
+        result = words.code;
+    }
     statusLabel.setText (status, juce::dontSendNotification);
     detailLabel.setText (detail, juce::dontSendNotification);
     resultLabel.setText (result, juce::dontSendNotification);
@@ -272,13 +283,13 @@ void Component::refreshPresentation()
     startButton.setVisible (phase == Phase::ready || named);
     // The named A/B entry's visibility depends on the width it has: resized() sets it.
     const bool repairPair = admission == local_blind::CaptureAdmission::pairRequired;
-    const bool repairKeep = admission == local_blind::CaptureAdmission::keepBusy;
-    repairButton.setVisible (canChooseContext() && (repairPair || repairKeep));
-    repairButton.setButtonText (repairPair ? "SELECT PRE" : "BACK TO KEEP");
+    const bool repairRecord = admission == local_blind::CaptureAdmission::recordBusy;
+    repairButton.setVisible (canChooseContext() && (repairPair || repairRecord));
+    repairButton.setButtonText (repairPair ? "SELECT PRE" : "BACK TO RECORD");
     captureButton.setVisible (canChooseContext() && ! repairButton.isVisible());
     captureButton.setEnabled ((phase == Phase::idle || current.canRecapture)
         && admission == local_blind::CaptureAdmission::ready);
-    captureButton.setButtonText (phase == Phase::failed ? "CAPTURE AGAIN" : "CAPTURE 4 S");
+    captureButton.setButtonText (phase == Phase::failed ? "CAPTURE AGAIN" : "CAPTURE 4 s");
     contextChoice.setVisible (canChooseContext());
     contextChoice.setAccessible (canChooseContext());
     // Choosing an answer reveals the result in the normal flow. Keep the explicit

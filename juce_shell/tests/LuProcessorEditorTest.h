@@ -97,7 +97,9 @@ inline void verifyLuProcessorEditor (const juce::File& sandbox)
     require (view != nullptr, "actual PRE view");
     const auto refresh = [&] { (preEditor.get()->*privateMember (LuEditorTick {}))(); };
     const auto wait = [&] (auto condition, const char* message) {
-        for (int n = 0; n < 80 && !condition(); ++n) { rig.advance (0.1); refresh(); }
+        // The library is read by real workers: a slow disk may need longer than the audio's own time.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds (30);
+        for (int n = 0; ! condition() && (n < 80 || std::chrono::steady_clock::now() < deadline); ++n) { rig.advance (0.1); refresh(); }
         if (!condition()) {
             const auto runtime = rig.post->referenceAuditionSnapshot();
             const auto f = view->lu().facts();
@@ -109,6 +111,14 @@ inline void verifyLuProcessorEditor (const juce::File& sandbox)
     };
     rig.advance (0.3); refresh();
     require (!view->lu().facts().readable, "no received library never offers LU in PRE");
+    { // The order that workers may arrive in cannot be forced below, so the removed song is also checked here.
+        ref::Snapshot runtime;
+        auto gone = std::make_shared<ref::Snapshot>();
+        gone->candidateId = "removed"; gone->rejectionCode = "reference_selection_unavailable";
+        runtime.checkSelection = gone; runtime.referenceSelection = gone; runtime.selectedSongId = "removed";
+        const auto facts = lu_needle::referenceFacts (runtime, true, lu_needle::Window::integrated);
+        require (facts.zero == lu_needle::Zero::noSong && facts.song.isEmpty(), "a removed song is no song, not an unmeasured one");
+    }
     // OneSongLibrary has summary-only data; LU's existing contract requires a
     // bound detailed measurement or Cue range. Supply a real accepted artifact.
     const auto withDetails = [&] (juce::var& entry) {
@@ -130,7 +140,9 @@ inline void verifyLuProcessorEditor (const juce::File& sandbox)
     OneSongLibrary a; a.displayName = "LU song A"; a.fileName = "lu-a.wav"; a.integratedLufs = -24.0;
     writeOneSongLibrary (root, a);
     auto aSets = juce::JSON::parse (root.getChildFile ("library/sets.json"));
-    auto aEntry = aSets["song_sets"][0]["songs"][0]; withDetails (aEntry);
+    auto aEntry = aSets["song_sets"][0]["songs"][0];
+    const auto unmeasuredA = aEntry.clone();
+    withDetails (aEntry);
     OneSongLibrary b; b.displayName = "LU song B"; b.fileName = "lu-b.wav"; b.integratedLufs = -12.0; b.frequencyHz = 700.0;
     writeOneSongLibrary (root, b, 2);
     auto sets = juce::JSON::parse (root.getChildFile ("library/sets.json"));
@@ -173,6 +185,11 @@ inline void verifyLuProcessorEditor (const juce::File& sandbox)
     wait ([&] { const auto& f = view->lu().facts(); return f.song == a.displayName && std::abs (f.zeroLufs + 24.0) < 0.01; }, "closed POST restore A publishes A zero");
     restore ("59595959-5959-4959-8959-595959595958");
     wait ([&] { const auto& f = view->lu().facts(); return f.song == b.displayName && std::abs (f.zeroLufs + 12.0) < 0.01; }, "closed POST restore B replaces A zero and name");
+   #if JUCE_MAC
+    const auto deferred = rig.post->referenceAuditionSnapshot();
+    require (deferred.referenceSelection && deferred.referenceSelection->initialSourceDeferred
+        && !deferred.referenceReady && !deferred.bSelected, "closed POST LU does not prepare or audition B media");
+   #endif
     // The product auto-selects the first available song. Supervisor clarified
     // that unselected means a received library with zero songs, not a new flag.
     auto manifest = juce::JSON::parse (root.getChildFile ("library/manifest.json"));
@@ -187,7 +204,43 @@ inline void verifyLuProcessorEditor (const juce::File& sandbox)
     require (writeJson (root.getChildFile ("library/sets.json"), emptySets)
         && writeJson (root.getChildFile ("library/manifest.json"), emptyManifest), "received empty library fixture");
     restore ({});
-    wait ([&] { const auto& f = view->lu().facts(); return f.readable && f.zero == lu_needle::Zero::noSong && f.song.isEmpty(); }, "deselect removes old zero and name");
+    const auto removed = [&] { const auto& f = view->lu().facts(); return f.readable && f.zero == lu_needle::Zero::noSong && f.song.isEmpty(); };
+    wait (removed, "deselect removes old zero and name");
+    const auto fullPreset = juce::JSON::parse (root.getChildFile ("library/presets/"
+        + manifest["presets"][0]["sha256"].toString() + ".json"));
+    const auto publish = [&] (const juce::var& preset, juce::var next, int revision) {
+        auto nextManifest = libraryManifest (root, preset, revision);
+        next.getDynamicObject()->setProperty ("revision", revision);
+        next.getDynamicObject()->setProperty ("manifest_revision", revision);
+        require (writeJson (root.getChildFile ("library/sets.json"), next)
+            && writeJson (root.getChildFile ("library/manifest.json"), nextManifest), "publish the next LU library");
+    };
+    const auto arrives = [&] (const juce::String& id) { // the published song has to be read before it can be chosen
+        wait ([&] {
+            for (const auto& set : rig.post->referenceAuditionSnapshot().songSets)
+                for (const auto& song : set.songs)
+                    if (song.id.endsWith ("/" + id)) return true;
+            return false;
+        }, "processor receives the republished song");
+    };
+    // Removed, then another song, then removed again.
+    publish (fullPreset, sets.clone(), 4);
+    arrives ("59595959-5959-4959-8959-595959595958");
+    restore ("59595959-5959-4959-8959-595959595958");
+    wait ([&] { const auto& f = view->lu().facts(); return f.song == b.displayName && std::abs (f.zeroLufs + 12.0) < 0.01; }, "another song after a removal");
+    publish (emptyPreset, emptySets.clone(), 5);
+    restore ({});
+    wait (removed, "the second removal leaves no old zero or name");
+    // A song Kirin OS has not measured, then removed.
+    auto plain = sets.clone();
+    plain["song_sets"][0].getDynamicObject()->setProperty ("songs", juce::Array<juce::var> { unmeasuredA });
+    publish (fullPreset, plain, 6);
+    arrives ("59595959-5959-4959-8959-595959595959");
+    restore ("59595959-5959-4959-8959-595959595959");
+    wait ([&] { const auto& f = view->lu().facts(); return f.song == a.displayName && f.zero == lu_needle::Zero::noValue; }, "an unmeasured song says so under its name");
+    publish (emptyPreset, emptySets.clone(), 7);
+    restore ({});
+    wait (removed, "removing an unmeasured song leaves no name");
     rig.pre->editorBeingDeleted (preEditor.get()); preEditor.reset();
     std::cout << "LU processor/editor unreadable/A/B/empty-library: PASS\n";
 }

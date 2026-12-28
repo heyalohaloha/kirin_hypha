@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 
 #include "../src/HyphaLiveCompareActionResult.h"
 #include "../src/HyphaLiveCompareRecoveryText.h"
@@ -18,14 +19,15 @@ namespace hypha::tests
 inline void verifyGreyedEntriesSayWhy()
 {
     const auto fail = [] (const char* what) { std::cerr << "Greyed entries: " << what << '\n'; std::abort(); };
-    observatory::View post (observatory::Role::post); post.setVisible (true);
+    const std::unique_ptr<observatory::View> postHeap (new observatory::View(observatory::Role::post));
+    auto& post = *postHeap; post.setVisible (true);
     post.setSize (900, 600);
     observatory::LiveCompareFooter state;
-    state.entrySupported = true; state.entryRefusal = "Finish Keep / Record first";
+    state.entrySupported = true; state.entryRefusal = "Finish Record first";
     post.setLiveCompareFooter (state);
     for (const char* id : { "observatory-live-compare", "observatory-candidate-compare" })
         if (auto* entry = post.findChildWithID (id); entry == nullptr || ! entry->isVisible() || entry->isEnabled()
-            || unavailable::reasonAt (entry) != "Finish Keep / Record first") fail ("greyed entry keeps its reason");
+            || unavailable::reasonAt (entry) != "Finish Record first") fail ("greyed entry keeps its reason");
     state.entryEnabled = true; state.entryRefusal = "";
     post.setLiveCompareFooter (state);
     if (auto* entry = post.findChildWithID ("observatory-live-compare"); ! entry->isEnabled() || unavailable::reasonAt (entry).isNotEmpty())
@@ -45,10 +47,10 @@ inline void verifyGreyedEntriesSayWhy()
     unavailable::set (child, true, "Play A for 3 s to make a target"); shown.clear(); clicks.mouseDown (press);
     if (shown.isNotEmpty()) fail ("a usable control says nothing");
     parent.removeMouseListener (&clicks);
-    juce::PopupMenu menu; unavailable::addItem (menu, 7, "BLIND", false, "Finish Keep / Record first");
+    juce::PopupMenu menu; unavailable::addItem (menu, 7, "BLIND", false, "Finish Record first");
     int items = 0; bool reasonLine = false;
     for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
-    { ++items; reasonLine = reasonLine || (it.getItem().text == "Finish Keep / Record first" && ! it.getItem().isEnabled); }
+    { ++items; reasonLine = reasonLine || (it.getItem().text == "Finish Record first" && ! it.getItem().isEnabled); }
     if (items != 2 || ! reasonLine) fail ("a greyed menu item has its reason line");
 }
 
@@ -57,7 +59,8 @@ inline void verifyGreyedEntriesSayWhy()
 inline void verifyComparisonHelpSaysBounce()
 {
     const auto fail = [] (const char* what) { std::cerr << "Realtime bounce help: " << what << '\n'; std::abort(); };
-    observatory::View post (observatory::Role::post); post.setVisible (true);
+    const std::unique_ptr<observatory::View> postHeap (new observatory::View(observatory::Role::post));
+    auto& post = *postHeap; post.setVisible (true);
     observatory::LiveCompareFooter state; state.entryEnabled = true;
     post.setLiveCompareFooter (state);
     post.setLocalBlindEntryEnabled (true);
@@ -71,17 +74,58 @@ inline void verifyComparisonHelpSaysBounce()
         if (! help.endsWith (juce::String ("\n") + live_compare_ui::realtimeBounceNotice)) fail ("the help says what a bounce records");
         if (help_line::forLine (help, false).contains ("bounce")) fail ("the help line keeps the first line");
         const auto japaneseNotice = japanese.fromLastOccurrenceOf ("\n", false, false);
-        if (japaneseNotice != juce::String::fromUTF8 (u8"リアルタイム書き出しは、ENDで音量が戻ってから")
+        if (japaneseNotice != juce::String::fromUTF8 (u8"リアルタイム書き出しは、比較を終了し音量の復帰後に")
             || ! japaneseNotice.contains (juce::String::fromUTF8 (u8"リアルタイム")) || japanese.contains ("Realtime")
             || japanese.contains (first)) fail ("both lines of the help have Japanese");
     }
 }
 
+// The line that says which side sounds never lies under a notice: the notice's row takes its height from the figure.
+inline void verifyNoticeLeavesTheNowLine()
+{
+    const auto fail = [] (const char* what, juce::Rectangle<int> now, juce::Rectangle<int> strip)
+    { std::cerr << "Now hearing and a notice: " << what << " now=" << now.toString() << " strip=" << strip.toString() << '\n'; std::abort(); };
+    const std::unique_ptr<observatory::View> postHeap (new observatory::View (observatory::Role::post));
+    auto& post = *postHeap; post.setVisible (true);
+    observatory::LiveCompareFooter rail;
+    rail.active = rail.matched = true;
+    rail.heard = observatory::HeardSide::pre;
+    int shownBoth = 0;
+    for (auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
+        const i18n::ScopedLanguage scoped (language);
+        for (auto preset : observatory::sizePresets)
+        {
+            post.setSize (preset.width, preset.height);
+            post.setLiveCompareFooter (rail);
+            for (const auto* notice : { "", live_compare_ui::autoReadinessNotice (live_compare_ui::AutoReadiness::timing) })
+            {
+                post.setFeedback (notice);
+                const auto now = post.liveNowBounds(), strip = post.statusStripBounds();
+                if (now.isEmpty()) continue;
+                if (! post.getLocalBounds().contains (now)) fail ("outside", now, strip);
+                if (notice[0] == 0) continue;
+                ++shownBoth;
+                if (now.intersects (strip) || now.intersects (post.footerNoticeBeside (0))) fail ("covered", now, strip);
+                if (! post.statusStripFolded() && now.getY() < post.bodyBounds().getBottom() && now.getBottom() > post.bodyBounds().getBottom())
+                    fail ("over the edge of the figure", now, post.bodyBounds());
+            }
+        }
+        post.setFeedback ({});
+    }
+    if (shownBoth == 0) fail ("never shown together", {}, {});
+}
+
 inline void verifyLiveCompareActionNotices()
 {
+    static_assert (live_compare_ui::sameListenMenu (3, 3, 4, 4));
+    static_assert (! live_compare_ui::sameListenMenu (3, 4, 4, 4));
+    static_assert (! live_compare_ui::sameListenMenu (3, 3, 4, 5));
     verifyGreyedEntriesSayWhy();
     verifyComparisonHelpSaysBounce();
-    observatory::View post (observatory::Role::post); post.setVisible (true);
+    verifyNoticeLeavesTheNowLine();
+    const std::unique_ptr<observatory::View> postHeap (new observatory::View(observatory::Role::post));
+    auto& post = *postHeap; post.setVisible (true);
     observatory::LiveCompareFooter rail;
     rail.active = rail.matched = true;
     rail.preGainTenthsDb = -125;

@@ -28,7 +28,10 @@ typedef struct {
 } KirinMeterSessionV2;
 enum { KIRIN_SESSION_SUMMARY_EMPTY=0, KIRIN_SESSION_SUMMARY_COMPLETE=1, KIRIN_SESSION_SUMMARY_PENDING_TAIL=2 };
 /* Frames per channel. Values refer to processed_frames; pending_frames have not reached EBU.
- * A paused pending tail makes Max TP a confirmed lower bound; it does not supply complete PLR. */
+ * Pending tail never proves PLR. Current readers can recognize reserved[0]==1 with
+ * reserved[1..4] IEEE f32 little-endian: the independently confirmed stopped MAX TP candidate.
+ * reserved[5]==1: the pending input cannot complete a new I or LRA gating step. Requires a
+ * fresh matching native stop independently, and does not imply a finite value or MAX TP. */
 uint8_t kirin_hypha_poll_meter_session_v2(const KirinHypha*, uint32_t version,
     uint32_t out_size, KirinMeterSessionV2*);
 #ifdef __cplusplus

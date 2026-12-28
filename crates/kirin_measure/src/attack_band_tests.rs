@@ -360,3 +360,59 @@ fn reports_the_cost_of_one_band_measurement() {
         }
     }
 }
+
+#[test]
+fn n1755_independent_ramp_truth_and_no_false_onset() {
+    // Mathematical 10–90% ramp = 0.8 * duration. The existing ATTACK measures
+    // a filtered one-period envelope; short ramps are resolution-limited.
+    // Preserve observed deltas rather than pretending raw ramp is the filtered truth.
+    let mut invalid = 0;
+    for rate in [44100, 48000, 88200, 96000, 176400, 192000] {
+        for attack_band in [band(3), band(5), band(7)] {
+            let carrier = attack_band.centre_hz();
+            for rise in [0.1, 1., 5., 10., 50.] {
+                let burst = Burst {
+                    carrier_hz: carrier,
+                    delay_ms: 0.,
+                    rise_ms: rise,
+                    tau_ms: 200.,
+                    amplitude: 0.25,
+                };
+                let result = measure(attack_band, rate, 1, None, |t| burst.sample(t)).unwrap();
+                let got = match result.sound {
+                    BandSound::Rises {
+                        arrival: BandArrival::At { attack_frames, .. },
+                        ..
+                    } => Some(ms(attack_frames, rate)),
+                    _ => None,
+                };
+                let want = 0.8 * rise;
+                let tol = 2. * 1000. / carrier + 1000. / f64::from(rate);
+                let ok = got.is_some_and(|v| (v - want).abs() <= tol);
+                invalid += usize::from(!ok);
+                println!(
+                    "ATTACK_RAMP\t{rate}\t{carrier}\t{rise}\t{want}\t{got:?}\t{tol}\t{}",
+                    if ok { "PASS" } else { "OUT" }
+                );
+            }
+            let steady = measure(attack_band, rate, 1, None, |t| {
+                0.1 * (std::f64::consts::TAU * carrier * t).sin()
+            })
+            .unwrap();
+            assert!(
+                matches!(
+                    steady.sound,
+                    BandSound::RingsOn
+                        | BandSound::Rises {
+                            arrival: BandArrival::Ringing,
+                            ..
+                        }
+                ),
+                "steady fabricated arrival"
+            );
+            let silent = measure(attack_band, rate, 1, None, |_| 0.).unwrap();
+            assert!(matches!(silent.sound, BandSound::Silent));
+        }
+    }
+    assert_eq!(invalid,0,"actual filtered envelope differs from independent raw ramp; preserve numerical rows for主管 review");
+}

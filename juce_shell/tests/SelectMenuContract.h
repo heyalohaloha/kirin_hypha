@@ -81,6 +81,40 @@ inline void writeReview (const juce::Image& image, const juce::String& name)
                  && juce::PNGImageFormat().writeImageToStream (image, stream), "select menu review written");
 }
 
+// B's chosen target arrives as the picker's "nothing selected" text. Its name must leave the caption
+// (SONG) alone and read like a chosen song, at the place a chosen song's name takes.
+inline void chosenTargetStandsBesideTheCaption()
+{
+    for (const auto language : { i18n::Language::english, i18n::Language::japanese })
+    {
+        const i18n::ScopedLanguage scoped (language);
+        reference_ui::ReferenceSelectorLookAndFeel look;
+        look.setPresentationContext (presentation::forEditor (900, 600));
+        const auto picker = [&look] (const juce::String& song, const juce::String& target) {
+            juce::ComboBox box;
+            box.setComponentID ("reference-song");
+            box.setLookAndFeel (&look);
+            box.getProperties().set (reference_ui::ReferenceSelectorLookAndFeel::captionProperty, "SONG");
+            box.getProperties().set (reference_ui::ReferenceSelectorLookAndFeel::chartValueProperty, true);
+            if (song.isNotEmpty()) { box.addItem (song, 1); box.setSelectedId (1, juce::dontSendNotification); }
+            box.setTextWhenNothingSelected (target);
+            box.setBounds (0, 0, 256, 25);
+            auto image = paint (2.0f, 256, 25, [&box] (juce::Graphics& g) { box.paintEntireComponent (g, true); });
+            box.setLookAndFeel (nullptr);
+            return image;
+        };
+        const auto empty = picker ({}, {}), target = picker ({}, "A 8.3 s"), song = picker ("A 8.3 s", {});
+        // The caption's own room, in this language: the name starts right after it.
+        juce::ComboBox captioned;
+        captioned.getProperties().set (reference_ui::ReferenceSelectorLookAndFeel::captionProperty, "SONG");
+        const juce::Rectangle<int> caption (0, 0, 2 * look.captionSpan (captioned), 50);
+        require (differentPixels (empty.getClippedImage (caption), target.getClippedImage (caption)) == 0,
+                 "a chosen target's name leaves the caption alone");
+        require (differentPixels (empty, target) > 0, "a chosen target's name is drawn");
+        require (differentPixels (song, target) == 0, "a chosen target reads like a chosen song");
+    }
+}
+
 inline void verify()
 {
     juce::Component meter, normal;
@@ -94,6 +128,7 @@ inline void verify()
                  && meterOptions.getMaximumNumColumns() == 1,
                  "meter uses normal MENU dimensions without losing its own anchor");
     }
+    chosenTargetStandsBesideTheCaption();
     const i18n::ScopedLanguage language (i18n::Language::english);
     TextLookAndFeel common;
     reference_ui::ReferenceSelectorLookAndFeel reference;

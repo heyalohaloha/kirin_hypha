@@ -5,6 +5,31 @@
 
 namespace hypha::tests
 {
+template<class Require> void verifyCandidateTailPairWithDiagnostics (Require require)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto runStarted = Clock::now();
+    const auto elapsedMs = [] (Clock::time_point since)
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds> (Clock::now() - since).count();
+    };
+    const auto run = [&] (const char* label, auto&& step)
+    {
+        const auto started = Clock::now();
+        std::cerr << "Candidate tail pair begin: " << label << " total_ms=" << elapsedMs (runStarted) << '\n';
+        step();
+        std::cerr << "Candidate tail pair end: " << label << " case_ms=" << elapsedMs (started)
+                  << " total_ms=" << elapsedMs (runStarted) << '\n';
+    };
+    run ("busy start", [&] { verifyCandidateTailAfterBusyStart (require); });
+    run ("withdrawal receipt, Reaper clock", [&] { verifyCandidateTailWithdrawalReceipt (require, false); });
+    run ("withdrawal receipt, AAX clock", [&] { verifyCandidateTailWithdrawalReceipt (require, true); });
+    run ("expired source, still present", [&] { verifyCandidateExpiredSourceTail (require, false); });
+    run ("expired source, removed", [&] { verifyCandidateExpiredSourceTail (require, true); });
+    run ("pair changed", [&] { verifyTailSurvivesPairChange (require); });
+    run ("POST only return", [&] { verifyCandidatePostOnlyReturn (require); });
+}
+
 template<class Require> void verifyCandidateProduct (Require require, const juce::File& storage)
 {
     using namespace live_compare;
@@ -22,37 +47,42 @@ template<class Require> void verifyCandidateProduct (Require require, const juce
         auto& post = host.post();
         require (post.startCandidateCompare (host.pre2().instanceId(), false) == StartResult::notReady,
                  "placement confirmation precedes replacement");
-        host.requireKeep (post, "ordinary Keep starts through its product API");
-        require (post.startCandidateCompare (host.pre2().instanceId(), true) == StartResult::comparisonBusy,
-                 "A/B cannot start over a real Keep transaction");
-        for (int tick = 0; tick < 24 && !post.isRecording(); ++tick)
-        {
-            host.render (1, false, false);
-            for (auto& p : host.instances) awaitAnalysisExchange (*p, true);
-        }
-        require (post.isRecording(), "the ordinary Keep reaches actual Record through its workers");
-        require (post.startCandidateCompare (host.pre2().instanceId(), true) == StartResult::comparisonBusy
-            && post.isRecording(), "A/B refuses active Record without ending or replacing it");
         const auto generationDeadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
-        while (post.keepPhase() == KIRIN_KEEP_PHASE_PREPARING && std::chrono::steady_clock::now() < generationDeadline)
+        bool started = false;
+        while (! LiveTimingFixtureAccess::recordReady (post)
+               && std::chrono::steady_clock::now() < generationDeadline)
         {
+            if (! started) started = LiveTimingFixtureAccess::startRecord (post);
             host.render (1, false, false);
             for (auto& p : host.instances) awaitAnalysisExchange (*p, true);
         }
-        require (post.keepPhase() == KIRIN_KEEP_PHASE_ARMED, "the Keep generation is committed before Stop");
+        require (started && LiveTimingFixtureAccess::recordReady (post), "paired Record reaches both writers");
+        require (post.startCandidateCompare (host.pre2().instanceId(), true) == StartResult::comparisonBusy
+                     && post.isRecording(), "A/B refuses active Record without ending or replacing it");
         post.stopPair();
         host.render (20, false, false);
         for (auto& p : host.instances) awaitAnalysisExchange (*p, true);
-        require (!post.isRecording() && post.keepPhase() == KIRIN_KEEP_PHASE_IDLE,
-                 "Record stops before the next comparison starts");
+        require (! post.isRecording(), "Record stops before the next comparison starts");
+        const auto releaseDeadline = std::chrono::steady_clock::now() + std::chrono::seconds (10);
         bool released = false;
         while (!(released = LiveTimingFixtureAccess::candidateTailLeaseAvailable (post))
-               && std::chrono::steady_clock::now() < generationDeadline)
+               && std::chrono::steady_clock::now() < releaseDeadline)
         {
             host.render (1, false, false);
             for (auto& p : host.instances) awaitAnalysisExchange (*p, true);
         }
-        require (released, "the completed Keep releases its tail lease before the next comparison");
+        require (released, "capture exclusion is free before comparison");
+        if (block == 512)
+        {
+            juce::MemoryBlock beforeCancel, afterCancel;
+            enterCandidateThroughEditor (post, require, {}, &beforeCancel, false, true);
+            host.render (2, false, false);
+            post.getStateInformation (afterCancel);
+            require (!post.candidateCompareActive() && !post.candidateMeasurementIsolated()
+                        && post.pairedPreInstanceId() == host.pre1().instanceId()
+                        && afterCancel == beforeCancel,
+                     "an abandoned PRE2 placement leaves the normal audio path and saved pair unchanged");
+        }
         juce::MemoryBlock beforeStart;
         if (channels == 1)
         {
@@ -78,7 +108,7 @@ template<class Require> void verifyCandidateProduct (Require require, const juce
         const auto xml = juce::AudioProcessor::getXmlFromBinary (saved.getData(), static_cast<int> (saved.getSize()));
         require (xml && xml->getStringAttribute ("paired_pre_instance_id") == host.pre1().instanceId()
             && saved == beforeStart, "saved state is identical before and during A/B, including the ordinary pair");
-        require (! post.keepPair() && ! post.keepAll(), "Record / Keep cannot capture comparison input");
+        require (post.outputDecision (output_owner::Activity::record).refused(), "Record cannot capture comparison audio");
         require (post.requestLocalBlindProductCapture (meter_context::MeterContext::twoMix)
             != local_blind::CaptureAdmission::ready, "capture cannot consume comparison input");
         host.wholeOutput = true;
@@ -149,9 +179,8 @@ template<class Require> void verifyCandidateProduct (Require require, const juce
         for (auto& clock : host.clocks) { clock.offset = 0; clock.loopLength = 24000; }
         const auto beforeLoops = host.replacementBlocks;
         host.render (250, true, false);
-        if (host.aax) require (host.replacementBlocks > beforeLoops + 100, "loop PCM resumes actual PRE2 replacement");
-        else require (post.liveCompareStatus().verdict != Verdict::accepted,
-                      "a generic host without a loop certificate never guesses an ambiguous lap");
+        // Every block is compared with the one non-repeating source sample it must be: another lap cannot pass.
+        require (host.replacementBlocks > beforeLoops + 100, "loop PCM resumes actual PRE2 replacement");
         require (post.liveBlindStatus().trial.epoch == epoch, "loop retains anonymous assignment");
         for (auto& clock : host.clocks) clock.loopLength = 0;
         host.render (100, true, false);

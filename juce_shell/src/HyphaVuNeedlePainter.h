@@ -50,7 +50,9 @@ inline void paint (juce::Graphics& g, juce::Rectangle<float> face, int channel, 
 {
     const auto dial = dialGeometry (face, channel);
     const auto end = dial.pivot + (dialPoint (dial, normalized) - dial.pivot) * 1.11f;
-    paintStroke (g, { dial.pivot, end }, face.getWidth(), COL_FLORA_BR);
+    const auto colour = channel == 0 ? COL_FLORA_BR : COL_NORMAL;
+    paintStroke (g, { dial.pivot, end }, face.getWidth(), colour);
+    if (channel == 1) { g.setColour (COL_MUTED); g.drawLine ({ dial.pivot, end }, 0.65f); }
 }
 
 inline juce::Rectangle<float> faceBounds (juce::Rectangle<int> requested)
@@ -90,11 +92,11 @@ inline juce::RectangleList<int> dirtyRegions (juce::Rectangle<int> bounds, int c
     return result;
 }
 
-inline void paintPair (juce::Graphics& g, juce::Rectangle<int> bounds, float left, float right)
+inline void paintPair (juce::Graphics& g, juce::Rectangle<int> bounds, float left, float right, bool showLeft = true, bool showRight = true)
 {
     const auto face = faceBounds (bounds);
-    paint (g, face, 0, left);
-    paint (g, face, 1, right);
+    if (showLeft) paint (g, face, 0, left);
+    if (showRight) paint (g, face, 1, right);
 }
 
 }

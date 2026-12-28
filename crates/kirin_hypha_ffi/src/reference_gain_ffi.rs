@@ -69,6 +69,42 @@ pub unsafe extern "C" fn kirin_hypha_analyze_reference_gain(
     .unwrap_or(false)
 }
 
+/// 曲の終わりで終わる区切りの True Peak（後ろの無音を足して数える、worker thread専用）。
+///
+/// # Safety
+/// `samples`は`num_frames * num_channels`個の有効なf32、`out_millidbtp`は書込可能であること。
+#[no_mangle]
+pub unsafe extern "C" fn kirin_hypha_file_end_true_peak(
+    samples: *const f32,
+    num_frames: usize,
+    sample_rate: u32,
+    num_channels: u32,
+    out_millidbtp: *mut i64,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if samples.is_null()
+            || out_millidbtp.is_null()
+            || num_frames == 0
+            || num_frames > 2_097_152
+            || !matches!(num_channels, 1 | 2)
+        {
+            return false;
+        }
+        let count = num_frames * num_channels as usize;
+        let samples = unsafe { std::slice::from_raw_parts(samples, count) };
+        let Some(value) = kirin_measure::reference_gain::file_end_true_peak(
+            samples,
+            sample_rate,
+            num_channels as usize,
+        ) else {
+            return false;
+        };
+        unsafe { *out_millidbtp = value };
+        true
+    }))
+    .unwrap_or(false)
+}
+
 /// Exact four-second TRACK/STEM PCMの短音・疎音用固定gain facts（worker thread専用）。
 ///
 /// # Safety

@@ -24,13 +24,29 @@ inline double balanceReferenceLevel (const State& state)
     const auto middle = levels.size() / 2;
     return levels.size() % 2 ? levels[middle] : levels[middle - 1] * 0.5 + levels[middle] * 0.5;
 }
-inline double balanceSongGainDb (const State& state, const SongFact& fact, bool selected)
+inline bool isAudibleBalanceSong (const State& state, const juce::String& songId)
 {
+    return state.bSelected && state.audibleHeard && state.audibleComparisonSlot == 3
+        && songId.isNotEmpty() && songId == state.audibleSongId;
+}
+inline double balanceSongGainDb (const State& state, const SongFact& fact, const juce::String& songId, bool selected)
+{
+    // Without A, draw comparable material on the reference set's own level.
     if (!std::isfinite (state.aWindowLoudness))
         return balanceReferenceLevel (state) - (fact.lufsI + fact.loudnessOffsetLu);
-    if (selected && state.bSelected && state.audibleComparisonSlot == 3 && std::isfinite (state.appliedGainDb))
+    // While B is switching, the selected title is not necessarily the audio at output.
+    if (isAudibleBalanceSong (state, songId))
         return state.appliedGainDb;
     return songPreviewGainDb (state, fact, selected);
+}
+inline double balanceRangeSongGainDb (const State& state, const SongFact& fact, const juce::String& songId, bool selected)
+{
+    const auto gain = balanceSongGainDb (state, fact, songId, selected);
+    // The band describes the set, not the gain of the currently audible line.
+    if (!std::isfinite (gain) && std::isfinite (state.aWindowLoudness)
+        && isAudibleBalanceSong (state, songId) && !std::isfinite (state.appliedGainDb))
+        return songPreviewGainDb (state, fact, selected);
+    return gain;
 }
 inline double balanceTargetGainDb (const State& state, double integrated, double matchedGain)
 {

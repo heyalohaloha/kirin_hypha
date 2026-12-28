@@ -44,6 +44,10 @@ public:
                 clear();
         }
 
+        // The landscape spans six seconds of time, not just 180 arrivals.
+        // Sparse observations must not keep an off-screen band's old peak.
+        trimExpired (view.presentation_end_samples,
+                     static_cast<int64_t> (view.sample_rate * historySeconds));
         ++contentRevision;
         const bool replacing = count == historyCapacity;
         const size_t destination = count < historyCapacity
@@ -97,6 +101,23 @@ public:
 
 private:
     uint64_t contentRevision = 0;
+    void trimExpired (int64_t newest, int64_t horizon) noexcept
+    {
+        if (count == 0u || newest - at (0u).endpoint <= horizon) return;
+        std::array<bool, KIRIN_SPECTRUM_BAND_COUNT> refresh {};
+        do
+        {
+            const auto& expired = frames[start].postDbfs;
+            for (size_t band = 0u; band < peak.size(); ++band)
+                refresh[band] = refresh[band] || expired[band] >= peak[band];
+            start = (start + 1u) % historyCapacity;
+            --count;
+        }
+        while (count > 0u && newest - at (0u).endpoint > horizon);
+        for (size_t band = 0u; band < peak.size(); ++band)
+            if (refresh[band]) recomputePeakBand (band);
+    }
+
     void recomputePeakBand (size_t band) noexcept
     {
         peak[band] = -std::numeric_limits<float>::infinity();

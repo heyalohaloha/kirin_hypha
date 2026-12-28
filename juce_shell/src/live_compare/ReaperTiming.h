@@ -67,8 +67,9 @@ public:
     {
         if (!reaperProcessing (block)) { havePrevious = false; cycles.reset(); return false; }
         const auto cycle = cycles.observe (block, rate);
+        std::int64_t projectEnd = 0, clockEnd = 0;
         const bool linear = havePrevious && !previous.loop.active && !block.loop.active
-            && block.project == previous.project + previous.frames;
+            && checkedClockAdd (previous.project, previous.frames, projectEnd) && block.project == projectEnd;
         const bool wrap = havePrevious && cycle.known && !cycle.changed
             && loopPositionMatches (previous.loop, previous.project, previous.frames,
                                     block.loop, block.project, rate)
@@ -77,7 +78,8 @@ public:
                 < static_cast<double> (cycle.samples) * 1.0e9;
         const bool continuous = havePrevious && previous.playing && block.playing
             && previous.clockValid && block.clockValid && previous.projectValid && block.projectValid
-            && block.clock == previous.clock + previous.frames && (linear || wrap);
+            && checkedClockAdd (previous.clock, previous.frames, clockEnd)
+            && block.clock == clockEnd && (linear || wrap);
         previous = block; havePrevious = true;
         return wallGap && !continuous;
     }
@@ -105,18 +107,20 @@ public:
             else if (pre.generation != generation) loss = pre.cause;
             else
             {
-                const auto delta = pre.block.clock - preClock;
+                std::int64_t delta = 0, projectDelta = 0, postEnd = 0;
+                const bool validDelta = checkedClockSubtract (pre.block.clock, preClock, delta);
                 const auto publications = pre.sequence >= sequence ? (pre.sequence - sequence) / 2 : 0;
-                const bool same = pre.sequence == sequence && delta == 0;
-                const bool advanced = pre.sequence > sequence && publications > 0
-                    && delta >= static_cast<std::int64_t> (publications)
-                    && delta <= static_cast<std::int64_t> (publications) * ReaperTimingLimits::scheduling;
+                const bool same = validDelta && pre.sequence == sequence && delta == 0;
+                // Compare the minimum publication count without overflowing count * scheduling.
+                const bool advanced = validDelta && delta > 0 && publications > 0
+                    && publications <= static_cast<std::uint64_t> (delta)
+                    && static_cast<std::uint64_t> ((delta - 1) / ReaperTimingLimits::scheduling) < publications;
                 if (!same && !advanced) loss = TimelineBreak::callbackGap;
                 if (loss == TimelineBreak::none && (post.wallGap || pre.block.wallGap)
-                    && (!advanced || post.clock != postClock + postFrames))
+                    && (!advanced || !checkedClockAdd (postClock, postFrames, postEnd) || post.clock != postEnd))
                     loss = TimelineBreak::callbackGap;
                 if (loss == TimelineBreak::none && !post.loop.active && !pre.anchor.loopKnown
-                    && pre.block.project - preProject != delta)
+                    && (!checkedClockSubtract (pre.block.project, preProject, projectDelta) || projectDelta != delta))
                     loss = TimelineBreak::projectMoved;
             }
         }

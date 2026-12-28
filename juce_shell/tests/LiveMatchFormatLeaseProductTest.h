@@ -74,13 +74,14 @@ inline void verify (KirinHyphaProcessorBase& post, const live_compare::MatchResu
     const auto recentPlan = planMatch (recent, 0.0), wholePlan = planMatch (whole, 0.0);
     const auto choice = [] (const MatchPlan& plan) { return plan.needsApproval ? MatchChoice::lowerPost : MatchChoice::basis; };
     bool visited = false, hadOldRing = false, hadOpenListen = false;
-    bool recentMeasured = true, wholeMeasured = true;
+    bool recentMeasured = true, wholeMeasured = true, referenceAnswered = false;
     MatchApplication appliedRecent, appliedWhole;
     const auto preId = post.liveComparePreInstance();
-    const auto* initial = LiveTimingFixtureAccess::publishedRing (post);
+    auto initial = LiveTimingFixtureAccess::publishedRing (post);
     SharedRingMapping observer;
     require (initial != nullptr && observer.open (initial->key(), initial->rate(), false),
              "test observes PRE demand through an independent non-demand mapping");
+    initial.reset();
     atPreparedFormatBoundary = [&] {
         visited = true;
         hadOldRing = LiveTimingFixtureAccess::timingRingPublished (post);
@@ -94,6 +95,10 @@ inline void verify (KirinHyphaProcessorBase& post, const live_compare::MatchResu
             appliedWhole = post.applyLiveCompareMatch (wholePlan, choice (wholePlan));
         });
         menu.join();
+        // The same for a Reference worker: it asks these while it holds the lock that this very prepare is about to
+        // take on its way to A. An answer that waited for handleLock here would stop both for good.
+        std::thread reference ([&] { referenceAnswered = LiveTimingFixtureAccess::answersReference (post); });
+        reference.join();
     };
     afterAlignFormatChangeForTest = [] { atPreparedFormatBoundary(); };
     post.prepareToPlay (44100, blockSize); // Actual processor retirement and rebuild (not directly seeded).
@@ -101,6 +106,7 @@ inline void verify (KirinHyphaProcessorBase& post, const live_compare::MatchResu
     atPreparedFormatBoundary = {};
     require (visited && hadOldRing && hadOpenListen,
              "MATCH runs inside incompatible prepare before old ring retirement");
+    require (referenceAnswered, "the Reference's gate and its Record question never wait for the format writer");
     require (! recentMeasured && ! wholeMeasured
              && appliedRecent.failure == MatchFailure::stale && appliedWhole.failure == MatchFailure::stale,
              "no LAST 4 s or ALL PLAYED measure/apply escapes an in-flight incompatible prepare");

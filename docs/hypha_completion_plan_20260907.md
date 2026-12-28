@@ -115,7 +115,7 @@ HTMLの比較プレーヤーは音質の補助判定に使い、プラグイン�
 
 | 実装単位 | 接続するもの | 完了条件 |
 | --- | --- | --- |
-| 参加範囲と排他 | AnalysisLease、単一試聴所有者、Reference、Keep / All Keep、下流Record | 同じDAWの検証済み参加範囲で開始が競合しない。Recordは準備からfinalizeまで保護される |
+| 参加範囲と排他 | AnalysisLease、単一試聴所有者、Reference、下流Record | 同じDAWの検証済み参加範囲で開始が競合しない。Recordは準備からfinalizeまで保護される |
 | 同一区間取得 | PRE/POST共通の取得世代、開始barrier、4秒の不変コピー | 既知遅延で残差0 sample。seek、loop、PDC変更、片側欠落、世代違いを受け入れない |
 | 固定Gain Match | 現行policyの検証と、短音や疎なTRACKの別policy | mono/stereo、2MIX、TRACK/STEMで明記した入力条件を満たす。連続3秒条件を同名のまま緩めない |
 | 試聴出力 | 明示開始、同区間の1 / 2切替、出力確認、回答、Reveal | 出力していない側へ回答できない。クリック、応答時間、音量が割当の手掛かりにならないか検査する |
@@ -192,7 +192,7 @@ macOSのDRUM性能不合格は、測定中の外部負荷も記録して再現�
 | --- | --- |
 | 共通、PRE、POST | ABS / POST / Δの意味と切替結果、FIELD HOLDの重なり、文字欠けと小ささ、2MIX横の項目、全サイズ、100 / 125 / 150 / 200%表示 |
 | Spectrum、PSB | POST単体、PRE単体、ゼロと非ゼロの差分、経時描画の識別、PSBの遮蔽、無音と停止時の消去、再起動後の再現、Focus Trailの途切れ |
-| RUN、HISTORY、Keep | RUNの操作と説明、PLRの値と動く方向、Keep中の配置、READY TO BOUNCEとの重なり |
+| RUN、HISTORY、Record | RUNの操作と説明、PLRの値と動く方向、収録中の配置、READY TO BOUNCEとの重なり |
 | LEVEL、SHARPNESS、LIVE | 紫線とオレンジ線と塗りの意味、MAXの可読性、SHARPNESSのPOST絶対値と差分、LIVEで表示している量の明示 |
 | ATTACK、DRUM | 不要なFOCUS等のhit target、左右ラベル、上部の細線、音と表示の同期、停止と無音の黒表示、明示LOCKだけの保持、下部四量とFRONTの読み取り |
 
@@ -207,7 +207,7 @@ macOSのDRUM性能不合格は、測定中の外部負荷も記録して再現�
 | 責務 | 主な確認箇所 |
 | --- | --- |
 | Blind | `juce_shell/src/local_blind/`、`PluginProcessorAudition.cpp`、processor/editorの開始操作、ホストclockとscope |
-| 共通排他 | `analysis_lease`、既存Reference runtime、Keep / All Keep、Record lifecycle |
+| 共通排他 | `analysis_lease`、既存Reference runtime、Record lifecycle |
 | SPACEとATTACK | `kirin_measure`のprobeと計算器、`attack_runtime*`、`attack_detail`、PRE/POST exchange |
 | ABIと表示 | `kirin_hypha_ffi`、`PluginProcessorAnalysis`、`PluginEditorAnalysis`、`HyphaSpacePainter*`、`HyphaAttack*`、Observationのpage契約 |
 | 共通UIと負荷 | `HyphaTypography*`、`HyphaTheme*`、`HyphaSpectrum*`、Observatory、snapshot比較 |

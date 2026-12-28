@@ -3,7 +3,8 @@
 #if ! KIRIN_HYPHA_PRE_DISPLAY
 bool KirinHyphaEditor::blindRunning() const
 {
-    return localBlindOpen || liveBlindOpen || processorRef.referenceAuditionSnapshot().blindPhase
+    return localBlindOpen || liveBlindOpen || processorRef.referenceStartView().kind == hypha::reference_audition::ReferenceStartIntent::Kind::versionBlind
+        || processorRef.referenceAuditionSnapshot().blindPhase
         != hypha::reference_audition::BlindPhase::inactive;
 }
 
@@ -19,17 +20,17 @@ void KirinHyphaEditor::requestBlindStart()
     if (blindRunning()) return;
     if (observatoryDomain == hypha::observatory::Domain::reference)
     {
-        showActionNotice (referenceView.requestVersionBlind());
+        showActionRefusal (referenceView.requestVersionBlind());
         return;
     }
-    // MENU offers BLIND on the same terms.
-    const bool keeping = processorRef.isRecording() || keepPreWaitSince > 0.0
-        || processorRef.keepPhase() != (int) KIRIN_KEEP_PHASE_IDLE;
-    if (keeping)
-        showActionNotice ("Finish Keep / Record before PRE / POST Blind");
-    else if (! observatoryView.localBlindEntryAvailable())
-        showActionNotice (processorRef.stereoWorkflowsSupported() ? "BLIND is not available in this plugin format"
-                                                                  : "Mono / stereo only");
+    // The host can prepare after the last editor tick. Check the processor again on this press.
+    if (processorRef.isRecording())
+        showActionRefusal ("Finish Record before PRE / POST Blind");
+    else if (! isPost || ! processorRef.localBlindProductSupported())
+        showActionRefusal (processorRef.stereoWorkflowsSupported() ? "Try BLIND again when POST is ready"
+                                                                  : "Use mono or stereo. Retry when ready.");
+    else if (const auto* reason = liveCompareEntryRefusal (true); *reason != 0)
+        showActionRefusal (reason);
     else
         openLiveBlind();
 }
@@ -38,13 +39,13 @@ void KirinHyphaEditor::requestBlindSource (int source)
 {
     if (localBlindOpen)
     {
-        if (! localBlindView.requestSource (source)) localBlindView.setActionNotice ("SOURCE COULD NOT BE SELECTED");
+        if (! localBlindView.requestSource (source)) localBlindView.setActionNotice ("SWITCH FAILED. CHOOSE AGAIN");
     }
     else if (auto* screen = activeBlindScreen())
     {
         if (! screen->requestSource (source))
             screen->setActionNotice (screen->sourceReason().isNotEmpty() ? screen->sourceReason()
-                                                                         : juce::String ("SOURCE COULD NOT BE SELECTED"));
+                                                                         : juce::String ("SWITCH FAILED. CHOOSE AGAIN"));
     }
 }
 

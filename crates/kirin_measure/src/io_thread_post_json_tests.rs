@@ -306,3 +306,106 @@ fn post_json_deserialize_legacy_without_pair_claimed_at() {
         "host_process_id must default to 0 for legacy schema"
     );
 }
+
+#[test]
+fn watch_post_failed_atomic_rename_does_not_spend_a_publication_number() {
+    for state in [SignalState::Inactive, SignalState::Active] {
+        let root = tempfile::tempdir().unwrap();
+        let instance = root.path().join("fixture-post");
+        let target = instance.join("post.json");
+        let retained = instance.join("last-committed.json");
+        let obstruction = instance.join("retained-obstruction");
+        let metadata = Arc::new(crate::watch_link::WatchMetadata::default());
+        let display = crate::watch_link::LocalWatchDisplay::new(None, Arc::clone(&metadata), 1);
+        let result = Arc::new(Mutex::new(MeasureResult::default()));
+        let delta = Arc::new(Mutex::new(DeltaResult::default()));
+        let signal = Arc::new(crate::SignalStateWord::new(state));
+        let latched = Mutex::new(None);
+        let layout = crate::plugin_data::MeasurementLayout::new(
+            crate::channel_layout::ChannelLayout::stereo(),
+        );
+        let write = |label: &str| {
+            metadata.set_name(Some(label));
+            run_tick(
+                root.path(),
+                root.path(),
+                &mut PostDiscoveryState::new(),
+                &instance,
+                &target,
+                "fixture-post",
+                "fixture-owner",
+                &result,
+                &layout,
+                &delta,
+                &signal,
+                "",
+                0.0,
+                0,
+                None,
+                "fixture-project",
+                "fixture-daw",
+                false,
+                &latched,
+                false,
+                Some(&display),
+                None,
+            )
+        };
+
+        write("First published").unwrap();
+        let first = fs::read(&target).unwrap();
+        let initial: serde_json::Value = serde_json::from_slice(&first).unwrap();
+        let initial = initial["link"]["seq"].as_u64().unwrap();
+        fs::rename(&target, &retained).unwrap();
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("sentinel"), b"isolated fixture").unwrap();
+        let error = write("Not published").unwrap_err();
+        assert!(error.starts_with("atomic write:"), "{state:?}: {error}");
+        assert_eq!(fs::read(&retained).unwrap(), first);
+        assert_eq!(
+            fs::read(target.join("sentinel")).unwrap(),
+            b"isolated fixture"
+        );
+
+        fs::rename(&target, &obstruction).unwrap();
+        write("Second published").unwrap();
+        let recovered: serde_json::Value =
+            serde_json::from_slice(&fs::read(&target).unwrap()).unwrap();
+        assert_eq!(recovered["meter_display"]["track_name"], "Second published");
+        assert_eq!(
+            recovered["link"]["seq"].as_u64(),
+            Some(initial + 1),
+            "{state:?}: failed POST atomic rename must not spend a visible Watch number"
+        );
+    }
+}
+
+#[test]
+fn n1818_nonfinite_meter_values_are_null_not_invalid_json() {
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let result = MeasureResult {
+            lufs_m: Some(value),
+            lufs_s: Some(value),
+            true_peak: Some(value),
+            crest: Some(value),
+            psr: Some(value),
+            ..Default::default()
+        };
+        let json = serialize_post_json(
+            "TEST_ONLY_N1818",
+            SignalState::Active,
+            Some(SignalState::Active),
+            &result,
+            "TEST_ONLY",
+            1.,
+        );
+        let parsed: serde_json::Value =
+            serde_json::from_str(&json).expect("valid JSON for nonfinite meter inputs");
+        for key in ["lufs_m", "lufs_s", "true_peak", "crest", "psr"] {
+            assert!(
+                parsed.get(key).is_some_and(serde_json::Value::is_null),
+                "missing/invalid {key}"
+            );
+        }
+    }
+}

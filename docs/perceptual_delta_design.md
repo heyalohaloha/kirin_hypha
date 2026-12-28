@@ -50,11 +50,12 @@ Exactly one optional analyzer mode may be active within each lease-owning POST:
 3. Perceptual Delta visible: Sharpness on, FFT off.
 4. Live facts visible: local POST LUFS-M / recent TP / Sharpness on; PRE exchange off.
 
-Two POST Analysis pages in a DAW process may hold the two stable process-wide kernel slots. A third
-does not start its worker or request a PRE worker and reports the factual lease owners in one line,
-for example `ANALYSIS IN USE / Mix, Vocal`. If both names cannot be verified, it reports only
-`ANALYSIS IN USE`; it does not infer pair names or instruct the user to close an unseen page.
-Returning either owner to METERS or closing its editor lets the waiting page acquire that slot.
+Eight POST Analysis pages in a DAW process can hold the eight stable process-wide kernel slots.
+A ninth starts neither its worker nor a PRE worker. It shows the occupied count (not names)
+only when all eight locks were observed to be held; an incomplete observation gets ordinary
+name-free guidance without asserting a count. Switching any of those views to LEVEL or
+closing its editor lets the waiting page take a slot. Audition and BLIND retain their separate
+start exclusivity; an admitted comparison uses one of the same slots, not another pool.
 Changing FREQ / SHARP / LIVE retains the same owned slot. The stable lock files are not removed,
 avoiding an unlink-and-recreate race between new owners.
 

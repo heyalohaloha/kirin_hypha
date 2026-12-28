@@ -1,4 +1,7 @@
 #include "AppearanceService.h"
+#include "../HyphaThreadName.h"
+#include "../HyphaModuleOwned.h"
+#include "../HyphaUiWriteQueue.h"
 
 #include <utility>
 
@@ -35,23 +38,42 @@ UserActionState actionState (TransactionState state)
 Service::Service (juce::File sharedPluginDataRoot)
     : storage (std::move (sharedPluginDataRoot)), current (makeSnapshot (defaultPreference(), true))
 {
+    (void) ui_write::Queue::shared();
 }
 
 Service::~Service()
 {
+    std::optional<Choice> finalChoice;
+    bool finalAcknowledgement = false;
     {
         const std::lock_guard<std::mutex> lock (stateMutex);
         exiting = true;
+        finalChoice = pendingChoice;
+        finalAcknowledgement = pendingAcknowledgement;
         wake.notify_all();
     }
-    if (worker.joinable())
-        worker.join();
+    if (worker.joinable()) worker.join();
+    // A choice that arrived just before module teardown may not have reached
+    // the read worker yet. Transfer the final value, after its older write.
+    if (finalChoice || finalAcknowledgement)
+    {
+        const auto root=storage.root();
+        ui_write::Queue::shared().submit(storage.preferenceFile().getFullPathName().toStdString(),
+            writerKey+":close",true,{},[root,finalChoice,finalAcknowledgement](const ui_write::Queue::Guard&)
+            {
+                Storage writer(root);
+                const auto activation=writer.readActivation();
+                const auto result=writer.updatePreference(activation.state==StoredState::valid
+                    ? activation.value : std::optional<Activation>{},finalChoice,finalAcknowledgement);
+                return result.state==TransactionState::persisted || result.state==TransactionState::unchanged;
+            });
+    }
 }
 
 Service& Service::shared()
 {
-    static Service service;
-    return service;
+    static ModuleOwned<Service> service;
+    return *service;
 }
 
 void Service::ensureWorkerStarted()
@@ -166,7 +188,24 @@ void Service::performWork (
     if (needsActivationProjection || needsPreferenceRecovery || choice.has_value() || acknowledge)
     {
         attemptedTransaction = true;
-        transaction = storage.updatePreference (activationValue, choice, acknowledge);
+        const auto root = storage.root();
+        auto result = std::make_shared<TransactionResult>();
+        auto receipt = ui_write::Queue::shared().submit(
+            storage.preferenceFile().getFullPathName().toStdString(), writerKey, true, {},
+            [root, activationValue, choice, acknowledge, result](const ui_write::Queue::Guard&)
+            {
+                Storage writer(root);
+                *result = writer.updatePreference(activationValue,choice,acknowledge);
+                return true; // exact transaction outcome retained in result
+            });
+        // Waiting here is on the existing read worker, never the message thread. On
+        // unload, the independent write survives without referencing this Service.
+        std::unique_lock<std::mutex> lock(stateMutex);
+        while (!ui_write::Queue::finished(receipt) && !exiting)
+            wake.wait_for(lock,std::chrono::milliseconds(10));
+        if (exiting) return;
+        if (ui_write::Queue::persisted(receipt)) transaction = *result;
+        else transaction = {TransactionState::ioFailure, {}, false};
     }
 
     Preference resolved = preference.value.value_or (defaultPreference());
@@ -219,7 +258,7 @@ void Service::performWork (
 }
 
 void Service::run()
-{
+{ ::hypha::nameThisThread ("hypha-appear");
     for (;;)
     {
         std::optional<Choice> choice;

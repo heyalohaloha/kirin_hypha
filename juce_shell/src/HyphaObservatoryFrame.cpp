@@ -5,6 +5,18 @@
 
 namespace hypha::observatory
 {
+void View::setCandidateMeasurementIsolated (bool isolated)
+{
+    if (nowReadout.setIsolation (isolated))
+        repaint (bodyArea);
+}
+
+void View::observeLatestHistoryEntry (const KirinMeterHistoryEntry& newest) noexcept
+{
+    nowReadout.accept (target() == ObservationTarget::delta,
+                       newest.measurement_epoch, newest.generation, newest.last_observed_frames);
+}
+
 namespace
 {
 bool sameMeterSession (const KirinMeterSession& a, const KirinMeterSession& b) noexcept
@@ -49,7 +61,8 @@ void View::setLevelObservation (const KirinLevelSnapshot* packet,
     }
     if (fallback == nullptr || fallback->version != KIRIN_OBSERVATORY_FRAME_VERSION)
         return;
-    if (timePresentation.observeInput (fallback->signal_state == KIRIN_SIGNAL_STATE_ACTIVE))
+    if (timePresentation.observeInput (fallback->signal_state == KIRIN_SIGNAL_STATE_ACTIVE
+                                      && fallback->meter_stalled == 0u))
         repaint (bodyArea);
     const bool changedSession = ! frameAvailable
         || ! sameMeterSession (observatoryFrame.meter, fallback->meter)
@@ -59,16 +72,20 @@ void View::setLevelObservation (const KirinLevelSnapshot* packet,
     // Comparison generation also advances on transient PRE availability. Only its producer
     // identity is a binding boundary; an unrelated delta status must not erase POST history.
     const bool changedBinding = observatoryFrame.comparison_identity != fallback->comparison_identity;
-    // Whether the meter advances, and whether a Keep went past its first pass, are local facts
+    // Whether the meter advances, and whether a Record went past its first pass, are local facts
     // of this poll; they change the footer without retiring any observation.
-    const bool changedProgress = observatoryFrame.meter_stalled != fallback->meter_stalled
-        || observatoryFrame.keep_first_pass_only != fallback->keep_first_pass_only;
+    // Standalone progress can retire a live readout, not restart it with an old
+    // LEVEL packet. Only the next complete publication resumes its values.
+    const auto heldMeterStall = static_cast<std::uint8_t> (observatoryFrame.meter_stalled != 0u
+                                                           || fallback->meter_stalled != 0u);
+    const bool changedProgress = observatoryFrame.meter_stalled != heldMeterStall
+        || observatoryFrame.record_first_pass_only != fallback->record_first_pass_only;
     if (! changedSession && ! changedState && ! changedBinding)
     {
         if (! changedProgress) return;
         auto retained = observatoryFrame;
-        retained.meter_stalled = fallback->meter_stalled;
-        retained.keep_first_pass_only = fallback->keep_first_pass_only;
+        retained.meter_stalled = heldMeterStall;
+        retained.record_first_pass_only = fallback->record_first_pass_only;
         setObservatoryFrame (retained, true);
         return;
     }
@@ -83,8 +100,8 @@ void View::setLevelObservation (const KirinLevelSnapshot* packet,
         retained.comparison_reason = fallback->comparison_reason;
         retained.comparison_generation = fallback->comparison_generation;
         retained.comparison_identity = fallback->comparison_identity;
-        retained.meter_stalled = fallback->meter_stalled;
-        retained.keep_first_pass_only = fallback->keep_first_pass_only;
+        retained.meter_stalled = heldMeterStall;
+        retained.record_first_pass_only = fallback->record_first_pass_only;
         retained.delta_available = 0u;
         clearChainObservation();
         setObservatoryFrame (retained, true);
@@ -188,7 +205,8 @@ void View::setObservatoryFrame (const KirinObservatoryFrame& value, bool availab
 {
     if (! available || value.version != KIRIN_OBSERVATORY_FRAME_VERSION)
         return;
-    if (timePresentation.observeInput (value.signal_state == KIRIN_SIGNAL_STATE_ACTIVE))
+    if (timePresentation.observeInput (value.signal_state == KIRIN_SIGNAL_STATE_ACTIVE
+                                      && value.meter_stalled == 0u))
         repaint (bodyArea);
     // This is the entry point the plug-in uses. Anything a snapshot has to be stored into has to
     // be stored here, not only in setMeterSnapshot, which nothing but tests calls.
@@ -197,6 +215,7 @@ void View::setObservatoryFrame (const KirinObservatoryFrame& value, bool availab
         && observation_equality::same (observatoryFrame, value))
         return;
     const auto previousState = footerStatusText();
+    const bool wasStopped = levelStopped();
     const bool comparisonChanged = target() == ObservationTarget::delta
         && (observatoryFrame.comparison_identity != value.comparison_identity
             || observatoryFrame.comparison_generation != value.comparison_generation);
@@ -204,7 +223,10 @@ void View::setObservatoryFrame (const KirinObservatoryFrame& value, bool availab
         || observatoryFrame.meter.measurement_epoch != value.meter.measurement_epoch
         || observatoryFrame.meter.state != value.meter.state;
     if (frameAvailable && ! sameMeterSession (observatoryFrame.meter, value.meter))
+    {
         retireTimePresentation (true);
+        clearRunSummary();
+    }
     else if (frameAvailable && observatoryFrame.comparison_identity != value.comparison_identity)
         retireTimePresentation (false);
     observatoryFrame = value;
@@ -215,7 +237,7 @@ void View::setObservatoryFrame (const KirinObservatoryFrame& value, bool availab
         clearChainObservation();
     if (levelInspection.held() && (comparisonChanged || ! levelInspection.matches (value.meter)))
         resumeLevelHistory();
-    else if (historyIdentityChanged) updateLevelHistoryControls();
+    else if (historyIdentityChanged || wasStopped != levelStopped()) updateLevelHistoryControls();
     repaint (bodyArea);
     repaintFooterIfChanged (previousState);
 }
@@ -230,7 +252,11 @@ void View::setRecordDisplay (const KirinRecordDisplay& value, bool available)
     recordDisplay = value;
     recordDisplayAvailable = available;
     const auto showing = recordDisplayShowing();
-    if (previouslyShowing != showing) updateVuVisibility();
+    if (previouslyShowing != showing)
+    {
+        updateVuVisibility();
+        resized(); // preserve the record view's own metrics; the ordinary CURRENT/MAX belongs to LEVEL
+    }
     if (previouslyShowing != showing && onRecordBodyOwnershipChange)
         onRecordBodyOwnershipChange (showing);
     if (previouslyShowing || showing)
@@ -239,13 +265,13 @@ void View::setRecordDisplay (const KirinRecordDisplay& value, bool available)
         layoutLevelHistoryControls();
         repaint (bodyArea);
     }
-    // The footer names the Keep's phase on every domain; after Stop it may be the only change.
+    // The footer names the Record's phase on every domain; after Stop it may be the only change.
     repaintFooterIfChanged (previousState);
 }
 
 bool View::recordDisplayShowing() const noexcept
 {
-    // Keep completion lives on the footer. LEVEL is the existing result inspection page;
+    // Record completion lives on the footer. LEVEL is the existing result inspection page;
     // TIME/FREQ/SPACE keep their selected measurement and navigation.
     if (! recordDisplayAvailable || selectedDomain != Domain::level)
         return false;
@@ -258,7 +284,8 @@ bool View::currentFactsAvailable() const noexcept
 {
     return frameAvailable
         && observatoryFrame.signal_state == KIRIN_SIGNAL_STATE_ACTIVE
-        && observatoryFrame.meter.state == KIRIN_METER_SESSION_ACTIVE;
+        && observatoryFrame.meter.state == KIRIN_METER_SESSION_ACTIVE
+        && observatoryFrame.meter_stalled == 0u;
 }
 
 bool View::cumulativeFactsAvailable() const noexcept
@@ -266,11 +293,42 @@ bool View::cumulativeFactsAvailable() const noexcept
     return frameAvailable && observatoryFrame.meter.state != KIRIN_METER_SESSION_EMPTY;
 }
 
+bool View::w5LevelVisible() const noexcept
+{
+    return role == Role::post && selectedDomain == Domain::level && target() == ObservationTarget::delta
+        && !captureFrame && !recordDisplayShowing() && !levelInspection.held()
+        && !(experienceFamily() == ExperienceFamily::compactMeter && compactShowsMaximum);
+}
+
+void View::setW5Level (const KirinObservatoryFrame& frame, const KirinW5LevelDelta* packet)
+{
+    if (w5Level.set (frame, w5LevelVisible() ? packet : nullptr, juce::Time::getMillisecondCounterHiRes()))
+        repaint (bodyArea);
+}
+
+void View::expireW5Level()
+{
+    if (w5Level.clearIfExpired (juce::Time::getMillisecondCounterHiRes()))
+        repaint (bodyArea);
+}
+
 bool View::deltaFactsAvailable() const noexcept
 {
     return currentFactsAvailable()
         && observatoryFrame.delta.mode == KIRIN_DELTA_MODE_ACTIVE
         && observatoryFrame.delta_available != 0u;
+}
+
+// A moment without a current difference (a cycle wrap, a late PRE) does not unmeasure the past.
+// Rust retires the rows with their pair; without a pair or a comparable format nothing is shown.
+bool View::levelHistoryFactsAvailable() const noexcept
+{
+    if (target() != ObservationTarget::delta || deltaFactsAvailable()) return true;
+    const auto reason = observatoryFrame.comparison_reason;
+    return frameAvailable && (! history.empty() || levelInspection.held())
+        && reason != KIRIN_COMPARISON_REASON_NO_PAIR && reason != KIRIN_COMPARISON_REASON_LAYOUT_MISMATCH
+        && reason != KIRIN_COMPARISON_REASON_LAYOUT_UNKNOWN && reason != KIRIN_COMPARISON_REASON_AUDITION_ACTIVE
+        && reason != KIRIN_COMPARISON_REASON_UNSUPPORTED_VIEW && reason != KIRIN_COMPARISON_REASON_UNSUPPORTED_METRIC;
 }
 
 observatory_world::State View::worldState() const noexcept
@@ -295,7 +353,7 @@ observatory_world::State View::worldState() const noexcept
 
 void View::repaintFooterIfChanged (const juce::String& previous)
 {
-    // The footer names the Keep's phase and the live state. Whichever input changed its text, the
+    // The footer names the Record's phase and the live state. Whichever input changed its text, the
     // footer redraws; nothing else on screen may be changing (a stopped transport after Stop).
     if (previous == footerStatusText())
         return;

@@ -14,7 +14,8 @@ inline void verifyFixtureProcessorStorage()
     const auto check = [] (bool ok)
     { if (! ok) throw std::runtime_error ("fixture instance identity contract failed"); };
     check (! fixtureStorageReady (pre) && ! fixtureStorageReady (post));
-    check (first.isNotEmpty() && first.length() <= 5 && second.length() <= 5 && first != second);
+    // Generated IDs carry the program and stay short: they become file names under a long scratch path.
+    check (first.startsWith ("i") && first.length() <= 14 && second.length() <= 14 && first != second);
     pre.releaseResources();
     prepareFixtureProcessor (pre, 48000, 512);
     check (pre.instanceId() == first);

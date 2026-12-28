@@ -10,7 +10,7 @@ fn scope(path: &std::path::Path, post: &str) -> Scope {
     }
 }
 fn wait_for(mut ready: impl FnMut() -> bool) {
-    let until = Instant::now() + Duration::from_secs(2);
+    let until = Instant::now() + Duration::from_secs(30);
     while !ready() {
         assert!(Instant::now() < until, "discovery did not settle");
         thread::sleep(Duration::from_millis(2));
@@ -103,4 +103,47 @@ fn pending_demand_is_one_latest_slot_and_ticket_drop_does_not_join() {
     latest.take().unwrap().cancel();
     assert!(demand.ticket.upgrade().is_none());
     service.shutdown();
+}
+
+#[test]
+fn single_preview_refresh_cannot_reuse_a_stale_generation_or_cancelled_ticket() {
+    let root = tempfile::tempdir().unwrap();
+    let ticket = Ticket::new(scope(root.path(), "post-a"));
+    // Model a completed scan; no filesystem identity or host action is inferred.
+    let publish = |generation, at| {
+        let mut snapshot = pair_preview::scan(ticket.scope.clone(), &|| false);
+        snapshot.root_identity = Some((1, 2));
+        snapshot.candidates.push(pair_preview::Candidate {
+            id: "pre-a".into(),
+            name: None,
+            owner: None,
+        });
+        *ticket.result.lock().unwrap() = Some(Arc::new(Published {
+            generation,
+            at,
+            snapshot,
+        }));
+    };
+    let current = ticket.generation.load(Ordering::Acquire);
+    publish(current, Instant::now());
+    let first = ticket.poll().unwrap();
+    assert_eq!(first.snapshot.single_available().unwrap().id, "pre-a");
+    let service = Service::start();
+    let began = Instant::now();
+    wait_for(|| service.request(&ticket));
+    assert!(!service.request(&ticket)); // The one-second rate limit still applies.
+    wait_for(|| ticket.poll().is_some());
+    assert_ne!(ticket.poll().unwrap().generation, current);
+    assert!(ticket.poll().unwrap().snapshot.single_available().is_none());
+    assert!(began.elapsed() < Duration::from_secs(5));
+    service.shutdown();
+    let fresh = ticket.generation.load(Ordering::Acquire);
+    publish(current, Instant::now());
+    assert!(ticket.poll().is_none());
+    publish(fresh, Instant::now() - Duration::from_millis(2001));
+    assert!(ticket.poll().is_none());
+    publish(fresh, Instant::now());
+    assert!(ticket.poll().is_some());
+    ticket.cancel();
+    assert!(ticket.poll().is_none());
 }

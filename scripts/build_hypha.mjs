@@ -134,12 +134,13 @@ export function createPlan(options, { root = PROJECT_ROOT, host = process.platfo
     `-DKIRIN_HYPHA_AAX_SDK_LICENSE_CONFIRMED=${withAax ? 'ON' : 'OFF'}`,
     `-DKIRIN_HYPHA_REQUIRE_AAX=${withAax ? 'ON' : 'OFF'}`, '-DKIRIN_HYPHA_AAX_DISTRIBUTION_BUILD=OFF',
     '-DKIRIN_HYPHA_KIMERA_FONT_FILE=', '-DKIRIN_HYPHA_KIMERA_APP_LICENSE_CONFIRMED=OFF'];
-  if (platform === 'macos') configure.push('-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64');
+  if (platform === 'macos') configure.push('-DCMAKE_OSX_ARCHITECTURES=x86_64;arm64', '-DKIRIN_HYPHA_APP_REF_TRIAL=ON');
   else configure.push('-G', 'Visual Studio 17 2022', '-A', 'x64');
   const buildEnvironment = { KIRIN_HYPHA_UPDATE_PUBLIC_KEY_INPUT: updatePublicKey };
   commands.push({ ...command('cmake', configure), env: buildEnvironment }, { ...command('cmake', ['--build', buildDir,
     '--config', 'Release', '--target',
     ...['PRE', 'POST'].flatMap((role) => formats.map((format) => `KirinHypha${role}_${format}`)),
+    ...(platform === 'macos' ? ['hypha_app_helper'] : []),
     '--parallel', String(options.jobs)]), env: buildEnvironment });
   return { root, platform, arch, label, buildDir, version, formats, preparation, commands, updatePublicKey,
     manifestPath: path.join(buildDir, 'hypha-build.json') };

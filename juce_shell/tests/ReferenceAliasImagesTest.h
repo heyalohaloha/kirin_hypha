@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaReferenceDisplayText.h"
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaTextStyle.h"
@@ -28,7 +29,8 @@ inline void exportReferenceAliasImages()
     int images = 0, visibleNames = 0, failures = 0;
     for (const int width : { 300, 600, 900 }) for (int item = 0; item < 5; ++item)
     {
-        observatory::View shell (observatory::Role::post);
+        const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+        auto& shell = *shellHeap;
         shell.setSize (width, width * 2 / 3); shell.setDomain (observatory::Domain::reference);
         shell.setExternalAnalysisBodyActive (true);
         reference_ui::Component panel;

@@ -6,23 +6,24 @@ use kirin_measure::channel_layout::ChannelLayout;
 use std::ffi::CStr;
 use std::path::Path;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use kirin_hypha_ffi::{
-    kirin_hypha_count_keep_ready, kirin_hypha_enumerate_post_pair_claims,
-    kirin_hypha_enumerate_pre_candidates, KirinHyphaEngine, KirinPostPairClaim, KirinPreCandidate,
-    KIRIN_KEEP_PHASE_ARMED,
+    kirin_hypha_enumerate_post_pair_claims, kirin_hypha_enumerate_pre_candidates, KirinHyphaEngine,
+    KirinPostPairClaim, KirinPreCandidate,
 };
 
 #[path = "support/pairing_candidates_local_blind.rs"]
 mod local_blind_handshake;
+#[cfg(feature = "native-test-support")]
+#[path = "support/paired_record.rs"]
+mod paired_record;
 #[path = "support/storage_sandbox.rs"]
 mod storage_sandbox;
-#[path = "support/candidate_tail_regression.rs"]
-mod tail_regression;
 
 const SR: u32 = 48_000;
 
+#[cfg(feature = "native-test-support")]
 fn wait_until_stopped(engine: &KirinHyphaEngine, label: &str) {
     for _ in 0..30 {
         if !engine.is_recording() {
@@ -32,40 +33,6 @@ fn wait_until_stopped(engine: &KirinHyphaEngine, label: &str) {
         sleep(Duration::from_millis(100));
     }
     panic!("engine did not leave Record after All Stop: {label}");
-}
-
-fn wait_until_all_armed(pres: &[&KirinHyphaEngine], posts: &[&KirinHyphaEngine]) {
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while Instant::now() < deadline {
-        for engine in pres.iter().chain(posts.iter()) {
-            engine.push_samples(&[], 2);
-        }
-        if posts
-            .iter()
-            .all(|engine| engine.keep_phase() == KIRIN_KEEP_PHASE_ARMED && engine.is_recording())
-        {
-            return;
-        }
-        sleep(Duration::from_millis(20));
-    }
-    panic!(
-        "accepted All Keep did not arm every exact producer: posts={:?}, pres={:?}",
-        posts
-            .iter()
-            .map(|engine| {
-                (
-                    engine.keep_phase(),
-                    engine.is_recording(),
-                    engine.paired_pre_target_snapshot(),
-                    engine.drain_keep_action_notice(),
-                    engine.record_error_message(),
-                )
-            })
-            .collect::<Vec<_>>(),
-        pres.iter()
-            .map(|engine| (engine.record_acknowledged(), engine.is_recording()))
-            .collect::<Vec<_>>()
-    );
 }
 
 fn isolate_env(
@@ -226,11 +193,11 @@ fn wait_for_watch_field(
 ///
 /// `2Mix` / `Drum` / `Music` are fixture labels only. AU and VST3 may publish different project and
 /// DAW IDs inside one host process. The shell contract still requires all three exact claims to be
-/// visible, counted as ready, reached by one All Keep action, and stopped by one All Stop action.
+/// visible. Verify each pair can finish with its own exact generation.
 #[test]
 #[ignore = "slow: C ABI candidate enumeration with PRE/POST io threads (sets HOME/TMPDIR)"]
-fn juce_candidate_abi_bridges_split_shell_claims_and_all_keep() {
-    let (home, tmp, _sandbox) = isolate_env("split_shell_all_keep");
+fn juce_candidate_abi_bridges_split_shell_claims() {
+    let (home, tmp, _sandbox) = isolate_env("split_shell_claims");
 
     let pre_2mix = spawn_pre("iid-pre-2mix", "puid-pre-au", "daw-pre-au", "2Mix");
     let pre_drum = spawn_pre("iid-pre-drum", "puid-pre-vst", "daw-pre-vst", "Drum");
@@ -283,11 +250,6 @@ fn juce_candidate_abi_bridges_split_shell_claims_and_all_keep() {
         "iid-pre-music",
     );
 
-    let ready = unsafe {
-        let handle = (&post_2mix as *const KirinHyphaEngine).cast_mut();
-        kirin_hypha_count_keep_ready(handle)
-    };
-    assert_eq!(ready, 3, "All Keep must count all split-shell POSTs");
     let claims = read_pair_claims(&post_2mix);
     assert_eq!(
         claims,
@@ -311,18 +273,49 @@ fn juce_candidate_abi_bridges_split_shell_claims_and_all_keep() {
         "pair ownership must cross AU/VST shelves: {claims:?}"
     );
 
-    tail_regression::wait_and_resume(&post_2mix, &post_music);
-    wait_until_all_armed(
-        &[&pre_2mix, &pre_drum, &pre_music],
-        &[&post_2mix, &post_drum, &post_music],
-    );
-
-    post_drum.set_signal_state(2); // C ABI 2=Bypassed; owners remain part of All Stop
-    sleep(Duration::from_millis(150));
-    post_2mix.stop_all();
-    wait_until_stopped(&post_2mix, "split-shell-2mix");
-    wait_until_stopped(&post_drum, "split-shell-drum-bypassed");
-    wait_until_stopped(&post_music, "split-shell-music");
+    #[cfg(feature = "native-test-support")]
+    for (pre, post, tag) in [
+        (&pre_2mix, &post_2mix, "2mix"),
+        (&pre_drum, &post_drum, "drum"),
+        (&pre_music, &post_music, "music"),
+    ] {
+        paired_record::wait_for_admitted_audio(pre, post);
+        // The previous pair's writers close after Stop; until they have, a new capture generation
+        // is refused ("another capture generation is still active"). Press again, as a user would.
+        // The first pair has no previous writer, so it must start on the first press.
+        let until_start = std::time::Instant::now() + Duration::from_secs(10);
+        while !post.start_record_fixture() {
+            let refusal = post.drain_pair_action_notice();
+            assert!(
+                tag != "2mix"
+                    && refusal.as_deref() == Some("Record fixture: previous writer closing")
+                    && std::time::Instant::now() < until_start,
+                "{tag}: rejected before start: {refusal:?}"
+            );
+            pre.push_samples(&[], 2);
+            post.push_samples(&[], 2);
+            sleep(Duration::from_millis(100));
+        }
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while !post.fixture_record_ready() || !pre.is_recording() {
+            assert!(
+                std::time::Instant::now() < until,
+                "{tag}: before exact writers, PRE={} POST={} action={:?}",
+                pre.__record_diagnostics_for_test(),
+                post.__record_diagnostics_for_test(),
+                post.drain_pair_action_notice()
+            );
+            pre.push_samples(&[], 2);
+            post.push_samples(&[], 2);
+            sleep(Duration::from_millis(100));
+        }
+        if tag == "drum" {
+            post.set_signal_state(2); // Even bypassed, this owner receives Stop.
+        }
+        post.stop_all();
+        wait_until_stopped(post, tag);
+        wait_until_stopped(pre, tag);
+    }
 
     drop(post_music);
     drop(post_drum);

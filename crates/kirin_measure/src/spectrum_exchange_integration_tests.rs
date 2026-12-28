@@ -257,9 +257,21 @@ fn exact_pair_resumes_after_a_staggered_backwards_seek_end_to_end() {
         489_600
     );
 
-    // The two workers re-enter the earlier transport run one 1,600-sample cadence apart.
-    push_tone_segment(&pre_runtime, 0, 9_600, 1_000.0);
+    let session = post.post_session.lock().unwrap().as_ref().unwrap().clone();
+    post_runtime.while_watch_spectrum_busy_for_test(|| {
+        assert!(post.join_post_view_after_read(&session, &target, Instant::now(), || {}));
+    });
+    assert!(post.try_view().unwrap().difference.is_none());
+    let snapshot = post.post_session.lock().unwrap().as_ref().unwrap().clone();
+    assert!(snapshot.last_presented_at.is_none());
+    assert_eq!(snapshot.last_presented_end_samples, Some(489_600));
+
+    // POST initially moves alone; PRE only later re-enters the earlier run, one cadence ahead.
     push_tone_segment(&post_runtime, 0, 8_000, 1_000.0);
+    assert!(serve_pre(&pre, &post, &target));
+    assert!(post.post_tick("post", Some(target.clone())));
+    assert!(post.try_view().unwrap().difference.is_none());
+    push_tone_segment(&pre_runtime, 0, 9_600, 1_000.0);
     let backwards_deadline = Instant::now() + EVENTUAL;
     while Instant::now() < backwards_deadline
         && (pre_runtime
@@ -407,65 +419,5 @@ fn perceptual_pair_arms_one_future_epoch_and_joins_only_continuous_state() {
     post_runtime.shutdown_and_join();
 }
 
-#[test]
-fn isolated_worker_advances_exact_pair_without_reentering_normal_io() {
-    let temp = tempfile::tempdir().unwrap();
-    let pre_dir = temp.path().join("project").join("pre");
-    let pre_json = pre_dir.join("pre.json");
-    crate::atomic_file::write_bytes_atomic(&pre_json, b"{}").unwrap();
-    let pre_runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
-    let post_runtime = SpectrumRuntime::new(48_000, crate::channel_layout::ChannelLayout::stereo());
-    let pre = SpectrumCoordinator::new(48_000, Arc::clone(&pre_runtime));
-    let post = SpectrumCoordinator::new(48_000, Arc::clone(&post_runtime));
-    let target = SpectrumTarget::from_pre_json("pre".to_string(), &pre_json).unwrap();
-
-    post.set_post_visible(true);
-    post.service_post_endpoint("post", Some(target), "Mix");
-    pre.service_pre_endpoint("pre", &pre_dir);
-
-    let frames = 12_800_usize;
-    let mut pre_samples = Vec::with_capacity(frames * 2);
-    let mut post_samples = Vec::with_capacity(frames * 2);
-    for index in 0..frames {
-        let sample = (std::f32::consts::TAU * 1_000.0 * index as f32 / 48_000.0).sin();
-        pre_samples.extend_from_slice(&[sample, -sample]);
-        post_samples.extend_from_slice(&[sample * 0.5, sample * -0.5]);
-    }
-    push_stereo_pair_in_blocks(&pre_runtime, &post_runtime, &pre_samples, &post_samples);
-
-    let deadline = Instant::now() + EVENTUAL;
-    while Instant::now() < deadline
-        && post.try_view().is_none_or(|view| {
-            view.status != SpectrumViewStatus::Active || view.difference.is_none()
-        })
-    {
-        thread::sleep(Duration::from_millis(5));
-    }
-    let view = post.try_view().unwrap();
-    assert_eq!(view.status, SpectrumViewStatus::Active);
-    let difference = view.difference.unwrap();
-    let strongest = difference
-        .display_db
-        .iter()
-        .enumerate()
-        .min_by(|(_, left), (_, right)| left.total_cmp(right))
-        .map(|(index, _)| index)
-        .unwrap();
-    assert!((difference.raw_db[strongest] + 6.0206).abs() < 0.05);
-
-    post.set_post_visible(false);
-    let cleanup_deadline = Instant::now() + EVENTUAL;
-    while Instant::now() < cleanup_deadline
-        && (validated_request(&pre_dir, "pre", 48_000, unix_ms_now()).is_some()
-            || pre_runtime.is_enabled())
-    {
-        thread::sleep(Duration::from_millis(5));
-    }
-    assert!(validated_request(&pre_dir, "pre", 48_000, unix_ms_now()).is_none());
-    assert!(!pre_runtime.is_enabled());
-
-    pre.shutdown();
-    post.shutdown();
-    pre_runtime.shutdown_and_join();
-    post_runtime.shutdown_and_join();
-}
+#[path = "spectrum_exchange_integration_isolated_tests.rs"]
+mod isolated_tests;

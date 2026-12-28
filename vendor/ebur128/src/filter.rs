@@ -43,6 +43,28 @@ pub struct Filter {
     tp: Option<crate::true_peak::TruePeak>,
     /// Previously measured true peak.
     true_peak: Box<[f64]>,
+    /// Hypha: Kirin OS's hop formula (see `use_kirin_os_hop_formula`).
+    kirin_os_hop_formula: bool,
+    /// Hypha: the low-pass above 48 kHz, in front of the K weighting only (BS.1770-6).
+    lowpass: Option<crate::lowpass::LowPass>,
+    /// Hypha: the caller turned the low-pass off (see `drop_loudness_lowpass`).
+    lowpass_dropped: bool,
+}
+
+/// One frame through the two K-weighting stages.
+#[inline(always)]
+fn k_weight(sample: f64, state: &mut [f64; 5], a: &[f64; 5], b: &[f64; 5]) -> f64 {
+    state[0] = sample - a[1] * state[1] - a[2] * state[2] - a[3] * state[3] - a[4] * state[4];
+    let out = b[0] * state[0]
+        + b[1] * state[1]
+        + b[2] * state[2]
+        + b[3] * state[3]
+        + b[4] * state[4];
+    state[4] = state[3];
+    state[3] = state[2];
+    state[2] = state[1];
+    state[1] = state[0];
+    out
 }
 
 impl fmt::Debug for Filter {
@@ -56,8 +78,31 @@ impl fmt::Debug for Filter {
             .field("sample_peak", &self.sample_peak)
             .field("calculate_true_peak", &self.tp.is_some())
             .field("true_peak", &self.true_peak)
+            .field("low_pass", &self.lowpass.is_some())
             .finish()
     }
+}
+
+/// The RLB stage's denominator [a1, a2] at this rate.
+#[allow(non_snake_case)]
+fn rlb_denominator(rate: f64) -> [f64; 2] {
+    let f0 = 38.13547087602444;
+    let Q = 0.5003270373238773;
+    let K = f64::tan(std::f64::consts::PI * f0 / rate);
+    [
+        2.0 * (K * K - 1.0) / (1.0 + K / Q + K * K),
+        (1.0 - K / Q + K * K) / (1.0 + K / Q + K * K),
+    ]
+}
+
+/// Hypha: BS.1770 asks other sample rates for the 48 kHz frequency response. The RLB
+/// numerator [1, -2, 1] is not normalised, so its pass-band gain 4 / (1 - a1 + a2) moves
+/// with the rate (0.032 dB low at 192 kHz). One factor restores the 48 kHz gain; it is
+/// exactly 1 at 48 kHz.
+fn rlb_scale(rate: f64) -> f64 {
+    let [a1, a2] = rlb_denominator(rate);
+    let [b1, b2] = rlb_denominator(48_000.0);
+    (1.0 - a1 + a2) / (1.0 - b1 + b2)
 }
 
 #[allow(non_snake_case)]
@@ -72,7 +117,8 @@ fn filter_coefficients(rate: f64) -> ([f64; 5], [f64; 5]) {
 
     let mut pb = [0.0, 0.0, 0.0];
     let mut pa = [1.0, 0.0, 0.0];
-    let rb = [1.0, -2.0, 1.0];
+    let scale = rlb_scale(rate);
+    let rb = [scale, -2.0 * scale, scale];
     let mut ra = [1.0, 0.0, 0.0];
 
     let a0 = 1.0 + K / Q + K * K;
@@ -82,12 +128,7 @@ fn filter_coefficients(rate: f64) -> ([f64; 5], [f64; 5]) {
     pa[1] = 2.0 * (K * K - 1.0) / a0;
     pa[2] = (1.0 - K / Q + K * K) / a0;
 
-    let f0 = 38.13547087602444;
-    let Q = 0.5003270373238773;
-    let K = f64::tan(std::f64::consts::PI * f0 / rate);
-
-    ra[1] = 2.0 * (K * K - 1.0) / (1.0 + K / Q + K * K);
-    ra[2] = (1.0 - K / Q + K * K) / (1.0 + K / Q + K * K);
+    [ra[1], ra[2]] = rlb_denominator(rate);
 
     (
         // Numerator
@@ -136,7 +177,35 @@ impl Filter {
             sample_peak: vec![0.0; channels as usize].into_boxed_slice(),
             tp,
             true_peak: vec![0.0; channels as usize].into_boxed_slice(),
+            kirin_os_hop_formula: false,
+            lowpass: crate::lowpass::LowPass::new(rate, channels),
+            lowpass_dropped: false,
         }
+    }
+
+    /// Hypha: Kirin OS's stored hop values use upstream's RLB numerator (no rate
+    /// normalisation) and no low-pass above 48 kHz.
+    pub fn use_kirin_os_hop_formula(&mut self, rate: u32) {
+        let scale = rlb_scale(rate as f64);
+        if !self.kirin_os_hop_formula {
+            self.b.iter_mut().for_each(|b| *b /= scale);
+            self.kirin_os_hop_formula = true;
+        }
+        self.lowpass = None;
+    }
+
+    pub fn kirin_os_hop_formula(&self) -> bool {
+        self.kirin_os_hop_formula
+    }
+
+    /// Hypha: skips the low-pass of a meter whose loudness is never read (peaks only).
+    pub fn drop_loudness_lowpass(&mut self) {
+        self.lowpass = None;
+        self.lowpass_dropped = true;
+    }
+
+    pub fn loudness_lowpass_dropped(&self) -> bool {
+        self.lowpass_dropped
     }
 
     pub fn reset_peaks(&mut self) {
@@ -148,6 +217,9 @@ impl Filter {
         self.reset_peaks();
 
         self.filter_state.iter_mut().for_each(|f| f.fill(0.0));
+        if let Some(lowpass) = self.lowpass.as_mut() {
+            lowpass.reset();
+        }
 
         if let Some(ref mut tp) = self.tp {
             tp.reset();
@@ -163,6 +235,17 @@ impl Filter {
     pub fn finish_true_peak_snapshot(&self, maxima: &mut [f64]) {
         if let Some(mut tp) = self.tp.clone() {
             Self::finish_peak_filter(&mut tp, self.channels as usize, maxima);
+        }
+    }
+
+    // Clone only the peak FIR delay line. The caller already validates true PCM and frames.
+    pub fn finish_true_peak_snapshot_with_f64(&self, frames: &[f64], maxima: &mut [f64]) {
+        if let Some(mut tp) = self.tp.clone() {
+            let n = self.channels as usize;
+            if let Ok(input) = crate::utils::Interleaved::new(frames, n) {
+                tp.check_true_peak(input, maxima);
+            }
+            Self::finish_peak_filter(&mut tp, n, maxima);
         }
     }
 
@@ -234,29 +317,30 @@ impl Filter {
 
                 let Filter {
                     ref mut filter_state,
+                    ref mut lowpass,
                     ref a,
                     ref b,
                     ..
                 } = *self;
                 let filter_state = &mut filter_state[c];
 
-                src.foreach_sample_zipped(c, dest[dest_index..].iter_mut(), |src, dest| {
-                    filter_state[0] = (*src).to_sample::<f64>()
-                        - a[1] * filter_state[1]
-                        - a[2] * filter_state[2]
-                        - a[3] * filter_state[3]
-                        - a[4] * filter_state[4];
-                    *dest = b[0] * filter_state[0]
-                        + b[1] * filter_state[1]
-                        + b[2] * filter_state[2]
-                        + b[3] * filter_state[3]
-                        + b[4] * filter_state[4];
-
-                    filter_state[4] = filter_state[3];
-                    filter_state[3] = filter_state[2];
-                    filter_state[2] = filter_state[1];
-                    filter_state[1] = filter_state[0];
-                });
+                if let Some(lowpass) = lowpass {
+                    let mut out = dest[dest_index..].iter_mut();
+                    let mut weigh = |x: f64| {
+                        let y = k_weight(x, filter_state, a, b);
+                        if let Some(dest) = out.next() {
+                            *dest = y;
+                        }
+                    };
+                    src.foreach_sample(c, |src| {
+                        lowpass.push(c, (*src).to_sample::<f64>(), &mut weigh)
+                    });
+                    lowpass.flush(c, &mut weigh);
+                } else {
+                    src.foreach_sample_zipped(c, dest[dest_index..].iter_mut(), |src, dest| {
+                        *dest = k_weight((*src).to_sample::<f64>(), filter_state, a, b);
+                    });
+                }
 
                 if ftz.is_none() {
                     for v in filter_state {
@@ -293,23 +377,24 @@ impl Filter {
 
                 let Filter {
                     ref mut filter_state,
+                    ref mut lowpass,
                     ref a,
+                    ref b,
                     ..
                 } = *self;
                 let filter_state = &mut filter_state[c];
+                let mut weigh = |x: f64| {
+                    k_weight(x, filter_state, a, b);
+                };
 
-                src.foreach_sample(c, |src| {
-                    filter_state[0] = (*src).to_sample::<f64>()
-                        - a[1] * filter_state[1]
-                        - a[2] * filter_state[2]
-                        - a[3] * filter_state[3]
-                        - a[4] * filter_state[4];
-
-                    filter_state[4] = filter_state[3];
-                    filter_state[3] = filter_state[2];
-                    filter_state[2] = filter_state[1];
-                    filter_state[1] = filter_state[0];
-                });
+                if let Some(lowpass) = lowpass {
+                    src.foreach_sample(c, |src| {
+                        lowpass.push(c, (*src).to_sample::<f64>(), &mut weigh)
+                    });
+                    lowpass.flush(c, &mut weigh);
+                } else {
+                    src.foreach_sample(c, |src| weigh((*src).to_sample::<f64>()));
+                }
 
                 if ftz.is_none() {
                     for v in filter_state {
@@ -583,6 +668,7 @@ mod tests {
                 calculate_sample_peak,
                 calculate_true_peak,
             );
+            f.drop_loudness_lowpass(); // the C reference has none
 
             let mut data_out_tmp = vec![0.0f64; frames * signal.channels as usize];
 
@@ -671,6 +757,7 @@ mod tests {
                 calculate_sample_peak,
                 calculate_true_peak,
             );
+            f.drop_loudness_lowpass(); // the C reference has none
 
             let mut data_out_tmp = vec![0.0f64; frames * signal.channels as usize];
 
@@ -759,6 +846,7 @@ mod tests {
                 calculate_sample_peak,
                 calculate_true_peak,
             );
+            f.drop_loudness_lowpass(); // the C reference has none
 
             let mut data_out_tmp = vec![0.0f64; frames * signal.channels as usize];
 
@@ -847,6 +935,7 @@ mod tests {
                 calculate_sample_peak,
                 calculate_true_peak,
             );
+            f.drop_loudness_lowpass(); // the C reference has none
 
             let mut data_out_tmp = vec![0.0f64; frames * signal.channels as usize];
 

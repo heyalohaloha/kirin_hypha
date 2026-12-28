@@ -1,6 +1,7 @@
-//! Real paired Keep admission, Measure/IO drain and canonical TRACE output.
+#![cfg(feature = "native-test-support")]
+//! Real paired Record admission, Measure/IO drain and canonical TRACE output.
 //! Simulated clock facts; this is independent of actual DAW/format acceptance.
-use kirin_hypha_ffi::{channel_abi::ChannelLayout, KirinHyphaEngine, KIRIN_KEEP_PHASE_ARMED};
+use kirin_hypha_ffi::{channel_abi::ChannelLayout, KirinHyphaEngine};
 use kirin_measure::{
     AuxiliaryClockSamples, AuxiliaryClockSource, CaptureClockSource, PresentationLatencySamples,
     PresentationLatencySource, RecordTakeBlock,
@@ -58,8 +59,8 @@ fn collect(path: &Path, results: &mut Vec<serde_json::Value>) {
     }
 }
 #[test]
-#[ignore = "slow: real PRE/POST Keep and TRACE output under repeated auxiliary clock cuts"]
-fn continuous_keep_keeps_every_trace_slot_across_auxiliary_cuts() {
+#[ignore = "slow: real PRE/POST Record and TRACE output under repeated auxiliary clock cuts"]
+fn continuous_record_retains_every_trace_slot_across_auxiliary_cuts() {
     let cuts = true;
     let sandbox = tempfile::tempdir().unwrap();
     std::env::set_var(kirin_measure::TEST_STORAGE_ROOT_ENV, sandbox.path());
@@ -81,6 +82,7 @@ fn continuous_keep_keeps_every_trace_slot_across_auxiliary_cuts() {
         "".into(),
         "mix".into(),
     );
+    pre.set_license(0); // Os, before the writers start (FFI order)
     pre.enable_pre_writes();
     pre.set_signal_state(1);
     let post = KirinHyphaEngine::new(48000, ChannelLayout::stereo());
@@ -90,6 +92,7 @@ fn continuous_keep_keeps_every_trace_slot_across_auxiliary_cuts() {
         "".into(),
         "mix".into(),
     );
+    post.set_license(0); // Os, before the writers start (FFI order)
     post.enable_post_writes();
     post.set_signal_state(1);
     post.set_pair_target("mix".into());
@@ -104,10 +107,13 @@ fn continuous_keep_keeps_every_trace_slot_across_auxiliary_cuts() {
             sleep(due - Instant::now())
         }
     }
-    assert!(post.keep(), "unique private PRE accepted Keep");
-    let deadline = Instant::now() + Duration::from_secs(8);
-    while post.keep_phase() != KIRIN_KEEP_PHASE_ARMED || !post.is_recording() {
-        assert!(Instant::now() < deadline, "ARMED deadline");
+    assert!(
+        post.start_record_fixture(),
+        "unique private PRE accepted Record"
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !post.fixture_record_ready() {
+        assert!(Instant::now() < deadline, "writer-ready deadline");
         pre.push_samples(&[], 2);
         post.push_samples(&[], 2);
         sleep(Duration::from_millis(20));

@@ -1,11 +1,14 @@
+#include "HyphaSpectrumWeakBands.h"
 #include "HyphaSpectrumComponent.h"
 #include "HyphaAnalysisUiText.h"
 
 #include "HyphaSpectrumGeometry.h"
+#include "HyphaSpectrumScope.h"
 #include "HyphaSpectrumUiContract.h"
 #include "HyphaKeyLight.h"
 #include "HyphaSurfaceMaterial.h"
 #include "HyphaTextStyle.h"
+#include "HyphaLanguage.h"
 
 #include <algorithm>
 
@@ -15,6 +18,7 @@ SpectrumComponent::AverageButton::AverageButton (SpectrumComponent& component)
     : Button ("AVG LIVE"), owner (component)
 {
     setComponentID ("spectrum-average");
+    setTooltip ("Choose frequency display averaging");
     setWantsKeyboardFocus (true);
     setMouseClickGrabsKeyboardFocus (false);
 }
@@ -48,9 +52,15 @@ void SpectrumComponent::resized()
     const auto bounds = getLocalBounds().toFloat();
     const auto scale = spectrum_geometry::visualScaleFor (bounds);
     const auto control = psbObservation ? juce::Rectangle<float>()
-        : spectrum_geometry::averageBoundsFor (spectrum_geometry::plotBoundsFor (bounds), scale);
+        : spectrum_geometry::averageBoundsFor (spectrum_geometry::plotBoundsFor (bounds), scale, absoluteObservation);
     averageButton.setBounds (control.toNearestInt());
     averageButton.setVisible (! control.isEmpty());
+    const bool keyboardControls = ! spectrum_geometry::subviewBoundsFor (
+        spectrum_geometry::plotBoundsFor (bounds), scale).isEmpty();
+    setWantsKeyboardFocus (keyboardControls);
+    setTitle (i18n::tr ("Frequency display"));
+    setDescription (keyboardControls ? i18n::tr ("Escape clears a focused frequency.")
+                                     : i18n::tr ("Frequency display"));
     requestInteractionRepaint();
 }
 
@@ -64,6 +74,47 @@ void SpectrumComponent::showAverageMenu()
         [safe] (int item) { if (safe != nullptr) safe->chooseAverage (item); });
 }
 
+void SpectrumComponent::toggleSubview()
+{
+    psbObservation = ! psbObservation;
+    resized();
+    clearSnapshot();
+    absolutePsbAvailable = deltaPsbAvailable = false;
+    psbStatus = KIRIN_SPECTRUM_WARMING_UP;
+    if (onSubviewChange) onSubviewChange();
+    psbHoverBand = -1;
+    hoverNormalisedX = -1.0f;
+    setTooltip (psbObservation ? analysis_ui::psbOverviewTooltip (absoluteObservation)
+                               : "Spectrum: frequency level and difference");
+    requestInteractionRepaint();
+}
+
+void SpectrumComponent::toggleLowScope()
+{
+    if (onScopeChange && onScopeChange (! lowScope))
+        setLowScope (! lowScope);
+}
+
+bool SpectrumComponent::keyPressed (const juce::KeyPress& key)
+{
+    // These are local to the focused page, never global transport shortcuts.
+    if (key.getModifiers().isAnyModifierKeyDown()) return false;
+    if (key.isKeyCode (juce::KeyPress::escapeKey) && focusFrequencyHz > 0.0f)
+    {
+        focusFrequencyHz = -1.0f; hoverNormalisedX = -1.0f;
+        requestInteractionRepaint(); return true;
+    }
+    // Letters stay with the DAW and the Hypha key table: Spectrum / PSB and LOW are buttons only.
+    return false;
+}
+
+void SpectrumComponent::paintOverChildren (juce::Graphics& g)
+{
+    if (! hasKeyboardFocus (false)) return;
+    g.setColour (COL_SPECTRUM_DELTA_BR);
+    g.drawRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 3.0f, 1.0f);
+}
+
 void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
 {
     const auto bounds = getLocalBounds().toFloat();
@@ -71,21 +122,11 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
     const auto outerPlot = spectrum_geometry::plotBoundsFor (bounds);
     if (spectrum_geometry::subviewBoundsFor (outerPlot, scale).contains (event.position))
     {
-        psbObservation = ! psbObservation;
-        resized();
-        clearSnapshot();
-        absolutePsbAvailable = deltaPsbAvailable = false;
-        psbStatus = KIRIN_SPECTRUM_WARMING_UP;
-        if (onSubviewChange) onSubviewChange();
-        psbHoverBand = -1;
-        hoverNormalisedX = -1.0f;
-        setTooltip (psbObservation ? analysis_ui::psbOverviewTooltip (absoluteObservation)
-                                   : "Spectrum: frequency level and difference");
-        requestInteractionRepaint();
+        toggleSubview();
         return;
     }
     if (psbObservation) return;
-    const auto averageBounds = spectrum_geometry::averageBoundsFor (outerPlot, scale);
+    const auto averageBounds = spectrum_geometry::averageBoundsFor (outerPlot, scale, absoluteObservation);
     if (averageBounds.contains (event.position))
     {
         showAverageMenu();
@@ -93,8 +134,7 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
     }
     if (spectrum_geometry::lowBoundsFor (outerPlot, scale).contains (event.position))
     {
-        if (onScopeChange && onScopeChange (! lowScope))
-            setLowScope (! lowScope);
+        toggleLowScope();
         return;
     }
     const auto plot = spectrum_geometry::dataPlotBoundsFor (
@@ -109,7 +149,7 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
             return;
         const bool stereoOnly = requestedMode == KIRIN_SPECTRUM_CHANNEL_SIDE
                              || requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
-        const bool unavailable = (stereoOnly && inputChannels != 2u)
+        const bool unavailable = (stereoOnly && controlInputChannels() != 2u)
                               || (requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE
                                   && ! absoluteObservation);
         const bool accepted = ! unavailable && onChannelModeChange
@@ -118,34 +158,14 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
         {
             // Says what is missing: M/S needs the POST target, M/S and SIDE need a stereo input.
             const bool midSide = requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
-            modeActionNotice = ! unavailable ? "MODE --"
-                : inputChannels != 2u ? (midSide ? "M/S: stereo only" : "SIDE: stereo only")
+            modeActionNotice = ! unavailable ? "MODE not changed. Choose again"
+                : controlInputChannels() != 2u ? (midSide ? "M/S: stereo only" : "SIDE: stereo only")
                 : "M/S: select POST";
             modeActionNoticeUntilMs = juce::Time::getMillisecondCounterHiRes() + 1'500.0;
             requestInteractionRepaint();
             return;
         }
-        snapshot = {};
-        pendingSnapshot = {};
-        displayedPre.fill (0.0f);
-        displayedPost.fill (0.0f);
-        displayedDelta.fill (0.0f);
-        readoutPre.fill (0.0f);
-        readoutPost.fill (0.0f);
-        readoutDelta.fill (0.0f);
-        pendingPre.fill (0.0f);
-        pendingPost.fill (0.0f);
-        pendingDelta.fill (0.0f);
-        displayedDeltaValid.fill (0u);
-        readoutDeltaValid.fill (0u);
-        pendingDeltaValid.fill (0u);
-        clearInteractionState();
-        haveSnapshot = false;
-        havePendingSnapshot = false;
-        curveDirty = false;
-        numericDirty = false;
-        channelMode = requestedMode;
-        midSideObservation = requestedMode == KIRIN_SPECTRUM_SELECTION_MID_SIDE;
+        setDisplaySelection (requestedMode);
         requestInteractionRepaint();
         return;
     }
@@ -154,8 +174,8 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
     if (focusFrequencyHz > 0.0f)
     {
         auto readout = midSideObservation
-            ? spectrum_geometry::midSideReadoutBoundsFor (outerPlot, scale, expanded)
-            : spectrum_geometry::readoutBoundsFor (outerPlot, scale, expanded, true);
+            ? spectrum_geometry::midSideReadoutBoundsFor (outerPlot, scale, expanded, absoluteObservation)
+            : spectrum_geometry::readoutBoundsFor (outerPlot, scale, expanded, true, absoluteObservation);
         if (spectrum_geometry::focusClearBoundsFor (
                 readout, scale).contains (event.position))
         {
@@ -199,16 +219,18 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
             haveMark = false;
         }
         else if (haveSnapshot && currentSnapshotValid()
-                 && std::any_of (pendingDeltaValid.begin(), pendingDeltaValid.end(),
-                                 [] (uint8_t valid) { return valid != 0u; }))
+                 && spectrum_painter::anyBand (pendingTold())) // an all-quiet curve would be an empty mark
         {
             markedDelta = pendingDelta;
             markedDeltaValid = pendingDeltaValid;
+            markedToldValid = pendingTold();
+            markedEnd = (havePendingSnapshot ? pendingSnapshot : snapshot).presentation_end_samples;
+            markedContinuity = spectrumContinuity;
             haveMark = true;
         }
         else
         {
-            modeActionNotice = "MARK --";
+            modeActionNotice = "Play, then MARK";
             modeActionNoticeUntilMs = juce::Time::getMillisecondCounterHiRes() + 1'500.0;
         }
         requestInteractionRepaint();
@@ -229,4 +251,63 @@ void SpectrumComponent::mouseDown (const juce::MouseEvent& event)
     hoverNormalisedX = normalised;
     requestInteractionRepaint();
 }
+bool SpectrumComponent::captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1& out) const noexcept
+{
+    if (! isShowing() || ! lowScope || psbObservation || midSideObservation || ! signalActive || resumeCurve
+        || ! currentSnapshotValid() || ! currentPostSnapshotValid() || ! peakReadout.ready()
+        || spectrumContinuity == 0 || peakReadout.endSample < watchSegmentStart
+        || spectrum_geometry::viewOnly (spectrum_geometry::visualScaleFor (getLocalBounds().toFloat()))
+        || snapshot.min_hz != spectrum_scope::lowMinimumHz || snapshot.max_hz != spectrum_scope::lowMaximumHz)
+        return false;
+    out.sample_rate = snapshot.sample_rate;
+    out.end_sample = peakReadout.endSample;
+    out.continuity = spectrumContinuity;
+    out.count = static_cast<uint32_t> (peakReadout.peaks.count);
+    for (size_t i = 0; i < peakReadout.peaks.count; ++i)
+    {
+        out.hz[i] = peakReadout.peaks.found[i].hz;
+        out.db[i] = peakReadout.peaks.found[i].level;
+    }
+    return true;
+}
+
+bool SpectrumComponent::captureWatchMarks (KirinWatchSpectrumMarksV1& out) const noexcept
+{
+    if (! isShowing() || absoluteObservation || psbObservation || midSideObservation
+        || ! currentSnapshotValid() || ! signalActive || resumeCurve || ! haveSnapshot || spectrumContinuity == 0
+        || !(snapshot.max_hz > snapshot.min_hz)) return false;
+    out.sample_rate = snapshot.sample_rate;
+    out.min_hz = snapshot.min_hz;
+    out.max_hz = snapshot.max_hz;
+    out.shape = shapeObservation ? 1 : 0;
+    out.focus_hz = focusFrequencyHz > 0.0f ? focusFrequencyHz : hoverNormalisedX >= 0.0f
+        ? spectrum_geometry::frequencyForProbeNormalisedX (
+            hoverNormalisedX, snapshot.min_hz, snapshot.max_hz) : -1.0f;
+    if (focusTrail && focusTrail->currentSampleRate() == snapshot.sample_rate && focusFrequencyHz > 0.0f)
+    {
+        const auto x = spectrum_geometry::clampToBandCentreRange (
+            spectrum_geometry::normalisedXForFrequency (focusFrequencyHz, snapshot.min_hz, snapshot.max_hz));
+        size_t first = 0;
+        while (first < focusTrail->size() && focusTrail->endpointAt (first) < watchSegmentStart)
+            ++first;
+        const auto available = focusTrail->size() - first;
+        const auto count = std::min (available, static_cast<size_t> (KIRIN_WATCH_FOCUS_TRAIL_CAPACITY));
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto at = first + (count > 1 ? i * (available - 1) / (count - 1) : available - 1);
+            out.trail_end[i] = focusTrail->endpointAt (at);
+            out.trail_db[i] = focusTrail->valueAt (at, x);
+        }
+        out.trail_count = static_cast<uint32_t> (count);
+    }
+    if (haveMark && markedContinuity == spectrumContinuity && markedEnd >= watchSegmentStart)
+    {
+        out.have_mark = 1;
+        out.mark_end = markedEnd;
+        std::copy (markedDelta.begin(), markedDelta.end(), out.mark_db);
+        std::copy (markedDeltaValid.begin(), markedDeltaValid.end(), out.mark_valid);
+    }
+    return true;
+}
+
 }

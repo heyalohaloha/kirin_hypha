@@ -25,7 +25,7 @@ fn shipped_au_and_vst3_compile_the_same_editor_processor_and_control_contract() 
         "kirin_hypha_select_pair_candidate",
         "kirin_hypha_pair_status",
         "kirin_hypha_get_paired_pre_instance_id",
-        "kirin_hypha_drain_keep_action_notice",
+        "kirin_hypha_drain_pair_action_notice",
         "kirin_hypha_poll_record_display",
         "kirin_hypha_poll_spectrum_batch",
         "kirin_hypha_set_mid_side_spectrum_visible",
@@ -35,9 +35,11 @@ fn shipped_au_and_vst3_compile_the_same_editor_processor_and_control_contract() 
     }
     let juce_editor = read_repo("juce_shell/src/PluginEditor.cpp")
         + &read_repo("juce_shell/src/PluginEditorObservatory.cpp")
+        + &read_repo("juce_shell/src/PluginEditorObservatoryPairHelpers.h")
         + &read_repo("juce_shell/src/PluginEditorMeter.cpp")
         + &read_repo("juce_shell/src/PluginEditorAnalysis.cpp");
-    let observatory_metrics = read_repo("juce_shell/src/HyphaObservatoryMetrics.cpp");
+    let observatory_metrics = read_repo("juce_shell/src/HyphaObservatoryMetrics.cpp")
+        + &read_repo("juce_shell/src/HyphaObservatoryMetricPanel.h");
     for text in ["PAIR —", "PAIR ◌", "PAIR ●"] {
         assert!(
             juce_editor.contains(text),
@@ -45,7 +47,8 @@ fn shipped_au_and_vst3_compile_the_same_editor_processor_and_control_contract() 
         );
     }
     assert!(juce_editor.contains("unpackEditorSize"));
-    assert!(juce_editor.contains("setSize (initialWidth, initialHeight)"));
+    assert!(juce_editor
+        .contains("applyObservedEditorSize (storedSizeStamp, { initialWidth, initialHeight })"));
     assert!(juce_editor.contains("observatoryView.setBounds (scaleRoot.getLocalBounds())"));
     assert!(juce_editor.contains("observatoryView.connectionBounds()"));
     assert!(juce_editor.contains("observatoryView.bodyBounds()"));
@@ -57,7 +60,13 @@ fn shipped_au_and_vst3_compile_the_same_editor_processor_and_control_contract() 
     assert!(juce_editor.contains("withMinimumWidth (ui::pairMenuMinimumWidth)"));
     assert!(juce_editor.contains("withMaximumNumColumns (ui::pairMenuMaximumColumns)"));
     assert!(juce_editor.contains("withStandardItemHeight (ui::pairMenuItemHeight)"));
-    assert!(juce_editor.contains("updateFeedback (now, now < bannerUntil, status)"));
+    // Both ticks show the Record banner only while recording and before it is being finished.
+    assert_eq!(
+        read_repo("juce_shell/src/PluginEditorMeter.cpp")
+            .matches("updateFeedback (now, recording && recordPhase != KIRIN_RECORD_DISPLAY_FINALIZING && now < bannerUntil, status);")
+            .count(),
+        2
+    );
     assert!(!juce_editor.contains("bannerLabel"));
     assert!(!juce_editor.contains("toastLabel"));
     assert!(!juce_editor.contains("recordErrorLabel"));
@@ -146,7 +155,8 @@ fn hover_help_is_one_user_preference_without_touching_measurement_state() {
     let preferences = read_repo("juce_shell/src/HyphaUiPreferences.cpp");
 
     assert!(header.contains("class HoverHelpTooltipWindow"));
-    assert!(header.contains("i18n::tr (juce::TooltipWindow::getTipFor (component))"));
+    assert!(header.contains("composeTip (component, juce::TooltipWindow::getTipFor (component))"));
+    assert!(header.contains("i18n::tr (help)"));
     assert!(implementation.contains("kHoverHelpKey = \"show_hover_help\""));
     assert!(implementation
         .contains("ui_preferences::write (file, kHoverHelpKey, enabled ? \"1\" : \"0\")"));
@@ -154,7 +164,9 @@ fn hover_help_is_one_user_preference_without_touching_measurement_state() {
     assert!(implementation.contains("kRefreshIntervalMs = 1000u"));
     assert!(editor.contains("menu.addItem (10, \"Show hover help\""));
     assert!(editor.contains("tooltip.hideTip()"));
-    assert!(editor.contains("Hover help changed for this session only"));
+    // H758: the write is queued; its failure is reported with the other preferences.
+    let reports = read_repo("juce_shell/src/PluginEditorLanguage.cpp");
+    assert!(reports.contains("Hover help changed for this session only"));
     assert!(!processor.contains("show_hover_help"));
     assert!(!processor.contains("HoverHelpPreference"));
 }
@@ -181,47 +193,7 @@ fn screen_language_is_one_user_preference_without_touching_measurement_state() {
     assert!(!processor.contains("i18n::"));
 }
 
-#[test]
-fn post_pair_surface_selects_an_exact_pre_without_free_text() {
-    let editor = read_repo("juce_shell/src/PluginEditor.cpp")
-        + &read_repo("juce_shell/src/PluginEditorMeter.cpp")
-        + &read_repo("juce_shell/src/PluginEditorMenu.cpp");
-    let preview = read_repo("juce_shell/src/PluginEditorPairPreview.cpp");
-    let widgets = read_repo("juce_shell/src/HyphaWidgets.cpp");
-    let processor = read_repo("juce_shell/src/PluginProcessor.cpp")
-        + &read_repo("juce_shell/src/PluginProcessorPairing.cpp")
-        + &read_repo("juce_shell/src/PluginProcessorCandidates.cpp");
-
-    assert!(editor.contains("nameField.onSelect = [this] { selectPairPreview(); }"));
-    // Direct connection requires the painted, fresh identity; all other paths keep the menu.
-    for required in [
-        "paintedSelectionGeneration() != shown.generation",
-        "processorRef.pairPreviewMatches (pairPreview.get())",
-        "current.generation != shown.generation",
-        "std::strcmp (current.candidate.instance_id, shown.candidate.instance_id)",
-        "showCandidateMenu();",
-        "handleCandidateMenu (100, chosen);",
-    ] {
-        assert!(
-            preview.contains(required),
-            "single PRE preview lost {required}"
-        );
-    }
-    assert!(editor.contains("hypha::pair_labels::choose"));
-    assert!(editor.contains("processorRef.setPairCandidate"));
-    assert!(editor.contains("menu.addItem (11, \"Unpair\""));
-    assert!(editor.contains("Stop playback to change connection"));
-    assert!(editor.contains("In use by another POST:"));
-    assert!(editor.contains("processorRef.clearPairCandidate"));
-    assert!(!editor.contains("processorRef.setPairName"));
-    assert!(widgets.contains("if (onSelect)"));
-    assert!(processor.contains("pairDisplayName() const"));
-    assert!(processor.contains("clearPairCandidate()"));
-    assert!(processor.contains("kirin_hypha_set_pair_target (hyphaHandle, \"\")"));
-    assert!(processor.contains("return shortId.isEmpty() ? juce::String() : \"PRE \" + shortId"));
-    assert!(processor.contains("return persistPairName;"));
-    assert!(!processor.contains("setPairName ("));
-}
+include!("juce_pair_selection_contract.rs");
 
 #[test]
 fn hypha_information_and_display_actions_ship_while_capture_validation_stays_debug_only() {
@@ -242,8 +214,8 @@ fn hypha_information_and_display_actions_ship_while_capture_validation_stays_deb
     }
     for required in [
         "Show hover help",
-        "Show Hybrid VU while recording",
-        "Show selected view for this recording",
+        "Hybrid VU during DAW recording",
+        "Show selected view for this take",
     ] {
         assert!(
             editor.contains(required),
@@ -307,7 +279,8 @@ fn optional_analysis_is_post_only_on_demand_and_isolated_from_existing_schemas()
     assert!(!protocol.contains("plugin_data"));
 
     let processor = read_repo("juce_shell/src/PluginProcessor.cpp")
-        + &read_repo("juce_shell/src/PluginProcessorAnalysis.cpp");
+        + &(read_repo("juce_shell/src/PluginProcessorAnalysis.cpp")
+            + &read_repo("juce_shell/src/PluginProcessorAnalysisTypedPart.h"));
     let demand = read_repo("juce_shell/src/HyphaAnalysisDemand.h");
     let ffi_adapter = read_repo("juce_shell/src/HyphaAnalysisFfiAdapter.h");
     assert!(processor.contains("setAnalysisDemand"));
@@ -339,7 +312,8 @@ fn optional_analysis_is_post_only_on_demand_and_isolated_from_existing_schemas()
         .find("serviceRequestedAnalysisUnderHandleLock()")
         .expect("latest editor demand must be applied after engine readiness");
     assert!(writes_ready < engine_ready && engine_ready < apply_requested);
-    let processor_header = read_repo("juce_shell/src/PluginProcessor.h");
+    let processor_header = read_repo("juce_shell/src/PluginProcessor.h")
+        + &read_repo("juce_shell/src/PluginProcessorPersistedHostMembers.h");
     assert!(processor_header.contains("index < 5u ? index : uint8_t { 0 }"));
     // A new editor opens at 200% (600 x 400); a saved size still comes back as it was.
     assert!(processor_header.contains("preferredSpectrumSize { 3 }"));
@@ -347,7 +321,9 @@ fn optional_analysis_is_post_only_on_demand_and_isolated_from_existing_schemas()
 
     let editor = read_repo("juce_shell/src/PluginEditor.cpp")
         + &read_repo("juce_shell/src/PluginEditorAnalysis.cpp");
-    let observatory_editor = read_repo("juce_shell/src/PluginEditorObservatory.cpp");
+    // setObservatoryDomain は行数の上限のため PluginEditorNavigation.cpp にある（B-10784）。
+    let observatory_editor = read_repo("juce_shell/src/PluginEditorObservatory.cpp")
+        + &read_repo("juce_shell/src/PluginEditorNavigation.cpp");
     let resize_contract = read_repo("juce_shell/src/HyphaObservatoryResizeContract.h");
     let time_navigation = read_repo("juce_shell/src/HyphaTimePageNavigation.cpp");
     let time_navigation_header = read_repo("juce_shell/src/HyphaTimePageNavigation.h");
@@ -355,9 +331,15 @@ fn optional_analysis_is_post_only_on_demand_and_isolated_from_existing_schemas()
     assert!(editor.contains("#if ! KIRIN_HYPHA_PRE_DISPLAY"));
     assert!(editor.contains("setAnalysisPage (analysisPage == AnalysisPage::meters"));
     assert!(editor.contains("timePageNavigation.onPageChange"));
+    // The five pages keep their English names in capitals in both languages. The internal
+    // meter-history name is not shown.
     for label in ["HISTORY", "RUN", "DRUM", "SHARP", "LIVE"] {
-        assert!(time_navigation.contains(label) || time_navigation_header.contains(label));
+        assert!(
+            time_navigation.contains(label) || time_navigation_header.contains(label),
+            "missing TIME navigation control: {label}"
+        );
     }
+    assert!(analysis_navigation.contains("page == Page::meters ? \"HISTORY\""));
     assert!(analysis_navigation
         .contains("Page::meters, Page::run, Page::attack, Page::perceptual, Page::absolute"));
     assert!(observatory_editor.contains("? AnalysisPage::spectrum : AnalysisPage::meters"));
@@ -388,8 +370,7 @@ fn optional_analysis_is_post_only_on_demand_and_isolated_from_existing_schemas()
     assert!(editor.contains("scaleRoot.setBufferedToImage (false)"));
     assert!(resize_contract.contains("return { width, height, 1.0f };"));
     assert!(observatory_editor.contains("observatoryEditorSizePreference"));
-    assert!(observatory_editor
-        .contains("setSize (restoredEditorSize.width, restoredEditorSize.height)"));
+    assert!(observatory_editor.contains("applyObservedEditorSize (sizeStamp, restoredEditorSize)"));
 
     let ui_contract = read_repo("juce_shell/src/HyphaSpectrumUiContract.h");
     for fixed_size in [
@@ -418,7 +399,7 @@ fn optional_analysis_is_post_only_on_demand_and_isolated_from_existing_schemas()
     let cmake = read_repo("juce_shell/CMakeLists.txt");
     let post_only_branch = slice_between(
         &cmake,
-        "else()\n        target_sources(${TARGET} PRIVATE",
+        "else()\n        target_sources(${TARGET} PRIVATE\n",
         "endif()",
     );
     assert!(post_only_branch.contains("src/HyphaPerceptualPainter.cpp"));

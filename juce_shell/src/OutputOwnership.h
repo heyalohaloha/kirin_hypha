@@ -16,7 +16,7 @@ enum class Activity : std::uint8_t
     versionBlind,  // REF の VERSION BLIND
     lowerA,        // 上限を超えた MATCH で、A を下げて合わせる承認
     audition,      // B・C・V を鳴らす（押した・待たせた・戻す・替えた選択のどれも）
-    recordKeep,    // Keep・Record
+    record,    // Record
 };
 inline constexpr int activityCount = 7;
 
@@ -33,13 +33,14 @@ enum class State : std::uint8_t
     liveBlind,           // LIVE BLIND の途中
     localBlind,          // PRE/POST Blind の途中（Blind の枠を持つ）
     versionBlind,        // VERSION BLIND の途中（V が出力を返し終えるまで）
-    recordKeep,          // Keep・Record の途中
+    record,          // Record の途中
     referenceLowered,    // Reference が承認して A を下げている（RETURN まで）
     referenceReturning,  // RETURN で A を上げている途中（0.5 秒）
     liveSession,         // live 比較のセッションがある
     audition,            // B・C・V が出力を持っている
     candidateSession,    // explicit unsaved A/B, including the return quarantine
     auditionHeld,        // B・C・V の選択を保っている（停止・シークの後に戻す控え、押した後の待ち）
+    signalMeasure,       // explicit SIGNAL holds POST through its safe tail
 };
 inline constexpr int stateCount = 17;
 
@@ -54,9 +55,11 @@ enum class Reason : std::uint8_t
     returnFirst,         // 先に RETURN（下げたまま、別の比較で POST を二重に下げない）
     liveComparison,      // 先に今の live 比較を終える
     blindRunning,        // 先に Blind を終える
-    recordRunning,       // 先に Keep・Record を終える
+    recordRunning,       // 先に Record を終える
     referenceReturning,  // A を通常の音量へ戻している途中
     auditionRunning,     // 先に REF で A を押す（B・C・V を止める）
+    signalMeasurement,  // no other output may take over a live SIGNAL fence
+    offlineRender,      // no new comparison while the host reports a non-realtime render
 };
 
 struct Rule
@@ -68,6 +71,16 @@ struct Rule
 using States = std::uint32_t;
 constexpr States bit (State state) noexcept { return States (1) << static_cast<int> (state); }
 constexpr bool has (States states, State state) noexcept { return (states & bit (state)) != 0; }
+// Our own muted test output is not an audition, recording or render.
+constexpr const char* outputBlockCode (States states) noexcept
+{
+    return states == bit (State::signalMeasure) ? "BLOCKED SIGNAL OUTPUT" : "BLOCKED OUTPUT";
+}
+// A positive warning only. False does not certify the DAW return, routing or exported audio.
+constexpr bool signalExportHoldNotice (bool isPost, States states) noexcept
+{
+    return isPost && has (states, State::signalMeasure);
+}
 
 struct Decision
 {
@@ -86,29 +99,33 @@ constexpr Rule refuse (Reason reason) noexcept { return { Verdict::refuse, reaso
 constexpr Rule L = refuse (Reason::layout), R = refuse (Reason::restoring), F = refuse (Reason::liveReturning),
                H = refuse (Reason::returnFirst), C = refuse (Reason::liveComparison), B = refuse (Reason::blindRunning),
                K = refuse (Reason::recordRunning), U = refuse (Reason::referenceReturning),
-               P = refuse (Reason::auditionRunning);
+               P = refuse (Reason::auditionRunning), O = refuse (Reason::offlineRender);
 
 // 行：Activity、列：State（上の並び）。
 //                                layout off byp  rest fin  sLow held lBl  loc  ver  rec  rLow rRet sess aud  cand held
 constexpr Rule table[activityCount][stateCount] {
-    /* liveCompare  */ { L,     A,  A,   R,   F,   H,   H,   C,   B,   B,   A,   H,   U,   A,   A,   C,   T },
-    /* liveBlind    */ { L,     A,  A,   R,   F,   A,   H,   C,   B,   B,   K,   H,   U,   A,   P,   A,   T },
-    /* localBlind   */ { L,     A,  A,   R,   F,   H,   H,   C,   B,   B,   K,   H,   U,   T,   P,   B,   T },
-    /* versionBlind */ { L,     A,  A,   R,   F,   H,   H,   C,   B,   B,   K,   H,   U,   T,   T,   B,   T },
-    /* lowerA       */ { L,     A,  A,   R,   F,   C,   H,   C,   B,   B,   A,   A,   A,   C,   A,   C,   A },
-    /* audition     */ { L,     A,  A,   R,   F,   H,   H,   C,   B,   B,   K,   A,   A,   T,   A,   C,   A },
-    /* recordKeep   */ { L,     A,  A,   A,   A,   A,   A,   B,   B,   B,   A,   A,   A,   A,   P,   B,   A },
+    /* liveCompare  */ { L,     O,  A,   R,   F,   H,   H,   C,   B,   B,   A,   H,   U,   A,   A,   C,   T },
+    /* liveBlind    */ { L,     O,  A,   R,   F,   A,   H,   C,   B,   B,   K,   H,   U,   A,   P,   A,   T },
+    /* localBlind   */ { L,     O,  A,   R,   F,   H,   H,   C,   B,   B,   K,   H,   U,   T,   P,   B,   T },
+    /* versionBlind */ { L,     O,  A,   R,   F,   H,   H,   C,   B,   B,   K,   H,   U,   T,   T,   B,   T },
+    /* lowerA       */ { L,     O,  A,   R,   F,   C,   H,   C,   B,   B,   A,   A,   A,   C,   A,   C,   A },
+    /* audition     */ { L,     O,  A,   R,   F,   H,   H,   C,   B,   B,   K,   A,   A,   T,   A,   C,   A },
+    /* record   */ { L,     A,  A,   A,   A,   A,   A,   B,   B,   B,   A,   A,   A,   A,   P,   B,   A },
 };
 }
 
 constexpr Rule rule (Activity activity, State state) noexcept
 {
+    if (state == State::signalMeasure) return detail::refuse (Reason::signalMeasurement);
     return detail::table[static_cast<int> (activity)][static_cast<int> (state)];
 }
 
 // 断る状態があれば、並びの最初の理由で断る。無ければ、取って代わる状態をまとめて返す。
 constexpr Decision decide (Activity activity, States states) noexcept
 {
+    // SIGNAL is an exclusive fence, outside the legacy takeover table.
+    if (has (states, State::signalMeasure))
+        return { Verdict::refuse, Reason::signalMeasurement, State::signalMeasure, 0 };
     Decision decision;
     for (int index = 0; index < stateCount; ++index)
     {

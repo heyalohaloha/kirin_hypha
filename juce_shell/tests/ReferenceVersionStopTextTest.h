@@ -1,7 +1,9 @@
 #pragma once
+#include <memory>
 #include "ReferenceJapaneseScreenTextTest.h"
 #include "ReferenceADirectionTest.h"
 #include "../src/HyphaReferencePendingUI.h"
+#include "../src/HyphaAfterTailWait.h"
 
 namespace hypha::tests::reference_text_repairs
 {
@@ -26,7 +28,8 @@ inline void verifyVersionStopPage (const juce::File& images = {})
             i18n::ScopedLanguage scoped (language);
             for (const auto size : observatory::sizePresets)
             {
-                observatory::View shell (observatory::Role::post);
+                const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+                auto& shell = *shellHeap;
                 shell.setSize (size.width, size.height); shell.setDomain (observatory::Domain::reference);
                 shell.setExternalAnalysisBodyActive (true);
                 reference_ui::Component panel;
@@ -59,6 +62,91 @@ inline void verifyVersionStopPage (const juce::File& images = {})
     require (!reference_ui::guide (state).shown, "a stopped V never conceals the other reference page");
 }
 
+// A press was refused while something plays on: one notice in the footer, never "stopped".
+inline void verifyRefusedAside()
+{
+    {
+        // "Press it again" is about the refusal that is over: the next one ends it, whatever its number.
+        using Answer = reference_audition::PendingAuditionView;
+        const reference_audition::RefusalMark first {1, 1}, second {1, 2};
+        for (const auto& next : { first, second })
+        {
+            Answer answer { 2, Answer::Stage::sourceChanged, reference_audition::sourceReadBlocked, 0, first, true };
+            answer.follow (true, first); reference_guide_contract::require (answer.refused(), "it stands with its refusal");
+            answer.follow (false, first);
+            reference_guide_contract::require (answer.reasonCode == reference_audition::sourceReadInterrupted, "then says to press again");
+            answer.follow (true, next); reference_guide_contract::require (answer.slot == 0, "and is gone with the next refusal");
+        }
+    }
+    using reference_guide_contract::require;
+    using View = reference_audition::PendingAuditionView;
+    const View none;
+    require (reference_ui::refusedAsideText (none).isEmpty() && ! reference_ui::newRefusedAside (none, none),
+             "nothing is said without an answer");
+    for (const int slot : {1, 2, 3})
+    {
+        const juce::String letter (reference_ui::roleLetter (slot));
+        View blocked {slot, View::Stage::sourceChanged, reference_audition::sourceReadBlocked, 0,
+                      reference_audition::RefusalMark {1, 1}, true};
+        auto readable = blocked; readable.reasonCode = reference_audition::sourceReadInterrupted;
+        const auto allow = reference_ui::refusedAsideText (blocked), again = reference_ui::refusedAsideText (readable);
+        require (allow == letter + " cannot start: allow the DAW in System Settings."
+                     && again == "Press " + letter + " to start it.", "the notice names the button and the way on");
+        for (const auto& english : {allow, again})
+        {
+            const auto translated = i18n::translate (english, i18n::Language::japanese);
+            require (translated != english && translated.startsWith (letter)
+                         && ! translated.containsIgnoreCase ("start"), "the notice is Japanese on the Japanese screen");
+        }
+        require (reference_ui::newRefusedAside (none, blocked) && ! reference_ui::newRefusedAside (blocked, blocked)
+                     && reference_ui::newRefusedAside (blocked, readable), "one answer is told once; a new reason is told");
+        auto blind = blocked; blind.blind = true;
+        require (reference_ui::refusedAsideText (blind).startsWith ("BLIND ") && reference_ui::newRefusedAside (blocked, blind),
+                 "a refused BLIND names BLIND, not V");
+        auto later = blocked; later.answered = reference_audition::RefusalMark {1, 2};
+        require (reference_ui::newRefusedAside (blocked, later), "another refusal of the same role is told");
+        // A refused press takes nothing away: the waits it had put aside are kept. A press that waits, or BLIND, is no such press.
+        View waits {slot, View::Stage::checking, {}};
+        require (reference_ui::pressRefused (blocked, none, slot) && reference_ui::pressRefused (none, blocked, slot)
+                     && ! reference_ui::pressRefused (none, none, slot) && ! reference_ui::pressRefused (none, waits, slot)
+                     && ! reference_ui::pressRefused (blind, none, slot) && ! reference_ui::pressRefused (blocked, none, slot % 3 + 1),
+                 "only the pressed role's own refusal keeps the other waits");
+        // The footer repeats an answer only while that answer stands, on the status line as well as beside what sounds.
+        using reference_ui::refusalAnswerStands;
+        require (refusalAnswerStands (blocked, false, blocked, none) && ! refusalAnswerStands (blocked, false, none, blocked),
+                 "beside what sounds: until that answer is over");
+        require (refusalAnswerStands (blocked, true, none, blocked) && ! refusalAnswerStands (blocked, true, none, none)
+                     && ! refusalAnswerStands (blocked, true, none, readable) && ! refusalAnswerStands (blocked, true, none, waits)
+                     && ! refusalAnswerStands (blocked, true, none, blind) && ! refusalAnswerStands (blocked, true, none, later),
+                 "on the status line: until it ends, or says something else");
+    }
+    {
+        // C waits for the end of A/B and is pressed again, refused: it does not start when the file is allowed again.
+        using live_compare_ui::AfterTail;
+        live_compare_ui::AfterTailWait wait;
+        wait.action = AfterTail::referenceC; wait.ticket = 7;
+        wait.answered (AfterTail::referenceB);
+        require (wait.action == AfterTail::referenceC && wait.ticket == 7, "another button's refusal leaves C waiting");
+        wait.answered (AfterTail::referenceC);
+        require (wait.action == AfterTail::none && wait.ticket == 0, "its own refusal ends the earlier press");
+    }
+    // The "V: %1" pattern takes a lettered notice first: its two sentences must read in Japanese on their own.
+    for (const auto* english : {"V: macOS blocked the file for a moment. Press V again.",
+                                "B: the song changed while the press waited. Press B again."})
+    {
+        const auto translated = i18n::translate (english, i18n::Language::japanese);
+        require (! translated.containsIgnoreCase ("press") && ! translated.containsIgnoreCase ("the "),
+                 "a lettered notice keeps no English sentence: " + translated);
+    }
+    // The READY mark goes only from the song the refused snapshot publishes.
+    struct Role { juce::String presetId {"set"}, checkId {"check"}, candidateId {"x"}; bool sourceRefused = true, lookRefused = false; };
+    Role role;
+    require (reference_ui::publishedSongRefused (&role, "set/check/x") && ! reference_ui::publishedSongRefused (&role, "set/check/y"),
+             "a song just chosen keeps its READY while the refused one is still published");
+    role.sourceRefused = false;
+    require (! reference_ui::publishedSongRefused (&role, "set/check/x"), "an allowed song keeps its READY");
+}
+
 inline void verifyVersionStopText()
 {
     using reference_guide_contract::require;
@@ -86,8 +174,9 @@ inline void verifyVersionStopText()
     require (removed.contains ("VERSION") && removed.contains ("CHOOSE") && removed != changed,
              "a removed selection asks for an available version");
     const auto missing = textFor ("reference_source_unavailable");
-    require (missing.contains ("FILE") && missing.contains ("CHECK") && missing != changed,
-             "an unavailable file asks the user to check it");
+    require (missing.contains ("SOURCE COULD NOT BE OPENED")
+             && missing.contains ("CHECK THE LOCATION IN KIRIN OS") && missing != changed,
+             "an unavailable source asks the user to check its location without claiming a revision");
     for (const auto stage : {Stage::sourceChanged, Stage::safetyChanged, Stage::startFailed,
                             Stage::sourceLevelUnavailable})
         for (const auto* code : {"", "reference_alignment_no_match", "reference_source_changed",
@@ -108,7 +197,24 @@ inline void verifyVersionStopText()
             require (guidance.detail == text.fromFirstOccurrenceOf (" / ", false, false),
                      "the guide and status row give the same reason and next step");
         }
+    // A refused BLIND is answered in its own name, in the row and in the guide: V would play with its name shown.
+    for (const auto* code : {reference_audition::sourceReadBlocked, reference_audition::sourceReadInterrupted})
+    {
+        state.pendingAudition = {1, Stage::sourceChanged, code};
+        const auto version = reference_ui::pendingAuditionText (state);
+        state.pendingAudition.blind = true;
+        const auto text = reference_ui::pendingAuditionText (state);
+        const auto guidance = reference_ui::guide (state);
+        const auto translated = i18n::translate (text, i18n::Language::japanese);
+        require (version.startsWith ("V STOPPED / ") && text.startsWith ("BLIND STOPPED / ") && ! text.contains ("PRESS V")
+                     && guidance.heading == "BLIND STOPPED" && guidance.detail == text.fromFirstOccurrenceOf (" / ", false, false),
+                 "a refused BLIND never asks for V: " + text);
+        require (translated.startsWith ("BLIND") && ! translated.containsIgnoreCase ("stop") && ! translated.containsIgnoreCase ("press"),
+                 "and reads in Japanese: " + translated);
+        state.pendingAudition = {1, Stage::sourceChanged};
+    }
     verifyVersionStopPage();
+    verifyRefusedAside();
     for (const auto stage : {Stage::play, Stage::checking, Stage::level})
     {
         state.pendingAudition.stage = stage;

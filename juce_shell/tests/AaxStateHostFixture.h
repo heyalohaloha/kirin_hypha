@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/PluginProcessor.h"
 #include <array>
 #include <cstring>
@@ -64,7 +65,8 @@ juce::MemoryBlock save (Host& host, Require require)
 {
     std::uint32_t size = 0;
     require (host.GetChunkSize (juceChunkType, &size) == AAX_SUCCESS, "AAX asks the real wrapper to snapshot its chunk");
-    AAX_SPlugInChunk chunk;
+    auto chunkHeap = std::make_unique<AAX_SPlugInChunk>();
+    auto& chunk = *chunkHeap;
     AAX_Result foreignResult = AAX_SUCCESS;
     std::thread foreign ([&] { foreignResult = host.GetChunk (juceChunkType, &chunk); });
     foreign.join();
@@ -81,7 +83,8 @@ template <typename Require>
 void restore (juce::AudioProcessor& processor, const juce::MemoryBlock& saved, Require require)
 {
     Host host (processor);
-    AAX_SPlugInChunk chunk;
+    auto chunkHeap = std::make_unique<AAX_SPlugInChunk>();
+    auto& chunk = *chunkHeap;
     require (saved.getSize() <= chunk.storage.size(), "fixture bounds the AAX restore input");
     std::memcpy (chunk.fData, saved.getData(), saved.getSize());
     chunk.fSize = static_cast<int> (saved.getSize());

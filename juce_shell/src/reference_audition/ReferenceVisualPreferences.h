@@ -1,6 +1,9 @@
 #pragma once
+#include "../HyphaRestoreInteger.h"
 #include <juce_core/juce_core.h>
 #include "ReferenceTextEdges.h"
+#include "../HyphaJsonText.h"
+#include "../HyphaStateDecimal.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -20,15 +23,22 @@ struct VisualViewChoice
     {
         if (!valid()) return;
         auto* view = parent.createNewChildElement ("View");
-        view->setAttribute ("source", sourceHash); view->setAttribute ("start", start); view->setAttribute ("end", end);
+        view->setAttribute ("source", sourceHash);
+        view->setAttribute ("start", hypha::json_text::numberToken (start));
+        view->setAttribute ("end", hypha::json_text::numberToken (end));
         view->setAttribute ("follow", follow); view->setAttribute ("crest", crest);
     }
     static VisualViewChoice read (const juce::XmlElement& parent)
     {
         VisualViewChoice result;
         if (const auto* view = parent.getChildByName ("View"))
-            result = { view->getStringAttribute ("source"), view->getDoubleAttribute ("start"),
-                view->getDoubleAttribute ("end"), view->getBoolAttribute ("follow", true), view->getBoolAttribute ("crest") };
+        {
+            const auto start = hypha::state_decimal::parse (view->getStringAttribute ("start"));
+            const auto end = hypha::state_decimal::parse (view->getStringAttribute ("end"));
+            if (! start || ! end) return {};
+            result = { view->getStringAttribute ("source"), *start, *end,
+                view->getBoolAttribute ("follow", true), view->getBoolAttribute ("crest") };
+        }
         return result.valid() ? result : VisualViewChoice {};
     }
 };
@@ -50,9 +60,9 @@ inline const char* aWindowLabel (AWindowChoice choice) noexcept
 {
     switch (choice)
     {
-        case AWindowChoice::seconds3: return "3 S";
-        case AWindowChoice::seconds10: return "10 S";
-        case AWindowChoice::seconds30: return "30 S";
+        case AWindowChoice::seconds3: return "3 s";
+        case AWindowChoice::seconds10: return "10 s";
+        case AWindowChoice::seconds30: return "30 s";
         case AWindowChoice::cue: return "CUE";
         case AWindowChoice::custom: return "SECONDS";
         case AWindowChoice::all: break;
@@ -217,7 +227,7 @@ struct BalanceOverlay
         for (const auto* child : overlay->getChildWithTagNameIterator ("Line"))
         {
             const auto id = child->getStringAttribute ("id");
-            const auto colour = child->getIntAttribute ("colour", -1);
+            const auto colour = hypha::state_restore::savedInteger (child->getStringAttribute ("colour").toStdString()).value_or (-1);
             if (result.lines.size() == maximumLines || ! validId (id) || result.find (id) != nullptr
                 || colour < 0 || colour >= static_cast<int> (maximumLines)
                 || std::any_of (result.lines.begin(), result.lines.end(), [colour] (const Line& line) { return line.colour == colour; }))

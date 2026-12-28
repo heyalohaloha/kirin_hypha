@@ -2,6 +2,7 @@
 
 #include "LiveCompareSession.h"
 #include "LiveCompareGainApproval.h"
+#include "MatchSignalNotice.h"
 
 #include <cstdint>
 
@@ -22,7 +23,8 @@ enum class MatchFailure : std::uint8_t
     outOfRange,      // the final gain (including held POST) is beyond maximumMatchDb
     stale,           // remeasure on the current session; never reuse an old approval
     invalidPlan,     // malformed plan; no gain is applied
-    wholeSpanLost    // ALL PLAYED has a permanent hole until a fresh measurement epoch
+    wholeSpanLost,   // ALL PLAYED has a permanent hole until a fresh measurement epoch
+    unsupportedRate  // no loudness or TP fact at this rate
 };
 
 // ALL PLAYED's proofs are distinct from the legacy LAST 4 history contract.
@@ -54,6 +56,7 @@ struct MatchResult
     bool wholeOwnerBound = false;
     std::uint64_t compensationProof = 0;
     bool compensationProofBound = false;
+    SignalHint signalHint = SignalHint::unknown;
     bool ok() const noexcept { return failure == MatchFailure::none; }
 };
 
@@ -70,6 +73,7 @@ struct MatchPlan
     double neededPreGainDb = 0.0;             // what PRE would need on the POST basis
     double lowerPostGainDb = 0.0;             // approved: PRE at 0 dB, POST at this
     double limitedPreGainDb = 0.0;            // declined: PRE at this, POST held
+    bool remeasured = false; // measured again after a refused press: never applied by itself
     double ceilingDbtp = 0.0;
     double prePeakDbtp = 0.0;                 // the window MATCH measured; AUTO's loudest PRE starts here
     std::uint64_t generation = 0;
@@ -81,6 +85,9 @@ struct MatchPlan
     bool wholeOwnerBound = false;
     std::uint64_t compensationProof = 0;
     bool compensationProofBound = false;
+    double measuredSeconds = 0.0; // proven paired audio, not wall time while MATCH waits
+    SignalHint signalHint = SignalHint::unknown;
+    std::uint64_t signalHintGeneration = 0; // wording only, never a gain plan identity
 };
 
 MatchPlan planMatch (const MatchResult&, double heldPostDb) noexcept;
@@ -89,9 +96,13 @@ MatchPlan planMatch (const MatchResult&, double heldPostDb) noexcept;
 enum class MatchChoice : std::uint8_t { basis, lowerPost, limitPre };
 
 MatchFailure validateMatchPlan (const MatchPlan&, MatchChoice) noexcept;
+// Why an apply was refused as stale. Named for the diagnostic line and for what the editor does next.
+enum class MatchStale : std::uint8_t
+{ none, formatLock, formatChange, session, proof, postLowered, ownerChanged, compensation, gainLease, ringReader };
 struct MatchApplication
 {
     MatchFailure failure = MatchFailure::none;
+    MatchStale stale = MatchStale::none;
     operator bool() const noexcept { return failure == MatchFailure::none; }
 };
 

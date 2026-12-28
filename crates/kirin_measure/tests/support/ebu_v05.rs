@@ -167,6 +167,92 @@ fn decode(path: &Path) -> (u32, usize, Vec<f64>) {
     (spec.sample_rate, spec.channels as usize, samples)
 }
 
+/// Live Meter Session: no offline padding, resampling, or borrowed prefix.
+pub fn stopped_lra_case(
+    archive: &Path,
+    name: &str,
+) -> (u64, kirin_measure::meter_session::MeterSessionSnapshotV2) {
+    use kirin_measure::meter_session::{MeterSession, MeterSessionState};
+
+    let extracted = extract(archive, name);
+    let (rate, channels, samples) = decode(extracted.path());
+    assert_eq!((rate, channels), (48_000, 2), "{name}: native layout");
+    assert_eq!(samples.len() % channels, 0, "{name}: complete frames");
+    let source_frames = (samples.len() / channels) as u64;
+    let layout = ChannelLayout::mono_or_stereo_by_count(channels).expect("stereo layout");
+    let mut session = MeterSession::new(rate, layout).expect("live session");
+    for chunk in samples.chunks(rate as usize / 10 * channels) {
+        assert!(session.push_active(chunk));
+    }
+    session.pause();
+    let result = session.snapshot_v2();
+    assert_eq!(result.session.state, MeterSessionState::Paused);
+    (source_frames, result)
+}
+
+pub fn stopped_lra_case_3342_1(
+    archive: &Path,
+) -> kirin_measure::meter_session::MeterSessionSnapshotV2 {
+    let (frames, result) = stopped_lra_case(archive, "seq-3342-1-16bit.wav");
+    assert_eq!(frames, 1_920_000);
+    result
+}
+
+/// A cut is a view over the licensed source in memory, never a new WAV.
+pub fn stop_tp_offset_case(archive: &Path, name: &str, nominal: f64, dense: bool) {
+    use kirin_measure::meter_session::{MeterSession, MeterSessionSummaryStatus};
+    let extracted = extract(archive, name);
+    let (rate, channels, pcm) = decode(extracted.path());
+    assert_eq!((rate, channels), (48_000, 2));
+    let cut0 = (pcm.len() / channels) / 480 * 480 - 480;
+    let source_end = pcm.len() / channels;
+    let layout = ChannelLayout::stereo();
+    let offsets: Vec<_> = if dense {
+        (1..480).collect()
+    } else {
+        vec![1, 239, 479]
+    };
+    for end in offsets
+        .into_iter()
+        .map(|tail| cut0 + tail)
+        .chain([source_end])
+    {
+        let data = &pcm[..end * channels];
+        let mut host_session = MeterSession::new(rate, layout).expect("stereo Meter Session");
+        let mut oracle = EbuR128::new(channels as u32, rate, Mode::TRUE_PEAK)
+            .expect("isolated full-prefix TP oracle");
+        oracle.add_frames_f64(data).expect("full-prefix real PCM");
+        let expected = 20.0
+            * oracle
+                .true_peak_at_cutoff()
+                .expect("full-prefix cutoff")
+                .log10();
+        for chunk in data.chunks(256 * channels) {
+            assert!(host_session.push_active(chunk));
+        }
+        let before = host_session.snapshot_v2();
+        host_session.pause();
+        let after = host_session.snapshot_v2();
+        let actual = after.stopped_max_tp.expect("independent stopped TP");
+        assert!(
+            (actual - expected).abs() <= 0.00002,
+            "{name} at {end}: {actual} vs {expected}"
+        );
+        assert_eq!(before.processed_frames + before.pending_frames, end as u64);
+        assert_eq!(after.summary_status, MeterSessionSummaryStatus::Complete);
+        assert_eq!(
+            (after.processed_frames, after.pending_frames),
+            (end as u64, 0)
+        );
+        assert_eq!(after.session.observed_frames, end as u64);
+        if end == source_end {
+            assert!((nominal - 0.4..=nominal + 0.2).contains(&actual));
+        }
+        host_session.reset();
+        assert!(host_session.snapshot_v2().stopped_max_tp.is_none());
+    }
+}
+
 pub fn measure(archive: &Path, name: &str) -> Measurement {
     let extracted = extract(archive, name);
     let (sample_rate, channels, samples) = decode(extracted.path());

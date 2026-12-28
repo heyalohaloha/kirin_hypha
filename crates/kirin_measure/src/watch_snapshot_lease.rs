@@ -12,25 +12,60 @@ use serde::Deserialize;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 
+#[path = "watch_candidate_presence.rs"]
+mod candidate_presence;
+pub(crate) use candidate_presence::snapshot_candidate_presence;
+
 const OWNER_DIR: &str = ".watch_owners";
 const OWNER_SUFFIX: &str = ".lease";
+/// 自分の印の path を見直す間。消された印は持っている file から毎回分かる。path を開いて確かめるのは、
+/// 名が付け替えられた時だけに要る。
+const PATH_LOOK_PERIOD: Duration = Duration::from_secs(1);
+
+#[path = "watch_marker_name.rs"]
+mod marker_name;
+
+/// 閉じた個体と落ちた個体の残りの後片付け（`lib.rs` は行数の上限があるのでここから読む）。
+#[path = "instance_residue.rs"]
+pub(crate) mod instance_residue;
+/// process に 1 つの受け渡しの file（同じ理由でここから読む）。
+#[path = "watch_bus/mod.rs"]
+pub(crate) mod watch_bus;
 
 #[derive(Debug)]
 pub(crate) struct WatchSnapshotLease {
     owner_id: String,
     marker: Option<LeaseMarker>,
+    /// 残りの掃除（`instance_residue`）を起動の少し後まで待つための、最初の bind の時刻。
+    first_bound: Option<std::time::Instant>,
 }
 
 #[derive(Debug)]
 struct LeaseMarker {
     path: PathBuf,
     file: File,
+    looked: Instant,
+}
+
+impl LeaseMarker {
+    /// 10 回／秒の tick で path を開かない（たくさん挿すと file の仕事の 1 割を超える）。
+    fn still_there(&mut self, now: Instant) -> bool {
+        match marker_name::has_name(&self.file) {
+            Some(false) => return false,
+            Some(true) if now.saturating_duration_since(self.looked) < PATH_LOOK_PERIOD => {
+                return true
+            }
+            _ => {}
+        }
+        self.looked = now;
+        self.path.is_file()
+    }
 }
 
 impl WatchSnapshotLease {
@@ -38,6 +73,7 @@ impl WatchSnapshotLease {
         Self {
             owner_id: Uuid::new_v4().to_string(),
             marker: None,
+            first_bound: None,
         }
     }
 
@@ -51,12 +87,13 @@ impl WatchSnapshotLease {
     /// instance ID while the IO thread is alive, there is no interval where its next snapshot is
     /// owned by neither directory.
     pub(crate) fn bind(&mut self, instance_dir: &Path) -> io::Result<()> {
+        instance_residue::service_startup_sweep(&mut self.first_bound, instance_dir);
         let marker = owner_marker_path(instance_dir, &self.owner_id)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid watch owner id"))?;
         if self
             .marker
-            .as_ref()
-            .is_some_and(|current| current.path == marker && current.path.is_file())
+            .as_mut()
+            .is_some_and(|current| current.path == marker && current.still_there(Instant::now()))
         {
             return Ok(());
         }
@@ -81,7 +118,11 @@ impl WatchSnapshotLease {
             return Err(error);
         }
 
-        let old = self.marker.replace(LeaseMarker { path: marker, file });
+        let old = self.marker.replace(LeaseMarker {
+            path: marker,
+            file,
+            looked: Instant::now(),
+        });
         if let Some(old) = old {
             if self
                 .marker
@@ -92,7 +133,7 @@ impl WatchSnapshotLease {
                 // Dropping that old lock is correct; unlinking by path would delete the new marker.
                 drop(old.file);
             } else {
-                release_marker(old);
+                close_released(old, &self.owner_id);
             }
         }
         Ok(())
@@ -102,7 +143,7 @@ impl WatchSnapshotLease {
 impl Drop for WatchSnapshotLease {
     fn drop(&mut self) {
         if let Some(marker) = self.marker.take() {
-            release_marker(marker);
+            close_released(marker, &self.owner_id);
         }
     }
 }
@@ -114,7 +155,7 @@ struct SnapshotOwner {
 }
 
 fn read_snapshot_owner(snapshot_path: &Path) -> Option<(PathBuf, SnapshotOwner)> {
-    let bytes = fs::read(snapshot_path).ok()?;
+    let bytes = crate::pair_commit_budget::read(snapshot_path).ok()?;
     let snapshot = serde_json::from_slice::<SnapshotOwner>(&bytes).ok()?;
     let instance_dir = snapshot_path.parent()?.to_path_buf();
     Some((instance_dir, snapshot))
@@ -136,7 +177,7 @@ pub(crate) fn snapshot_owner_is_live(instance_dir: &Path, owner_id: &str) -> boo
 #[cfg(test)]
 pub(crate) fn sweep_released_owner_markers(instance_dir: &Path) -> usize {
     let owner_dir = instance_dir.join(OWNER_DIR);
-    let Ok(entries) = fs::read_dir(&owner_dir) else {
+    let Ok(entries) = crate::pair_commit_budget::read_dir(&owner_dir) else {
         return 0;
     };
 
@@ -199,6 +240,26 @@ pub(crate) fn snapshot_file_has_current_live_owner(snapshot_path: &Path) -> bool
 /// present, the plugin runtime still exists and must remain selectable even if a transient writer
 /// failure stopped the JSON timestamp. Legacy snapshots have no lifetime proof, so they retain the
 /// bounded mtime rule and cannot remain visible forever.
+/// Same-opened snapshot evidence: the candidate scanner already parsed the owner and
+/// obtained the legacy timestamp. Do not reopen the JSON or inspect the owner twice.
+pub(crate) fn snapshot_parsed_owner_is_live_pair_choice(
+    instance_dir: &Path,
+    owner_id: &str,
+    modified: Option<SystemTime>,
+    legacy_max_age: Duration,
+) -> bool {
+    if !owner_id.is_empty() {
+        return snapshot_owner_is_live(instance_dir, owner_id);
+    }
+    modified.is_some_and(|modified| {
+        SystemTime::now()
+            .duration_since(modified)
+            .map(|age| age <= legacy_max_age)
+            .unwrap_or(true)
+    })
+}
+
+#[cfg(test)]
 pub(crate) fn snapshot_file_is_live_pair_choice(
     snapshot_path: &Path,
     legacy_max_age: Duration,
@@ -206,17 +267,15 @@ pub(crate) fn snapshot_file_is_live_pair_choice(
     let Some((instance_dir, snapshot)) = read_snapshot_owner(snapshot_path) else {
         return false;
     };
-    if !snapshot.watch_owner_id.is_empty() {
-        return snapshot_owner_is_live(&instance_dir, &snapshot.watch_owner_id);
-    }
-
-    let Ok(modified) = fs::metadata(snapshot_path).and_then(|meta| meta.modified()) else {
-        return false;
-    };
-    SystemTime::now()
-        .duration_since(modified)
-        .map(|age| age <= legacy_max_age)
-        .unwrap_or(true)
+    let modified = fs::metadata(snapshot_path)
+        .and_then(|meta| meta.modified())
+        .ok();
+    snapshot_parsed_owner_is_live_pair_choice(
+        &instance_dir,
+        &snapshot.watch_owner_id,
+        modified,
+        legacy_max_age,
+    )
 }
 
 /// Fresh peer evidence requires both a live runtime owner (for current snapshots) and a recently
@@ -284,8 +343,21 @@ fn marker_lock_is_held(marker: &Path) -> bool {
     }
 }
 
+/// 印を外し、この実行体が残す物を片付ける（自分を名乗る snapshot と、持ち主の無い付き物だけ）。
+fn close_released(marker: LeaseMarker, owner_id: &str) {
+    let instance_dir = marker
+        .path
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf);
+    release_marker(marker);
+    if let Some(instance_dir) = instance_dir {
+        instance_residue::close_instance_dir(&instance_dir, owner_id);
+    }
+}
+
 fn release_marker(marker: LeaseMarker) {
-    let LeaseMarker { path, file } = marker;
+    let LeaseMarker { path, file, .. } = marker;
     drop(file);
     match fs::remove_file(&path) {
         Ok(()) => {}
@@ -302,159 +374,9 @@ fn release_marker(marker: LeaseMarker) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+#[path = "instance_close_tests.rs"]
+mod close_tests;
 
-    fn isolated_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "kirin_watch_lease_{label}_{}_{}",
-            std::process::id(),
-            Uuid::new_v4()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn write_owned_snapshot(instance_dir: &Path, owner_id: &str) -> PathBuf {
-        let snapshot = instance_dir.join("post.json");
-        fs::write(&snapshot, format!(r#"{{"watch_owner_id":"{owner_id}"}}"#)).unwrap();
-        snapshot
-    }
-
-    #[test]
-    fn live_runtime_is_visible_and_drop_releases_immediately() {
-        let instance_dir = isolated_dir("drop");
-        let mut lease = WatchSnapshotLease::new();
-        lease.bind(&instance_dir).unwrap();
-        let snapshot = write_owned_snapshot(&instance_dir, lease.owner_id());
-        assert!(snapshot_file_has_live_owner(&snapshot));
-
-        drop(lease);
-        assert!(!snapshot_file_has_live_owner(&snapshot));
-        let _ = fs::remove_dir_all(instance_dir);
-    }
-
-    #[test]
-    fn old_teardown_cannot_release_recreated_runtime_in_same_directory() {
-        let instance_dir = isolated_dir("recreate");
-        let mut old = WatchSnapshotLease::new();
-        old.bind(&instance_dir).unwrap();
-        let mut new = WatchSnapshotLease::new();
-        new.bind(&instance_dir).unwrap();
-        let snapshot = write_owned_snapshot(&instance_dir, new.owner_id());
-
-        drop(old);
-        assert!(snapshot_file_has_live_owner(&snapshot));
-        drop(new);
-        assert!(!snapshot_file_has_live_owner(&snapshot));
-        let _ = fs::remove_dir_all(instance_dir);
-    }
-
-    #[test]
-    fn legacy_snapshot_without_owner_keeps_mtime_compatibility() {
-        let instance_dir = isolated_dir("legacy");
-        let snapshot = instance_dir.join("pre.json");
-        fs::write(&snapshot, br#"{"v":2,"role":"PRE"}"#).unwrap();
-        assert!(snapshot_file_has_live_owner(&snapshot));
-        let _ = fs::remove_dir_all(instance_dir);
-    }
-
-    #[test]
-    fn invalid_owner_cannot_escape_instance_directory() {
-        let instance_dir = isolated_dir("invalid");
-        assert!(!snapshot_owner_is_live(&instance_dir, "../foreign"));
-        let _ = fs::remove_dir_all(instance_dir);
-    }
-
-    #[test]
-    fn unlocked_crash_orphan_is_not_live_even_while_marker_remains() {
-        let instance_dir = isolated_dir("crash_orphan");
-        let owner_id = Uuid::new_v4().to_string();
-        let marker = owner_marker_path(&instance_dir, &owner_id).unwrap();
-        fs::create_dir_all(marker.parent().unwrap()).unwrap();
-        fs::write(&marker, b"1").unwrap();
-
-        assert!(marker.is_file(), "fixture must retain the crash residue");
-        assert!(!snapshot_owner_is_live(&instance_dir, &owner_id));
-        assert_eq!(sweep_released_owner_markers(&instance_dir), 1);
-        assert!(!marker.exists());
-        let _ = fs::remove_dir_all(instance_dir);
-    }
-
-    #[test]
-    fn startup_marker_sweep_preserves_locked_live_owner() {
-        let instance_dir = isolated_dir("live_sweep");
-        let mut lease = WatchSnapshotLease::new();
-        lease.bind(&instance_dir).unwrap();
-
-        assert_eq!(sweep_released_owner_markers(&instance_dir), 0);
-        assert!(snapshot_owner_is_live(&instance_dir, lease.owner_id()));
-        drop(lease);
-        let _ = fs::remove_dir_all(instance_dir);
-    }
-
-    #[test]
-    fn rebinding_after_external_unlink_does_not_delete_recreated_marker() {
-        let instance_dir = isolated_dir("external_unlink");
-        let mut lease = WatchSnapshotLease::new();
-        lease.bind(&instance_dir).unwrap();
-        let marker = owner_marker_path(&instance_dir, lease.owner_id()).unwrap();
-        fs::remove_file(&marker).unwrap();
-
-        lease.bind(&instance_dir).unwrap();
-
-        assert!(marker.is_file());
-        assert!(snapshot_owner_is_live(&instance_dir, lease.owner_id()));
-        drop(lease);
-        assert!(!marker.exists());
-        let _ = fs::remove_dir_all(instance_dir);
-    }
-
-    #[test]
-    fn live_owner_keeps_stale_snapshot_selectable_but_legacy_does_not() {
-        let instance_dir = isolated_dir("pair_choice");
-        let mut lease = WatchSnapshotLease::new();
-        lease.bind(&instance_dir).unwrap();
-        let owned = write_owned_snapshot(&instance_dir, lease.owner_id());
-        assert!(snapshot_file_is_live_pair_choice(&owned, Duration::ZERO));
-
-        let legacy = instance_dir.join("pre.json");
-        fs::write(&legacy, br#"{"v":2,"role":"PRE"}"#).unwrap();
-        std::thread::sleep(Duration::from_millis(5));
-        assert!(!snapshot_file_is_live_pair_choice(&legacy, Duration::ZERO));
-        let _ = fs::remove_dir_all(instance_dir);
-    }
-
-    #[test]
-    fn paired_evidence_requires_a_recent_write_even_with_a_live_owner() {
-        let instance_dir = isolated_dir("pair_evidence");
-        let mut lease = WatchSnapshotLease::new();
-        lease.bind(&instance_dir).unwrap();
-        let snapshot = write_owned_snapshot(&instance_dir, lease.owner_id());
-        assert!(snapshot_file_is_fresh_runtime_evidence(
-            &snapshot,
-            Duration::from_secs(1)
-        ));
-        std::thread::sleep(Duration::from_millis(5));
-        assert!(!snapshot_file_is_fresh_runtime_evidence(
-            &snapshot,
-            Duration::ZERO
-        ));
-        let _ = fs::remove_dir_all(instance_dir);
-    }
-
-    #[test]
-    fn legacy_snapshot_is_not_current_runtime_evidence() {
-        let instance_dir = isolated_dir("legacy_evidence");
-        let snapshot = instance_dir.join("pre.json");
-        fs::write(&snapshot, br#"{"v":2,"role":"PRE"}"#).unwrap();
-
-        assert!(snapshot_file_has_live_owner(&snapshot));
-        assert!(!snapshot_file_has_current_live_owner(&snapshot));
-        assert!(!snapshot_file_is_fresh_runtime_evidence(
-            &snapshot,
-            Duration::from_secs(1)
-        ));
-        let _ = fs::remove_dir_all(instance_dir);
-    }
-}
+#[cfg(test)]
+#[path = "watch_snapshot_lease_tests.rs"]
+mod tests;

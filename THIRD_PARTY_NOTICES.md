@@ -56,3 +56,35 @@ Corresponding Source boundary require separate verification before an AAX releas
 
 The release includes `Legal/Corresponding-Source.txt` with the exact source archive URL
 and SHA-256. The archive is supplied free of charge alongside the release binaries.
+
+## Lockfile completeness review (1.1.60 candidate, source-only)
+
+The [lockfile and component review table](docs/provenance/lockfile_component_inventory.tsv)
+records the 364 package identities in the reviewed Cargo.lock (345 registry, eight
+git and eleven local packages), their exact declaration/evidence scope, the
+pinned native component notices, asset registry and source-header screening.
+It deliberately includes packages outside the shipping closure; a lockfile
+entry by itself is not evidence that its bytes are in a plug-in.
+
+The conservative static normal/build walk from kirin_hypha_ffi gives 108
+possible package identities across all targets. In the reviewed local sources
+each of these has a retained license text marker (including project LICENSE
+for owned source). The other 256 lockfile entries are outside that static
+walk; this is not proof of absence from a binary or a separate source package.
+In particular, the MPL-2.0 Symphonia packages and the separately licensed
+default-font package are outside this FFI walk. Applicable source, asset,
+native linkage, and platform/format evidence still determines distribution
+obligations. The table is not an authorization to redistribute an AAX SDK,
+PACE tool, optional commercial font or a held asset, nor a legal determination
+of GPLv3 compatibility for an actual packaged combination.
+
+The reviewed lock SHA-256 is
+7632e1056963e2369c9c67da99d825715934c802960394ea19dbfaee0c334497.
+The exact-payload Legal inventory and Corresponding Source verification remain
+the release evidence. Header absence in a source file is not a new license
+grant or a reason to rewrite its attribution: consult the package/retained
+source license and provenance where applicable.
+
+JUCE 7.0.12 FLAC reader carries tracked patch 0021-flac-refuse-declared-short-decode.patch: declared-sample shortage returns failure, normal beyond-end zero padding is unchanged. FLAC upstream license and version are unchanged.
+
+JUCE platform audio readers carry tracked patch 0022-platform-decoder-real-eof-length.patch: report actual shorter decoder EOF using the existing lengthInSamples field; no new platform dependency.

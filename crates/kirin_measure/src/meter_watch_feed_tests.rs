@@ -12,9 +12,9 @@ fn queued(samples: usize) -> MeasureSampleConsumer {
     }
     MeasureSampleConsumer::watch(consumer)
 }
-fn inactive() -> AtomicU8 {
-    let state = AtomicU8::new(0);
-    store_signal_state(&state, SignalState::Inactive);
+fn inactive() -> crate::SignalStateWord {
+    let state = crate::SignalStateWord::new(crate::SignalState::Active);
+    crate::store_signal_state(&state, SignalState::Inactive);
     state
 }
 
@@ -81,7 +81,7 @@ fn watch_drain_skips_record_frames_without_feeding_them_again() {
     let session = meter();
     let mut history = RawPreRollHistory::new(9_600, 2);
     let (mut scratch, mut native, mut consumed) = (Vec::new(), 0, 0);
-    let mut resume = Some(WatchResume::after_keep(2_400, 4_800));
+    let mut resume = Some(WatchResume::after_record(2_400, 4_800));
     drain_watch_into_raw_pre_roll(
         &mut consumer,
         &tracker,
@@ -182,4 +182,102 @@ fn delayed_stop_tail_has_the_same_ebu_state_as_an_immediate_consumer() {
         fast.summary.max_true_peak, old.summary.max_true_peak,
         "the tail must affect the oracle, rather than both paths remaining empty or constant"
     );
+}
+
+#[test]
+fn existing_watch_drain_progresses_through_a_locked_optional_shelf() {
+    let tracker = RecordTakeTracker::new();
+    tracker.note_meter_active(true);
+    tracker.note_capture_window(true, 100_000, 4_800);
+    let session = meter();
+    let publication = Arc::new(MeterSessionPublication::new(
+        session.lock().unwrap().snapshot(),
+    ));
+    let mut consumer = queued(9_600);
+    let mut history = RawPreRollHistory::new(19_200, 2);
+    let (mut scratch, mut native, mut consumed, mut resume) = (Vec::new(), 0, 0, None);
+    let mut progress = 0;
+    publication.while_watch_busy_for_test(|| {
+        let drained = drain_watch_with_progress(
+            &mut consumer,
+            &tracker,
+            &mut history,
+            &mut scratch,
+            &mut native,
+            &mut consumed,
+            2,
+            48_000,
+            2_400,
+            &inactive(),
+            Some(&session),
+            Some(&publication),
+            &mut resume,
+            None,
+            |n| progress += n,
+        );
+        assert!(drained.fed);
+        assert_eq!(drained.samples, 9_600);
+        assert_eq!(progress, 9_600);
+        assert_eq!(publication.try_snapshot().unwrap().active_frames, 4_800);
+    });
+}
+
+#[test]
+fn accepted_watch_input_reaches_the_space_tap_and_a_pause_empties_it() {
+    let session = meter();
+    let publication = Arc::new(MeterSessionPublication::new(
+        session.lock().unwrap().snapshot(),
+    ));
+    let samples = vec![0.25; 9_600];
+    let feed = |realtime| {
+        feed_meter_session(
+            Some(&session),
+            Some(&publication),
+            &samples,
+            MeterClockStart::unknown(),
+            realtime,
+        )
+    };
+    assert!(feed(true));
+    assert_eq!(publication.space.newest(), None, "not asked: nothing kept");
+    publication.space.set_wanted(true);
+    assert!(feed(true));
+    assert!(publication.space.newest().is_some());
+    assert!(feed(false));
+    assert_eq!(publication.space.newest(), None, "an offline span");
+    assert!(feed(true));
+    pause_meter_session(Some(&session), Some(&publication));
+    assert_eq!(publication.space.newest(), None, "stopped");
+}
+
+#[test]
+fn draining_in_half_pieces_leaves_every_measured_value_the_same() {
+    let signal: Vec<f64> = (0..48_000 * 8)
+        .flat_map(|i| {
+            let t = f64::from(i) / 48_000.0;
+            let level = 0.05 + 0.1 * (i % 23_000) as f64 / 23_000.0;
+            [
+                level * (t * 2_763.0).sin(),
+                level * 0.7 * (t * 9_111.0).sin(),
+            ]
+        })
+        .collect();
+    let measured = |piece: usize| {
+        let mut session = MeterSession::new(48_000, ChannelLayout::stereo()).unwrap();
+        for chunk in signal.chunks(2 * piece) {
+            assert!(session.push_active(chunk));
+        }
+        let snapshot = session.snapshot();
+        format!(
+            "{:?} {:?} {:?} {} {}",
+            snapshot.current,
+            snapshot.maximum,
+            snapshot.stereo,
+            snapshot.active_frames,
+            snapshot.observed_frames
+        )
+    };
+    let whole = measured(4_800);
+    assert_eq!(measured(2_400), whole);
+    assert_eq!(measured(2_205), whole);
 }

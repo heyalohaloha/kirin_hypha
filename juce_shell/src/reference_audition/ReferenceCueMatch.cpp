@@ -54,11 +54,51 @@ RangeLevels readRangeLevels (const juce::File& root, const RuntimeWorkspace& wor
     RangeLevels levels;
     if (! workspace.librarySets) return levels;
     const auto verified = readSourceRanges (root, *workspace.librarySets, candidate.sourceArtifact, source);
-    if (! verified || cue.sampleRateHz != verified->sampleRateHz) return levels;
+    if (! verified) return levels;
+    if (cue.sampleRateHz != verified->sampleRateHz)
+    {
+        levels.cueRateMismatch = true;
+        return levels; // never substitute this Cue's numbers or change playback.
+    }
     const auto& ranges = *verified;
     levels.cue = levelOf (ranges, ranges.find (cue.startSample, cue.endSample),
                           cuePartOf (ranges, cue.startSample, cue.endSample, cue.label));
     levels.song = levelOf (ranges, ranges.wholeSong(), CuePart::whole);
+    if (source.actualMeasurementRequired())
+    {
+        // Preserve the verified original range receipt, but not obsolete values.
+        if (levels.cue && source.peakRefreshReady && source.peakRefreshCueRate == cue.sampleRateHz
+            && source.peakRefreshCueStart == cue.startSample && source.peakRefreshCueEnd == cue.endSample
+            && source.peakRefreshCueIntegratedLufs)
+        {
+            levels.cue->integratedLoudness = *source.peakRefreshCueIntegratedLufs;
+            levels.cue->maximumTruePeakDbtp = source.peakRefreshCueDbtp.value_or(
+                std::numeric_limits<double>::quiet_NaN());
+            levels.cue->spectrum.reset();
+        }
+        else levels.cue.reset();
+        if (levels.song && source.measurementSummary && source.measurementSummary->loudnessLufsI)
+        {
+            levels.song->integratedLoudness = *source.measurementSummary->loudnessLufsI;
+            levels.song->maximumTruePeakDbtp = source.measurementSummary->maximumTruePeakDbtp.value_or(
+                std::numeric_limits<double>::quiet_NaN());
+            levels.song->spectrum.reset();
+        }
+        else levels.song.reset();
+        return levels;
+    }
+    // The stored OS range receipt stays unchanged. Only the previously
+    // refreshed, exact selected range is used for a high-rate audition. A lower
+    // rate has no refreshed peak (a decoded-length check alone leaves it empty).
+    if (source.audio.sampleRateHz < 96000) return levels;
+    if (levels.cue && source.peakRefreshReady
+        && source.peakRefreshCueRate == cue.sampleRateHz && source.peakRefreshCueStart == cue.startSample
+        && source.peakRefreshCueEnd == cue.endSample)
+        levels.cue->maximumTruePeakDbtp = source.peakRefreshCueDbtp.value_or (
+            std::numeric_limits<double>::quiet_NaN());
+    if (levels.song && source.peakRefreshReady && source.measurementSummary)
+        levels.song->maximumTruePeakDbtp = source.measurementSummary->maximumTruePeakDbtp.value_or (
+            std::numeric_limits<double>::quiet_NaN());
     return levels;
 }
 

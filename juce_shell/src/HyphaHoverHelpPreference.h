@@ -5,6 +5,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "HyphaLanguage.h"
+#include "HyphaUiWriteQueue.h"
 #include "HyphaReferenceHelp.h"
 #include "HyphaShortcutText.h"
 
@@ -24,6 +25,7 @@ public:
 
     bool isEnabled();
     bool setEnabled (bool enabled);
+    ui_write::Receipt setEnabledDeferred (bool enabled);
     void refreshNowForTest();
     // Tests show `enabled` in this process without writing the person's file; nullopt reads the file again.
     void overrideForTest (std::optional<bool> enabled);
@@ -37,6 +39,7 @@ private:
     bool cachedEnabled = true;
     bool haveRead = false;
     bool sessionOverride = false;
+    ui_write::Receipt pendingWrite;
     juce::uint32 lastRefreshMs = 0u;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HoverHelpPreference)
@@ -49,20 +52,50 @@ class HoverHelpTooltipWindow final : public juce::TooltipWindow
 {
 public:
     explicit HoverHelpTooltipWindow (juce::Component* parent, int delayMs)
-        : juce::TooltipWindow (parent, delayMs)
+        : juce::TooltipWindow (parent, delayMs), owner (parent)
     {
+    }
+
+    // 押した操作の理由を見せている間は、ほかの部品の吹き出しを出さない（PluginEditorHelpLine.cpp）。
+    std::function<bool (juce::Component&)> heldBack;
+
+    // A native popup or foreground application can swallow mouseExit. Check
+    // actual desktop pointer ownership on the editor's existing presentation tick.
+    // Process foreground state is not used: hosts that run plug-ins in their own
+    // process (Bitwig, Logic's AU service) are never "foreground" and would lose all help.
+    bool pointerBelongsToEditor() const
+    {
+        if (owner == nullptr) return false;
+        if (owner->getPeer() == nullptr) return true; // detached render/test, no native popup
+        if (!owner->isShowing()
+            || !owner->getScreenBounds().contains (juce::Desktop::getMousePosition())
+            || owner->isCurrentlyBlockedByAnotherModalComponent()) return false;
+        const auto* under = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
+        return under != nullptr && (under == owner.getComponent() || owner->isParentOf (under));
+    }
+    void retireOutsideEditor()
+    {
+        if (!pointerBelongsToEditor()) hideTip();
     }
 
     // REF の 300% の B・C・V の中は、吹き出しでなく下の状態の行が説明を出す（HyphaReferenceHelp.h）。
     // キーのある操作は、そのキーの札を先頭の行に出す（長い説明で窓の高さが足りなくても札は切れない）。
     juce::String getTipFor (juce::Component& component) override
     {
+        if (!pointerBelongsToEditor()) return {};
+        return composeTip (component, juce::TooltipWindow::getTipFor (component));
+    }
+    // getTipFor answers only with the pointer over the editor, and JUCE's own lookup only in the
+    // foreground process. Tests hand the control's help straight to this to check the rules below.
+    juce::String composeTip (juce::Component& component, const juce::String& help) const
+    {
         if (! HoverHelpPreference::shared().isEnabled() || reference_ui::help::shownInLine (component))
             return {};
-        const auto tip = i18n::tr (juce::TooltipWindow::getTipFor (component));
         if (component.isCurrentlyBlockedByAnotherModalComponent()
             || juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
-            return tip;
+            return {};
+        if (heldBack && heldBack (component)) return {};
+        const auto tip = i18n::tr (help);
         const auto id = component.getComponentID();
         if (id.startsWith ("live-blind-source-") || id.startsWith ("version-blind-source-")
             || id.startsWith ("local-blind-source-"))
@@ -77,6 +110,7 @@ public:
     }
 
 private:
+    juce::Component::SafePointer<juce::Component> owner;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (HoverHelpTooltipWindow)
 };
 }

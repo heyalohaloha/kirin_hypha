@@ -103,7 +103,7 @@ inline void verifyLocalBlindNamedUiContract()
     lowered.lowerPostGainDb = -18.0;
     show (lowered, 600, 400);
     require (button ("local-blind-source-1")->getButtonText() == "PRE"
-                 && button ("local-blind-source-2")->getButtonText() == "POST -18.0 dB",
+                 && button ("local-blind-source-2")->getButtonText() == juce::String::fromUTF8 (u8"POST −18.0 dB"),
              "an approved POST reduction is shown on POST");
     auto approval = ready;
     approval.trial.lowerPostApprovalRequired = true;

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstring>
 #include <functional>
+#include "HyphaSpectrumWeakBands.h"
 #include "HyphaPairingLoopText.h"
 #include <memory>
 
@@ -112,8 +113,23 @@ public:
     void setPairingLoopBlock (live_compare::LoopPairingBlock blocked)
     {
         if (pairingLoopBlock == blocked) return;
+        const bool unproven = live_compare::isAuCycle (pairingLoopBlock);
         pairingLoopBlock = blocked;
+        // What arrived during the block was never proven: draw the difference again from a later frame only.
+        if (unproven && ! absoluteObservation)
+        {
+            resumeCurve = true; curveDirty = numericDirty = false;
+            deltaPsbAvailable = false; psbMotion.clear(); peakReadout.clear();
+            if (focusTrail != nullptr) focusTrail->clear();
+        }
         repaint();
+    }
+    // No difference may be shown: neither a curve, a value nor MARK. POST on its own is not a difference.
+    // Pro Tools' Loop Playback only explains a difference that does not arrive; one that arrives is shown.
+    bool comparisonBlocked() const noexcept
+    {
+        return ! absoluteObservation
+            && (live_compare::isAuCycle (pairingLoopBlock) || comparisonStatus.isNotEmpty());
     }
     // The PSB window's standing text from what the editor last told this view; one rule for the
     // paint and for tests.
@@ -121,9 +137,19 @@ public:
     void setGuideFrequencyOverlay (const guide_frequency::Overlay& next);
     void setAbsoluteObservation (bool absolute);
     void setDisplaySelection (uint8_t selection);
+    void setInputLayoutChannels (int channels)
+    {
+        const auto next = juce::jlimit (0, 255, channels);
+        if (next == inputLayoutChannels) return;
+        inputLayoutChannels = next;
+        repaint();
+    }
     void setLowScope (bool low);
     bool isLowScope() const noexcept { return lowScope; }
     void setPsbSnapshot (const KirinPsbView&);
+    void setPsbSnapshotAt (const KirinPsbView&, double nowMs);
+    bool absolutePsbAvailableForTest() const noexcept { return absolutePsbAvailable; }
+    bool canSharePsbDelta() const noexcept;
     bool isPsbObservation() const noexcept { return psbObservation; }
     bool isShapeObservationForTest() const noexcept { return shapeObservation; }
     bool isMidSideObservation() const noexcept { return midSideObservation; }
@@ -134,10 +160,16 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void focusGained (FocusChangeType) override { repaint(); }
+    void focusLost (FocusChangeType) override { repaint(); }
 
     bool hasFocusLock() const noexcept { return focusFrequencyHz > 0.0f; }
     float focusLockFrequencyHz() const noexcept { return focusFrequencyHz; }
     bool hasMark() const noexcept { return haveMark; }
+    bool captureWatchLowPeaks (KirinWatchSpectrumLowPeaksV1&) const noexcept;
+    bool captureWatchMarks (KirinWatchSpectrumMarksV1&) const noexcept;
     uint8_t channelModeForTest() const noexcept { return channelMode; }
     size_t focusTrailSizeForTest() const noexcept
     {
@@ -189,6 +221,7 @@ private:
     ReceiptClock receiptClock;
     display_settings::Values displaySettings;
     spectrum_display::PeakReadout peakReadout;
+    bool expirePsb (double nowMs);
     spectrum_display::PsbMotion psbMotion;
     spectrum_display::Backdrop backdrop;
     spectrum_painter::PathWorkspace spectrumPaths;
@@ -200,6 +233,7 @@ private:
         peakFall.accept (spectrum_display::spatial (pendingPost, pendingSnapshot.min_hz, pendingSnapshot.max_hz,
                                                     displaySettings[display_settings::smooth]), displayedPost, nowMs);
     }
+    void refreshStoppedStatus (uint8_t status);
     bool resumeCurve = false, animationVisible = true;
     unsigned tickRepaints = 0;
     class AverageButton final : public juce::Button
@@ -213,6 +247,8 @@ private:
     };
     AverageButton averageButton { *this };
     void showAverageMenu();
+    void toggleSubview();
+    void toggleLowScope();
     void clearInteractionState() noexcept;
     bool currentSnapshotValid() const noexcept;
     bool currentPostSnapshotValid() const noexcept;
@@ -236,18 +272,54 @@ private:
     spectrum_delta::Validity readoutDeltaValid {};
     spectrum_delta::Validity pendingDeltaValid {};
     spectrum_delta::Validity markedDeltaValid {};
+    spectrum_delta::Validity markedToldValid {}; // MARK's drawn line only; the wire keeps markedDeltaValid
+    spectrum_delta::Validity pendingTold() const
+    { return spectrum_painter::toldBands (pendingPre, pendingPost, pendingDeltaValid, shapeObservation, pendingDeltaValid); }
     std::unique_ptr<spectrum_focus::FocusTrailHistory> focusTrail;
     bool haveSnapshot = false;
     bool havePendingSnapshot = false;
+    // History authority is independent of zero/missing display receipts.
+    uint64_t acceptedPostHistory = 0, acceptedDeltaHistory = 0;
+    bool acceptHistoryContinuities (uint64_t post, uint64_t delta) noexcept
+    {
+        const bool postChanged = post != 0 && post != acceptedPostHistory;
+        const bool deltaChanged = delta != 0 && delta != acceptedDeltaHistory;
+        if (postChanged)
+        {
+            if (acceptedPostHistory != 0) { absoluteHistory.clear(); peakFall.clear(); }
+            acceptedPostHistory = post;
+        }
+        if (deltaChanged)
+        {
+            if (acceptedDeltaHistory != 0 && focusTrail != nullptr) focusTrail->clear();
+            acceptedDeltaHistory = delta;
+        }
+        return postChanged || deltaChanged;
+    }
+    static uint32_t latestHistorySegment (const KirinSpectrumBatch& batch, uint32_t lower) noexcept
+    {
+        auto head = batch.count - 1u;
+        while (head > lower && static_cast<uint64_t> (batch.frames[head].presentation_end_samples)
+            - static_cast<uint64_t> (batch.frames[head - 1u].presentation_end_samples) <= batch.latest.sample_rate / 20u)
+            --head;
+        return head;
+    }
     uint64_t spectrumContinuity = 0;
     bool haveInteractionDefinition = false;
     bool curveDirty = false;
     bool numericDirty = false;
     bool haveMark = false;
+    int64_t markedEnd = 0, watchSegmentStart = 0;
+    uint64_t markedContinuity = 0;
     float hoverNormalisedX = -1.0f;
     float focusFrequencyHz = -1.0f;
     uint8_t channelMode = KIRIN_SPECTRUM_CHANNEL_LR;
     uint8_t inputChannels = 0;
+    int inputLayoutChannels = -1; // detached views may still use the last observed layout
+    uint8_t controlInputChannels() const noexcept
+    {
+        return inputLayoutChannels < 0 ? inputChannels : static_cast<uint8_t> (inputLayoutChannels);
+    }
     juce::String modeActionNotice;
     juce::String analysisOwnerNames;
     juce::String comparisonStatus;

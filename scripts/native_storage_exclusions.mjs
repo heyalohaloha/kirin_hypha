@@ -9,6 +9,8 @@ const checkout = fileURLToPath(new URL('../', import.meta.url));
 export const exclusions = Object.freeze([
   { path: 'Code Cache', reason: 'Electron compiled script cache' },
   { path: 'GPUCache', reason: 'Electron GPU cache' },
+  { path: 'GPUPersistentCache', reason: 'Electron persistent GPU cache (Windows)' },
+  { path: 'GrShaderCache', reason: 'Electron Skia shader cache, rewritten while Kirin OS runs (Windows)' },
   { path: 'DawnGraphiteCache', reason: 'Electron Dawn/Graphite cache' },
   { path: 'DawnWebGPUCache', reason: 'Electron Dawn/WebGPU cache' },
   { path: 'GraphiteDawnCache', reason: 'Electron Graphite/Dawn cache' },

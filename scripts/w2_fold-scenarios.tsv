@@ -1,0 +1,46 @@
+kind	rate	scenario	before	after	evidence	source/context
+physical	44100	clip	0.0	0.0	lines>0.1dB 0→0; total max 0.0→0.0	synthetic original source periodic model, not native
+physical	44100	clip+EQ60	12.456479348446317	8.77293055431291e-10	lines>0.1dB 74→0; total max 0.20778181373567875→4.619128564790368e-13	synthetic original source periodic model, not native
+physical	44100	EQ+clip	82.01289447046469	0.0	lines>0.1dB 132→0; total max 82.01289447046469→0.0	synthetic original source periodic model, not native
+physical	44100	clip+FIR4095	82.85093518241679	0.0	lines>0.1dB 154→0; total max 18.241786309472744→0.0	synthetic original source periodic model, not native
+physical	44100	comp100+tanh	45.39245301117832	0.0015588094277741403	lines>0.1dB 17→0; total max 44.92805485592083→0.0014898882286528586	synthetic original source periodic model, not native
+physical	48000	clip	0.0	0.0	lines>0.1dB 0→0; total max 0.0→0.0	synthetic original source periodic model, not native
+physical	48000	clip+EQ60	4.139533559826813	5.930999650309586e-11	lines>0.1dB 66→0; total max 0.22342993387246757→7.598900436440235e-13	synthetic original source periodic model, not native
+physical	48000	EQ+clip	83.46416747288886	0.0	lines>0.1dB 137→0; total max 82.9247594477849→0.0	synthetic original source periodic model, not native
+physical	48000	clip+FIR4095	84.78349086499043	0.0	lines>0.1dB 147→0; total max 14.885397198755406→0.0	synthetic original source periodic model, not native
+physical	48000	comp100+tanh	0.8749679602832429	4.435290856145104e-06	lines>0.1dB 12→0; total max 0.00520150656781614→9.293819329479622e-07	synthetic original source periodic model, not native
+physical	88200	clip	0.0	0.0	lines>0.1dB 0→0; total max 0.0→0.0	synthetic original source periodic model, not native
+physical	88200	clip+EQ60	17.46030051461547	2.1390904728314926e-10	lines>0.1dB 65→0; total max 0.05862275938747289→1.52363739715406e-12	synthetic original source periodic model, not native
+physical	88200	EQ+clip	99.81969040754889	0.0	lines>0.1dB 70→0; total max 89.25912475754502→0.0	synthetic original source periodic model, not native
+physical	88200	clip+FIR4095	83.17113708643879	0.0	lines>0.1dB 130→0; total max 21.79483002063958→0.0	synthetic original source periodic model, not native
+physical	88200	comp100+tanh	0.21958706157664862	1.1142237797573218e-06	lines>0.1dB 2→0; total max 0.0008499131766348841→8.201776599182489e-08	synthetic original source periodic model, not native
+physical	96000	clip	0.0	0.0	lines>0.1dB 0→0; total max 0.0→0.0	synthetic original source periodic model, not native
+physical	96000	clip+EQ60	9.056965911333197	5.400580970418472e-10	lines>0.1dB 62→0; total max 0.15069965178997236→2.642257258355605e-12	synthetic original source periodic model, not native
+physical	96000	EQ+clip	109.22510756002242	0.0	lines>0.1dB 69→0; total max 90.73713316009221→0.0	synthetic original source periodic model, not native
+physical	96000	clip+FIR4095	83.17113708643879	0.0	lines>0.1dB 127→0; total max 21.79483002063958→0.0	synthetic original source periodic model, not native
+physical	96000	comp100+tanh	1.5296086626674663	0.00013868042914504024	lines>0.1dB 4→0; total max 0.0026112985153715794→2.1654479514005783e-07	synthetic original source periodic model, not native
+physical	176400	clip	0.0	0.0	lines>0.1dB 0→0; total max 0.0→0.0	synthetic original source periodic model, not native
+physical	176400	clip+EQ60	3.8674207076383733	1.9409983247001438e-10	lines>0.1dB 33→0; total max 0.13694629875923017→8.363612117420686e-12	synthetic original source periodic model, not native
+physical	176400	EQ+clip	109.31456022330258	0.0	lines>0.1dB 50→0; total max 91.77276252134567→0.0	synthetic original source periodic model, not native
+physical	176400	clip+FIR4095	83.31704960135366	0.0	lines>0.1dB 128→0; total max 22.705512418350807→0.0	synthetic original source periodic model, not native
+physical	176400	comp100+tanh	0.02200364627249587	1.8116741559304254e-06	lines>0.1dB 0→0; total max 0.000478115697766793→4.393345571654126e-08	synthetic original source periodic model, not native
+physical	192000	clip	0.0	0.0	lines>0.1dB 0→0; total max 0.0→0.0	synthetic original source periodic model, not native
+physical	192000	clip+EQ60	3.480140662719646	1.5549587532539257e-10	lines>0.1dB 30→0; total max 0.12575679444049856→1.1128338964024221e-12	synthetic original source periodic model, not native
+physical	192000	EQ+clip	109.31457368005915	0.0	lines>0.1dB 52→0; total max 91.87740214749262→0.0	synthetic original source periodic model, not native
+physical	192000	clip+FIR4095	83.31704960135366	0.0	lines>0.1dB 128→0; total max 22.705512418350807→0.0	synthetic original source periodic model, not native
+physical	192000	comp100+tanh	0.020160200388295045	1.1575043759388467e-06	lines>0.1dB 0→0; total max 0.0012519783889397911→4.7862114264109484e-08	synthetic original source periodic model, not native
+frames	44100	16 tones	131072	307472	lead 6615, FFT8192, tail 4410; duration 6.972154195 s; <=8s	measure_fold_margin.rs:4–36;measure_stimulus_segments.rs:409–448;ProductResidualSeries.h:11–25
+frames	48000	16 tones	131072	323072	lead 7200, FFT8192, tail 4800; duration 6.730666667 s; <=8s	measure_fold_margin.rs:4–36;measure_stimulus_segments.rs:409–448;ProductResidualSeries.h:11–25
+frames	88200	16 tones	131072	483872	lead 13230, FFT8192, tail 8820; duration 5.486077098 s; <=8s	measure_fold_margin.rs:4–36;measure_stimulus_segments.rs:409–448;ProductResidualSeries.h:11–25
+frames	96000	16 tones	131072	515072	lead 14400, FFT8192, tail 9600; duration 5.365333333 s; <=8s	measure_fold_margin.rs:4–36;measure_stimulus_segments.rs:409–448;ProductResidualSeries.h:11–25
+frames	176400	16 tones	131072	836672	lead 26460, FFT8192, tail 17640; duration 4.743038549 s; <=8s	measure_fold_margin.rs:4–36;measure_stimulus_segments.rs:409–448;ProductResidualSeries.h:11–25
+frames	192000	16 tones	131072	899072	lead 28800, FFT8192, tail 19200; duration 4.682666667 s; <=8s	measure_fold_margin.rs:4–36;measure_stimulus_segments.rs:409–448;ProductResidualSeries.h:11–25
+plan	48000	QUICK	370.063802217	381.449991475	fixed cap 390, True; optional FULL still1800	measure_auto_estimate.rs:25–33,163–204,276–332
+plan	48000	FULL	1787.973208333	1799.973208333	fixed cap 1815, True; optional FULL still1800	measure_auto_estimate.rs:25–33,163–204,276–332
+plan	48000	FULL calibrated	1796.989208333	1808.989208333	fixed cap 1815, True; optional FULL still1800	measure_auto_estimate.rs:25–33,163–204,276–332
+label	n/a	nominal seconds	1800.0	30	約30分 / About 30 min	measure_product_status.rs:62–84;PluginEditorObservatory.cpp:127–128;PluginEditorOperations.cpp:328–329;MeasurePlanControlsLayout.h:278–285;AutoInventoryPainter.cpp:244–245
+label	n/a	nominal seconds	1808.989	30	約30分 / About 30 min	measure_product_status.rs:62–84;PluginEditorObservatory.cpp:127–128;PluginEditorOperations.cpp:328–329;MeasurePlanControlsLayout.h:278–285;AutoInventoryPainter.cpp:244–245
+label	n/a	nominal seconds	1815.0	30	約30分 / About 30 min	measure_product_status.rs:62–84;PluginEditorObservatory.cpp:127–128;PluginEditorOperations.cpp:328–329;MeasurePlanControlsLayout.h:278–285;AutoInventoryPainter.cpp:244–245
+old/new reader	48000	TEST ONLY alias381	131072	323072	old ready, synthetic new shape ready; old mark canceled by supervisor0006	OS fixed fe029381… reader:68–69,98–100
+execution cutoff	all	1800s planning cap	optional refinement only	same	not an execution cut; state follows cursor/end	measure_auto_estimate.rs:196–204;measure_auto_session.rs:432–443
+other margins	all	no further dwell extensions in this patch	unchanged	unchanged	THD/IMD reader-only correction adopted separately; no time swell	H754 numbers1 234106

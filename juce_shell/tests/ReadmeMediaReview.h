@@ -56,7 +56,7 @@ inline std::vector<KirinMeterHistoryEntry> history()
         const auto peak = hot ? -0.6 : std::min (-1.3, momentary + 8.4 + 0.4 * std::sin (t * 2.0 * pi * 1.1));
         entry.true_peak.min = entry.true_peak.max = entry.true_peak.mean = std::min (-0.4, peak);
         entry.correlation.min = entry.correlation.max = entry.correlation.mean = 0.79 + 0.06 * std::sin (t * 0.9);
-        // PSR, the 400 ms peak over the 3 s loudness: open in the verse, held down in the chorus.
+        // PSR, the highest True Peak minus LUFS-S over the same 3 seconds: open in the verse, held down in the chorus.
         const auto held = juce::jlimit (0.0, 1.0, (t - 24.5) / 4.0);
         const auto psr = 11.6 - 4.0 * held + (hot ? 1.2 : 0.0)
                        + 0.8 * std::sin (t * 2.0 * pi * 1.7) * std::sin (t * 2.0 * pi * 0.31);
@@ -282,7 +282,7 @@ inline reference_ui::State checkPage()
     state.cueKirin = cueWindow (2.5, { -18.6, -13.5, -17.1, -27.8 }, -0.5);
     state.cueLoudness = -9.1;
     state.cueStartSeconds = 62.0; state.cueEndSeconds = 92.0; state.sourceDurationSeconds = 236.0; state.cueLoops = true;
-    state.bSelected = true; state.audibleComparisonSlot = 2;
+    state.bSelected = state.audibleHeard = true; state.audibleComparisonSlot = 2;
     state.appliedGainDb = -2.5; state.cuePlayheadSeconds = 74.0;
     state.status = "C AUDITION / PRE " + juce::String (juce::CharPointer_UTF8 ("\xce\x94")) + " PAUSED";
     return state;
@@ -326,7 +326,7 @@ inline reference_ui::State versionPage()
     state.comparisonSlot = 1;
     state.visualTimeline = versionTimeline();
     state.visualPositionSeconds = 126.0;
-    state.bSelected = true; state.audibleComparisonSlot = 1; state.appliedGainDb = -0.6;
+    state.bSelected = state.audibleHeard = true; state.audibleComparisonSlot = 1; state.appliedGainDb = -0.6;
     state.status = "V AUDITION / PRE " + juce::String (juce::CharPointer_UTF8 ("\xce\x94")) + " PAUSED";
     return state;
 }
@@ -344,7 +344,8 @@ inline bool write()
     const auto save = [&] (const char* name, const juce::Image& image) {
         written = written && freq_showcase::writePng (directory.getChildFile (juce::String (name) + ".png"), image); };
     constexpr int width = 900, height = 600;
-    observatory::View shell (observatory::Role::post);
+    const std::unique_ptr<observatory::View> shellHeap (new observatory::View(observatory::Role::post));
+    auto& shell = *shellHeap;
     shell.setSize (width, height);
     shell.setObservatoryFrame (frame(), true);
     shell.setWatchDisplay (watch(), true);

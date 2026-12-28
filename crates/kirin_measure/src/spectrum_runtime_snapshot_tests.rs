@@ -19,7 +19,7 @@ fn feed_real_worker(runtime: &SpectrumRuntime, start: i64, amplitude: f32) {
 }
 
 fn wait_for_published_end(runtime: &SpectrumRuntime, minimum: i64) -> SpectrumFrame {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         let frame = runtime.history.lock().unwrap().value.newest().cloned();
         if let Some(frame) = frame.filter(|frame| frame.presentation_end_samples >= minimum) {

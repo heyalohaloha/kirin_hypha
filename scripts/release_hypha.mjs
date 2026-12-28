@@ -32,7 +32,7 @@ import { requireFactoryIdentity, requireFactoryDelivery, verifyFactoryArchive } 
 
 import { publicationBinding, publicationNotice, authorizePublication, auditBeforeInit, bindPublication } from './ls_release/publication_input.mjs';
 export { publicationBinding, authorizePublication, auditBeforeInit, bindPublication };
-import { STAGES, stagePlan, releaseComplete } from './ls_release/release_stages.mjs';
+import { STAGES, stagePlan, describeStagePlan, releaseComplete, lsNotRequired, LS_NOT_REQUIRED_REASON } from './ls_release/release_stages.mjs';
 import { requireHpDeploymentEvidence, requireHpPreviewEvidence } from './ls_release/hypha_hp_preview.mjs';
 import { requireRequalification } from './ls_release/release_requalification.mjs';
 export { STAGES };
@@ -42,8 +42,10 @@ export const ROOT = path.resolve(path.dirname(MODULE_PATH), '..');
 export const HELP = `Usage: node scripts/build_hypha.mjs --release --state release_state/NAME.json [options]
 
 One workflow through HP upload: macOS Universal AU/VST3/AAX + approved Windows x64
-VST3/AAX installer, signing/notarization, A3/A4/A5, LS verification, immutable GitHub
-Release, EN/JA HP links, standard staged Vercel deployment, public download read-back.
+VST3/AAX installer, signing/notarization, A3/A4/A5, immutable GitHub Release,
+EN/JA HP links, standard staged Vercel deployment and public download read-back.
+Legacy LS applies only when selected. Hypha 1.1.60 uses HP and GitHub Release,
+without LS verification or upload.
 
   --init                    Create private candidate/profile; never overwrite existing state
   --sdk PATH --license-confirmed  External AAX SDK for macOS approved signing producer
@@ -58,7 +60,7 @@ Release, EN/JA HP links, standard staged Vercel deployment, public download read
   --reconcile-retained FILE  Map changed failure evidence to its retained original (plan only)
   --reconcile-apply FILE --plan-sha256 SHA  Explicitly apply a matching reverified plan
   --hp-root DIR             Existing HP main checkout (must be clean/current before publish)
-  --ls-state FILE           Existing private LS product-target state
+  --ls-state FILE           Existing private LS product-target state (omit when LS is not used)
   --notes FILE              Reviewed public release notes
   --publication-input FILE  Reviewed bilingual public notice JSON
   --bind-publication FILE   Bind corrected wording before publication starts
@@ -77,8 +79,8 @@ Release, EN/JA HP links, standard staged Vercel deployment, public download read
   --publish-approved ID     Operator authorization for this exact candidate's public writes
   --help                    Show usage
 
-Missing CI, Windows artifacts, retained host/A5/LS/A7 reports stop at a checkpoint.
-Host tests and LS browser upload remain operator actions; no fabricated PASS.
+Missing CI, Windows artifacts or required retained host/A5/A7 reports stop at a checkpoint.
+Host testing is an operator action. An opted-in legacy LS route also needs its own evidence.
 State provides generated report templates and retains hashes/receipts at every stage.
 No iLok moves, account budget changes, product pushes or automatic Rollback.
 `;
@@ -292,12 +294,12 @@ export function realActions(state, options, run, save, fetcher = fetch) {
 }
 
 export async function executeRelease(state, options, { statePath, run = nativeRunner(state.root),
-  snapshot = sourceSnapshot, clean = () => requireCleanReleaseSource({ root: state.root }),
+  snapshot = sourceSnapshot, clean = () => requireCleanReleaseSource({ root: state.root, approvedCommit: state.candidate.commit }),
   actions, fetcher = fetch, log = console.log, platform = process.platform } = {}) {
   const requalification = requireRequalification(state, statePath, actions);
   if (state.releaseState === 'RELEASE_COMPLETE' && state.publication) { publicationNotice(state); requireHpPreviewEvidence(state); requireHpDeploymentEvidence(state); }
   if (!options.execute) { log(JSON.stringify({ candidate: state.candidate, until: options.until,
-    stages: stagePlan(options.until), currentState: state.releaseState, externalWrites: 'none (plan only)' }, null, 2)); return state; }
+    stages: stagePlan(options.until), requirements: describeStagePlan(state, options), currentState: state.releaseState, externalWrites: 'none (plan only)' }, null, 2)); return state; }
   if (platform !== 'darwin' && !actions) throw new Error('Release coordinator runs on macOS; Windows producer uses approved factory');
   clean();
   if (digest(snapshot(state.root)) !== digest(state.source)) throw new Error('Candidate source changed; initialize a new candidate');
@@ -337,30 +339,33 @@ export async function executeRelease(state, options, { statePath, run = nativeRu
       // factory の段（actions）でも、promotion を結ぶ前に windows の段を作らない。作ると後から結べなくなる。
       // 結んだ後に PASS になった段は、やり直し（PKG の staple など）で作り直さないのでそのまま使う。
       if (stage === 'windows' && (!actions || saved?.status !== 'PASS')) requireFactoryDelivery(state);
-      if (saved?.status === 'PASS') {
+      if (saved?.status === 'PASS' || (stage === 'ls' && lsNotRequired(state))) {
         if (saved.facts) checkFacts(saved.facts);
         if (stage === 'ci' && !actions) { saved.evidence = await verifyCi(state, run); save(); }
         if (stage === 'hp' && !actions) { saved.evidence = { ...saved.evidence, publicEvidence: await verifyPublicHp(state, fetcher) }; save(); }
         log(`[hypha-release] ${stage}: verified/reused`); continue;
       }
+      const omittedLs = stage === 'ls' && !state.inputs.lsState;
+      const recoverOmittedLs = omittedLs && ['RUNNING', 'FAIL', 'PENDING'].includes(saved?.status);
       const resumePackage = stage === 'packages' && options.resumePkgStaple && ['FAIL', 'PENDING'].includes(saved?.status);
       if (stage === 'packages' && options.resumePkgStaple) {
         if (!resumePackage) throw new Checkpoint('Only a retained failed/pending packages checkpoint can resume staple');
         requirePkgRecovery(state);
       }
-      if (saved?.status === 'RUNNING' || (saved?.status === 'FAIL' && !resumePackage && !(stage === 'hosts' && options.ownerDecision))) {
+      if (!recoverOmittedLs && (saved?.status === 'RUNNING' || (saved?.status === 'FAIL' && !resumePackage && !(stage === 'hosts' && options.ownerDecision)))) {
         throw new Checkpoint(`${stage}: interrupted/failed output needs reconciliation; no blind rebuild/resign`);
       }
       const { previous = [], ...attempt } = saved || {};
-      const history = saved?.status === 'FAIL' || resumePackage ? [...previous, attempt] : previous;
+      const history = saved?.status === 'FAIL' || resumePackage || recoverOmittedLs ? [...previous, attempt] : previous;
       state.stages[stage] = { status: 'RUNNING', startedAt: new Date().toISOString(),
         ...(stage === 'ci' && saved?.previousProfileReceipt ? { previousProfileReceipt: saved.previousProfileReceipt } : {}),
         ...(resumePackage ? { evidence: saved.evidence } : {}),
         ...(history.length ? { previous: history } : {}) };
       startedThisAttempt = true; save();
-      const result = await active[stage]();
+      // No LS action, request or upload when the owner has excluded this channel.
+      const result = omittedLs ? { reason: LS_NOT_REQUIRED_REASON } : await active[stage]();
       if (digest(snapshot(state.root)) !== digest(state.source)) throw new Error('Source changed during stage');
-      state.stages[stage] = { status: 'PASS', completedAt: new Date().toISOString(),
+      state.stages[stage] = { status: omittedLs ? 'NOT_REQUIRED' : 'PASS', completedAt: new Date().toISOString(),
         ...(history.length ? { previous: history } : {}), ...result };
       if (stage === 'hosts') state.releaseState = 'HOST_ACCEPTED';
       if (stage === 'distribution') state.releaseState = 'RELEASE_READY';
@@ -369,7 +374,7 @@ export async function executeRelease(state, options, { statePath, run = nativeRu
         if (state.publication) { publicationNotice(state); requireHpPreviewEvidence(state); requireHpDeploymentEvidence(state); }
         state.releaseState = 'RELEASE_COMPLETE';
       }
-      delete state.blocker; save(); log(`[hypha-release] ${stage}: PASS`);
+      delete state.blocker; save(); log(`[hypha-release] ${stage}: ${omittedLs ? "NOT_REQUIRED" : "PASS"}`);
     }
     return state;
   } catch (error) {
@@ -463,7 +468,7 @@ export async function runReleaseCli(argv, root = ROOT, { auditRunner } = {}) {
     console.log('[hypha-release] owner overrides bound; no build/sign/upload'); return bound;
   }
   if (options.inspect || options.reconcilePlan || options.reconcileApply) {
-    if (!options.inspect) requireCleanReleaseSource({ root });
+    if (!options.inspect) requireCleanReleaseSource({ root, approvedCommit: state.candidate.commit });
     const runner = nativeRunner(root);
     const deps = { run: (tool, args, options = {}) => runner(tool, args, { ...options, capture: true }) };
     const inspected = await inspectRelease(statePath, deps);

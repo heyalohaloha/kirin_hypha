@@ -340,6 +340,65 @@ fn every_history_at_its_bounds_fits_the_snapshot() {
         decoded.band_results.unwrap().own().len(),
         ATTACK_BAND_HISTORY_CAPACITY
     );
+
+    // Same full 1,200/600/240 histories plus every v5 observation and every band record.
+    use crate::attack_runtime::snapshot::{
+        AttackBandObservation, AttackObservationSnapshot, AttackSourceEvidence, AttackSourceKey,
+    };
+    let newest = history.newest().unwrap();
+    let source = AttackSourceEvidence {
+        source: AttackSourceKey {
+            incarnation: [3; 16],
+            generation: newest.generation,
+            sample_rate: newest.sample_rate,
+            channels: newest.channels,
+            odf_hash: newest.definition_hash,
+        },
+        odf_support_start: 0,
+        odf_support_end: 400_000,
+        pcm_start: 0,
+        pcm_end: 400_000,
+        cutoff: 400_000,
+        band_semantic_hash: crate::attack_runtime::semantics::band_semantic_hash(),
+        clock_policy: 1,
+    };
+    let observations = AttackObservationSnapshot {
+        source: Some(source),
+        band: Some(band3()),
+        revision: 1,
+        own: results
+            .own()
+            .iter()
+            .map(|detail| {
+                AttackBandObservation::measured(
+                    detail.event,
+                    detail.span_end_sample,
+                    1,
+                    detail.measure,
+                )
+            })
+            .collect(),
+        anchored: Vec::new(),
+    };
+    let bytes =
+        encode_attack_observation_snapshot(Uuid::from_bytes([9; 16]), &history, &observations);
+    assert_eq!(bytes.len(), ATTACK_OBSERVATION_WORST_CASE_BYTES);
+    assert!(bytes.len() as u64 <= ATTACK_SNAPSHOT_MAX_BYTES);
+    let decoded = decode_attack_snapshot(&bytes).unwrap();
+    assert_eq!(
+        decoded.observations.unwrap().own.len(),
+        ATTACK_EVENT_HISTORY_CAPACITY
+    );
+    let directory = tempfile::tempdir().unwrap();
+    write_attack_snapshot(directory.path(), &bytes).unwrap();
+    let recovered = crate::analysis_exchange_transport::read(
+        directory.path(),
+        &attack_snapshot_path(directory.path()),
+        crate::analysis_exchange_transport::AnalysisSlot::Attack,
+        ATTACK_SNAPSHOT_MAX_BYTES,
+    )
+    .unwrap();
+    assert_eq!(recovered, bytes);
 }
 
 #[test]

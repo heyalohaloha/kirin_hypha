@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { readReleaseSourceIdentity } from './release_source_identity.mjs';
+import { readHyphaPackageVersion } from './hypha_package_version.mjs';
 import { bindWindowsSourceIdentity } from '../windows/windows_source_identity.mjs';
 import { qualifiedWindowsVst3Files } from '../windows/windows_vst3_bundle.mjs';
+import { parseJuceModuleInfo } from '../windows/unsigned_vst3_provenance.mjs';
 import childProcess from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -12,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const THIS_FILE = fileURLToPath(import.meta.url);
 const SCRIPT_DIR = path.dirname(THIS_FILE);
 const ROOT = path.resolve(SCRIPT_DIR, '..', '..');
-const VERSION = readCargoVersion();
+const VERSION = readFallbackPackageVersion(ROOT);
 const DEFAULT_ARTIFACT_DIR = process.env.KIRIN_WINDOWS_ARTIFACT_DIR
   || (process.env.GITHUB_ACTIONS ? 'juce_shell/build-windows' : 'dist/WINDOWS_CI/kirin-hypha-windows-vst3');
 
@@ -133,11 +135,8 @@ function inferRunUrl() {
   return process.env.KIRIN_GITHUB_RUN_ID ? `https://github.com/heyalohaloha/kirin_hypha/actions/runs/${process.env.KIRIN_GITHUB_RUN_ID}` : '';
 }
 
-function readCargoVersion() {
-  const toml = fs.readFileSync(path.join(ROOT, 'crates/hypha_pre/Cargo.toml'), 'utf8');
-  const match = toml.match(/^version\s*=\s*"([^"]+)"/m);
-  if (!match) throw new Error('version not found in crates/hypha_pre/Cargo.toml');
-  return match[1];
+export function readFallbackPackageVersion(root = ROOT) {
+  return readHyphaPackageVersion(root);
 }
 
 function sha256Hex(filePath) {
@@ -176,18 +175,19 @@ function findBundle(root, bundleName) {
   return matches[0];
 }
 
-function verifyBundle(bundle) {
+export function verifyBundle(bundle) {
   qualifiedWindowsVst3Files(bundle.dir, bundle.fileName.includes(' PRE.') ? 'PRE' : 'POST');
   if (!fs.existsSync(bundle.dir)) throw new Error(`${bundle.label} bundle missing: ${bundle.dir}`);
   if (!fs.existsSync(bundle.binary)) throw new Error(`${bundle.label} binary missing: ${bundle.binary}`);
   const size = fs.statSync(bundle.binary).size;
   if (size <= 0) throw new Error(`${bundle.label} binary is empty: ${bundle.binary}`);
   if (!fs.existsSync(bundle.moduleInfo)) throw new Error(`${bundle.label} moduleinfo missing: ${bundle.moduleInfo}`);
-  const moduleInfo = fs.readFileSync(bundle.moduleInfo, 'utf8');
-  for (const needle of [`"Version": "${VERSION}"`, `"Name": "${bundle.displayName}"`]) {
-    if (!moduleInfo.includes(needle)) {
-      throw new Error(`${bundle.label} moduleinfo does not contain ${needle}`);
-    }
+  const moduleInfo = parseJuceModuleInfo(fs.readFileSync(bundle.moduleInfo, 'utf8'));
+  if (moduleInfo.Version !== VERSION) {
+    throw new Error(`${bundle.label} moduleinfo does not declare version ${VERSION}`);
+  }
+  if (!Array.isArray(moduleInfo.Classes) || !moduleInfo.Classes.some(entry => entry?.Name === bundle.displayName)) {
+    throw new Error(`${bundle.label} moduleinfo does not declare class name ${bundle.displayName}`);
   }
 }
 
@@ -414,6 +414,7 @@ function runMain() {
     return;
   }
 
+  if (readFallbackPackageVersion(ROOT) !== VERSION) throw new Error('Hypha packaging version changed; restart the build');
   const artifactDir = path.resolve(ROOT, opts.artifactDir);
   const outputDir = path.resolve(ROOT, opts.outputDir);
   const shortCommit = opts.commit.slice(0, 7);

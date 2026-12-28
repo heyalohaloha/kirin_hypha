@@ -41,7 +41,7 @@ pub(super) struct RecordEdge<'a> {
     pub(super) record_sm: &'a Arc<RecordStateMachine>,
     pub(super) record_take_tracker: &'a Arc<RecordTakeTracker>,
     pub(super) record_ingress: &'a Arc<crate::RecordIngress>,
-    pub(super) signal_state: &'a Arc<AtomicU8>,
+    pub(super) signal_state: &'a Arc<crate::SignalStateWord>,
     pub(super) meter_session: &'a Option<Arc<Mutex<MeterSession>>>,
     pub(super) meter_session_publication: &'a Option<Arc<MeterSessionPublication>>,
     pub(super) session_summary: &'a Arc<Mutex<Option<SessionSummary>>>,
@@ -262,9 +262,9 @@ pub(super) fn handle_record_edge(edge: RecordEdge<'_>) -> RecordEdgeOutcome {
             },
             sample_rate,
         );
-        // Read this Keep's capture frames before the lane retires: a failed drain drops
+        // Read this Record's capture frames before the lane retires: a failed drain drops
         // the spool, after which its queued remainder reads as zero.
-        let keep_resume = after_keep_resume(
+        let record_resume = after_record_resume(
             record_ingress.capture_origin_for_measure(record_generation),
             *consumed_samples,
             consumer.slots(),
@@ -302,7 +302,7 @@ pub(super) fn handle_record_edge(edge: RecordEdge<'_>) -> RecordEdgeOutcome {
             let _finished_record_consumer = std::mem::replace(consumer, watch_consumer);
             *consumed_samples = *watch_consumed_samples;
             *native_frames_total = *watch_native_frames_total;
-            *watch_resume = keep_resume;
+            *watch_resume = record_resume;
         }
         // Phase D belongs to the bounded Record producer. Do not carry its final snapshot
         // back into Watch, where the public contract is LUFS-M / TP / Crest only.

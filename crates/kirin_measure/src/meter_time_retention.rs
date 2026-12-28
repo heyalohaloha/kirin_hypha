@@ -6,7 +6,7 @@ impl MeterDeltaHistoryExchange {
         &self,
         pre: Option<&TimePublication>,
     ) -> Option<(u64, Box<MeterHistory>)> {
-        self.prepare_time_history_with(pre, || Box::new(MeterHistory::new()))
+        self.prepare_time_history_with(pre, || Box::new(MeterHistory::new_delta()))
     }
 
     fn prepare_time_history_with(

@@ -22,14 +22,18 @@ impl SpectrumCoordinator {
         expected: &PostSession,
     ) -> bool {
         self.post_visible()
+            && !self.runtime.mid_side_enabled()
             && current.request_id == expected.request_id
             && current.authority_revision == expected.authority_revision
             && current.attack_origin == expected.attack_origin
             && current.target == expected.target
             && current.analysis_mode == expected.analysis_mode
             && current.channel_mode == expected.channel_mode
+            && current.spectrum_scope == expected.spectrum_scope
+            && current.state_epoch_samples == expected.state_epoch_samples
             && self.runtime.analysis_mode() == expected.analysis_mode
             && self.runtime.channel_mode() == expected.channel_mode
+            && self.runtime.spectrum_scope() == expected.spectrum_scope
             && self.pair_authority_revision.load(Ordering::Acquire) == expected.authority_revision
     }
 

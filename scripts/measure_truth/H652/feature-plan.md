@@ -1,0 +1,4 @@
+# L072 30Hz見直し / L074全TRACK（H659の前提。未承認）
+現 writer の上限は100ms cycle（io_thread_post_cadence.rs:1–8）と10ms minimum、PRE LOOP_SLEEP100ms（io_thread_pre.rs:50–57）、標準watch上限16KiB（watch_link/mod.rs:106）。30Hz全面の場合、1 streamの上限160→480KiB/s、64 streamでは10→30MiB/s（実測のpayloadではなく最大値）、更新回数3倍。PRE signal pollingや既存出力grantは別ループに保持し、表示用の軽量数値だけに独立sequence/timestampを使う案。既存fast VUのtest:297–314は48k2048でv1 sequence<30Hz・batch points>=30Hzを区別し、物理commit/reader/paintとは主張しない。したがって30点の補間やbatchを30Hz実表示の証拠にしない。
+FREQ：spectrum.rs:21–23 window4096/FFT8192/bands256。未圧縮float256×4B×30=30,720B/s / source、8192×13×30×nのradix2仕事量モデル（CPU時間ではない）。現pollSpectrumBatchの実呼出はPluginEditorAnalysis.cpp:320、sourceの生成自体は閉窓の計器供給とは独立に確認する必要。共有許可時のみheadless producerで同一世代の最新有効点を出し、ATTACK独立、run/format/owner失効、閉窓時のCPU、DEFAULT設定時の負荷・プライバシーを測る。H659専用実装への重複は避ける。 
+旧2ch schema、保存値、通常Aの音経路、gateは変更しない。実装とnative CPU/readerまで主管別担当が判断。 

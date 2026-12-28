@@ -24,59 +24,51 @@ fn a_view_the_layout_does_not_offer_is_refused() {
     assert_eq!(runtime.view(), Some(SpectrumView::Mid));
 }
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// `view` を選んで `amplitudes` の 1 kHz 正弦を流し、最初のフレームの最大 dBFS を返す。
-///
-/// 期待値は振幅比から算術で出す。**製品の出力から期待値を作らない**（試験規律 §9.1）。
-fn peak_dbfs_for(layout: ChannelLayout, view: SpectrumView, amplitudes: &[f32]) -> f32 {
-    let channels = layout.channel_count();
+// One complete 48 kHz publication aperture, within the two-aperture ingress capacity.
+fn push_one_view_aperture(runtime: &SpectrumRuntime, amplitudes: &[f32], start: i64) -> i64 {
+    let channels = runtime.num_channels();
     assert_eq!(amplitudes.len(), channels, "1 チャンネルにつき 1 振幅");
-    let runtime = SpectrumRuntime::new(48_000, layout);
-    assert!(runtime.set_view(view), "{:?} must be accepted", view);
-    assert!(runtime.set_enabled(true), "{:?} must enable", layout.id());
-
-    // Feed one complete first publication instead of repeatedly driving the ring faster than
-    // realtime while waiting for a slow CI worker. At 48 kHz the 4096-sample aperture first lands
-    // on the 30 Hz publication grid at sample 4800. One block is below the two-aperture ingress
-    // capacity, so a rejected push is a product failure rather than scheduler backpressure caused
-    // by the test itself.
     let spectrum_layout = crate::spectrum::SpectrumLayout::new(48_000).unwrap();
     let cadence = 48_000usize / crate::spectrum::SPECTRUM_PRESENTATION_HZ as usize;
     let count = spectrum_layout.aperture_samples.div_ceil(cadence) * cadence;
     let mut samples = Vec::with_capacity(count * channels);
     for index in 0..count {
-        let phase = std::f32::consts::TAU * 1_000.0 * index as f32 / 48_000.0;
+        let phase = std::f32::consts::TAU * 1_000.0 * (start as usize + index) as f32 / 48_000.0;
         for amplitude in amplitudes {
             samples.push(amplitude * phase.sin());
         }
     }
     assert!(
-        runtime.push_block_from_audio(&samples, channels, Some(0)),
+        runtime.push_block_from_audio(&samples, channels, Some(start)),
         "one complete publication block must fit the empty ingress ring"
     );
+    start + count as i64
+}
 
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut peak = None;
-    while Instant::now() < deadline && peak.is_none() {
-        peak = runtime
-            .try_history()
-            .and_then(|history| history.newest().cloned())
-            .map(|frame| {
-                // フレーム自身がどの観測対象で作られたかを名乗る（B-971）。
-                // `channel_mode` は単一チャンネル view でも `Lr` のままなので名札にしない。
-                assert_eq!(frame.view, view.to_abi(), "frame は選んだ view を名乗る");
-                frame.dbfs.iter().copied().fold(f32::NEG_INFINITY, f32::max)
-            });
-        if peak.is_none() {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
+/// `view` を選んで `amplitudes` の 1 kHz 正弦を流し、最初のフレームの最大 dBFS を返す。
+///
+/// 期待値は振幅比から算術で出す。**製品の出力から期待値を作らない**（試験規律 §9.1）。
+fn peak_dbfs_for(layout: ChannelLayout, view: SpectrumView, amplitudes: &[f32]) -> f32 {
+    let runtime = SpectrumRuntime::new(48_000, layout);
+    assert!(runtime.set_view(view), "{:?} must be accepted", view);
+    assert!(runtime.set_enabled(true), "{:?} must enable", layout.id());
+    let expected_end = push_one_view_aperture(&runtime, amplitudes, 0);
+    assert!(runtime.wait_for_input_for_test(Duration::from_secs(10)));
+    let frame = runtime
+        .try_history()
+        .and_then(|history| history.newest().cloned())
+        .expect("worker did not publish a frame from the completed input");
+    // channel_mode is still Lr for a single-channel view. Test the actual view tag.
+    assert_eq!(frame.view, view.to_abi(), "frame は選んだ view を名乗る");
+    assert_eq!(frame.presentation_end_samples, expected_end);
+    let peak = frame.dbfs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let stats = runtime.stats();
     assert_eq!(stats.dropped_blocks, 0, "block を落とさない");
     assert!(stats.analyzed_frames > 0, "解析が進んでいる");
     runtime.shutdown_and_join();
-    peak.expect("worker did not publish a frame")
+    peak
 }
 
 /// 振幅比 4 倍 = 12.0412 dB。**この期待値は製品ではなく選んだ振幅から出ている。**
@@ -151,44 +143,35 @@ fn changing_the_view_while_running_rebuilds_the_analysis_instead_of_going_silent
     assert_eq!(runtime.analysis_channels(), 2);
     assert!(runtime.set_enabled(true));
 
-    let mut position = 0_i64;
-    let feed = |position: &mut i64| {
-        let count = 2_048usize;
-        let mut samples = Vec::with_capacity(count * 2);
-        for index in 0..count {
-            let phase =
-                std::f32::consts::TAU * 1_000.0 * (*position as usize + index) as f32 / 48_000.0;
-            for amplitude in amplitudes {
-                samples.push(amplitude * phase.sin());
-            }
-        }
-        runtime.push_block_from_audio(&samples, 2, Some(*position));
-        *position += count as i64;
-        std::thread::sleep(Duration::from_millis(5));
-    };
-
-    // LR のまま 1 フレーム出るまで回す。
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline && runtime.stats().analyzed_frames == 0 {
-        feed(&mut position);
-    }
+    let next_start = push_one_view_aperture(&runtime, &amplitudes, 0);
+    assert!(runtime.wait_for_input_for_test(Duration::from_secs(5)));
     let before = runtime.stats().analyzed_frames;
+    let lr = runtime
+        .try_history()
+        .and_then(|history| history.newest().cloned())
+        .expect("LR must publish from the completed input");
+    assert_eq!(lr.presentation_end_samples, next_start);
+    assert_eq!(lr.view, SpectrumView::Lr.to_abi());
     assert!(before > 0, "LR でフレームが出ている");
 
-    // 稼働中に 1 本の view へ切り替える。
-    assert!(runtime.set_view(SpectrumView::Channel(ChannelRole::Right)));
+    let right = SpectrumView::Channel(ChannelRole::Right);
+    assert!(runtime.set_view(right));
     assert_eq!(runtime.analysis_channels(), 1);
-
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut peak = None;
-    while Instant::now() < deadline && peak.is_none() {
-        feed(&mut position);
-        peak = runtime
-            .try_history()
-            .and_then(|history| history.newest().cloned())
-            .map(|frame| frame.dbfs.iter().copied().fold(f32::NEG_INFINITY, f32::max));
-    }
-    let peak = peak.expect("切り替え後にフレームが出ない = 無言になっている");
+    push_one_view_aperture(&runtime, &amplitudes, next_start);
+    assert!(runtime.wait_for_input_for_test(Duration::from_secs(5)));
+    let frame = runtime
+        .try_history()
+        .and_then(|history| history.newest().cloned())
+        .expect("right must publish after applying the selection to the next input");
+    assert_eq!(frame.view, right.to_abi());
+    assert_eq!(frame.channels, 1);
+    assert!(frame.presentation_end_samples > next_start);
+    assert_eq!(
+        runtime.applied_selection_generation(),
+        Some(runtime.selection().generation)
+    );
+    assert_eq!(runtime.stats().dropped_blocks, 0);
+    let peak = frame.dbfs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     assert!(
         runtime.stats().analyzed_frames > before,
         "切り替え後も解析が進んでいる"
@@ -250,45 +233,32 @@ fn a_surround_layout_analyses_instead_of_jamming() {
         .map(|i| ((i % 6) as f32 + 1.0) * 0.1)
         .collect();
     let mut position = 0_i64;
-    for _ in 0..(ring_frames * 2 / chunk_frames) {
-        // 詰まっていれば入らない。ここでは通し切ることだけが目的なので待つ。
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while Instant::now() < deadline && !runtime.push_block_from_audio(&chunk, 6, Some(position))
-        {
-            std::thread::sleep(Duration::from_millis(1));
-        }
+    let chunks = ring_frames * 2 / chunk_frames;
+    for _ in 0..chunks {
+        assert!(
+            runtime.push_block_from_audio(&chunk, 6, Some(position)),
+            "input refused at frame {position}"
+        );
+        assert!(
+            runtime.wait_for_input_for_test(Duration::from_secs(10)),
+            "worker did not complete the chunk at frame {position}"
+        );
         position += chunk_frames as i64;
     }
 
-    // **ring 容量ちょうどの block が入る = 読み残しがゼロ。** 残量の判定であって時間の判定ではない。
-    // 待ち時間は hang を切るためだけにある。詰まっていれば何秒待っても空かない。
-    // （settle を「analyzed_frames が 50 ms 変わらない」で判定していた版は、全体試験の
-    //   並列実行下で worker が 50 ms 以上止まると誤検出した。B-976 で残量の retry に置き換え。）
+    // With every descriptor completed, exact full-ring admission proves no
+    // interleaved samples were left behind. A retry may drop data/reset the
+    // stream and is not a valid substitute for this same-stream check.
     let full: Vec<f32> = vec![0.1; ring_frames * 6];
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut drained = false;
-    while Instant::now() < deadline {
-        if runtime.push_block_from_audio(&full, 6, Some(position)) {
-            drained = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let stats = runtime.stats();
     assert!(
-        drained,
-        "引き切ったあとの ring は空のはず（pushed {} / dropped {}）",
-        stats.pushed_blocks, stats.dropped_blocks
+        runtime.push_block_from_audio(&full, 6, Some(position)),
+        "the ring must be empty after consuming all six channels"
     );
-    assert!(stats.pushed_blocks > 0, "block が入っている");
-
-    // 解析が進んでいることは別に待つ。ring が空になることと、frame が組み上がることは別の事象で、
-    // 後者は窓が満ちるまで起きない。
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline && runtime.stats().analyzed_frames == 0 {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(runtime.stats().analyzed_frames > 0, "解析が進んでいる");
+    assert!(runtime.wait_for_input_for_test(Duration::from_secs(10)));
+    let stats = runtime.stats();
+    assert_eq!(stats.pushed_blocks, chunks as u64 + 1);
+    assert_eq!(stats.dropped_blocks, 0);
+    assert!(stats.analyzed_frames > 0, "解析が進んでいる");
     runtime.shutdown_and_join();
 }
 
@@ -388,3 +358,6 @@ fn stale_generation_channel_mode_or_view_can_never_be_republished() {
     assert!(!runtime.frame_is_current(&role, stream));
     runtime.shutdown_and_join();
 }
+
+#[path = "spectrum_runtime_gap_view_tests.rs"]
+mod gap_view;

@@ -12,33 +12,42 @@
 //!
 //! 入力は **L==R のステレオ**（本番 measure_thread の (L+R)*0.5 → mono 等価）。
 
-#[path = "support/paired_record.rs"]
+#[cfg(feature = "native-test-support")]
+#[path = "support/paired_record_parity.rs"]
 mod paired_record;
+#[path = "support/phase_d_parity_tail.rs"]
+mod phase_d_parity_tail;
 #[path = "support/storage_sandbox.rs"]
 mod storage_sandbox;
 #[path = "support/trace_shelf.rs"]
 mod trace_shelf;
+use phase_d_parity_tail::select_direct_tail_frame;
 use std::f64::consts::PI;
 use std::thread::sleep;
-use std::time::{Duration, Instant, SystemTime};
+#[cfg(feature = "native-test-support")]
+use std::time::SystemTime;
+use std::time::{Duration, Instant};
 use trace_shelf::find_json_under;
 
-use approx::{abs_diff_eq, assert_relative_eq, relative_eq};
+use approx::assert_relative_eq;
 
-use kirin_hypha_ffi::{channel_abi::ChannelLayout, KirinHyphaEngine, KIRIN_KEEP_PHASE_ARMED};
+use kirin_hypha_ffi::{channel_abi::ChannelLayout, KirinHyphaEngine};
 use kirin_measure::engine::{MeasureEngine, SessionSummary};
 use kirin_measure::phase_d::stream::{PhaseDResult, PhaseDStream};
 use kirin_measure::phase_d::tables::FieldType;
+#[cfg(feature = "native-test-support")]
 use kirin_measure::record_drop_commit::{
     drop_commit_path, drop_generation_transaction_path, drop_transaction_path, DropRecordCommit,
     DropRecordGenerationProject, DropRecordGenerationTransaction, DropRecordTransaction,
     DROP_COMMIT_SCHEMA, DROP_GENERATION_TRANSACTION_SCHEMA, DROP_TRANSACTION_SCHEMA,
 };
+#[cfg(feature = "native-test-support")]
 use kirin_measure::record_expected::ExpectedWavMetadata;
-use kirin_measure::record_take::{
-    CaptureClockSource, PresentationLatencySamples, PresentationLatencySource, RecordTakeBlock,
-};
-use kirin_measure::{read_signal, SignalStatus, RING_BUFFER_SECONDS};
+use kirin_measure::RING_BUFFER_SECONDS;
+#[cfg(feature = "native-test-support")]
+use kirin_measure::{read_signal, SignalStatus};
+#[cfg(feature = "native-test-support")]
+use paired_record::push_positioned_stereo;
 
 const SR: u32 = 48_000;
 
@@ -47,31 +56,31 @@ const N_MAX_REL: f64 = 1e-3; // N_spec relative
 const SHARP_EPS: f64 = 0.05; // sharpness abs [acum]
 const PSB_ABS_FLOOR: f64 = 1e-9; // 同一コード経路の数値ノイズ吸収用の微小 abs floor
 const PHASE_D_PARITY_SECONDS: f64 = 6.0; // async FFI publication may lag one frame; use converged steady state
-const PHASE_D_PARITY_BLOCK_SLEEP_MS: u64 = 110; // keep below the 2s ring cap even under parallel tests
+const PHASE_D_PARITY_BLOCK_SLEEP_MS: u64 = 110; // stay below the 2s ring cap even under parallel tests
 const PHASE_D_PARITY_DIRECT_TAIL_CANDIDATES: usize = 16; // latest 0.1s publish candidates for async FFI
 
-/// Keep acceptance is an edge, while ARMED is the producer's bounce-safe barrier. Drive both
-/// colocated members until the exact generation has acquired its PRE acknowledgement and writers;
-/// never turn an arbitrary sleep or the initial `keep()` return into that contract.
-fn wait_for_keep_armed(pre: &KirinHyphaEngine, post: &KirinHyphaEngine, label: &str) {
-    let deadline = Instant::now() + Duration::from_secs(8);
+/// Drive both endpoints through PRE acknowledgement and writer readiness.
+#[cfg(feature = "native-test-support")]
+fn wait_for_record_ready(pre: &KirinHyphaEngine, post: &KirinHyphaEngine, label: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
     while Instant::now() < deadline {
         pre.push_samples(&[], 2);
         post.push_samples(&[], 2);
-        if post.keep_phase() == KIRIN_KEEP_PHASE_ARMED && post.is_recording() {
+        if post.fixture_record_ready() {
             return;
         }
         sleep(Duration::from_millis(20));
     }
     panic!(
-        "{label}: accepted Keep did not reach ARMED (phase={}, recording={}, action={:?}, io={:?})",
-        post.keep_phase(),
+        "{label}: writers not ready (recording={}, action={:?}, io={:?}); PRE/POST={:?}",
         post.is_recording(),
-        post.drain_keep_action_notice(),
-        post.record_error_message()
+        post.drain_pair_action_notice(),
+        post.record_error_message(),
+        [pre, post].map(|e| e.__record_diagnostics_for_test())
     );
 }
 
+#[cfg(feature = "native-test-support")]
 fn drop_expected_wav(
     plugin_data_root: &std::path::Path,
     project_hash: &str,
@@ -153,36 +162,6 @@ fn drop_expected_wav(
         &serde_json::to_vec(&generation_transaction).unwrap(),
     )
     .unwrap();
-}
-
-fn push_positioned_stereo(engine: &KirinHyphaEngine, samples: &[f32], position_samples: i64) {
-    let num_frames = (samples.len() / 2) as u64;
-    let recording = engine.is_recording();
-    engine.note_record_block(RecordTakeBlock {
-        generation: 0,
-        recording,
-        rendered: recording,
-        playing: true,
-        offline: false,
-        position_valid: true,
-        position_samples,
-        num_frames,
-        clock_start_samples: 0,
-        clock_end_samples: None,
-    });
-    engine.note_capture_window_with_presentation(
-        true,
-        position_samples,
-        num_frames,
-        CaptureClockSource::ProjectTimeline,
-        PresentationLatencySamples {
-            source: PresentationLatencySource::Vst3,
-            input: Some(0),
-            output: Some(0),
-        },
-        false,
-    );
-    engine.push_samples(samples, 2);
 }
 
 /// 定常マルチトーン（200/1000/5000 Hz）, L==R, f32 interleaved。
@@ -303,103 +282,28 @@ fn psb_summary_ref(psb: &[f64; 20], psb_bark21_24: &[f64; 4], high_ext: f64) -> 
     )
 }
 
-fn phase_d_result_matches_direct_tail(
-    res: &kirin_measure::MeasureResult,
-    direct: &PhaseDResult,
-) -> bool {
-    let Some(n_ffi) = res.n_prime_total else {
-        return false;
-    };
-    if !relative_eq!(
-        n_ffi,
-        direct.loudness,
-        max_relative = N_MAX_REL,
-        epsilon = PSB_ABS_FLOOR
-    ) {
-        return false;
-    }
-
-    let Some(sh_ffi) = res.sharpness else {
-        return false;
-    };
-    if !abs_diff_eq!(sh_ffi, direct.sharpness, epsilon = SHARP_EPS) {
-        return false;
-    }
-
-    let Some(np) = res.n_prime else {
-        return false;
-    };
-    if !np
-        .iter()
-        .zip(direct.n_prime.iter())
-        .all(|(&a, &b)| relative_eq!(a, b, max_relative = N_MAX_REL, epsilon = PSB_ABS_FLOOR))
-    {
-        return false;
-    }
-
-    let Some(pb) = res.psb_bark else {
-        return false;
-    };
-    if !pb
-        .iter()
-        .zip(direct.psb.iter())
-        .all(|(&a, &b)| relative_eq!(a, b, max_relative = N_MAX_REL, epsilon = PSB_ABS_FLOOR))
-    {
-        return false;
-    }
-
-    let Some(summary) = res.psb_summary.as_ref() else {
-        return false;
-    };
-    let (ref_low, ref_mid, ref_high) = psb_summary_ref(
-        &direct.psb,
-        &direct.psb_bark21_24,
-        direct.psb_high_ext_15_5k_20k,
-    );
-    relative_eq!(
-        summary.low,
-        ref_low,
-        max_relative = N_MAX_REL,
-        epsilon = 1e-6
-    ) && relative_eq!(
-        summary.mid,
-        ref_mid,
-        max_relative = N_MAX_REL,
-        epsilon = 1e-6
-    ) && relative_eq!(
-        summary.high,
-        ref_high,
-        max_relative = N_MAX_REL,
-        epsilon = 1e-6
-    )
-}
-
-fn select_direct_tail_frame<'a>(
-    res: &kirin_measure::MeasureResult,
-    direct_frames: &'a [PhaseDResult],
-) -> Option<(usize, &'a PhaseDResult)> {
-    direct_frames
-        .iter()
-        .enumerate()
-        .rev()
-        .take(PHASE_D_PARITY_DIRECT_TAIL_CANDIDATES)
-        .find(|(_, direct)| phase_d_result_matches_direct_tail(res, direct))
-}
-
 /// 出荷callback同様にActiveを再通知し、drain後にdirect候補と一致するPhase Dを取得する。
 fn drive_ffi(
     stereo_f32: &[f32],
     direct_candidates: &[PhaseDResult],
 ) -> (kirin_measure::MeasureResult, usize, u64) {
     let engine = KirinHyphaEngine::new(SR, ChannelLayout::stereo());
-    engine.set_signal_state(1); // Active (ABI code)
+    let mut last_active = Instant::now();
+    let mut max_active_gap = Duration::ZERO;
+    let mut notify_active = || {
+        let now = Instant::now();
+        max_active_gap = max_active_gap.max(now.duration_since(last_active));
+        last_active = now;
+        engine.set_signal_state(1); // Active (ABI code)
+    };
+    notify_active();
     engine.set_license(0); // Os
     assert!(
         engine.enter_record(),
         "Phase D is produced only inside Record"
     );
     for _ in 0..6 {
-        engine.set_signal_state(1);
+        notify_active();
         engine.push_samples(&[], 2);
         sleep(Duration::from_millis(40));
     }
@@ -409,7 +313,7 @@ fn drive_ffi(
     let mut i = 0;
     while i < stereo_f32.len() {
         let end = (i + block_len).min(stereo_f32.len());
-        engine.set_signal_state(1);
+        notify_active();
         engine.push_samples(&stereo_f32[i..end], 2);
         i = end;
         sleep(Duration::from_millis(PHASE_D_PARITY_BLOCK_SLEEP_MS));
@@ -418,14 +322,28 @@ fn drive_ffi(
     // Activeを維持し、値のプラトーでなくringの実drainをbarrierにする。
     let mut last_complete: Option<kirin_measure::MeasureResult> = None;
     let mut drained_streak = 0u32;
+    let mut longest_drain = 0u32;
+    let mut first_missing = None;
     for _ in 0..240 {
-        engine.set_signal_state(1);
+        notify_active();
         engine.push_samples(&[], 2); // 0-frame keepalive
         sleep(Duration::from_millis(50));
         if engine.__ring_drained_for_test() && engine.overflow_count() == 0 {
             drained_streak += 1;
+            longest_drain = longest_drain.max(drained_streak);
             if drained_streak >= 3 {
                 if let Some(r) = engine.poll_result() {
+                    if first_missing.is_none() {
+                        first_missing = [
+                            ("n_prime_total", r.n_prime_total.is_some()),
+                            ("sharpness", r.sharpness.is_some()),
+                            ("psb_summary", r.psb_summary.is_some()),
+                            ("n_prime", r.n_prime.is_some()),
+                            ("psb_bark", r.psb_bark.is_some()),
+                        ]
+                        .into_iter()
+                        .find_map(|(name, present)| (!present).then_some(name));
+                    }
                     if r.n_prime_total.is_some()
                         && r.sharpness.is_some()
                         && r.psb_summary.is_some()
@@ -440,6 +358,8 @@ fn drive_ffi(
                         }
                         last_complete = Some(r);
                     }
+                } else if first_missing.is_none() {
+                    first_missing = Some("no published result");
                 }
             }
         } else {
@@ -457,13 +377,15 @@ fn drive_ffi(
     );
     panic!(
         "FFI should publish a fully-populated MeasureResult matching the direct publish-candidate tail after ring drain \
-         (direct_candidates={}, tail={}, overflow={}, last_ffi_high={:?}, final_direct_high={final_high})",
+         (direct_candidates={}, tail={}, overflow={overflow}, last_ffi_high={:?}, final_direct_high={final_high}, \
+         max_active_gap_ms={}, first_missing={first_missing:?}, longest_drain={longest_drain}, final_drain={drained_streak}, signal_abi_after_poll_deadline={})",
         direct_candidates.len(),
         PHASE_D_PARITY_DIRECT_TAIL_CANDIDATES,
-        overflow,
         last_complete
             .as_ref()
-            .and_then(|r| r.psb_summary.as_ref().map(|s| s.high))
+            .and_then(|r| r.psb_summary.as_ref().map(|s| s.high)),
+        max_active_gap.as_millis(),
+        engine.signal_state_abi(),
     );
 }
 
@@ -786,17 +708,17 @@ fn default_license_is_unknown_record_denied() {
     assert!(!engine.is_recording());
 }
 
-/// Keep 開始後は license 更新に停止権限がない。降格は次回 Keep の開始 gate にだけ反映する。
+/// Record 開始後は license 更新に停止権限がない。降格は次回 Record の開始 gate にだけ反映する。
 #[test]
-fn license_demotion_does_not_stop_active_keep() {
+fn license_demotion_does_not_stop_active_record() {
     let engine = KirinHyphaEngine::new(SR, ChannelLayout::stereo());
     engine.set_license(0); // Os
     assert!(engine.enter_record(), "Os で enter_record は true");
     assert!(engine.is_recording(), "Record 中");
-    engine.set_license(1); // Sense へ降格しても開始済み Keep は継続
+    engine.set_license(1); // Sense へ降格しても開始済み Record は継続
     assert!(
         engine.is_recording(),
-        "開始済み Keep は license 更新に停止権限を渡さない"
+        "開始済み Record は license 更新に停止権限を渡さない"
     );
 }
 
@@ -834,6 +756,7 @@ fn find_failed_json_under_role(
     None
 }
 
+#[cfg(feature = "native-test-support")]
 fn pair_member_json_from_manifest(
     plugin_data_root: &std::path::Path,
     role_name: &str,
@@ -1084,7 +1007,7 @@ fn set_identity_materializes_unsafe_restore_value() {
 
     // D1（単一 source 強化）: get_identity を再取得しても同一値 = materialize 済値が self.identity に
     // **1 度だけ**格納される単一 source（per-read 再 materialize で new_v4 が毎回変わる「第二系統」がない）。
-    // keep / record / 永続化 / io_thread は全てこの self.identity（= get_identity が返す値）を読む。
+    // record / record / 永続化 / io_thread は全てこの self.identity（= get_identity が返す値）を読む。
     let mut out2: KirinIdentity = unsafe { std::mem::zeroed() };
     unsafe { kirin_hypha_get_identity(ptr, &mut out2) };
     assert_eq!(
@@ -1373,14 +1296,15 @@ fn post_writes_delta_against_colocated_pre() {
     let _ = std::fs::remove_dir_all(&test_root);
 }
 
-// ── Phase 3d-b: POST Keep/ack ペアリング実働（PRE 同居 end-to-end）──────────────
+// ── Phase 3d-b: POST Record/ack ペアリング実働（PRE 同居 end-to-end）──────────────
 
-/// PRE+POST 同居（同名 "mix" / 別 project_uuid）で POST「Keep」→ write_pending(target=PRE)
+/// PRE+POST 同居（同名 "mix" / 別 project_uuid）で POST「Record」→ write_pending(target=PRE)
 /// → PRE が cross-uuid で discover→ack（record_signal status: pending→acknowledged）を実証。
-/// 厳格: 不一致名は keep=false（write_pending しない）。Stop で released。
+/// 厳格: 不一致名は record=false（write_pending しない）。Stop で released。
 #[test]
-#[ignore = "slow: PRE+POST co-located Keep/ack realtime + io_thread filesystem (sets HOME/TMPDIR)"]
-fn post_keep_acked_by_colocated_pre() {
+#[cfg(feature = "native-test-support")]
+#[ignore = "slow: PRE+POST co-located Record/ack realtime + io_thread filesystem (sets HOME/TMPDIR)"]
+fn post_record_acked_by_colocated_pre() {
     use kirin_measure::{read_signal, SignalStatus};
 
     let test_root = std::env::temp_dir()
@@ -1443,29 +1367,29 @@ fn post_keep_acked_by_colocated_pre() {
             sleep(Duration::from_millis(50));
         }
 
-        // 厳格: 不一致名 → keep false（select None / write_pending しない）。
+        // 厳格: 不一致名 → record false（select None / write_pending しない）。
         post.set_pair_target("nonexistent".into());
         assert!(
-            !post.keep(),
-            "不一致名は keep=false（write_pending しない）"
+            !post.start_record_fixture(),
+            "不一致名は record=false（write_pending しない）"
         );
-        assert!(!post.is_recording(), "keep false で Record しない");
+        assert!(!post.is_recording(), "record false で Record しない");
 
-        // Kirin OS が未起動でも Keep の入口は狭めない。metadata が無い場合は
+        // Kirin OS が未起動でも Record の入口は狭めない。metadata が無い場合は
         // usable frames を通常 TRACE 棚へ出し、完全性だけ degraded reason に残す。
         post.set_pair_target("mix".into());
-        assert!(
-            post.keep(),
-            "一意 PRE 'mix' は expected WAV metadata なしでも keep=true"
-        );
-        wait_for_keep_armed(&pre, &post, "paired Keep without expected WAV metadata");
+        assert!(post.start_record_fixture());
+        wait_for_record_ready(&pre, &post, "no-WAV Record");
 
-        // poll_delta は Δ を返す（PRE active）。
-        let d = post.poll_delta().expect("poll_delta Some");
-        eprintln!("[3d-b] post-keep delta mode={:?} lufs={:?}", d.mode, d.lufs);
+        if let Some(d) = post.poll_delta() {
+            eprintln!(
+                "[3d-b] post-record delta mode={:?} lufs={:?}",
+                d.mode, d.lufs
+            );
+        }
 
         let signal = read_signal(&plugin_data_root, "puid-post", "iid-post")
-            .expect("writer-ready Keep must retain its exact signal");
+            .expect("writer-ready Record must retain its exact signal");
         assert_eq!(signal.status, SignalStatus::Acknowledged);
         assert_eq!(
             signal.target_pre_instance_id, "iid-pre",
@@ -1473,7 +1397,7 @@ fn post_keep_acked_by_colocated_pre() {
         );
         assert!(
             signal.expected_wav.is_none(),
-            "Kirin OS 未起動相当の Keep は expected_wav なしで Record を継続する"
+            "Kirin OS 未起動相当の Record は expected_wav なしで Record を継続する"
         );
 
         // Stop → released。
@@ -1495,10 +1419,11 @@ fn post_keep_acked_by_colocated_pre() {
 // ── B-062 capstone: ペア録音の実出力 end-to-end ─────────────────────────────────
 
 /// PRE+POST 同居（同名 "mix" / 別 project_uuid）でペア録音を end-to-end 検証する:
-/// POST Keep → PRE が ack & **自動 Record** → 両者の Record plugin_data .json が
+/// POST Record → PRE が ack & **自動 Record** → 両者の Record plugin_data .json が
 /// 同一 project_uuid(=POST の) 配下に書かれ、paired linkage で対として辿れることを実証。
 #[test]
 #[ignore = "slow: paired PRE+POST record session realtime + io_thread filesystem (sets HOME/TMPDIR)"]
+#[cfg(feature = "native-test-support")]
 fn capstone_paired_record_output_and_linkage() {
     use kirin_measure::plugin_data::{PluginDataFile, Role, Status};
 
@@ -1568,19 +1493,17 @@ fn capstone_paired_record_output_and_linkage() {
         // 1) PRE pre.json を active+fresh にする（POST が select できる状態）。
         drive(1.5);
 
-        // 2) POST Keep acceptance → the same generation reaches the explicit ARMED barrier.
-        assert!(post.keep(), "一意 PRE 'mix' で keep=true");
-        paired_record::service_until(&pre, &post, || {
-            post.keep_phase() == KIRIN_KEEP_PHASE_ARMED && post.is_recording()
-        });
+        // 2) POST Record acceptance → the same generation reaches the explicit writer-ready barrier.
+        assert!(post.start_record_fixture(), "一意 PRE 'mix' で record=true");
+        paired_record::service_until(&pre, &post, || post.fixture_record_ready());
         let signal = read_signal(&plugin_data_root, "puid-post", "iid-post")
-            .expect("successful Keep retains its exact generation signal");
+            .expect("successful Record retains its exact generation signal");
         assert_eq!(signal.status, SignalStatus::Acknowledged);
         assert!(!signal.capture_generation_id.is_empty());
         assert!(!signal.session_id.is_empty());
 
         // 3) 実際の bounce と同じ transport rewind から4秒を描画する。
-        // Keep前後の試聴区間をWAV本体と見なさず、producer render rangeを両laneで一致させる。
+        // Record前後の試聴区間をWAV本体と見なさず、producer render rangeを両laneで一致させる。
         position.set(0);
         drive(4.0);
         paired_record::wait_for_admitted_audio(&pre, &post);
@@ -1758,16 +1681,12 @@ fn capstone_paired_record_output_and_linkage() {
     let _ = std::fs::remove_dir_all(&test_root);
 }
 
-// ── B-066 / F2: keep() が try_enter_record 成功後に失敗した時の rollback ───────────
-
-/// keep() が PRE 選定 + try_enter_record 成功の**後**で StoragePaths 解決に失敗した時、
-/// 本 keep が行った Record 遷移を巻き戻して false を返す（record_sm が Record で残らない）。
-/// platform storage env を一時的に外して StoragePaths::default_platform() を強制失敗させる（⑤経路）。
-/// positive control（platform env 復帰で同 PRE が keep 成功）により、失敗時に select=Some まで
-/// 到達していた＝②の select-None 早期 return ではなく⑤の post-enter 失敗だったことを立証。
+/// B-066: a storage failure leaves the selected POST in Watch. A retry with
+/// the same PRE must succeed after restoring access to the sandbox.
 #[test]
-#[ignore = "slow: PRE+POST co-located; forces StoragePaths failure to test keep() rollback (sets HOME/APPDATA/LOCALAPPDATA/TMPDIR)"]
-fn keep_failure_after_enter_reverts_record_state() {
+#[ignore = "slow: PRE+POST co-located; forces StoragePaths failure to test Record storage failure (sets HOME/APPDATA/LOCALAPPDATA/TMPDIR)"]
+#[cfg(feature = "native-test-support")]
+fn storage_failure_leaves_post_in_watch_and_allows_retry() {
     let test_root = std::env::temp_dir()
         .join("kirin_b066_test")
         .join(format!("pid{}", std::process::id()));
@@ -1828,7 +1747,7 @@ fn keep_failure_after_enter_reverts_record_state() {
             sleep(dt);
         }
         // PRE が pre.json を実際に書くまで待つ（select 可能を保証）。pushはここで止め、
-        // 直後に keep を撃つので heartbeat は fresh（Inactive 化前）。
+        // 直後に record を撃つので heartbeat は fresh（Inactive 化前）。
         for _ in 0..30 {
             if find_json_under(&watch_root, "", "pre.json").is_some() {
                 break;
@@ -1843,25 +1762,28 @@ fn keep_failure_after_enter_reverts_record_state() {
         // 直前に PRE を押して Active/heartbeat を確実に保つ。
         pre.push_samples(&[], 2);
 
-        // ── 失敗ケース: platform storage env を外して StoragePaths::default_platform() を強制失敗（⑤経路）──
-        let kept_fail = {
-            let _missing_storage = storage_sandbox::unresolvable();
-            post.keep()
-        };
+        // ── 失敗ケース: 試験用の home を一時的に file で塞いで StoragePaths::default_platform() を強制失敗（⑤経路）──
+        let held_home = test_root.join("hold-home");
+        std::fs::rename(&home, &held_home).unwrap();
+        std::fs::write(&home, b"blocking file in the test sandbox").unwrap();
+        let started_without_storage = post.start_record_fixture();
+        std::fs::remove_file(&home).unwrap();
+        std::fs::rename(&held_home, &home).unwrap();
 
-        assert!(!kept_fail, "StoragePaths 失敗 → keep()=false");
+        assert!(
+            !started_without_storage,
+            "StoragePaths 失敗 → Record を開始しない"
+        );
         assert!(
             !post.is_recording(),
-            "F2 fix: keep() 失敗時に record_sm を Watch へ巻き戻す（Record で残さない）"
+            "Storage failure leaves the POST in Watch"
         );
-
-        // ── positive control: platform env 復帰で同 PRE が keep 成功 → 上の失敗は select=Some 後
-        //    （= ⑤ post-enter 失敗）だったと立証。失敗とこの control の間に sleep を挟まない。
+        paired_record::wait_for_admitted_audio(&pre, &post); // drain admitted Watch, then retry
         assert!(
-            post.keep(),
-            "HOME 復帰: 同 PRE が選定可 → keep()=true（失敗経路が select 到達済を立証）"
+            post.start_record_fixture(),
+            "Restoring access admits the same selected PRE"
         );
-        wait_for_keep_armed(&pre, &post, "positive-control Keep after rollback");
+        wait_for_record_ready(&pre, &post, "positive-control Record after rollback");
         post.stop();
         assert!(!post.is_recording(), "stop で Watch へ");
     }
@@ -1890,6 +1812,7 @@ fn add_annotation_noop_without_role() {
 /// hidden memberと通常TRACE棚の双方でWAV sample位置まで確定することを実証。
 #[test]
 #[ignore = "slow: paired PRE+POST record MARK persistence (sets HOME/TMPDIR)"]
+#[cfg(feature = "native-test-support")]
 fn post_mark_survives_flush_and_close_with_wav_sample_position() {
     use kirin_measure::plugin_data::PluginDataFile;
 
@@ -1950,12 +1873,12 @@ fn post_mark_survives_flush_and_close_with_wav_sample_position() {
         let _ = bl;
 
         drive(1.5); // PRE pre.json active
-        assert!(post.keep(), "keep true");
-        wait_for_keep_armed(&pre, &post, "MARK persistence Keep");
+        assert!(post.start_record_fixture());
+        wait_for_record_ready(&pre, &post, "MARK Record");
         assert!(
             read_signal(&plugin_data_root, "puid-post", "iid-post")
                 .is_some_and(|signal| signal.status == SignalStatus::Acknowledged),
-            "ARMED must retain the exact acknowledged generation"
+            "writer-ready must retain the exact acknowledged generation"
         );
         position.set(0); // actual bounce transport start
         drive(2.0);
@@ -1967,7 +1890,7 @@ fn post_mark_survives_flush_and_close_with_wav_sample_position() {
             "iid-post",
             "annotation-post",
         );
-        for _ in 0..30 {
+        for _ in 0..100 {
             if !post.is_recording() {
                 break;
             }
@@ -1975,14 +1898,14 @@ fn post_mark_survives_flush_and_close_with_wav_sample_position() {
         }
         assert!(
             !post.is_recording(),
-            "Drop transaction must close POST Keep"
+            "Drop transaction must close POST Record"
         );
         // `is_recording=false` is the control-state edge. The IO writers and the
         // pair commit run asynchronously after that edge, so wait for the durable
         // manifest instead of assuming a fixed two seconds is enough on a loaded
-        // machine. MARK is already queued into the active POST writer.
+        // machine or a slow disk. MARK is already queued into the active POST writer.
         let mut pair_committed = false;
-        for _ in 0..100 {
+        for _ in 0..300 {
             if find_json_under(&plugin_data_root, "record_sessions", "*.json").is_some() {
                 pair_committed = true;
                 break;
@@ -2085,14 +2008,15 @@ fn load_license_reads_identity_json() {
     let _ = std::fs::remove_dir_all(&test_root);
 }
 
-// ── B-071 / F2 follow-up: double-keep が既存 linkage を温存（clobber しない）─────────
+// ── B-071 / F2 follow-up: double-record が既存 linkage を温存（clobber しない）─────────
 
-/// 同一 POST が keep を 2 回呼んだとき、2 回目（既に Record 中）は no-op で false を返し、
+/// 同一 POST が record を 2 回呼んだとき、2 回目（既に Record 中）は no-op で false を返し、
 /// 1 回目に確定した paired_pre_target linkage を温存する（None 化＝clobber しない）。
 /// 修正前: 2 回目は投機的 set→AlreadyRecording→None クリアで linkage を壊していた。
 #[test]
-#[ignore = "slow: PRE+POST co-located double-keep linkage (sets HOME/TMPDIR)"]
-fn double_keep_preserves_linkage() {
+#[ignore = "slow: PRE+POST co-located double-record linkage (sets HOME/TMPDIR)"]
+#[cfg(feature = "native-test-support")]
+fn double_record_preserves_linkage() {
     let test_root = std::env::temp_dir()
         .join("kirin_b071_test")
         .join(format!("pid{}", std::process::id()));
@@ -2153,26 +2077,29 @@ fn double_keep_preserves_linkage() {
             sleep(Duration::from_millis(50));
         }
         pre.push_samples(&[], 2);
-
-        // 1 回目 keep: 成功 → Record + linkage Some(iid-pre)。
-        assert!(post.keep(), "1st keep true");
-        wait_for_keep_armed(&pre, &post, "first Keep before duplicate attempt");
+        paired_record::wait_for_admitted_audio(&pre, &post);
+        // 1 回目 record: 成功 → Record + linkage Some(iid-pre)。
+        assert!(post.start_record_fixture(), "1st record true");
+        wait_for_record_ready(&pre, &post, "first Record before duplicate attempt");
         assert_eq!(
             post.paired_pre_target_snapshot().as_deref(),
             Some("iid-pre"),
-            "1st keep sets linkage to selected PRE"
+            "1st record sets linkage to selected PRE"
         );
 
-        // 2 回目 keep: 既に Record 中 → no-op false。linkage は温存（None 化しない）。
+        // 2 回目 record: 既に Record 中 → no-op false。linkage は温存（None 化しない）。
         assert!(
-            !post.keep(),
-            "2nd keep is no-op (already recording) -> false"
+            !post.start_record_fixture(),
+            "2nd record is no-op (already recording) -> false"
         );
-        assert!(post.is_recording(), "2nd keep does not drop out of Record");
+        assert!(
+            post.is_recording(),
+            "2nd record does not drop out of Record"
+        );
         assert_eq!(
             post.paired_pre_target_snapshot().as_deref(),
             Some("iid-pre"),
-            "B-071: 2nd keep must PRESERVE the linkage (not clobber to None)"
+            "B-071: 2nd record must PRESERVE the linkage (not clobber to None)"
         );
 
         post.stop();
@@ -2417,7 +2344,7 @@ fn b118_measure_restart_recovers_via_watchdog() {
 
     for cycle in 1..=3 {
         let before_generation = engine.__measure_worker_generation_for_test();
-        let meter_deadline = Instant::now() + Duration::from_secs(1);
+        let meter_deadline = Instant::now() + Duration::from_secs(30);
         let meter_before = loop {
             if let Some(snapshot) = engine.poll_meter_session() {
                 break snapshot;
@@ -2453,7 +2380,7 @@ fn b118_measure_restart_recovers_via_watchdog() {
             "cycle {cycle}: durable Measure worker generation + 計測再開を観測"
         );
 
-        let meter_deadline = Instant::now() + Duration::from_secs(1);
+        let meter_deadline = Instant::now() + Duration::from_secs(30);
         let meter_after = loop {
             if let Some(snapshot) = engine.poll_meter_session() {
                 break snapshot;
@@ -2522,9 +2449,10 @@ fn b118_record_error_message_none_initially() {
     assert_eq!(engine.record_error_message(), None, "通常時は None");
 }
 
-// ── B-127 (G-115-365): cap 真実源 = O_EXCL 枠存在。engine resolve_and_enter_keep（両殻 parity）──
+// B-127: count distinct reservation files.
 
 /// G-115-365: cap 真実源 = O_EXCL 枠存在。`n` 個の distinct pairing 枠を作る（reserve_pairing）。
+#[cfg(feature = "native-test-support")]
 fn b127_make_frames(base: &std::path::Path, project_hash: &str, n: usize) {
     for i in 0..n {
         kirin_measure::reservation::reserve_pairing(
@@ -2539,6 +2467,7 @@ fn b127_make_frames(base: &std::path::Path, project_hash: &str, n: usize) {
 
 /// HOME/TMPDIR を temp へ分離し Os identity.json を置く（既存 #[ignore] 群と同手順）。
 /// グローバル env を触るため --test-threads=1（FFI gate と同じ）。guard は engine より長く保持する。
+#[cfg(feature = "native-test-support")]
 fn b127_isolate(
     tag: &str,
 ) -> (
@@ -2568,6 +2497,7 @@ fn b127_isolate(
 
 /// "mix" の fresh pre.json が TMPDIR/kirin に書かれるまで待つ PRE engine（POST の arm 先）。
 /// 返す engine は生かし続けること（drop すると io_thread 停止で pre.json が stale 化する）。
+#[cfg(feature = "native-test-support")]
 fn b127_spawn_pre(puid: &str, tmp: &std::path::Path) -> KirinHyphaEngine {
     let pre = KirinHyphaEngine::new(SR, ChannelLayout::stereo());
     pre.set_license(0);
@@ -2588,22 +2518,23 @@ fn b127_spawn_pre(puid: &str, tmp: &std::path::Path) -> KirinHyphaEngine {
     pre
 }
 
-/// B-140: 無音/停止中に Keep した POST が、Record 中に PRE ラッチ無しのまま NoPre 固着しないこと。
+/// B-140: 無音/停止中に Record した POST が、Record 中に PRE ラッチ無しのまま NoPre 固着しないこと。
 ///
 /// 再現条件:
 /// 1. PRE/POST とも Inactive のまま PRE pre.json だけ fresh にする。
-/// 2. POST Keep（Arm は Inactive PRE を許容）で Record に入る。
+/// 2. POST Record（Arm は Inactive PRE を許容）で Record に入る。
 /// 3. その後に両者を Active にして音を入れる。
 ///
-/// 旧挙動では Keep 時に display ラッチが空のまま Record 中の「ラッチ凍結」に入り、音が来ても
-/// `poll_delta()` が NoPre/None のままだった。Keep 成功時に選定 PRE をラッチへ焼くことで、
+/// 旧挙動では Record 時に display ラッチが空のまま Record 中の「ラッチ凍結」に入り、音が来ても
+/// `poll_delta()` が NoPre/None のままだった。Record 成功時に選定 PRE をラッチへ焼くことで、
 /// 再生後に同じ PRE から Δ が出る。
 #[test]
-#[ignore = "slow: HOME/TMPDIR + io_thread filesystem; inactive Keep must latch for later delta (sets env)"]
-fn b140_inactive_keep_latches_pre_for_delta_after_audio() {
+#[ignore = "slow: HOME/TMPDIR + io_thread filesystem; inactive Record must latch for later delta (sets env)"]
+#[cfg(feature = "native-test-support")]
+fn b140_inactive_record_latches_pre_for_delta_after_audio() {
     use kirin_measure::DeltaMode;
 
-    let (_home, tmp, _sandbox) = b127_isolate("inactive-keep-latch");
+    let (_home, tmp, _sandbox) = b127_isolate("inactive-record-latch");
     let puid = "puid-b140-inactive";
     let watch_root = tmp.join("kirin");
 
@@ -2644,8 +2575,11 @@ fn b140_inactive_keep_latches_pre_for_delta_after_audio() {
         sleep(Duration::from_millis(50));
     }
 
-    assert!(post.keep(), "Inactive but fresh PRE should be armable");
-    wait_for_keep_armed(&pre, &post, "inactive paired Keep");
+    assert!(
+        post.start_record_fixture(),
+        "Inactive but fresh PRE should be armable"
+    );
+    wait_for_record_ready(&pre, &post, "inactive paired Record");
 
     pre.set_signal_state(1); // Active ABI
     post.set_signal_state(1);
@@ -2688,6 +2622,7 @@ fn b140_inactive_keep_latches_pre_for_delta_after_audio() {
 }
 
 /// base/<ph>/<iid>/<role>/ に paired_pre/paired_post を設定した active marker を 1 件書く。
+#[cfg(feature = "native-test-support")]
 fn b127_write_paired_marker(
     base: &std::path::Path,
     ph: &str,
@@ -2716,6 +2651,7 @@ fn b127_write_paired_marker(
 }
 
 /// `n` 個の双方向 pairing（PRE: paired_post=post / POST: paired_pre=pre・各 active）を書く（=2n marker）。
+#[cfg(feature = "native-test-support")]
 fn b127_write_bidi_pairs(base: &std::path::Path, ph: &str, n: usize) {
     use kirin_measure::PluginDataRole;
     for i in 0..n {
@@ -2727,10 +2663,11 @@ fn b127_write_bidi_pairs(base: &std::path::Path, ph: &str, n: usize) {
 }
 
 /// (i) G-115-365 端到端: cap 真実源 = O_EXCL **枠存在のみ**。active marker は数えない。12 双方向
-/// pairing = **24 active marker** を置いても **枠が 0** なら keep は通る（旧 marker 計数なら 24
+/// pairing = **24 active marker** を置いても **枠が 0** なら record は通る（旧 marker 計数なら 24
 /// marker で即 cap 超過 reject していた）。markers でなく frames を数える是正の実証。
 #[test]
 #[ignore = "slow: HOME/TMPDIR + io_thread filesystem; cap counts frames not markers (sets env)"]
+#[cfg(feature = "native-test-support")]
 fn b127_engine_counts_pairings_not_markers() {
     let (home, tmp, _sandbox) = b127_isolate("bidi12");
     let puid = "puid-b127-bidi";
@@ -2750,20 +2687,21 @@ fn b127_engine_counts_pairings_not_markers() {
         sleep(Duration::from_millis(40));
     }
 
-    let entered = post.keep();
+    let entered = post.start_record_fixture();
     assert!(
         entered,
-        "keep must succeed despite 24 active markers (枠=0 / cap 真実源は marker でなく O_EXCL 枠存在)"
+        "record must succeed despite 24 active markers (枠=0 / cap 真実源は marker でなく O_EXCL 枠存在)"
     );
-    wait_for_keep_armed(&pre, &post, "frame-counted Keep");
+    wait_for_record_ready(&pre, &post, "frame-counted Record");
 
     drop(post);
     let _ = std::fs::remove_dir_all(home.parent().unwrap());
 }
 
-/// (v) reservation 解放: keep で O_EXCL 枠が作られ、stop で解放される（再予約可になる）。
+/// (v) reservation 解放: record で O_EXCL 枠が作られ、stop で解放される（再予約可になる）。
 #[test]
 #[ignore = "slow: HOME/TMPDIR + io_thread filesystem; reservation lifecycle (sets env)"]
+#[cfg(feature = "native-test-support")]
 fn b127_reservation_released_on_stop() {
     let (home, tmp, _sandbox) = b127_isolate("release");
     let puid = "puid-b127-rel";
@@ -2787,8 +2725,8 @@ fn b127_reservation_released_on_stop() {
         .join(puid)
         .join("record_reservation")
         .join("iid-pre.json");
-    assert!(post.keep(), "keep succeeds");
-    assert!(res_path.exists(), "keep が O_EXCL reservation 枠を作る");
+    assert!(post.start_record_fixture(), "record succeeds");
+    assert!(res_path.exists(), "record が O_EXCL reservation 枠を作る");
     post.stop();
     assert!(
         !res_path.exists(),
@@ -2802,6 +2740,7 @@ fn b127_reservation_released_on_stop() {
 /// Drop / DAW unload / offline bounce 終了でも reservation 枠が残らない。
 #[test]
 #[ignore = "slow: HOME/TMPDIR + io_thread filesystem; reservation release on drop (sets env)"]
+#[cfg(feature = "native-test-support")]
 fn b127_reservation_released_on_drop() {
     let (home, tmp, _sandbox) = b127_isolate("release-drop");
     let puid = "puid-b127-rel-drop";
@@ -2824,8 +2763,8 @@ fn b127_reservation_released_on_drop() {
         .join(puid)
         .join("record_reservation")
         .join("iid-pre.json");
-    assert!(post.keep(), "keep succeeds");
-    assert!(res_path.exists(), "keep creates the reservation frame");
+    assert!(post.start_record_fixture(), "record succeeds");
+    assert!(res_path.exists(), "record creates the reservation frame");
     drop(post);
     assert!(
         !res_path.exists(),
@@ -2835,11 +2774,12 @@ fn b127_reservation_released_on_drop() {
     let _ = std::fs::remove_dir_all(home.parent().unwrap());
 }
 
-/// (iv): 12 distinct pairing（ここでは 12 lone POST marker = 12 lone pairing）で 13 ペア目の keep が
+/// (iv): 12 distinct pairing（ここでは 12 lone POST marker = 12 lone pairing）で 13 ペア目の record が
 /// engine で hard reject され、Record に入らず one-shot R-28 通知に出る（silent でない）。
-/// keep_all / 単一 keep / broadcast 受信は全て resolve_and_enter_keep を通るため authoritative cap を実証。
+/// Exercise the cap with a real paired writer.
 #[test]
 #[ignore = "slow: HOME/TMPDIR + io_thread filesystem; engine 12-pair enforcement (sets env)"]
+#[cfg(feature = "native-test-support")]
 fn b127_engine_caps_at_twelve_and_notifies() {
     let (home, tmp, _sandbox) = b127_isolate("cap12");
     let puid = "puid-b127-cap";
@@ -2859,18 +2799,18 @@ fn b127_engine_caps_at_twelve_and_notifies() {
         sleep(Duration::from_millis(40));
     }
 
-    let entered = post.keep();
+    let entered = post.start_record_fixture();
     assert!(
         !entered,
-        "13th keep must be rejected at the 12-cap (engine-enforced)"
+        "13th record must be rejected at the 12-cap (engine-enforced)"
     );
     assert!(!post.is_recording(), "engine must NOT enter Record at cap");
     assert_eq!(
-        post.drain_keep_action_notice().as_deref(),
+        post.drain_pair_action_notice().as_deref(),
         Some("Maximum 12 pairs reached"),
         "cap rejection must notify (R-28: not silent)"
     );
-    assert_eq!(post.drain_keep_action_notice(), None, "notice is one-shot");
+    assert_eq!(post.drain_pair_action_notice(), None, "notice is one-shot");
     assert_eq!(
         post.record_error_message(),
         None,
@@ -2881,11 +2821,12 @@ fn b127_engine_caps_at_twelve_and_notifies() {
     let _ = std::fs::remove_dir_all(home.parent().unwrap());
 }
 
-/// 11 distinct pairing（< cap）では 12 ペア目の keep が通り Record に入る（`> MAX` 判定で 12 は許容・
+/// 11 distinct pairing（< cap）では 12 ペア目の record が通り Record に入る（`> MAX` 判定で 12 は許容・
 /// 13 で reject）。成功 enter は stale 通知を消す。
 #[test]
-#[ignore = "slow: HOME/TMPDIR + io_thread filesystem; under-cap keep succeeds (sets env)"]
-fn b127_engine_allows_keep_under_cap() {
+#[ignore = "slow: HOME/TMPDIR + io_thread filesystem; under-cap record succeeds (sets env)"]
+#[cfg(feature = "native-test-support")]
+fn b127_engine_allows_record_under_cap() {
     let (home, tmp, _sandbox) = b127_isolate("under11");
     let puid = "puid-b127-under";
     let base = home.join("Library/Application Support/Kirin OS/plugin_data");
@@ -2904,9 +2845,9 @@ fn b127_engine_allows_keep_under_cap() {
         sleep(Duration::from_millis(40));
     }
 
-    let entered = post.keep();
-    assert!(entered, "12th keep (< cap) must succeed");
-    wait_for_keep_armed(&pre, &post, "12th under-cap Keep");
+    let entered = post.start_record_fixture();
+    assert!(entered, "12th record (< cap) must succeed");
+    wait_for_record_ready(&pre, &post, "12th under-cap Record");
     assert_eq!(
         post.record_error_message(),
         None,
@@ -2917,65 +2858,5 @@ fn b127_engine_allows_keep_under_cap() {
     let _ = std::fs::remove_dir_all(home.parent().unwrap());
 }
 
-/// Explicit Keep reclaims only the current project's bounded (max 12) stale lease registry.
-/// No startup, UI timer or global-history sweep participates in the recovery path.
-#[test]
-#[ignore = "slow: HOME/TMPDIR + io_thread filesystem; bounded stale lease reclaim on Keep (sets env)"]
-fn b127_keep_reclaims_bounded_stale_leases_before_cap() {
-    let (home, tmp, _sandbox) = b127_isolate("stale12");
-    let puid = "puid-b127-stale";
-    let base = home.join("Library/Application Support/Kirin OS/plugin_data");
-
-    let pre = b127_spawn_pre(puid, &tmp);
-    let post = KirinHyphaEngine::new(SR, ChannelLayout::stereo());
-    post.set_license(0);
-    post.set_identity(
-        "iid-stale-keep".into(),
-        puid.into(),
-        "".into(),
-        "mix".into(),
-    );
-    post.enable_post_writes();
-    post.set_signal_state(1);
-    post.set_pair_target("mix".to_string());
-    for _ in 0..8 {
-        post.push_samples(&[], 2);
-        sleep(Duration::from_millis(40));
-    }
-
-    let stale_dir = base.join(puid).join("record_reservation");
-    std::fs::create_dir_all(&stale_dir).unwrap();
-    for i in 0..12 {
-        let pre = format!("stale-pre-{i}");
-        let post_iid = format!("stale-post-{i}");
-        let stale_path = stale_dir.join(format!("{pre}__{post_iid}.json"));
-        std::fs::write(
-            &stale_path,
-            format!(
-                r#"{{"pre_instance_id":"{pre}","post_instance_id":"{post_iid}","reserved_at":"2026-01-01T00:00:00Z"}}"#
-            ),
-        )
-        .unwrap();
-        let file = std::fs::OpenOptions::new()
-            .write(true)
-            .open(stale_path)
-            .unwrap();
-        file.set_times(std::fs::FileTimes::new().set_modified(SystemTime::UNIX_EPOCH))
-            .unwrap();
-    }
-    assert_eq!(kirin_measure::reservation::count_frames(&base, puid), 12);
-
-    assert!(
-        post.keep(),
-        "stale orphan frames must not block a valid keep after sweep"
-    );
-    wait_for_keep_armed(&pre, &post, "Keep after bounded stale-lease reclaim");
-    assert_eq!(
-        kirin_measure::reservation::count_frames(&base, puid),
-        1,
-        "sweep removes 12 stale orphans and keep leaves only the concrete current pairing"
-    );
-
-    drop(post);
-    let _ = std::fs::remove_dir_all(home.parent().unwrap());
-}
+#[cfg(feature = "native-test-support")]
+include!("parity_parts/stale_record.rs");

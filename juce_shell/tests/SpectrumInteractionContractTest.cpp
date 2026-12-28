@@ -1,3 +1,4 @@
+#include <memory>
 #include "SpectrumInteractionContractTest.h"
 #include "SpectrumComparisonStatusContractTest.h"
 #include "SpectrumFocusClearPriorityTest.h"
@@ -171,8 +172,8 @@ void verifySpectrumInteractionContract (SpectrumComponent& spectrum,
     const auto mappingPlot = spectrum_geometry::dataPlotBoundsFor (componentBounds);
     bandMappingSpectrum.mouseMove (mouseEvent (
         bandMappingSpectrum, mappingPlot.getX(), mappingPlot.getCentreY(), eventTime));
-    KIRIN_INTERACTION_REQUIRE (
-        bandMappingSpectrum.getTooltip() == analysis_ui::approximateFrequencyTooltip());
+    KIRIN_INTERACTION_REQUIRE ( // a matched delta adds the band-trust line (HN 207)
+        bandMappingSpectrum.getTooltip().startsWith (analysis_ui::approximateFrequencyTooltip()));
     bandMappingSpectrum.mouseExit (mouseEvent (
         bandMappingSpectrum, mappingPlot.getX(), mappingPlot.getCentreY(), eventTime));
     KIRIN_INTERACTION_REQUIRE (bandMappingSpectrum.getTooltip().isEmpty());
@@ -192,7 +193,7 @@ void verifySpectrumInteractionContract (SpectrumComponent& spectrum,
         spectrum_geometry::bandCentreNormalisedX (0u), snapshot.min_hz, snapshot.max_hz);
     KIRIN_INTERACTION_REQUIRE (std::abs (
         bandMappingSpectrum.focusLockFrequencyHz() - firstCentreFrequency) < 0.001f);
-    const auto lockedMappingPlot = spectrum_geometry::dataPlotBoundsFor (componentBounds, true);
+    const auto lockedMappingPlot = spectrum_geometry::dataPlotBoundsFor (componentBounds, true, 96.0f, false); // Δ の図の枠
     bandMappingSpectrum.mouseDown (mouseEvent (
         bandMappingSpectrum, lockedMappingPlot.getRight() - 0.01f,
         lockedMappingPlot.getCentreY(), eventTime));
@@ -287,7 +288,8 @@ void verifySpectrumInteractionContract (SpectrumComponent& spectrum,
     SpectrumComponent recoveredSpectrum;
     recoveredSpectrum.setSignalActive (true);
     recoveredSpectrum.setSize (width, height);
-    KirinSpectrumBatch recovery {};
+    auto recoveryHeap = std::make_unique<KirinSpectrumBatch>();
+    auto& recovery = *recoveryHeap;
     recovery.count = 4u;
     for (uint32_t index = 0u; index < recovery.count; ++index)
     {
@@ -330,13 +332,15 @@ void verifySpectrumInteractionContract (SpectrumComponent& spectrum,
             trailAtLock, trailAfterHoverMove,
             spectrum_geometry::focusTrailBoundsFor (componentBounds).toNearestInt(),
             lockedX, movedHoverX, 8.0f * scale) == 0);
-    KirinSpectrumBatch invalidRecovery = recovery;
+    auto invalidRecoveryHeap = std::make_unique<KirinSpectrumBatch>( recovery);
+    auto& invalidRecovery = *invalidRecoveryHeap;
     invalidRecovery.frames[2].presentation_end_samples
         = invalidRecovery.frames[1].presentation_end_samples;
     recoveredSpectrum.setBatch (invalidRecovery);
     KIRIN_INTERACTION_REQUIRE (recoveredSpectrum.focusTrailSizeForTest() == 4u);
 
-    KirinSpectrumBatch backwardsRecovery {};
+    auto backwardsRecoveryHeap = std::make_unique<KirinSpectrumBatch>();
+    auto& backwardsRecovery = *backwardsRecoveryHeap;
     backwardsRecovery.count = 3u;
     const int64_t backwardsStart = snapshot.presentation_end_samples - 16'000;
     for (uint32_t index = 0u; index < backwardsRecovery.count; ++index)
@@ -385,7 +389,6 @@ void verifySpectrumInteractionContract (SpectrumComponent& spectrum,
     KIRIN_INTERACTION_REQUIRE (monoModeCallbacks == 0);
     KIRIN_INTERACTION_REQUIRE (
         monoSpectrum.channelModeForTest() == KIRIN_SPECTRUM_CHANNEL_LR);
-
     SpectrumComponent pacedSpectrum;
     pacedSpectrum.setSignalActive (true);
     pacedSpectrum.setSize (width, height);
@@ -420,7 +423,6 @@ void verifySpectrumInteractionContract (SpectrumComponent& spectrum,
     pacedSpectrum.presentationTickAt (now + 510.0);
     KIRIN_INTERACTION_REQUIRE (
         std::abs (pacedSpectrum.readoutDeltaForTest (0u) - heldDelta) > 0.1f);
-
     KirinMidSideSpectrumView midSide {};
     midSide.status = KIRIN_SPECTRUM_ACTIVE;
     midSide.has_data = 1u;
@@ -466,7 +468,6 @@ void verifySpectrumInteractionContract (SpectrumComponent& spectrum,
       midSideSpectrum.paintEntireComponent (graphics, true); }
     KIRIN_INTERACTION_REQUIRE (
         countDifferentPixels (firstMidSideImage, movedSideImage) > width / 2);
-
     SpectrumComponent deltaSelection;
     deltaSelection.setSignalActive (true);
     deltaSelection.setSize (width, height);
@@ -487,7 +488,6 @@ void verifySpectrumInteractionContract (SpectrumComponent& spectrum,
     KIRIN_INTERACTION_REQUIRE (deltaMidSideCallbacks == 0);
     KIRIN_INTERACTION_REQUIRE (
         deltaSelection.channelModeForTest() == KIRIN_SPECTRUM_CHANNEL_LR);
-
     monoSpectrum.setAbsoluteObservation (true);
     monoSpectrum.mouseMove (mouseEvent (
         monoSpectrum, midSideButton.getCentreX(), controlY, eventTime));

@@ -42,10 +42,10 @@ inline void verifyAuCycleSpectrumUi()
                     const auto text = shown.texts().joinIntoString (" ");
                     require (! text.contains (text_style::shownText ("ANALYSIS DATA UNAVAILABLE")),
                              "local POST is not analysis unavailable");
-                    const auto instruction = text_style::shownText ("Turn Cycle off to compare").removeCharacters (" \n");
+                    const auto instruction = text_style::shownText ("Restart playback once to compare").removeCharacters (" \n");
                     require (text.removeCharacters (" \n").contains (instruction) == ! absolute,
                              "only the delta target draws the complete Cycle instruction");
-                    const auto plot = spectrum_geometry::dataPlotBoundsFor (component.getLocalBounds().toFloat(), false);
+                    const auto plot = spectrum_geometry::dataPlotBoundsFor (component.getLocalBounds().toFloat(), false, 96.0f, absolute);
                     const int y = juce::roundToInt (plot.getY() + plot.getHeight() * 0.25f);
                     int ink = 0;
                     for (int x = juce::roundToInt (plot.getX() + 4); x < plot.getRight() - 4; ++x)
@@ -59,7 +59,9 @@ inline void verifyAuCycleSpectrumUi()
                         }
                         ink += present ? 1 : 0;
                     }
-                    require (ink > plot.getWidth() * 0.8f, "POST spectrum has a visible continuous curve");
+                    // The difference target draws no POST level curve behind the words: it reads as the difference.
+                    require (absolute ? ink > plot.getWidth() * 0.8f : ink == 0,
+                             "POST draws its continuous curve; the blocked difference draws no line");
                     if (! absolute)
                     {
                         auto stale = frame;

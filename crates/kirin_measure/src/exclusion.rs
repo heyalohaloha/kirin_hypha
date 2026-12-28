@@ -12,7 +12,7 @@
 //! - **TTL を count から引かない**（古い枠も存在すれば数える）。孤児回収は [`reservation`] sweep の
 //!   責務（reserved_at age / mtime grace）であって count ではない。
 //!
-//! lifecycle（keep で 1 枠 atomic claim / stop で明示解放 / 孤児は grace sweep）が枠数を決め、
+//! lifecycle（Record 開始で 1 枠 atomic claim / stop で明示解放 / 孤児は grace sweep）が枠数を決め、
 //! 本モジュールはそれを読むだけ。
 //!
 //! # クラッシュ残骸
@@ -82,9 +82,9 @@ pub fn check_record_exclusion_at(
     _now: DateTime<Utc>,
 ) -> ExclusionResult {
     // G-115-365/366: cap 真実源 = atomic claim 枠ファイルの**物理的存在のみ**（marker JSON を数えない /
-    // 第二の独立 count を持たない）。advisory 用は **既存**枠数 >= MAX で満杯（新規 keep は 13 ペア目）。
+    // 第二の独立 count を持たない）。advisory 用は **既存**枠数 >= MAX で満杯（新規予約は 13 ペア目）。
     // engine の authoritative 強制は reservation を先に作ってから `count_distinct_pairings(...) > MAX`
-    // で判定する（resolve_and_enter_keep）。`now` は枠存在ベースのため不使用。
+    // で判定する（resolve_and_enter_record）。`now` は枠存在ベースのため不使用。
     if reservation::count_frames(base_dir, project_hash) >= MAX_ACTIVE_PER_PROJECT {
         // holder は debug ログ専用（GUI 非表示）。枠存在ベースのため合成 holder を返す。
         return ExclusionResult::Conflict {

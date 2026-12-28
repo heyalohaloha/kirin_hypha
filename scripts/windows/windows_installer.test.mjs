@@ -6,7 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { SCRIPT_PATH as cleanupScriptPath, cleanupScript, embeddedBlock as embeddedCleanupBlock,
   generatedBlock as generatedCleanupBlock } from './installer_user_cleanup.mjs';
-
+import { registerInstallerInputPathCase } from './windows_installer_input_paths_case.mjs';
 import {
   VERSION,
   bindAaxSourceIdentity,
@@ -36,7 +36,6 @@ import {
 } from './windows-aax-provenance.mjs';
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
-
 function createBundle(root, role) {
   const name = `Kirin Hypha ${role}.vst3`;
   const bundle = path.join(root, name);
@@ -286,13 +285,35 @@ test('Inno recipe owns only Kirin bundle paths and signs generated uninstall sur
   assert.match(source, /SignTool=kirin_esigner/);
   assert.match(source, /CloseApplications=yes/);
   assert.match(source, /RestartApplications=no/);
+  // Seven messages ask the user to keep or check the Setup log; Inno writes none unless told to.
+  assert.match(source, /^SetupLogging=yes\r?$/m);
   assert.match(source, /^ArchitecturesAllowed=x64os$/m);
   assert.match(source, /^ArchitecturesInstallIn64BitMode=x64os$/m);
   assert.doesNotMatch(source, /^Architectures(?:Allowed|InstallIn64BitMode)=x64$/m);
-  assert.equal((source.match(/Type: filesandordirs/g) || []).length, 4);
+  assert.doesNotMatch(source, /^\[InstallDelete\]$/m);
+  assert.match(source,/HyphaScopeTargets\[0\] := ExpandConstant/);
+  assert.match(source,/HyphaScopeTargets\[3\] := ExpandConstant/);
   assert.doesNotMatch(source, /Type:\s*filesandordirs;\s*Name:\s*"\{autocf\}\\VST3"/);
   assert.match(source, /\{commoncf\}\\Avid\\Audio\\Plug-Ins\\Kirin Hypha PRE\.aaxplugin/);
   assert.match(source, /\{commoncf\}\\Avid\\Audio\\Plug-Ins\\Kirin Hypha POST\.aaxplugin/);
+});
+
+test('VST3 and AAX cannot silently use each other’s installers or add an unrelated APP helper', () => {
+  const recipe = fs.readFileSync(path.join(scriptDir, 'kirin-hypha-installer.iss'), 'utf8');
+  const files = recipe.split(/^\[Files\]\r?$/m)[1].split(/^\[CustomMessages\]\r?$/m)[0];
+  const sources = files.split(/\r?\n/).filter((line) => line.startsWith('Source:'));
+  assert.equal(sources.length, 5); // legal, exact PRE/POST VST3 and optional exact PRE/POST AAX.
+  assert.match(recipe, /^UsePreviousPrivileges=yes$/m);
+  assert.match(recipe, /#ifdef WithAax\r?\nPrivilegesRequired=admin\r?\n#else\r?\nPrivilegesRequired=lowest\r?\nPrivilegesRequiredOverridesAllowed=commandline dialog\r?\n#endif/);
+  const optional = files.split('#ifdef WithAax')[1].split('#endif')[0];
+  for (const role of ['PRE', 'POST']) {
+    const vst = sources.filter((line) => line.includes('Kirin Hypha ' + role + '.vst3'));
+    assert.equal(vst.length, 1);
+    assert.ok(vst[0].includes('{autocf}\\VST3'), vst[0]);
+    const aax = sources.filter((line) => line.includes('Kirin Hypha ' + role + '.aaxplugin'));
+    assert.equal(aax.length, 1);
+    assert.ok(optional.includes(aax[0]) && aax[0].includes('{commoncf}\\Avid\\Audio\\Plug-Ins'), aax[0]);
+  }
 });
 
 test('installer verifier gates fresh install, reinstall, signatures, upgrades and unrelated payload preservation', () => {
@@ -313,9 +334,11 @@ test('installer verifier gates fresh install, reinstall, signatures, upgrades an
   assert.match(writer, /Signed installer qualification requires the previous public release upgrade matrix/);
   const source = [main, writer, payload, upgrade].join('\n');
   for (const text of ['Resolve-HyphaUninstaller', 'prior_public_upgrade', 'installed uninstaller', 'Get-AuthenticodeSignature',
-    'Uninstaller removed an unrelated VST3 file', 'Uninstaller removed an unrelated AAX file', 'Assert-AaxPayload',
+    'Assert-HyphaPreservedSet $preserved "Fresh uninstall"', 'Assert-AaxPayload',
     'PACE verification failed', 'Find-HyphaUninstallEntries', 'distribution.public_ready', 'Assert-HyphaResolvedPayload',
     'Assert-HyphaRegistration', 'Assert-HyphaSignatureRecords']) assert.ok(source.includes(text), text);
+  assert.match(main, /Assert-HyphaPreservedSet \$preserved "Fresh uninstall"/);
+  assert.match(main, /preserved = @\(New-HyphaPreservedSet/);
   // The matrix reports the fixture bytes it ran; the writer records them where the release reader
   // compares them with the tracked fixture, and the Windows fixture runs that reader on the output.
   assert.match(upgrade, /return \[ordered\]@\{ fixture_sha256 = \$fixtureSha256; scenarios = @\(\$results\) \}/);
@@ -329,7 +352,30 @@ test('installer verifier gates fresh install, reinstall, signatures, upgrades an
   assert.match(payload, /foreach \(\$line in \$output\) \{ Write-Host/);
 });
 
-test('Inno recipe removes the starting user\'s exact older copy as that user before an all-users install', () => {
+test('Windows upgrade tests retain the old settings and projects through registered uninstall', () => {
+  const source = fs.readFileSync(path.join(scriptDir, 'installer_upgrade.ps1'), 'utf8');
+  const sentinels = [
+    'Kirin\\Kirin Hypha\\installer-qa-',
+    'Kirin Hypha\\UpdateCheck\\v1\\installer-qa-',
+    'Kirin OS\\plugin_data\\installer-qa-',
+    'Studio Pro\\Kirin Hypha QA.song',
+    'Pro Tools\\Kirin Hypha QA.ptx',
+    'REAPER\\Kirin Hypha QA.RPP',
+  ];
+  for (const sentinel of sentinels) assert.ok(source.includes(sentinel), sentinel);
+  const pass = source.indexOf('Assert-HyphaPreservedSet $preserved "Scenario $($Scenario.id) pass $pass"');
+  const uninstall = source.indexOf('Invoke-HyphaRegisteredUninstall $registration "Scenario $($Scenario.id) uninstall"');
+  const final = source.indexOf('Assert-HyphaPreservedSet $preserved "Scenario $($Scenario.id)"', uninstall);
+  assert.ok(pass >= 0 && pass < uninstall && uninstall < final);
+  const fixture = JSON.parse(fs.readFileSync(path.join(scriptDir, 'fixtures/previous-public-installers.json'), 'utf8'));
+  const old = fixture.installers.find((entry) => entry.version === '1.1.59');
+  assert.equal(old?.default_scope, 'all-users');
+  assert.ok(fixture.required_for_release.includes('all-users-1.1.59'));
+  assert.deepEqual(fixture.scenarios.find((scenario) => scenario.id === 'all-users-1.1.59')?.previous,
+    [{ version: '1.1.59', scope: 'default' }]);
+});
+
+test('Inno stages the starting user\'s exact older copy, restores failed Setup, and finalizes success', () => {
   const source = fs.readFileSync(path.join(scriptDir, 'kirin-hypha-installer.iss'), 'utf8');
   const code = source.slice(source.indexOf('[Code]'));
   const appId = source.match(/^AppId=\{(\{[0-9A-F-]{36}\})$/m)?.[1];
@@ -340,7 +386,7 @@ test('Inno recipe removes the starting user\'s exact older copy as that user bef
   const cleanup = fs.readFileSync(cleanupScriptPath, 'utf8');
   assert.ok(cleanup.includes(`'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${appId}_is1'`));
   assert.match(code, /function PrepareToInstall\(var NeedsRestart: Boolean\): String;/);
-  assert.match(code, /if IsAdminInstallMode then[\s\S]*HyphaUserCleanupRemoveCommand[\s\S]*else if HyphaAllUsersCopyFound then/);
+  assert.match(code, /if IsAdminInstallMode then[\s\S]*HyphaUserStageCommand[\s\S]*else if HyphaAllUsersCopyFound then/);
   assert.match(code, /function UpdateReadyMemo\(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,\s+MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String\): String;/);
   // The embedded command is exactly the reviewed script, for both modes.
   assert.equal(embeddedCleanupBlock(source), generatedCleanupBlock());
@@ -348,14 +394,56 @@ test('Inno recipe removes the starting user\'s exact older copy as that user bef
   assert.deepEqual(code.match(/\b(Exec|ExecAsOriginalUser|ShellExec|ShellExecAsOriginalUser|ExecAndLogOutput|ExecAndCaptureOutput)\(/g), ['ExecAsOriginalUser(']);
   assert.match(code, /ExecAsOriginalUser\(ExpandConstant\('\{sys\}\\WindowsPowerShell\\v1\.0\\powershell\.exe'\),\s+'-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' \+ Command,/);
   // The elevated recipe itself deletes nothing in a user profile: no file, folder or registry removal.
-  assert.doesNotMatch(code, /DelTree\(|DeleteFile\(|RemoveDir\(|RenameFile\(|RegDelete|\{localappdata\}|\{userappdata\}|HKEY_CURRENT_USER|Sleep\(/);
-  // In use: nothing changed. Could not finish, or never checked: nothing new installed. All stop with exit code 7.
-  assert.match(code, /if Code = HyphaUserCopyInUse then\s+Result := CustomMessage\('HyphaMigrationInUse'\)\s+else if \(Code = 21\) or \(Code = 22\) or \(Code = 30\) then\s+Result := CustomMessage\('HyphaMigrationFailed'\)\s+else if Code <> 0 then\s+Result := CustomMessage\('HyphaMigrationUnchecked'\);/);
+  const outsideScope = code.split('// Fixed, same-scope destinations.')[0] + code.split('function PrepareToInstall')[1];
+  assert.doesNotMatch(outsideScope, /DelTree\(|DeleteFile\(|RemoveDir\(|RenameFile\(|RegDelete|\{localappdata\}|\{userappdata\}|HKEY_CURRENT_USER|Sleep\(/);
+  assert.doesNotMatch(code, /RegDelete|\{localappdata\}|\{userappdata\}|HKEY_CURRENT_USER|Sleep\(/);
+  const scopeCode = code.split('// Fixed, same-scope destinations.')[1].split('function PrepareToInstall')[0];
+  assert.match(scopeCode,/HyphaScopeHold\(HyphaScopeTargets\[I\]\)/);
+  assert.match(scopeCode,/HyphaHoldReceipt\(Hold\)[\s\S]*DelTree\(Hold, True, True, True\)/);
+  assert.match(code, /if Code = HyphaUserStageReady then\s+HyphaStagePending := True/);
+  assert.match(code, /else if Code = HyphaUserCopyInUse then\s+Result := CustomMessage\('HyphaMigrationInUse'\)/);
+  assert.match(code, /if \(CurStep = ssDone\) and HyphaStagePending then[\s\S]*HyphaUserFinalizeCommand/);
+  assert.match(code, /procedure DeinitializeSetup\(\);[\s\S]*HyphaStagePending[\s\S]*HyphaUserRecoverCommand/);
+  assert.match(cleanup, /Kirin Hypha Setup Recovery/);
+  assert.doesNotMatch(cleanup.slice(cleanup.indexOf("if ($Mode -ne 'stage')")), /Remove-HyphaUserTree|Remove-Item -LiteralPath \$key/);
+  assert.match(cleanup, /Restore-Old[\s\S]*Test-Path -LiteralPath \$old[\s\S]*Move-Whole/);
+  // Only a copy whose replacement was already installed may be deleted before the next install.
+  const staged = cleanup.slice(cleanup.indexOf("if ($Mode -ne 'stage')"));
+  assert.equal(staged.split('Remove-Finished').length, 2);
+  assert.match(staged, /if \(\$finished -and \(Hold-IsKnown\)\) \{\s+try \{ if \(Remove-Finished\)/);
+  assert.match(cleanup, /if \(\$Mode -eq 'finalize'\)[\s\S]*Set-Content -LiteralPath \$done[\s\S]*Remove-Finished/);
+  assert.match(code, /if Code = HyphaUserCopyFinishedLeft then[\s\S]{0,240}HyphaCleanupLeft/);
   const cleanupCodes = [...fs.readFileSync(cleanupScriptPath, 'utf8').matchAll(/\bexit (\d+)/g)].map((m) => Number(m[1]));
-  assert.deepEqual([...new Set(cleanupCodes)].sort((a, b) => a - b), [0, 10, 20, 21, 22, 30, 31]);
-  for (const name of ['HyphaMigrationReadyMemo', 'HyphaMigrationInUse', 'HyphaMigrationFailed', 'HyphaMigrationUnchecked', 'HyphaAllUsersPresent']) {
+  assert.deepEqual([...new Set(cleanupCodes)].sort((a, b) => a - b), [0, 10, 11, 20, 21, 22, 23, 24, 30, 31]);
+  for (const name of ['HyphaMigrationReadyMemo', 'HyphaMigrationInUse', 'HyphaMigrationFailed', 'HyphaMigrationUnchecked', 'HyphaKeepRecovery', 'HyphaCleanupLeft', 'HyphaAllUsersPresent']) {
     for (const language of ['english', 'japanese']) assert.match(source, new RegExp(`^${language}\\.${name}=\\S`, 'm'));
   }
+});
+
+test('finalize failure is a failed migration, not a successful Setup exit', () => {
+  const read = (file) => fs.readFileSync(path.join(scriptDir, file), 'utf8');
+  const iss = read('kirin-hypha-installer.iss');
+  const finish = iss.split('procedure CurStepChanged')[1].split('function GetCustomSetupExitCode')[0];
+  const exit = iss.split('function GetCustomSetupExitCode')[1].split('procedure DeinitializeSetup')[0];
+  assert.match(finish, /HyphaUserFinalizeCommand[\s\S]*<> 0[\s\S]*HyphaCleanupIncomplete := True/);
+  assert.match(exit, /Result := 0;[\s\S]*if HyphaCleanupIncomplete then[\s\S]*Result := 42/);
+  assert.doesNotMatch(exit, /HyphaUserRecoverCommand/);
+  const matrix = read('installer_upgrade.ps1');
+  const eachPass = matrix.slice(matrix.indexOf('foreach ($pass in 1..2)'), matrix.indexOf('$result.resolved ='));
+  assert.match(eachPass, /Test-Path -LiteralPath \$recovery -ErrorAction Stop[\s\S]*migration left Setup Recovery/);
+  assert.doesNotMatch(eachPass, /Remove-Item[\s\S]*\$recovery/);
+});
+
+test('retry first restores only a known previous per-user migration with no all-users copy', () => {
+  const source = fs.readFileSync(path.join(scriptDir, 'kirin-hypha-installer.iss'), 'utf8');
+  const prepare = source.split('function PrepareToInstall')[1].split('procedure CurStepChanged')[0];
+  assert.match(prepare, /if \(Code = 23\) and not HyphaAllUsersCopyFound then[\s\S]*HyphaUserRecoverCommand[\s\S]*= 0 then\s+Code := HyphaRunUserCleanup\(HyphaUserStageCommand/);
+  assert.match(prepare, /else if \(Code = 21\) or \(Code = 23\) or \(Code = 30\) then/);
+  assert.doesNotMatch(prepare, /HyphaUserFinalizeCommand/);
+  const worker = fs.readFileSync(path.join(scriptDir, 'installer_user_cleanup.ps1'), 'utf8');
+  const restore = worker.split('function Restore-Old')[1].split('function Remove-HyphaUserTree')[0];
+  assert.match(restore, /if \(-not \(Hold-IsKnown\)\) \{ return \$false \}/);
+  assert.match(restore, /Test-Path -LiteralPath \$old\)[\s\S]*return \$false[\s\S]*Move-Whole/);
 });
 
 test('Inno reads the recipe as UTF-8: valid UTF-8 without a BOM and a compiler from 6.3.0 on', () => {
@@ -371,19 +459,41 @@ test('Inno reads the recipe as UTF-8: valid UTF-8 without a BOM and a compiler f
   for (const [major, minor] of versions) assert.ok(major > 6 || (major === 6 && minor >= 3), `${major}.${minor}`);
 });
 
-test('the per-user cleanup script renames both bundles before deleting and touches only exact names', () => {
+test('Inno Setup compiler cannot run unless both native gh operations succeed', () => {
+  const workflow = fs.readFileSync(path.join(scriptDir, '..', '..', '.github', 'workflows', 'ci.yml'), 'utf8');
+  const step = workflow.split('      - name: Install verified Inno Setup compiler\n').at(1)?.split('      - name: ').at(0);
+  assert.ok(step);
+  assert.match(step, /gh release download [^\n]+\n\s*if \(\$LASTEXITCODE -ne 0\) \{ throw "[^"\n]+" \}/);
+  assert.match(step, /gh release verify-asset [^\n]+\n\s*if \(\$LASTEXITCODE -ne 0\) \{ throw "[^"\n]+" \}/);
+  const [download, verify, execution] = ['gh release download ', 'gh release verify-asset ', 'Start-Process -FilePath $installer'].map(x => step.indexOf(x));
+  assert.ok(download >= 0 && download < verify && verify < execution);
+});
+
+test('per-user migration only stages exact bundles outside the scan root, then restores or commits', () => {
   const script = fs.readFileSync(cleanupScriptPath, 'utf8');
   assert.doesNotMatch(script, /[^\x09\x0a\x0d\x20-\x7e]/);
-  assert.equal(cleanupScript('check', script).split('\r\n')[0], "$Mode = 'check'");
+  for (const mode of ['check', 'stage', 'recover', 'finalize']) {
+    assert.equal(cleanupScript(mode, script).split('\r\n')[0], `$Mode = '${mode}'`);
+    // Encoded command plus the trusted executable arguments remain below CreateProcess's bound.
+    assert.ok(Buffer.from(cleanupScript(mode, script), 'utf16le').toString('base64').length < 30000);
+  }
   assert.throws(() => cleanupScript('other', script), /unknown cleanup mode/);
-  // Windows PowerShell 5.1 only: no PowerShell 7 syntax.
   assert.doesNotMatch(script, /\?\?|\?\.|\s\?\s[^:]*\s:\s|&&|\|\||-Parallel|ForEach-Object -Parallel/);
-  assert.match(script, /Join-Path \$env:LOCALAPPDATA 'Programs\\Common\\VST3'/);
-  assert.match(script, /'Kirin Hypha ' \+ \$Role \+ '\.vst3'/);
-  assert.doesNotMatch(script, /\*|Get-ChildItem|Remove-Item -LiteralPath \$(bundle|root)|-Recurse -Force -LiteralPath \$root/);
-  // Rename both, roll back on failure, then delete with rd (which never follows links).
-  const order = ['Rename-Item -LiteralPath $bundle', 'Rename-Item -LiteralPath (Get-HyphaUserStaged $done)', 'Remove-HyphaUserTree (Get-HyphaUserStaged $_)', 'Remove-Item -LiteralPath $key'].map((text) => script.indexOf(text));
-  assert.ok(order.every((index, i) => index > 0 && (i === 0 || index > order[i - 1])), order.join(','));
+  assert.match(script, /\$common = Join-Path \$env:LOCALAPPDATA 'Programs\\Common'/);
+  assert.match(script, /\$root = Join-Path \$common 'VST3'\s+\$hold = Join-Path \$common 'Kirin Hypha Setup Recovery'/);
+  assert.match(script, /\$roles = @\('Kirin Hypha PRE\.vst3', 'Kirin Hypha POST\.vst3'\)/);
+  assert.doesNotMatch(script, /Remove-Item -LiteralPath \$(bundle|root)|-Recurse -Force -LiteralPath \$root/);
+  assert.match(script, /ReparsePoint/);
+  const start = script.indexOf("if ($Mode -ne 'stage')");
+  const stage = script.slice(start);
+  assert.match(stage, /Move-Whole \(Join-Path \$root \$name\) \(Join-Path \$hold \$name\)/);
+  // Move-Item copies file by file when a DAW holds one of them and splits the older copy.
+  assert.doesNotMatch(script, /^[^#\n]*Move-Item/m);
+  assert.match(script, /\[System\.IO\.Directory\]::Move\(\$From, \$To\)/);
+  // The mark of an earlier finished migration is Setup's own empty note, never a plug-in.
+  assert.doesNotMatch(stage.replace('Remove-Item -LiteralPath $done -Force', ''), /Remove-Item|Remove-HyphaUserTree/);
+  assert.match(stage, /catch \{\s*try \{ if \(Restore-Old\) \{ exit 20 \}/);
+  assert.match(script, /function Remove-Finished[\s\S]*Remove-Item -LiteralPath \$key[\s\S]*if \(\$Mode -eq 'finalize'\)[\s\S]*if \(Remove-Finished\)/);
   assert.match(script, /& \$cmd \/d \/c rd \/s \/q \$Path/);
   assert.match(script, /Join-Path \$env:SystemRoot 'System32\\cmd\.exe'/);
 });
@@ -521,3 +631,17 @@ test('eSigner requests never reuse the same TOTP authorization window', async (c
   assert.equal(readWindowState(stateFile), 43);
   assert.equal(delayForFreshWindow(43 * TOTP_WINDOW_MS + 1, 42), 0);
 });
+
+test('VST3-only setup describes retained AAX without changing either payload scope', () => {
+  const iss = fs.readFileSync(path.join(scriptDir, 'kirin-hypha-installer.iss'), 'utf8');
+  for (const lang of ['english','japanese']) {
+    assert.match(iss, new RegExp(lang + '\\.HyphaAaxNotUpdated='));
+  }
+  assert.match(iss, /#ifndef WithAax\s+function HyphaExistingAaxFound/);
+  assert.match(iss, /DirExists\(Pre\) or FileExists\(Pre\) or DirExists\(Post\) or FileExists\(Post\)/);
+  assert.match(iss, /if HyphaExistingAaxFound then[\s\S]*Result := Result \+ CustomMessage\('HyphaAaxNotUpdated'\)/);
+  const writeScope = iss.slice(iss.indexOf('[Files]'), iss.indexOf('[CustomMessages]'));
+  assert.equal([...writeScope.matchAll(/#ifdef WithAax/g)].length, 1);
+  assert.equal([...writeScope.matchAll(/Avid\\Audio\\Plug-Ins/g)].length, 2);
+});
+registerInstallerInputPathCase({ assert, test, parseBuildArgs });

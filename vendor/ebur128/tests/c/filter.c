@@ -79,6 +79,15 @@ filter * filter_create_c(unsigned int rate, unsigned int channels, int calculate
 
   /* fprintf(stderr, "%.14f %.14f\n", a2[1], a2[2]); */
 
+  /* Hypha: the RLB pass-band gain follows the 48 kHz one (see filter.rs). */
+  double K48 = tan(M_PI * f0 / 48000.0);
+  double a1_48 = 2.0 * (K48 * K48 - 1.0) / (1.0 + K48 / Q + K48 * K48);
+  double a2_48 = (1.0 - K48 / Q + K48 * K48) / (1.0 + K48 / Q + K48 * K48);
+  double scale = (1.0 - ra[1] + ra[2]) / (1.0 - a1_48 + a2_48);
+  rb[0] = scale;
+  rb[1] = -2.0 * scale;
+  rb[2] = scale;
+
   f->b[0] = pb[0] * rb[0];
   f->b[1] = pb[0] * rb[1] + pb[1] * rb[0];
   f->b[2] = pb[0] * rb[2] + pb[1] * rb[1] + pb[2] * rb[0];

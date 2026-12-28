@@ -22,6 +22,11 @@ struct KWeighting
         const auto r = std::tan (pi * 38.13547087602444 / rate), rq = 0.5003270373238773;
         const auto r0 = 1.0 + r / rq + r * r;
         passA = { 1.0, 2.0 * (r * r - 1.0) / r0, (1.0 - r / rq + r * r) / r0 };
+        // BS.1770 は他の率にも 48 kHz と同じ周波数特性を求める。RLB の利得の差を 1 つの数で戻す（48 kHz は 1）。
+        const auto s = std::tan (pi * 38.13547087602444 / 48000.0), s0 = 1.0 + s / rq + s * s;
+        const auto scale = (1.0 - passA[1] + passA[2])
+                           / (1.0 - 2.0 * (s * s - 1.0) / s0 + (1.0 - s / rq + s * s) / s0);
+        for (auto& b : shelfB) b *= scale;
     }
     double filter (double sample, State& state) const
     {

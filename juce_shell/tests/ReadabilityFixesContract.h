@@ -1,9 +1,12 @@
 #pragma once
+#include <memory>
 #include "VisualReadabilityContract.h"
 #include "ListenTextLayoutTest.h"
 #include "FooterNoticeContractChecks.h"
 #include "../src/HyphaComparisonNotices.h"
 #include "../src/HyphaFooterNoticeFont.h"
+#include "../src/HyphaCheckMenuChoice.h"
+#include "RefBadgeWidthContract.h"
 
 namespace hypha::tests::readability_fixes
 {
@@ -19,6 +22,21 @@ inline void save (const juce::Image& image, const juce::String& name)
 }
 inline void verify()
 {
+    verifyRefBadgeWidth (visual_readability::require);
+    using Choice = reference_ui::CheckMenuChoice;
+    reference_audition::Snapshot listed;
+    listed.presetId = "set-a"; listed.checkId = "check-a"; listed.candidateId = "song-a";
+    listed.selectionGeneration = 9; listed.manifestRevision = 4;
+    listed.candidates.push_back ({ "song-a", "Synthetic track" });
+    const Choice opened (listed);
+    auto current = listed;
+    visual_readability::require (opened.inspect (&current) == Choice::Result::current, "listed Check remains selectable");
+    current.candidates = {{ "song-b", "Other synthetic track" }};
+    visual_readability::require (opened.inspect (&current) == Choice::Result::missing, "removed Check is not accepted");
+    current = listed; ++current.manifestRevision;
+    visual_readability::require (opened.inspect (&current) == Choice::Result::changed, "a refreshed list does not retarget an open menu");
+    current = listed; ++current.selectionGeneration;
+    visual_readability::require (opened.inspect (&current) == Choice::Result::changed, "a refreshed selection cannot reuse an old click");
     int images = 0, failures = 0;
     // Only the explicitly requested pre-change capture skips new wording. CI checks it by default.
     const bool candidate = juce::SystemStats::getEnvironmentVariable ("KIRIN_HYPHA_READABILITY_FIXES_BASELINE", {}) != "1";
@@ -34,7 +52,8 @@ inline void verify()
             SpectrumComponent frequency;
             frequency.setPresentationContext (context); frequency.setAbsoluteObservation (true);
             frequency.setSignalActive (true);
-            observatory::View freqShell (observatory::Role::post); freqShell.setSize (width, width * 2 / 3);
+            const std::unique_ptr<observatory::View> freqShellHeap (new observatory::View(observatory::Role::post));
+            auto& freqShell = *freqShellHeap; freqShell.setSize (width, width * 2 / 3);
             freqShell.setObservatoryFrame (visual_readability::warmingFrame(), true);
             freqShell.setDomain (observatory::Domain::frequency);
             const auto freqBounds = freqShell.analysisBodyBounds();
@@ -56,7 +75,8 @@ inline void verify()
                 save (full, "freq-label-" + suffix); ++images;
             }
 
-            observatory::View level (observatory::Role::post);
+            const std::unique_ptr<observatory::View> levelHeap (new observatory::View(observatory::Role::post));
+            auto& level = *levelHeap;
             level.setSize (width, width * 2 / 3);
             auto frame = visual_readability::warmingFrame(); frame.lra_elapsed_seconds = 20;
             level.setObservatoryFrame (frame, true);
@@ -82,7 +102,8 @@ inline void verify()
             }
 
             const juce::String notice (comparison_ui::beforeRealtimeBounce);
-            observatory::View view (observatory::Role::post); view.setSize (width, width * 2 / 3);
+            const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+            auto& view = *viewHeap; view.setSize (width, width * 2 / 3);
             view.setObservatoryFrame (frame, true);
             observatory::LiveCompareFooter footer; footer.entryEnabled = true;
             footer.active = footer.preSelected = true; footer.recoveryHelp = notice.toRawUTF8();
@@ -119,11 +140,11 @@ inline void verify()
             if (candidate)
             {
                 const auto expected = language == i18n::Language::japanese
-                    ? juce::String::fromUTF8 (u8"リアルタイム書き出しは、ENDで音量が戻ってから")
+                    ? juce::String::fromUTF8 (u8"リアルタイム書き出しは、比較を終了し音量の復帰後に")
                     : juce::String ("Before a realtime bounce, press END and wait for the level to return");
                 visual_readability::require (shown == expected, "bounce-notice exact requested full sentence");
-                visual_readability::require (i18n::tr ("Preparing 20 s") == (language == i18n::Language::japanese
-                    ? juce::String::fromUTF8 (u8"準備中 20 秒") : juce::String ("Preparing 20 s")), "lra-preparing preparing units");
+                visual_readability::require (i18n::tr ("20 s left") == (language == i18n::Language::japanese
+                    ? juce::String::fromUTF8 (u8"あと 20 秒") : juce::String ("20 s left")), "lra-preparing preparing units");
             }
         }
     }

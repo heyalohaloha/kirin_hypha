@@ -1,0 +1,33 @@
+state	action	source	expected_from_source	visible_reason	native_status
+active measure	tabs AUTO/SOUND/SIGNAL	HyphaObservatoryMeasure.h:270-291	refuse switch; retain current mode; no stop	Measuring. Press Stop first to switch.	未実機
+active measure	result card mouse	MeasureActions.h:147-154	refuse switch; retain current mode; no stop	Measuring. Press Stop first to switch.	未実機
+active measure	result card Return	MeasureActions.h:147-154; ResultInventorySurface.h	refuse switch; retain current mode; no stop	Measuring. Press Stop first to switch.	未実機
+active measure	result card AX press	MeasureActions.h:147-154; ResultInventorySurface.h	refuse switch; retain current mode; no stop	Measuring. Press Stop first to switch.	未実機
+active measure	MENU SIGNAL setup	PluginEditorOperations.cpp:437-452	refuse switch; retain current mode; no stop	Measuring. Press Stop first to switch.	未実機
+active measure	top domain button	PluginEditorNavigation.cpp:98-134	domain change unless BLIND; non-MEASURE cancels pending save; leave REF retires V/C/B not APP	domain/actual authority; active measurement continuation native unknown	未実機
+active measure	domain shortcut	PluginEditorNavigation.cpp:98-134	domain change unless BLIND; non-MEASURE cancels pending save; leave REF retires V/C/B not APP	domain/actual authority; active measurement continuation native unknown	未実機
+active measure	editor close	PluginEditorLifecycle.cpp:9-18	editor destruction cancels file request, no inferred completed run	reopen same candidate and verify processor stage	未実機
+preparing PRESS	tabs AUTO/SOUND/SIGNAL	HyphaObservatoryMeasure.h:270-291	prepare PRESS exception; normal selection gates apply; no implicit start	当回の準備表示、実確認必要	未実機
+preparing PRESS	result card mouse	MeasureActions.h:147-154	prepare PRESS exception; normal selection gates apply; no implicit start	当回の準備表示、実確認必要	未実機
+preparing PRESS	result card Return	MeasureActions.h:147-154; ResultInventorySurface.h	prepare PRESS exception; normal selection gates apply; no implicit start	当回の準備表示、実確認必要	未実機
+preparing PRESS	result card AX press	MeasureActions.h:147-154; ResultInventorySurface.h	prepare PRESS exception; normal selection gates apply; no implicit start	当回の準備表示、実確認必要	未実機
+preparing PRESS	MENU SIGNAL setup	PluginEditorOperations.cpp:437-452	prepare PRESS exception; normal selection gates apply; no implicit start	当回の準備表示、実確認必要	未実機
+preparing PRESS	top domain button	PluginEditorNavigation.cpp:98-134	domain change unless BLIND; non-MEASURE cancels pending save; leave REF retires V/C/B not APP	domain/actual authority; active measurement continuation native unknown	未実機
+preparing PRESS	domain shortcut	PluginEditorNavigation.cpp:98-134	domain change unless BLIND; non-MEASURE cancels pending save; leave REF retires V/C/B not APP	domain/actual authority; active measurement continuation native unknown	未実機
+preparing PRESS	editor close	PluginEditorLifecycle.cpp:9-18	editor destruction cancels file request, no inferred completed run	reopen same candidate and verify processor stage	未実機
+saving	tabs AUTO/SOUND/SIGNAL	HyphaObservatoryMeasure.h:270-291	normal navigation may cancel save chooser via callback; result card depends on plan gate	receipt must not claim saved if cancelled; existing save worker actual receipt only	未実機
+saving	result card mouse	MeasureActions.h:147-154	normal navigation may cancel save chooser via callback; result card depends on plan gate	receipt must not claim saved if cancelled; existing save worker actual receipt only	未実機
+saving	result card Return	MeasureActions.h:147-154; ResultInventorySurface.h	normal navigation may cancel save chooser via callback; result card depends on plan gate	receipt must not claim saved if cancelled; existing save worker actual receipt only	未実機
+saving	result card AX press	MeasureActions.h:147-154; ResultInventorySurface.h	normal navigation may cancel save chooser via callback; result card depends on plan gate	receipt must not claim saved if cancelled; existing save worker actual receipt only	未実機
+saving	MENU SIGNAL setup	PluginEditorOperations.cpp:437-452	normal navigation may cancel save chooser via callback; result card depends on plan gate	receipt must not claim saved if cancelled; existing save worker actual receipt only	未実機
+saving	top domain button	PluginEditorNavigation.cpp:98-134	domain change unless BLIND; non-MEASURE cancels pending save; leave REF retires V/C/B not APP	domain/actual authority; active measurement continuation native unknown	未実機
+saving	domain shortcut	PluginEditorNavigation.cpp:98-134	domain change unless BLIND; non-MEASURE cancels pending save; leave REF retires V/C/B not APP	domain/actual authority; active measurement continuation native unknown	未実機
+saving	editor close	PluginEditorLifecycle.cpp:9-18	editor destruction cancels file request, no inferred completed run	reopen same candidate and verify processor stage	未実機
+comparison	tabs AUTO/SOUND/SIGNAL	HyphaObservatoryMeasure.h:270-291	mode change not itself start; admission/BLIND may refuse	current comparison authority; no new listen	未実機
+comparison	result card mouse	MeasureActions.h:147-154	mode change not itself start; admission/BLIND may refuse	current comparison authority; no new listen	未実機
+comparison	result card Return	MeasureActions.h:147-154; ResultInventorySurface.h	mode change not itself start; admission/BLIND may refuse	current comparison authority; no new listen	未実機
+comparison	result card AX press	MeasureActions.h:147-154; ResultInventorySurface.h	mode change not itself start; admission/BLIND may refuse	current comparison authority; no new listen	未実機
+comparison	MENU SIGNAL setup	PluginEditorOperations.cpp:437-452	mode change not itself start; admission/BLIND may refuse	current comparison authority; no new listen	未実機
+comparison	top domain button	PluginEditorNavigation.cpp:98-134	domain change unless BLIND; non-MEASURE cancels pending save; leave REF retires V/C/B not APP	domain/actual authority; active measurement continuation native unknown	未実機
+comparison	domain shortcut	PluginEditorNavigation.cpp:98-134	domain change unless BLIND; non-MEASURE cancels pending save; leave REF retires V/C/B not APP	domain/actual authority; active measurement continuation native unknown	未実機
+comparison	editor close	PluginEditorLifecycle.cpp:9-18	editor destruction cancels file request, no inferred completed run	reopen same candidate and verify processor stage	未実機

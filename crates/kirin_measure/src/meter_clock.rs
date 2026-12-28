@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 #[path = "meter_publication_grid.rs"]
 mod publication_grid;
 
+use crate::pass_facts::HeardAt;
 use crate::{
     AuxiliaryClockSamples, AuxiliaryClockSource, CaptureClockSource, PresentationLatencySamples,
 };
@@ -24,6 +25,8 @@ pub struct MeterClockStart {
     pub source: CaptureClockSource,
     pub auxiliary: AuxiliaryClockSamples,
     pub presentation_latency: PresentationLatencySamples,
+    /// When the first frame arrived. Evidence of the passage only, never a position.
+    pub heard: Option<HeardAt>,
 }
 
 impl MeterClockStart {
@@ -43,6 +46,11 @@ pub(crate) struct MeterObservationClock {
     pub auxiliary_endpoint_samples: Option<i64>,
     pub auxiliary_source: AuxiliaryClockSource,
     pub presentation_latency: PresentationLatencySamples,
+    /// When the last frame arrived, and how far the position returned where this run began.
+    pub heard: Option<HeardAt>,
+    pub returned: u64,
+    /// The length of this observation.
+    pub frames: u64,
     /// False only when one observation straddles incompatible clock runs.
     pub usable_for_history: bool,
 }
@@ -64,6 +72,8 @@ struct PendingSpan {
     remaining_frames: u64,
     next_position_samples: Option<i64>,
     next_auxiliary_samples: Option<i64>,
+    next_heard: Option<HeardAt>,
+    returned: u64,
     kind: ClockKind,
     run_id: u64,
     run_origin: ClockRunOrigin,
@@ -72,8 +82,10 @@ struct PendingSpan {
 #[derive(Debug, Clone, Copy)]
 struct LastInputClock {
     playback_start: Option<i64>,
+    run_frames: u64,
     end_position_samples: Option<i64>,
     end_auxiliary_samples: Option<i64>,
+    returned: u64,
     kind: ClockKind,
     run_id: u64,
     run_origin: ClockRunOrigin,
@@ -152,6 +164,19 @@ impl MeterClockTracker {
             (id, origin)
         };
         self.paused_boundary = false;
+        // Below 0.4 s the stamps of two sides, a device buffer apart, cannot tell passes apart.
+        let revisit = start.heard.map_or(0, |at| u64::from(at.rate) * 2 / 5);
+        let returned = self.last_input.map_or(0, |last| {
+            if continuation {
+                last.returned
+            } else {
+                last.end_position_samples
+                    .zip(position)
+                    .and_then(|(from, to)| u64::try_from(from.checked_sub(to)?).ok())
+                    // A short excursion elsewhere ends sooner than the distance it came back.
+                    .map_or(0, |back| back.min(last.run_frames.max(revisit)))
+            }
+        });
         let end_position_samples = position.and_then(|value| {
             i64::try_from(frames)
                 .ok()
@@ -167,14 +192,21 @@ impl MeterClockTracker {
             remaining_frames: frames,
             next_position_samples: position,
             next_auxiliary_samples: start.auxiliary.samples,
+            next_heard: start.heard,
+            returned,
             kind,
             run_id,
             run_origin,
         });
+        let before = self.last_input.filter(|_| continuation);
         self.last_input = Some(LastInputClock {
             playback_start: start.playback_start,
+            run_frames: before
+                .map_or(0, |last| last.run_frames)
+                .saturating_add(frames),
             end_position_samples,
             end_auxiliary_samples,
+            returned,
             kind,
             run_id,
             run_origin,
@@ -225,6 +257,8 @@ impl MeterClockTracker {
         let mut compatible = frames > 0;
         let mut timeline_endpoint_samples = None;
         let mut auxiliary_endpoint_samples = None;
+        let mut heard = None;
+        let mut returned = 0;
 
         while remaining > 0 {
             let Some(front) = self.pending.front_mut() else {
@@ -265,6 +299,9 @@ impl MeterClockTracker {
             } else {
                 auxiliary_endpoint_samples = None;
             }
+            heard = front.next_heard.and_then(|heard| heard.after(consumed));
+            front.next_heard = heard;
+            returned = front.returned;
             front.remaining_frames -= consumed;
             remaining -= consumed;
             if front.remaining_frames == 0 {
@@ -312,6 +349,9 @@ impl MeterClockTracker {
             } else {
                 PresentationLatencySamples::default()
             },
+            heard: heard.filter(|_| remaining == 0),
+            returned,
+            frames,
             usable_for_history: compatible && remaining == 0,
         }
     }
@@ -325,6 +365,41 @@ impl MeterClockTracker {
         self.continuous_frames = 0;
     }
 
+    /// The old partial observation is explicitly discarded when input is missing.
+    pub(crate) fn discard_gap(&mut self) {
+        self.pending.clear();
+        self.last_input = None;
+        self.paused_boundary = false;
+    }
+
+    /// The next input has a different declared clock/position from the old span.
+    /// An unknown clock continuing unknown is not evidence of a gap.
+    pub(crate) fn next_input_discontinuous(&self, start: MeterClockStart) -> bool {
+        let Some(last) = self.last_input else {
+            return false;
+        };
+        let exact = start
+            .position_samples
+            .zip(start.epoch)
+            .filter(|_| start.source != CaptureClockSource::Unknown);
+        let (position, kind) = exact.map_or((None, ClockKind::Unknown), |(position, epoch)| {
+            (
+                Some(position),
+                ClockKind::Exact {
+                    epoch,
+                    source: start.source,
+                    auxiliary_source: start.auxiliary.source,
+                    presentation_latency: start.presentation_latency,
+                },
+            )
+        });
+        last.kind != kind
+            || last.playback_start != start.playback_start
+            || (matches!(kind, ClockKind::Exact { .. })
+                && (last.end_position_samples != position
+                    || last.end_auxiliary_samples != start.auxiliary.samples))
+    }
+
     /// Stop/resume is a provenance boundary, not a reset of session statistics.
     /// Keep queued partial observations so their mixed windows are rejected when consumed.
     pub fn break_continuity(&mut self) {
@@ -334,109 +409,8 @@ impl MeterClockTracker {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn exact(position_samples: i64, epoch: u64) -> MeterClockStart {
-        MeterClockStart {
-            position_samples: Some(position_samples),
-            epoch: Some(epoch),
-            source: CaptureClockSource::ProjectTimeline,
-            ..MeterClockStart::default()
-        }
-    }
-
-    #[test]
-    fn arbitrary_callback_chunks_map_one_exact_observation_endpoint() {
-        let mut tracker = MeterClockTracker::new();
-        tracker.push_span(1_200, exact(10_000, 7));
-        tracker.push_span(3_600, exact(11_200, 7));
-        let point = tracker.consume_observation(4_800);
-        assert!(point.usable_for_history);
-        assert_eq!(point.run_id, 1);
-        assert_eq!(point.timeline_endpoint_samples, Some(14_800));
-        assert_eq!(point.timeline_source, CaptureClockSource::ProjectTimeline);
-    }
-
-    #[test]
-    fn observation_crossing_a_transport_jump_is_not_given_a_false_endpoint() {
-        let mut tracker = MeterClockTracker::new();
-        tracker.push_span(2_400, exact(10_000, 1));
-        tracker.push_span(2_400, exact(30_000, 2));
-        let mixed = tracker.consume_observation(4_800);
-        assert!(!mixed.usable_for_history);
-        assert_eq!(mixed.timeline_endpoint_samples, None);
-        assert_eq!(mixed.timeline_source, CaptureClockSource::Unknown);
-
-        tracker.push_span(4_800, exact(32_400, 2));
-        let resumed = tracker.consume_observation(4_800);
-        assert!(resumed.usable_for_history);
-        assert_eq!(resumed.run_id, 2);
-        assert_eq!(resumed.run_origin, ClockRunOrigin::ClockDiscontinuity);
-        assert_eq!(resumed.timeline_endpoint_samples, Some(37_200));
-    }
-
-    #[test]
-    fn explicit_pause_and_raw_clock_jump_have_distinct_run_origins() {
-        let mut tracker = MeterClockTracker::new();
-        tracker.push_span(4_800, exact(0, 1));
-        let initial = tracker.consume_observation(4_800);
-        assert_eq!(initial.run_origin, ClockRunOrigin::Initial);
-        tracker.break_continuity();
-        tracker.push_span(4_800, exact(9_600, 1));
-        let resumed = tracker.consume_observation(4_800);
-        assert_eq!(resumed.run_origin, ClockRunOrigin::AfterPause);
-        tracker.push_span(4_800, exact(48_000, 1));
-        let jumped = tracker.consume_observation(4_800);
-        assert_eq!(jumped.run_origin, ClockRunOrigin::ClockDiscontinuity);
-    }
-
-    #[test]
-    fn unknown_host_clock_keeps_session_relative_history_usable() {
-        let mut tracker = MeterClockTracker::new();
-        tracker.push_span(4_800, MeterClockStart::unknown());
-        let point = tracker.consume_observation(4_800);
-        assert!(point.usable_for_history);
-        assert_eq!(point.run_id, 1);
-        assert_eq!(point.timeline_endpoint_samples, None);
-    }
-
-    #[test]
-    fn studio_pro_pdc_zero_clamp_does_not_create_a_false_exact_observation() {
-        // Windows Studio Pro 8.1.2, 48 kHz, 528-frame callbacks, 4096-sample delay.
-        // Observed POST project starts: eight zeros, then 128, 656, ... . Raw
-        // continuous time starts at -4096, but is not yet an admission authority.
-        let mut tracker = MeterClockTracker::new();
-        for _ in 0..8 {
-            tracker.push_span(528, exact(0, 1));
-        }
-        for index in 0..20 {
-            tracker.push_span(528, exact(128 + index * 528, 1));
-        }
-        let mixed = tracker.consume_observation(4_800);
-        assert!(!mixed.usable_for_history);
-        assert_eq!(mixed.timeline_endpoint_samples, None);
-        assert_eq!(mixed.timeline_source, CaptureClockSource::Unknown);
-        let contiguous = tracker.consume_observation(4_800);
-        assert!(contiguous.usable_for_history);
-        assert_eq!(contiguous.timeline_endpoint_samples, Some(9_600 - 4_096));
-        // This only establishes a contiguous 100 ms point, NOT a 400 ms window
-        // or common PRE/POST occurrence. Those remain separate requirements.
-    }
-
-    #[test]
-    fn studio_pro_loop_wrap_is_a_boundary_even_without_an_epoch_change() {
-        // Real PRE loop transition: a 528-frame block at 1_151_568 straddles
-        // the 1_152_000-frame cycle, followed by project 96. Project alone
-        // cannot describe the samples inside that straddling block.
-        let mut tracker = MeterClockTracker::new();
-        tracker.push_span(528, exact(1_151_568, 1));
-        tracker.push_span(528, exact(96, 1));
-        let mixed = tracker.consume_observation(1_056);
-        assert!(!mixed.usable_for_history);
-        assert_eq!(mixed.timeline_endpoint_samples, None);
-    }
-}
+#[path = "meter_clock_tests.rs"]
+mod tests;
 
 #[cfg(test)]
 #[path = "meter_clock_transport_start_tests.rs"]

@@ -1,0 +1,10 @@
+    void configureShortcuts();
+    bool shortcutsListening() const;
+    hypha::shortcuts::Context shortcutContext() const;
+    void performShortcut (hypha::shortcuts::Command);
+    void showActionNotice (const juce::String& english);
+    bool refusedByBlind();
+    void toggleKeysList();
+    void openKeysList();
+    void closeKeysList();
+    void refreshKeysList();

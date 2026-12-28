@@ -32,6 +32,7 @@ inline HistoryAxis selectAxis (const std::vector<KirinMeterHistoryEntry>& histor
     axis.firstObserved = history.front().last_observed_frames;
     axis.lastObserved = history.back().last_observed_frames;
     constexpr auto unavailable = std::numeric_limits<std::int64_t>::min();
+    const auto epoch = history.front().measurement_epoch;
     const auto generation = history.front().generation;
     const auto run = history.front().run_id;
     bool allDaw = true;
@@ -41,7 +42,8 @@ inline HistoryAxis selectAxis (const std::vector<KirinMeterHistoryEntry>& histor
     for (const auto& entry : history)
     {
         allDaw &= entry.last_timeline_endpoint_samples != unavailable;
-        oneRun &= entry.generation == generation && entry.run_id == run;
+        oneRun &= entry.measurement_epoch == epoch && entry.generation == generation
+               && entry.run_id == run;
         if (entry.last_timeline_endpoint_samples != unavailable && previousDaw != unavailable)
             monotonicDaw &= entry.last_timeline_endpoint_samples >= previousDaw;
         previousDaw = entry.last_timeline_endpoint_samples;
@@ -66,8 +68,10 @@ inline double normalizedX (const HistoryAxis& axis,
 {
     if (axis.mode == AxisMode::daw && axis.lastDaw > axis.firstDaw
         && entry.last_timeline_endpoint_samples >= axis.firstDaw)
-        return static_cast<double> (entry.last_timeline_endpoint_samples - axis.firstDaw)
-             / static_cast<double> (axis.lastDaw - axis.firstDaw);
+        return static_cast<double> (static_cast<std::uint64_t> (entry.last_timeline_endpoint_samples)
+                                    - static_cast<std::uint64_t> (axis.firstDaw))
+             / static_cast<double> (static_cast<std::uint64_t> (axis.lastDaw)
+                                    - static_cast<std::uint64_t> (axis.firstDaw));
     if (axis.lastObserved > axis.firstObserved
         && entry.last_observed_frames >= axis.firstObserved)
         return static_cast<double> (entry.last_observed_frames - axis.firstObserved)

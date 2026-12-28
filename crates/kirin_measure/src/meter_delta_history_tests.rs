@@ -43,6 +43,7 @@ fn pre_point(endpoint: i64, value: f64) -> WirePoint {
         true_peak: Some(value + 10.0),
         correlation: Some(0.5),
         psr: Some(9.5),
+        pass: None,
     }
 }
 
@@ -207,7 +208,7 @@ fn atomic_publication_and_exact_target_join_work_end_to_end() {
         MeterSession::new(48_000, ChannelLayout::stereo()).unwrap(),
     ));
     pre_session.lock().unwrap().push_active_at(
-        &sine(0.25),
+        &sine(0.25).repeat(4),
         MeterClockStart {
             position_samples: Some(0),
             epoch: Some(1),
@@ -229,7 +230,7 @@ fn atomic_publication_and_exact_target_join_work_end_to_end() {
         MeterSession::new(48_000, ChannelLayout::stereo()).unwrap(),
     ));
     post_session.lock().unwrap().push_active_at(
-        &sine(0.5),
+        &sine(0.5).repeat(4),
         MeterClockStart {
             position_samples: Some(0),
             epoch: Some(9),
@@ -238,9 +239,10 @@ fn atomic_publication_and_exact_target_join_work_end_to_end() {
         },
     );
     let post = MeterDeltaHistoryExchange::new(48_000, post_session);
-    post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &pre_json));
+    post.service_post_endpoint(super::chain_exchange_tests::bound_target(&pre_json));
     let joined = post.recent(MeterHistoryResolution::Hz10, 20);
-    assert_eq!(joined.len(), 10);
+    // PSR は 3 秒そろうまで出ないので、4 秒を入れて末尾の 20 点を見る（N1825）。
+    assert_eq!(joined.len(), 20);
     let loudness_delta = joined.last().unwrap().lufs_m.mean.unwrap();
     assert!((loudness_delta - 6.020_599_913).abs() < 0.01);
     assert!(joined.last().unwrap().psr.mean.unwrap().abs() < 0.01);
@@ -256,8 +258,7 @@ fn atomic_publication_and_exact_target_join_work_end_to_end() {
             MeterSession::new(48_000, ChannelLayout::stereo()).unwrap(),
         )),
     );
-    replacement_post
-        .service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), &pre_json));
+    replacement_post.service_post_endpoint(super::chain_exchange_tests::bound_target(&pre_json));
     assert!(replacement_post
         .recent(MeterHistoryResolution::Hz10, 20)
         .is_empty());
@@ -318,7 +319,7 @@ fn a_different_layout_is_not_subtracted_because_the_gap_is_the_map_not_the_chain
             },
         );
         let post = MeterDeltaHistoryExchange::new(48_000, post_session);
-        post.service_post_endpoint(MeterHistoryTarget::from_pre_json("pre".into(), pre_json));
+        post.service_post_endpoint(super::chain_exchange_tests::bound_target(pre_json));
         post.recent(MeterHistoryResolution::Hz10, 20).len()
     }
 

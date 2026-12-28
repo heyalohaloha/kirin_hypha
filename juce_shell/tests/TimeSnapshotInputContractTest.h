@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "../src/HyphaObservatoryView.h"
 #include "../src/HyphaTextStyle.h"
 #include "../src/HyphaTimeSnapshotPainter.h"
@@ -14,7 +15,8 @@ inline void verifyTimeSnapshotMainTargetContract (KirinTimeSnapshotV2 packet,
     const auto check = [] (bool ok, const char* message)
     { if (! ok) { std::cerr << "TIME main target contract failed: " << message << '\n'; std::exit (1); } };
     using time_snapshot::Metric;
-    observatory::View view (observatory::Role::post);
+    const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+    auto& view = *viewHeap;
     view.setSize (375, 250);
     view.setDomain (observatory::Domain::time);
     for (auto* component : { &packet.main, &packet.psr })
@@ -47,7 +49,10 @@ inline void verifyTimeSnapshotMainTargetContract (KirinTimeSnapshotV2 packet,
         check (frozen.isValid() && before.snapshotRevision == snapshotRevision && before.requiresTypedMetadata
             && before.presentationRevision == ++presentationRevision
             && before.presentationRevision == after.presentationRevision
-            && log.texts().contains ("S ---") && log.texts().contains (juce::String::fromUTF8 ("PSR Δ −3.3 dB")),
+            // 値の無い S は画面に札を出さない。「---」は値の層で確かめる。
+            && time_snapshot::currentText (view.acceptedTimePresentation().main(), Metric::shortTerm) == "---"
+            && ! log.texts().contains ("S ---") && ! log.texts().contains ("LUFS-S")
+            && log.texts().contains (juce::String::fromUTF8 ("PSR Δ −3.3 dB")),
             "frozen Capture uses waiting main and retained PSR without adoption or recalculation");
     }
     view.advanceTimePresentation (1'399);
@@ -57,7 +62,10 @@ inline void verifyTimeSnapshotMainTargetContract (KirinTimeSnapshotV2 packet,
         && view.acceptedTimePresentation().psr().history.size() == psr.size(), "target toggles never extend original expiry");
     text_style::ShownTextLog expired;
     check (view.createCaptureImage (1200, 630, false, "frozen", "G2 TARGET").isValid()
-        && expired.texts().contains (juce::String::fromUTF8 ("PSR Δ --- dB")), "Capture preserves original expired state");
+        && time_snapshot::currentText (view.acceptedTimePresentation().psr(), Metric::psr, true)
+            == juce::String::fromUTF8 ("Δ ---")
+        && expired.texts().contains (juce::String::fromUTF8 ("PSR Δ"))
+        && ! expired.texts().contains (juce::String::fromUTF8 ("PSR Δ −3.3 dB")), "Capture preserves original expired state");
     time_snapshot::Presentation stopped;
     check (stopped.apply (packet, main, psr, 1'000, 1'000, true), "adopt stop-fence canary");
     stopped.observeInput (false);
@@ -76,7 +84,8 @@ inline void verifyTimeSnapshotInputContract (KirinTimeSnapshotV2 packet,
     using time_snapshot::Metric;
     for (int route = 0; route < 3; ++route)
     {
-        observatory::View view (observatory::Role::post);
+        const std::unique_ptr<observatory::View> viewHeap (new observatory::View(observatory::Role::post));
+        auto& view = *viewHeap;
         view.setSize (375, 250);
         view.setDomain (observatory::Domain::time);
         KirinObservatoryFrame frame {};

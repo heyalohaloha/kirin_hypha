@@ -35,7 +35,7 @@ SPACE / ATTACK と PRE/POST Blind の方向性は維持してよい。
 | RV-02 | コード事実: Record 外の無音は通常 sample push から外れる | ゼロ、tail、drop、callback 停止を区別する連続窓の入口 | SA-02 の設計と試験が必要 |
 | RV-03 | 計画不足: 共通起点の権限と DECAY の区間選択が未固定 | PRE event 起点案、丸め、区間選択、重なり分類、収支を追加 | SA-02 / SA-03 の実験と定義承認が必要 |
 | RV-04 | コード事実: 解析 mode と lease は排他的で DECAY route はない | 一つの owner 内で候補生成と減衰計算を行う構成 | SA-01 / SA-07 の予算固定が必要 |
-| RV-05 | 設計上の推論: TRACK の試聴音は下流の別ペアへ届く | 同じ participant scope 内の試聴と Keep / All Keep の排他、計測 provenance | BL-04 の契約承認と実証が必要 |
+| RV-05 | 設計上の推論: TRACK の試聴音は下流の別ペアへ届く | 同じ participant scope 内の試聴と Record の排他、計測 provenance | BL-04 の契約承認と実証が必要 |
 | RV-06 | 計画不足: 取得 loop の禁止と試聴 loop の使用条件が混在 | 取得世代と再生世代、Cue 境界、block split を分離 | BL-02 の実行可能な状態表が必要 |
 | RV-07 | コード事実: 既存 gain は連続 27 block を要求し、中断後に A 減衰を保持する実装もある | 短い TRACK の policy と、通常復帰／減衰復帰待ちを別契約に分離 | BL-03 と R-12 の承認が必要 |
 | RV-08 | 計画不足: PCM 回収、他の試聴、別ウィンドウ、保存失敗の順序が未固定 | 単一試聴所有者、非 RT 回収、非開示対象、保存と出力復帰の分離 | BL-04〜BL-07 のテストが必要 |
@@ -51,7 +51,6 @@ SPACE / ATTACK と PRE/POST Blind の方向性は維持してよい。
 - [optional ingress](../crates/kirin_hypha_ffi/src/lib.rs)
 - [mode の排他](../crates/kirin_measure/src/spectrum_exchange_control.rs)
 - [POST 出力の選択](../juce_shell/src/PluginProcessor.cpp)
-- [Keep 入口](../juce_shell/src/PluginProcessor.cpp)
 - [Blind の出力と中断時 gain](../juce_shell/src/reference_audition/ReferenceRuntimeV2BlindRealtime.cpp)
 - [版表示の幅条件](../juce_shell/src/HyphaObservatoryViewFooter.cpp)
 - [AU と network の設定](../juce_shell/CMakeLists.txt)

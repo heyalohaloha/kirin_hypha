@@ -54,7 +54,7 @@ fn failed_claim_cleans_temp_without_creating_destination() {
     assert!(!temp.exists() && !destination.exists());
 }
 #[test]
-fn delete_and_cross_directory_move_keep_syscall_semantics() {
+fn delete_and_cross_directory_move_record_syscall_semantics() {
     for fail in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let left = root.path().join("left");

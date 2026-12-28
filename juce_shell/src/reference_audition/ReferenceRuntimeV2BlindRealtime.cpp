@@ -1,4 +1,5 @@
 #include "ReferenceRuntimeV2Blind.h"
+#include "../AudibleRate.h"
 
 #include <cmath>
 #include <limits>
@@ -47,7 +48,8 @@ namespace hypha::reference_audition
                                  std::int64_t mappedSourcePosition) noexcept
     {
         auto state = lifecycle.load (std::memory_order_acquire);
-        if ((state != armed && state != active && state != revealed) || ! positionValid)
+        if ((state != armed && state != active && state != revealed)
+            || ! positionValid || buffer.getNumSamples() <= 0)
             return false;
         callbacksInFlight.fetch_add (1, std::memory_order_acq_rel);
         state = lifecycle.load (std::memory_order_acquire);
@@ -63,7 +65,8 @@ namespace hypha::reference_audition
             callbacksInFlight.fetch_sub (1, std::memory_order_release);
             return false;
         }
-        const auto stimulus = requestedStimulus.load (std::memory_order_acquire);
+        const auto request = stimulusRequest.load (std::memory_order_acquire);
+        const auto stimulus = static_cast<int> (request & 3);
         const auto side = sideForStimulus (stimulus);
         const auto& source = side == 1 ? frozenB : frozenA;
         const auto gain = linearGain (side == 1 ? bGainDb : aGainDb);
@@ -86,8 +89,8 @@ namespace hypha::reference_audition
         {
             const auto sourceFrame = (offset + frame) % frameCount;
             for (int channel = 0; channel < channels; ++channel)
-                buffer.setSample (channel, frame, source[static_cast<size_t> (
-                    sourceFrame * channels + channel)] * gain);
+                buffer.setSample (channel, frame, hypha::finiteAudibleSample (source[static_cast<size_t> (
+                    sourceFrame * channels + channel)] * gain));
         }
         const auto sequence = callbackSequence.fetch_add (1, std::memory_order_acq_rel) + 1;
         auto first = firstCallbackSequence.load (std::memory_order_relaxed);
@@ -98,7 +101,7 @@ namespace hypha::reference_audition
         const auto frames = static_cast<std::uint64_t> (buffer.getNumSamples());
         (stimulus == 1 ? stimulusOneFrames : stimulusTwoFrames)
             .fetch_add (frames, std::memory_order_relaxed);
-        const auto requested = requestSequence.load (std::memory_order_acquire);
+        const auto requested = request >> 2;
         if (confirmedSequence.exchange (requested, std::memory_order_acq_rel) != requested)
             (stimulus == 1 ? stimulusOneSwitches : stimulusTwoSwitches)
                 .fetch_add (1, std::memory_order_relaxed);
@@ -112,10 +115,10 @@ namespace hypha::reference_audition
     }
 
     bool RuntimeV2Blind::renderInvalidatedA (juce::AudioBuffer<float>& buffer,
-                                             bool auditionAllowed) noexcept
+                                             bool returnAllowed, bool holdAllowed) noexcept
     {
         auto state = lifecycle.load (std::memory_order_acquire);
-        if (! auditionAllowed || buffer.getNumSamples() <= 0
+        if (! returnAllowed || buffer.getNumSamples() <= 0
             || (state != invalidated && state != returnRequested
                 && state != normalConfirmed))
             return false;
@@ -134,12 +137,13 @@ namespace hypha::reference_audition
             callbacksInFlight.fetch_sub (1, std::memory_order_release);
             return true;
         }
-        if (! attenuationHoldActive.load (std::memory_order_acquire))
+        // A missing timeline cannot authorize an attenuation write.
+        if (! holdAllowed || ! attenuationHoldActive.load (std::memory_order_acquire))
         {
             callbacksInFlight.fetch_sub (1, std::memory_order_release);
             return false;
         }
-        buffer.applyGain (heldALinearGain.load (std::memory_order_acquire));
+        hypha::applyFiniteAudibleGain (buffer, heldALinearGain.load (std::memory_order_acquire));
         callbacksInFlight.fetch_sub (1, std::memory_order_release);
         return true;
     }

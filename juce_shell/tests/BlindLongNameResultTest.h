@@ -30,7 +30,7 @@ void verifyBlindProbabilityResultRows (Require require)
         if (chance.isNotEmpty()) state.preferenceResultText += "\n" + chance;
         else require (counts.first == counts.second, "only the tied case has no probability line");
         state.preferenceResultNote = i18n::tr ("Sources revealed; keep comparing");
-        const auto note = japanese ? juce::String::fromUTF8 (u8"終了すると通常の音量に戻ります")
+        const auto note = japanese ? juce::String::fromUTF8 (u8"ENDを押すと通常の音量に戻ります")
                                    : juce::String ("Lowered 8.0 dB to avoid clipping; END restores it");
         if (withLoweringNote)
         {
@@ -74,7 +74,13 @@ void verifyBlindProbabilityResultRows (Require require)
                 require (! visible[i]->getBounds().intersects (visible[j]->getBounds()), "no visible result lines or actions intersect");
         auto* result = dynamic_cast<juce::TextEditor*> (view.findChildWithID ("preference-probability-preference-result"));
         auto* notes = dynamic_cast<juce::TextEditor*> (view.findChildWithID ("preference-probability-preference-note"));
-        require (result && result->getText() == state.preferenceResultText, "full unchanged summary and probability");
+        // Japanese takes its line breaks between phrases; not one letter is dropped or added.
+        const auto letters = [] (const juce::String& text) { return text.removeCharacters ("\n"); };
+        require (result && letters (result->getText()) == letters (state.preferenceResultText), "full unchanged summary and probability");
+        if (japanese && result != nullptr)
+            for (const auto& line : juce::StringArray::fromLines (result->getText()))
+                require (line.isEmpty() || ! juce::String ("0123456789%").containsChar (line.getLastCharacter()),
+                         "a number stays on one line with its unit");
         if (result != nullptr)
         {
             const auto context = presentation::forEditor (width, width * 2 / 3);
@@ -84,8 +90,8 @@ void verifyBlindProbabilityResultRows (Require require)
                      "both languages use the same result-role family and weight");
             if (! japanese && counts.first == 6)
             {
-                const auto last = result->getText().lastIndexOf ("times.");
-                const auto prior = result->getText().lastIndexOf ("100 times.");
+                const auto last = result->getText().lastIndexOf ("100.");
+                const auto prior = result->getText().lastIndexOf ("in 100.");
                 require (last >= 0 && prior >= 0, "exact 6-of-10 probability words remain");
                 if (last >= 0 && prior >= 0)
                 {
@@ -96,7 +102,7 @@ void verifyBlindProbabilityResultRows (Require require)
                                   << " bounds=" << result->getBounds().toString() << " font=" << result->getFont().getHeight()
                                   << " textHeight=" << result->getTextHeight() << " priorY=" << priorY << " lastY=" << lastY
                                   << " text=" << result->getText().replace ("\n", "|") << std::endl;
-                    require (lastY == priorY, "times. does not hang alone on a last line");
+                    require (lastY == priorY, "'100.' does not hang alone on a last line");
                 }
             }
         }

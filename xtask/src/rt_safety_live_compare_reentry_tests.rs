@@ -1,18 +1,23 @@
 use super::{function_body, without_line_comments, PROCESSOR_CPP};
-
 #[test]
 fn existing_blind_loop_audio_oracle_also_avoids_message_thread_state() {
-    let fixture = include_str!("../../juce_shell/tests/LiveBlindAudioFixture.h");
+    let fixture = source_fixture!(include_str!(
+        "../../juce_shell/tests/LiveBlindAudioFixture.h"
+    ));
     let audio = function_body(fixture, "void processAudio()");
     assert!(!audio.contains("liveCompareStatus"));
     assert_eq!(
         audio.matches("LiveTimingFixtureAccess::audioView").count(),
         2
     );
-    let product = include_str!("../../juce_shell/tests/live_blind_product_test.cpp");
+    let product = source_fixture!(include_str!(
+        "../../juce_shell/tests/live_blind_product_test.cpp"
+    ));
     assert!(product.contains("#include \"LiveTimingFixtureAccess.h\""));
     let view = function_body(
-        include_str!("../../juce_shell/tests/LiveTimingFixtureAccess.h"),
+        source_fixture!(include_str!(
+            "../../juce_shell/tests/LiveTimingFixtureAccess.h"
+        )),
         "static AudioView audioView",
     );
     for required in [
@@ -39,20 +44,33 @@ fn existing_blind_loop_audio_oracle_also_avoids_message_thread_state() {
     assert!(audio.contains("rawPostErrors.fetch_add") && audio.contains("loopPcmErrors.fetch_add"));
 }
 
-const GAIN: &str = include_str!("../../juce_shell/src/live_compare/LiveCompareGainApproval.h");
-const REENTRY: &str = include_str!("../../juce_shell/src/live_compare/LiveCompareReentry.h");
-const BLIND: &str = include_str!("../../juce_shell/src/PluginProcessorLiveBlind.cpp");
+const GAIN: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/live_compare/LiveCompareGainApproval.h"
+));
+const REENTRY: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/live_compare/LiveCompareReentry.h"
+));
+const BLIND: &str = source_fixture!(include_str!(
+    "../../juce_shell/src/PluginProcessorLiveBlind.cpp"
+));
 
 #[test]
 fn direct_live_action_results_follow_ambient_state_acknowledgement() {
-    let editor = include_str!("../../juce_shell/src/PluginEditorLiveCompare.cpp");
-    let actions = include_str!("../../juce_shell/src/PluginEditorCompareActions.cpp");
+    let editor = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginEditorLiveCompare.cpp"
+    ));
+    let actions = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginEditorCompareActions.cpp"
+    ));
     let start = function_body(actions, "void KirinHyphaEditor::requestListenStart");
     assert_eq!(start.matches("refreshLiveCompare()").count(), 1);
     assert!(start.contains("performAction") && start.contains("ActionFaultScope::duringAction"));
     assert!(start.contains("currentNamedAction") && start.contains("generation, false"));
     assert!(start.find("refreshLiveCompare()").unwrap() < start.find("showToast").unwrap());
-    let header = include_str!("../../juce_shell/src/PluginEditor.h");
+    let header = source_fixture!(concat!(
+        include_str!("../../juce_shell/src/PluginEditor.h"),
+        include_str!("../../juce_shell/src/PluginEditorSizeNoticeMembers.h")
+    ));
     let refused = function_body(
         header,
         "bool outputRefused (hypha::output_owner::Activity activity)",
@@ -68,14 +86,23 @@ fn direct_live_action_results_follow_ambient_state_acknowledgement() {
         ),
     ] {
         let body = function_body(source, method);
-        assert!(body.find("refreshLiveCompare()").unwrap() < body.find("showToast").unwrap());
-        let after_notice = body.rsplit("showToast").next().unwrap();
+        // A refusal is held on screen by showRefusal; an action that also succeeds uses showResult.
+        let notice = ["showRefusal", "showResult"]
+            .into_iter()
+            .find(|notice| body.contains(notice))
+            .expect("the action tells its result");
+        assert!(body.find("refreshLiveCompare()").unwrap() < body.find(notice).unwrap());
+        let after_notice = body.rsplit(notice).next().unwrap();
         assert!(!after_notice.contains("refreshLiveCompare()"));
     }
-    let blind_editor = include_str!("../../juce_shell/src/PluginEditorLiveBlind.cpp");
+    let blind_editor = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginEditorLiveBlind.cpp"
+    ));
     let open = function_body(blind_editor, "void KirinHyphaEditor::openLiveBlind");
     assert!(open.find("refreshLiveCompare()").unwrap() < open.find("showToast").unwrap());
-    let auto_editor = include_str!("../../juce_shell/src/PluginEditorLiveCompareAuto.cpp");
+    let auto_editor = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginEditorLiveCompareAuto.cpp"
+    ));
     let menu = function_body(
         auto_editor,
         "void KirinHyphaEditor::chooseLiveCompareFollow",
@@ -107,7 +134,9 @@ fn direct_live_action_results_follow_ambient_state_acknowledgement() {
 
 #[test]
 fn live_action_boundary_separates_old_history_from_new_success_faults() {
-    let action = include_str!("../../juce_shell/src/HyphaLiveCompareActionResult.h");
+    let action = source_fixture!(include_str!(
+        "../../juce_shell/src/HyphaLiveCompareActionResult.h"
+    ));
     let perform = function_body(action, "ActionCompletion performAction");
     let opening = perform
         .find("const bool openingFault = synchronize()")
@@ -143,10 +172,12 @@ fn live_action_boundary_separates_old_history_from_new_success_faults() {
             "AUTO current eligibility lost {required}"
         );
     }
-    let editor = include_str!("../../juce_shell/src/PluginEditorLiveCompare.cpp");
+    let editor = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginEditorLiveCompare.cpp"
+    ));
     let refresh = function_body(editor, "bool KirinHyphaEditor::refreshLiveCompare");
-    assert!(refresh.contains("return newFault"));
-    assert!(refresh.contains("monitorLiveCompareOffset (status, now) || newFault"));
+    assert!(refresh.contains("const bool unconfirmed = monitorLiveCompareOffset (status, now);"));
+    assert!(refresh.contains("return newFault;") && !refresh.contains("unconfirmed || newFault")); // B-1657
     assert!(refresh.contains("followLiveCompare (status, now);"));
     assert!(refresh.contains("if (newFault) liveCompareAuto.on = false"));
     let apply = function_body(editor, "void KirinHyphaEditor::applyLiveCompareChoice");
@@ -158,8 +189,9 @@ fn live_action_boundary_separates_old_history_from_new_success_faults() {
     assert!(matching
         .contains("currentNamedAction (processorRef.liveCompareStatus(), menuGeneration, false)"));
     assert!(matching.contains("! result.generationBound || result.generation != menuGeneration"));
-    let fixture =
-        include_str!("../../juce_shell/tests/live_compare/live_compare_authority_test.cpp");
+    let fixture = source_fixture!(include_str!(
+        "../../juce_shell/tests/live_compare/live_compare_authority_test.cpp"
+    ));
     for required in [
         "negative control reproduces the old hidden new fault",
         "observed OR unobserved old retained ceiling",
@@ -183,9 +215,12 @@ fn live_action_boundary_separates_old_history_from_new_success_faults() {
     assert!(menu.contains("applyLiveCompareChoice (plan") && !menu.contains("sessionGeneration"));
     assert!(
         apply.contains("applied.failure == MatchFailure::stale")
-            && apply.contains("processorRef.requestLiveCompareMatch()")
+            && apply.contains("processorRef.requestLiveCompareMatch (asked)")
+            && apply.contains("return hypha::live_compare_ui::ActionOutcome::refusal;")
     );
-    let processor = include_str!("../../juce_shell/src/PluginProcessorLiveCompare.cpp");
+    let processor = source_fixture!(include_str!(
+        "../../juce_shell/src/PluginProcessorLiveCompare.cpp"
+    ));
     let apply_plan = function_body(processor, "KirinHyphaProcessorBase::applyLiveCompareMatch");
     assert!(
         apply_plan
@@ -199,7 +234,9 @@ fn live_action_boundary_separates_old_history_from_new_success_faults() {
             .count()
             >= 2
     );
-    let product = include_str!("../../juce_shell/tests/LiveCompareNoticeProductChecks.h");
+    let product = source_fixture!(include_str!(
+        "../../juce_shell/tests/LiveCompareNoticeProductChecks.h"
+    ));
     for required in [
         "Stop AUTO remains effective after the menu generation changes",
         "MATCH again requests a fresh measurement",
@@ -211,29 +248,37 @@ fn live_action_boundary_separates_old_history_from_new_success_faults() {
             "menu regression lost {required}"
         );
     }
-    let aax = include_str!("../../juce_shell/tests/live_compare_aax_group_product_test.cpp");
+    let aax = source_fixture!(include_str!(
+        "../../juce_shell/tests/live_compare_aax_group_product_test.cpp"
+    ));
     assert!(aax.contains("direct refusal survives repeated editor/message/audio refresh ticks"));
     assert!(aax.contains("refusedAt < std::chrono::milliseconds (250)"));
-    let catalog = include_str!("../../juce_shell/src/HyphaJapaneseNotices.cpp");
+    let catalog = source_fixture!(include_str!(
+        "../../juce_shell/src/HyphaJapaneseNotices.cpp"
+    ));
     for notice in [
-        "AUTO not started: MATCH pending",
-        "AUTO not started: PRE timing pending",
+        "MATCH pending. Retry AUTO after MATCH",
+        "PRE timing pending. Retry AUTO shortly",
     ] {
         assert!(action.contains(notice) && catalog.contains(notice));
     }
-    let screen = include_str!("../../juce_shell/tests/LiveCompareActionNoticeContractTest.h");
+    let screen = source_fixture!(include_str!(
+        "../../juce_shell/tests/LiveCompareActionNoticeContractTest.h"
+    ));
     assert!(screen.contains("Language::japanese") && screen.contains("observatory::sizePresets"));
-    let footer = include_str!("../../juce_shell/tests/FooterNoticeContractChecks.h");
+    let footer = source_fixture!(include_str!(
+        "../../juce_shell/tests/FooterNoticeContractChecks.h"
+    ));
     assert!(
         screen.contains("footer_notice::retainedInFooter")
             && footer.contains("getStringWidthFloat")
             && footer.contains("statusStripBounds")
             && footer.contains("createComponentSnapshot")
     );
-    assert!(
-        include_str!("../../juce_shell/tests/LiveCompareFooterContractTest.cpp")
-            .contains("verifyLiveCompareActionNotices()")
-    );
+    assert!(source_fixture!(include_str!(
+        "../../juce_shell/tests/LiveCompareFooterContractTest.cpp"
+    ))
+    .contains("verifyLiveCompareActionNotices()"));
 }
 
 #[test]
@@ -270,7 +315,9 @@ fn live_reentry_keeps_authority_separate_from_transient_approval_readiness() {
     }
     assert!(REENTRY.contains("renewing && approvalReady"));
     assert!(REENTRY.contains("if (approvalReady) renewing = false"));
-    let causes = include_str!("../../juce_shell/src/live_compare/LiveCompareLoop.h");
+    let causes = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/LiveCompareLoop.h"
+    ));
     let permit = function_body(causes, "inline bool namedTransportRestart");
     assert!(
         permit.contains("stopped")
@@ -359,7 +406,9 @@ fn approved_gain_has_one_bounded_writer_and_one_current_audio_receipt() {
 
 #[test]
 fn unity_idle_reads_only_a_coherent_post_subset_after_clock_and_match_invalidation() {
-    let idle = include_str!("../../juce_shell/src/live_compare/LiveCompareIdle.h");
+    let idle = source_fixture!(include_str!(
+        "../../juce_shell/src/live_compare/LiveCompareIdle.h"
+    ));
     let subset = function_body(idle, "bool coherentUnityPostTarget");
     let revision = subset.find("state.gainRevision.load").unwrap();
     let target = subset.find("state.postTarget.load").unwrap();
@@ -405,8 +454,9 @@ fn unity_idle_reads_only_a_coherent_post_subset_after_clock_and_match_invalidati
     ] {
         assert!(!without_line_comments(early_body).contains(forbidden));
     }
-    let fixture =
-        include_str!("../../juce_shell/tests/live_compare/live_compare_gain_snapshot_test.cpp");
+    let fixture = source_fixture!(include_str!(
+        "../../juce_shell/tests/live_compare/live_compare_gain_snapshot_test.cpp"
+    ));
     for proof in [
         "idle load mask excludes",
         "short-circuits every gain load",
@@ -424,75 +474,5 @@ fn unity_idle_reads_only_a_coherent_post_subset_after_clock_and_match_invalidati
         );
     }
 }
-
-#[test]
-fn reentry_product_audio_oracle_reads_only_atomic_fixture_observations() {
-    let fixture = include_str!("../../juce_shell/tests/live_compare_reentry_product_test.cpp");
-    let audio = function_body(fixture, "void processAudio()");
-    assert!(!audio.contains("liveCompareStatus"));
-    assert_eq!(
-        audio.matches("LiveTimingFixtureAccess::audioView").count(),
-        2
-    );
-    let view = function_body(
-        include_str!("../../juce_shell/tests/LiveTimingFixtureAccess.h"),
-        "static AudioView audioView",
-    );
-    for forbidden in [
-        "blindStage",
-        "blindPreparationReason",
-        "String",
-        "renderer.",
-    ] {
-        assert!(!without_line_comments(view).contains(forbidden));
-    }
-    let pair = include_str!("../../juce_shell/src/PluginProcessorPairing.cpp");
-    let candidates = include_str!("../../juce_shell/src/PluginProcessorCandidates.cpp");
-    assert!(
-        function_body(pair, "bool KirinHyphaProcessorBase::setPairCandidate")
-            .contains("applyPairCandidate (instanceId, name)")
-    );
-    for (source, method) in [
-        (pair, "bool KirinHyphaProcessorBase::applyPairCandidate"),
-        (
-            candidates,
-            "void KirinHyphaProcessorBase::clearPairCandidate",
-        ),
-    ] {
-        let body = function_body(source, method);
-        assert!(
-            body.find("invalidateLiveComparePair()").unwrap() < body.find("handleLock").unwrap()
-        );
-    }
-    let blind = function_body(BLIND, "StartResult KirinHyphaProcessorBase::beginLiveBlind");
-    assert!(
-        blind.contains("blindTiming.begin (requiredAdmission)")
-            && blind.contains("blindTimingAuthority")
-            && blind.contains("blindTimingRequest")
-    );
-    assert!(!blind.contains("historyView().kValid"));
-    let opening = blind.find("blindTiming.begin (requiredAdmission)").unwrap();
-    let publication = blind.find("blindTimingRequest.fetch_add").unwrap();
-    assert!(blind.find("matched.store (false").unwrap() < opening);
-    assert!(blind.find("sessionGeneration.fetch_add").unwrap() < opening);
-    assert!(opening < publication);
-    let preparation = include_str!("../../juce_shell/src/live_compare/LiveBlindPreparation.h");
-    assert!(preparation.contains("command.requiredAdmission != admissionReceipt"));
-    let rt = function_body(
-        PROCESSOR_CPP,
-        "void KirinHyphaProcessorBase::processLiveCompare",
-    );
-    assert_eq!(rt.matches("blindTiming.command()").count(), 1);
-    assert!(rt.contains("! liveCompare.blindTiming.failedAndOpen()"));
-    for method in [
-        "void KirinHyphaProcessorBase::finishLiveCompare",
-        "void KirinHyphaProcessorBase::stopLiveCompare (",
-    ] {
-        let source = if method.contains("finish") {
-            BLIND
-        } else {
-            PROCESSOR_CPP
-        };
-        assert!(function_body(source, method).contains("cancelTimingAdmission()"));
-    }
-}
+#[path = "rt_safety_live_compare_reentry_oracle_tests.rs"]
+mod oracle_tests;

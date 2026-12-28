@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <atomic>
 
 namespace hypha::live_compare
 {
@@ -20,10 +21,12 @@ public:
 
     void assign (std::uint64_t group, bool known);
     // The host named the group and no other live instance of this binary shares it.
-    bool alone() const noexcept;
+    enum class Status { unknown, single, multiple };
+    Status status() const noexcept;
+    bool alone() const noexcept { return status() == Status::single; }
 
 private:
     std::uint64_t id = 0;
-    bool isKnown = false;
+    std::atomic<bool> isKnown { false };
 };
 }

@@ -3,7 +3,7 @@
 //! Kirin OS publishes mutable transport files and one generation manifest. Hypha snapshots the
 //! complete producer roster and every exact Drop artifact once, under the generation lifecycle
 //! lock. Member callbacks subsequently read only this immutable acceptance, so a retry, restart,
-//! or replacement of the transport files cannot split one Keep generation across WAVs.
+//! or replacement of the transport files cannot split one Record generation across WAVs.
 
 use super::{
     drop_commit_path, drop_generation_acceptance_path, drop_generation_transaction_path,

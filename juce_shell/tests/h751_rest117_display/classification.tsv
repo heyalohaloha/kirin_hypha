@@ -1,0 +1,178 @@
+arity	file	current_line	previous_line	expression	precision	disposition	reason	before
+2	juce_shell/src/HyphaAttackLanePainter.cpp	375	375	seconds	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (seconds, 1)
+2	juce_shell/src/HyphaAttackV2EvidencePainter.cpp	98	98	lane.ageSeconds	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (lane.ageSeconds, 2)
+2	juce_shell/src/HyphaAttackV2Painter.cpp	131	131	static_cast<double> (first) / rate	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (static_cast<double> (first) / rate, 2)
+2	juce_shell/src/HyphaAttackV2Painter.cpp	132	132	static_cast<double> (end) / rate	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (static_cast<double> (end) / rate, 2)
+2	juce_shell/src/HyphaAttackV2Painter.cpp	154	154	static_cast<double> (event->event_sample) / event->source.sample_rate	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (static_cast<double> (event->event_sample) / event->source.sample_rate, 2)
+2	juce_shell/src/HyphaAttackV2Painter.cpp	164	164	span	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (span, 1)
+2	juce_shell/src/HyphaAttackV2Painter.cpp	209	209	"static_cast<double> (state.selection.selected->event_sample)
+             / state.selection.selected->source.sample_rate"	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	"juce::String (static_cast<double> (state.selection.selected->event_sample)
+             / state.selection.selected->source.sample_rate, 2)"
+2	juce_shell/src/HyphaAttackV2Painter.cpp	261	261	scale.minimum	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (scale.minimum, 0)
+2	juce_shell/src/HyphaAttackV2Painter.cpp	263	263	scale.maximum	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (scale.maximum, 0)
+2	juce_shell/src/HyphaBlindPreferenceText.h	22	22	std::abs(rounded)	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String(std::abs(rounded),1)
+2	juce_shell/src/HyphaBlindResultImage.h	253	253	facts.loweredDb	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (facts.loweredDb, 1)
+2	juce_shell/src/HyphaBlindResultSharedCapture.h	39	39	facts.loweredDb	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (facts.loweredDb, 1)
+2	juce_shell/src/HyphaCaptureHistoryPainter.cpp	89	89	seconds	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (seconds, 1)
+2	juce_shell/src/HyphaCaptureHistoryPainter.cpp	97	97	shown == 0.0 ? 0.0 : shown	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (shown == 0.0 ? 0.0 : shown, 1)
+2	juce_shell/src/HyphaCaptureHistoryPainter.cpp	431	431	tick	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (tick, 0)
+2	juce_shell/src/HyphaCaptureHistoryTruePeak.cpp	105	105	tick	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (tick, 0)
+2	juce_shell/src/HyphaCaptureHistoryTruePeak.cpp	105	105	tick	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (tick, 0)
+2	juce_shell/src/HyphaChainSummaryText.h	22	22	display_decimal::rounded (point.relation, 1) + 0.0	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (display_decimal::rounded (point.relation, 1) + 0.0, 1)
+2	juce_shell/src/HyphaGuideInformationFacts.h	13	13	fact.lowHz	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (fact.lowHz, 0)
+2	juce_shell/src/HyphaGuideInformationFacts.h	13	13	fact.highHz	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (fact.highHz, 0)
+2	juce_shell/src/HyphaHybridVuPainter.cpp	311	311	value	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (value, 1)
+2	juce_shell/src/HyphaLuFacePainter.cpp	178	178	view.facts.zeroLufs	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (view.facts.zeroLufs, 1)
+2	juce_shell/src/HyphaLuFacePainter.cpp	182	182	view.facts.playedOffsetLu	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (view.facts.playedOffsetLu, 1)
+2	juce_shell/src/HyphaLuFacePainter.cpp	289	289	view.facts.zeroLufs	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (view.facts.zeroLufs, 1)
+2	juce_shell/src/HyphaLuFacePainter.cpp	306	306	view.facts.playedOffsetLu	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (view.facts.playedOffsetLu, 1)
+2	juce_shell/src/HyphaLuNeedle.h	187	187	std::abs (rounded)	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (std::abs (rounded), 1)
+2	juce_shell/src/HyphaMeasurePainter.cpp	70	70	series.dbc[index]	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (series.dbc[index], 1)
+2	juce_shell/src/HyphaMeasurePainter.cpp	202	202	db	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (db, 0)
+2	juce_shell/src/HyphaMeasureSoundPainter.h	98	98	loudnessLow	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (loudnessLow, 0)
+2	juce_shell/src/HyphaMeasureSoundPainter.h	98	98	loudnessHigh	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (loudnessHigh, 0)
+2	juce_shell/src/HyphaMeasureSoundPainter.h	102	102	deltaLimit	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (deltaLimit, 0)
+2	juce_shell/src/HyphaMetricFacePainter.cpp	60	60	shown == 0.0 ? 0.0 : shown	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (shown == 0.0 ? 0.0 : shown, 2)
+2	juce_shell/src/HyphaMetricFacePainter.cpp	175	175	frame.median	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (frame.median, 2)
+2	juce_shell/src/HyphaMetricInstrumentCandidate.h	253	253	n	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (n, 2)
+2	juce_shell/src/HyphaMetricInstrumentCandidate.h	315	315	frame.median	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (frame.median, 2)
+2	juce_shell/src/HyphaMetricInstrumentCandidate.h	338	338	frame.median	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (frame.median, 2)
+2	juce_shell/src/HyphaMetricInstrumentText.h	31	31	shown == 0.0 ? 0.0 : shown	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (shown == 0.0 ? 0.0 : shown, 2)
+2	juce_shell/src/HyphaMetricInstrumentText.h	123	123	frame.median	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (frame.median, 2)
+2	juce_shell/src/HyphaObservatoryLevelHistoryImpl.h	20	20	observatoryFrame.meter.max_lufs_m	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (observatoryFrame.meter.max_lufs_m, 1)
+2	juce_shell/src/HyphaObservatoryLevelStrips.cpp	69	69	numeric.channel_true_peak_dbtp[channel]	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (numeric.channel_true_peak_dbtp[channel], 1)
+2	juce_shell/src/HyphaObservatoryLevelStrips.cpp	254	254	numeric.channel_true_peak_dbtp[channel]	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (numeric.channel_true_peak_dbtp[channel], 1)
+2	juce_shell/src/HyphaObservatoryMetrics.cpp	439	439	summaryMeter.song_psr	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (summaryMeter.song_psr, 1)
+2	juce_shell/src/HyphaObservatoryViewFooter.cpp	280	280	seconds	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (seconds, 1)
+2	juce_shell/src/HyphaPerceptualPainter.cpp	130	130	state.snapshot.pre_sharpness	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (state.snapshot.pre_sharpness, 2)
+2	juce_shell/src/HyphaPerceptualPainter.cpp	131	131	state.snapshot.post_sharpness	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (state.snapshot.post_sharpness, 2)
+2	juce_shell/src/HyphaPsbPainter.cpp	36	36	shown == 0.0 ? 0.0 : shown	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (shown == 0.0 ? 0.0 : shown, 1)
+2	juce_shell/src/HyphaPsbPainter.cpp	151	151	(band - 0.5) * 1.2	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String ((band - 0.5) * 1.2, 1)
+2	juce_shell/src/HyphaPsbPainter.cpp	158	158	state.hoverBand * 1.2	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (state.hoverBand * 1.2, 1)
+2	juce_shell/src/HyphaPsbPainter.cpp	159	159	(state.hoverBand + 1) * 1.2	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String ((state.hoverBand + 1) * 1.2, 1)
+2	juce_shell/src/HyphaReferenceComponent.cpp	272	272	-current.action.offer.db	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (-current.action.offer.db, 1)
+2	juce_shell/src/HyphaReferenceRuntimeStatus.cpp	23	23	runtime.blindRequiredAAttenuationDb	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (runtime.blindRequiredAAttenuationDb, 1)
+2	juce_shell/src/HyphaReferenceRuntimeStatus.cpp	44	44	runtime.blindRequiredAAttenuationDb	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (runtime.blindRequiredAAttenuationDb, 1)
+2	juce_shell/src/HyphaReferenceRuntimeStatus.cpp	241	241	state.blindRequiredAAttenuationDb	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (state.blindRequiredAAttenuationDb, 1)
+2	juce_shell/src/HyphaReferenceSongList.cpp	19	19	value	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (value, 1)
+2	juce_shell/src/HyphaReferenceVersionPage.cpp	304	304	difference	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (difference, 1)
+2	juce_shell/src/HyphaSessionCoverage.cpp	133	133	lower	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (lower, 1)
+2	juce_shell/src/HyphaSpacePainter.cpp	129	129	shown == 0.0 ? 0.0 : shown	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (shown == 0.0 ? 0.0 : shown, 1)
+2	juce_shell/src/HyphaSpacePainter.cpp	259	259	meter.correlation	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (meter.correlation, 2)
+2	juce_shell/src/HyphaSpacePainter.cpp	361	361	meter.correlation	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (meter.correlation, 2)
+2	juce_shell/src/HyphaTheme.h	115	115	v	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (v, 1)
+2	juce_shell/src/HyphaTheme.h	123	123	shown == 0.0 ? 0.0 : shown	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (shown == 0.0 ? 0.0 : shown, 1)
+2	juce_shell/src/HyphaTimeHistoryLayout.cpp	15	15	peak	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (peak, 1)
+2	juce_shell/src/HyphaTimeHistoryLayout.cpp	15	15	shortTerm	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (shortTerm, 1)
+2	juce_shell/src/HyphaTimeHistoryPainter.cpp	103	103	shown == 0.0 ? 0.0 : shown	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (shown == 0.0 ? 0.0 : shown, 0)
+2	juce_shell/src/HyphaTimeHistoryPainter.cpp	129	129	sessionPlr	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (sessionPlr, 1)
+2	juce_shell/src/HyphaTimeHistoryPainter.cpp	279	279	level == 0.0 ? 0.0 : level	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (level == 0.0 ? 0.0 : level, 0)
+2	juce_shell/src/HyphaTimeHistoryPainter.cpp	297	297	value	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (value, 0)
+2	juce_shell/src/HyphaTimeSnapshotPainter.cpp	142	142	static_cast<double> (frames) / rate	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (static_cast<double> (frames) / rate, 1)
+2	juce_shell/src/HyphaTimeSnapshotPainter.cpp	318	318	"static_cast<double> (psr.facts.current.cutoff)
+                    / presentation.packet().post_span.sample_rate"	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	"juce::String (static_cast<double> (psr.facts.current.cutoff)
+                    / presentation.packet().post_span.sample_rate, 1)"
+2	juce_shell/src/measure/AutoComparisonEditor.h	84	84	r.key.hz	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (r.key.hz, 2)
+2	juce_shell/src/measure/AutoComparisonEditor.h	84	84	r.key.measuredPreDbfs.value_or (r.key.level)	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (r.key.measuredPreDbfs.value_or (r.key.level), 2)
+2	juce_shell/src/measure/AutoComparisonEditor.h	87	87	hypha::display_decimal::rounded (r.delta, 2) + 0.0	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (hypha::display_decimal::rounded (r.delta, 2) + 0.0, 2)
+2	juce_shell/src/measure/AutoDeltaComparisonCallout.h	35	35	x.inputDbfs	4	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (x.inputDbfs, 4)
+2	juce_shell/src/measure/AutoDeltaComparisonCallout.h	82	82	plot.topDeltaDb	2	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (plot.topDeltaDb, 2)
+2	juce_shell/src/measure/AutoDeltaComparisonCallout.h	123	123	plot.lowHz	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (plot.lowHz, 1)
+2	juce_shell/src/measure/AutoDeltaComparisonCallout.h	124	124	plot.highHz	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (plot.highHz, 1)
+2	juce_shell/src/measure/AutoInventoryPainter.cpp	447	447	(*a.compressorEstimate)[0]	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String ((*a.compressorEstimate)[0], 1)
+2	juce_shell/src/measure/AutoInventoryPainter.cpp	448	448	(*a.compressorEstimate)[1]	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String ((*a.compressorEstimate)[1], 1)
+2	juce_shell/src/measure/AutoInventoryPainter.cpp	479	479	*hz / 1000.	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (*hz / 1000., 2)
+2	juce_shell/src/measure/MeasureActions.h	411	411	n	0	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (n, 0)
+2	juce_shell/src/measure/MeasurePlanControlsLayout.h	433	433	step.hz	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (step.hz, 1)
+2	juce_shell/src/measure/MeasurePlanControlsLayout.h	434	434	step.peakDbfs	1	直す・親補助	表示専用値。精度・符号・測定値は元式、classic固定。	juce::String (step.peakDbfs, 1)
+2	juce_shell/src/signal/ProductController.cpp	287	287	std::abs (point.value) < 0.005 ? 0.0 : point.value	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (std::abs (point.value) < 0.005 ? 0.0 : point.value, 2)
+2	juce_shell/src/signal/ProductController.cpp	300	300	point.value	3	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (point.value, 3)
+2	juce_shell/src/signal/ProductController.cpp	301	301	point.levels[0][1]	3	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (point.levels[0][1], 3)
+2	juce_shell/src/signal/ProductController.cpp	315	315	point.low	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (point.low, 2)
+2	juce_shell/src/signal/ProductController.cpp	315	315	point.high	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (point.high, 2)
+2	juce_shell/src/signal/ProductController.cpp	337	337	point.low	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (point.low, 2)
+2	juce_shell/src/signal/ProductController.cpp	337	337	point.high	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (point.high, 2)
+2	juce_shell/src/signal/ProductController.cpp	339	339	point.value	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (point.value, 2)
+2	juce_shell/src/signal/ProductController.cpp	347	347	point.value	4	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (point.value, 4)
+2	juce_shell/src/signal/ProductController.cpp	368	368	old->delta	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (old->delta, 2)
+2	juce_shell/src/signal/ProductMeasurementSeries.h	59	59	med[i]	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (med[i], 1)
+2	juce_shell/src/signal/ProductMeasurementSeries.h	142	142	v	3	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (v, 3)
+2	juce_shell/src/signal/ProductMeasurementSeries.h	299	299	*knee	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (*knee,2)
+2	juce_shell/src/signal/ProductMeasurementSeries.h	299	299	*ratio	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (*ratio,2)
+2	juce_shell/src/signal/ProductResidualSeries.h	91	91	p.low	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (p.low, 2)
+2	juce_shell/src/signal/ProductResidualSeries.h	91	91	p.high	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (p.high, 2)
+2	juce_shell/src/signal/ProductResidualSeries.h	92	92	p.value	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (p.value, 2)
+2	juce_shell/src/signal/ProductSpectralSeries.h	163	163	z[2]	3	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (z[2], 3)
+2	juce_shell/src/signal/ProductSpectralSeries.h	177	177	100. * last[1]	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (100. * last[1], 2)
+2	juce_shell/src/signal/ProductSpectralSeries.h	182	182	last[4]	3	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (last[4], 3)
+2	juce_shell/src/signal/ProductSpectralSeries.h	239	239	z[2]	3	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (z[2], 3)
+2	juce_shell/src/signal/ProductSpectralSeries.h	315	315	p.value	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (p.value, 2)
+2	juce_shell/src/signal/ProductSpectralSeries.h	316	316	p.measuredInput	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (p.measuredInput, 1)
+2	juce_shell/src/signal/ProductStaticSeries.h	42	42	hz	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (hz, 1)
+2	juce_shell/src/signal/ProductStereoSeries.h	56	56	*leakage	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (*leakage, 2)
+2	juce_shell/src/signal/ProductToneGroup.h	12	12	v.value	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (v.value, 2)
+2	juce_shell/src/signal/ProductToneGroup.h	16	16	v.value	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (v.value, 2)
+2	juce_shell/src/signal/ProductToneGroup.h	17	17	v.low	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (v.low, 2)
+2	juce_shell/src/signal/ProductToneGroup.h	17	17	v.high	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (v.high, 2)
+2	juce_shell/src/signal/ProductToneGroup.h	23	23	top / 1000.	1	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (top / 1000., 1)
+2	juce_shell/src/signal/ProductToneGroup.h	25	25	v.measuredInput	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (v.measuredInput, 2)
+2	juce_shell/src/signal/ProductToneGroup.h	56	56	best->low	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (best->low, 2)
+2	juce_shell/src/signal/ProductToneGroup.h	56	56	best->high	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (best->high, 2)
+2	juce_shell/src/signal/ProductToneGroup.h	57	57	best->delta	2	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (best->delta, 2)
+2	juce_shell/src/signal/ProductToneGroup.h	59	59	best->selection.segments[best->selection.focus].peakDbfs	0	直す・HN担当	N1818 R4 product.patch対象；親の差分へ一切入れない（個別採用・実機未確認）	juce::String (best->selection.segments[best->selection.focus].peakDbfs, 0)
+1	juce_shell/src/HostExecutableIdentity.cpp	115	115	static_cast<int> (version.dwMajorVersion)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/HostExecutableIdentity.cpp	116	116	static_cast<int> (version.dwMinorVersion)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/HostExecutableIdentity.cpp	117	117	static_cast<int> (version.dwBuildNumber)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/HostExecutableIdentity.cpp	118	118	static_cast<int> (update)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/HyphaAttackBandSummary.h	157	157	static_cast<int> (entry.agree)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。 HNファイルを変更しない。	
+1	juce_shell/src/HyphaAttackBandSummary.h	157	157	static_cast<int> (entry.count)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。 HNファイルを変更しない。	
+1	juce_shell/src/HyphaAttackBandSummary.h	163	163	static_cast<int> (count)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。 HNファイルを変更しない。	
+1	juce_shell/src/HyphaAttackBandSummary.h	175	175	static_cast<int> (leftOut)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。 HNファイルを変更しない。	
+1	juce_shell/src/HyphaAttackLoupePainter.cpp	186	186	static_cast<int> (ms)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaLuSharedZero.h	72	72	static_cast<int> (facts.zero)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaMetricInstrumentCandidate.h	253	253	static_cast<int> (n)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaMetricSharedZero.h	205	205	static_cast<int> (face)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaReferenceBalance.cpp	174	174	static_cast<int> (entries.size() - index)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaReferenceBalanceDisplay.inc	184	184	static_cast<int> (remain)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaReferenceComponent.cpp	127	127	static_cast<int> (i)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaReferenceLayout.cpp	358	358	static_cast<int> (index)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaReferenceRuntimeView.h	260	260	static_cast<int> (ranks.size())		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaReferenceSongList.cpp	202	202	static_cast<int> (index) + 1		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaReferenceTargetBar.h	44	63	static_cast<int> (state.collection.items.size())		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaReferenceTargetBar.h	44	135	static_cast<int> (state.collection.items.size())		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/HyphaVuCalibrationPreference.h	17	17	static_cast<juce::int64> (project.getNumBytesAsUTF8())		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/HyphaVuCalibrationPreference.h	18	18	static_cast<juce::int64> (instance.getNumBytesAsUTF8())		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/PluginEditorOperations.cpp	329	329	static_cast<int> (kirin_hypha_auto_plan_minutes (plan))		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/PluginEditorReferenceRoles.cpp	223	223	static_cast<int> (runtime.songSets.size())		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/PluginProcessorDisplayState.cpp	226	226	static_cast<juce::uint64> (snapshot.referenceRestoreEpoch)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/PluginProcessorDisplayState.cpp	227	227	static_cast<juce::uint64> (c.selectionGeneration)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/PluginProcessorDisplayState.cpp	228	228	static_cast<juce::int64> (c.manifestRevision)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/PluginProcessorDisplayState.cpp	229	229	static_cast<juce::uint64> (pass)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/PluginProcessorDisplayState.cpp	230	230	static_cast<int> (windows.of (2))		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/PluginProcessorDisplayState.cpp	430	430	static_cast<juce::uint64> (selected->selectionGeneration)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/PluginProcessorDisplayState.cpp	433	433	static_cast<int> (facts->zero)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/PluginProcessorReferenceWatch.cpp	90	90	static_cast<juce::uint64> (n)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/PluginProcessorReferenceWatch.cpp	108	108	static_cast<int> (overlay.drawing)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/PluginProcessorValidation.cpp	54	54	static_cast<juce::int64> (value)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/app_compare/PostAppWinDirectJournal.cpp.inc	19	19	static_cast<juce::int64> (row.root.birth)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/app_compare/PostAppWinDirectJournal.cpp.inc	21	21	static_cast<juce::int64> (row.leaf.birth)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/appearance/AppearanceStorage.cpp	41	41	static_cast<int> (state)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/measure/AutoDeltaComparisonCallout.h	35	35	static_cast<juce::int64> (x.frames)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/measure/AutoDeltaComparisonCallout.h	36	36	static_cast<int> (x.repeats)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/measure/AutoDeltaComparisonCallout.h	37	37	static_cast<int> (x.waveform)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/reference_audition/ReferenceRuntimeEventTransport.cpp	128	128	static_cast<int> (value)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/reference_audition/ReferenceRuntimeEventTransport.cpp	141	141	static_cast<juce::int64> (number)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/reference_audition/ReferenceTargetService.h	14	14	static_cast<int> (TargetCollection::capacity)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/signal/ProductAdmissionDiag.cpp	68	67	static_cast<juce::int64> (id->host.rate)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/signal/ProductAdmissionDiag.cpp	68	67	static_cast<juce::int64> (id->host.buffer)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/signal/ProductAdmissionDiag.cpp	69	68	static_cast<juce::int64> (id->host.frames)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/signal/ProductAdmissionDiag.cpp	70	69	static_cast<juce::int64> (id->topology)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/signal/ProductAdmissionDiag.cpp	78	77	static_cast<juce::int64> (request.pair)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/signal/ProductAdmissionDiag.cpp	79	78	static_cast<juce::int64> (request.plan)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/signal/ProductAdmissionDiag.cpp	81	80	static_cast<juce::int64> (state.generation)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/signal/ProductAdmissionDiag.cpp	111	110	static_cast<juce::uint64> (generation)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/signal/ProductAdmissionDiag.cpp	112	111	static_cast<juce::uint64> (++recorded)		表示でない	整数専用の文字列化（ASCII）。識別/状態/診断/記録の既存用途、数値表示変更不要。	
+1	juce_shell/src/signal/ProductAutoRows.h	269	268	static_cast<int> (p.value)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/signal/ProductAutoRows.h	269	268	static_cast<int> (p.high)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。	
+1	juce_shell/src/signal/ProductSpectralSeries.h	315	315	static_cast<int> (p.qualifier)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。 HNファイルを変更しない。	
+1	juce_shell/src/signal/ProductStereoSeries.h	55	55	static_cast<int> (valid)		今のままで正しい	明示int又はint64。整数オーバーロードが直接ASCII化。小数点なし、書換不要。 HNファイルを変更しない。	
