@@ -4,6 +4,7 @@
 #include "ReferenceStorageFallbackTest.h"
 #include "ReferenceRetryControllerTest.h"
 #include "ReferenceRefusedPressTest.h"
+#include "ReferencePressOverRecheckTest.h"
 #include "ReferenceSourceAuthorityTest.h"
 #include "ReferenceVersionSwitchTest.h"
 #include "ReferenceVersionPositionTest.h"
@@ -26,7 +27,7 @@ inline bool runReferenceRepairTests (int argc, char** argv, const juce::File& sa
     else if (mode == "--storage-fallback-only") testReferenceStorageFallback (sandbox);
     else if (mode == "--source-cache-recovery-only") testReferenceCachedSnapshotRecovery (sandbox);
     else if (mode == "--initial-copy-audition-only") testReferenceInitialCopyAudition (sandbox);
-    else if (mode == "--read-blocked-only") { testReferenceReadBlocked (sandbox); testReferenceReadBlockedAnswerEnds (sandbox); testReferenceReadBlockedWhileSwitching (sandbox); testReferenceReadBlockedWhileSwitching (sandbox, true); testReferenceRefusedPress (sandbox); }
+    else if (mode == "--read-blocked-only") { testReferencePressOverRecheck (sandbox); testReferenceReadBlocked (sandbox); testReferenceReadBlockedAnswerEnds (sandbox); testReferenceReadBlockedWhileSwitching (sandbox); testReferenceReadBlockedWhileSwitching (sandbox, true); testReferenceRefusedPress (sandbox); }
     else if (mode == "--pending-audition-only") testReferencePendingAudition (sandbox);
    #if JUCE_MAC
     else if (mode.startsWith ("--v-direct-")) runVReaderSwapTest (sandbox, mode);

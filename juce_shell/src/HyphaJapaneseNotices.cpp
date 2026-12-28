@@ -10,6 +10,7 @@ namespace
 const Entry entries[] = {
 #include "HyphaJapaneseFaultEntries.h"
     { "Try 48 kHz", u8"48 kHzへ" },
+    { "Try", u8"推奨" }, // 狭い欄の 2 行：下の行は「48 kHz」
     { "Rate unsupported. Try a 48 kHz project", u8"レート未対応。48 kHzのプロジェクトで再試行" },
     { "Stop recording to set up SIGNAL", u8"録音を停止してからSIGNALを設定" },
     { "AUTO results", u8"AUTOの測定結果" },

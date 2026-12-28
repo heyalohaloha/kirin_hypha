@@ -1,5 +1,6 @@
 #pragma once
 #include "HyphaReferenceStallNotice.h"
+#include "HyphaReferenceStatusModel.h"
 #include "HyphaReferenceRuntimeView.h"
 #include "HyphaFaultTriggers.h"
 
@@ -8,7 +9,13 @@ namespace hypha::fault
 inline Id referenceFailure (const reference_ui::State& view)
 {
     using namespace reference_ui;
-    if (const auto id = fromNotice (view.status); id != Id::none) return id;
+    // The page of A says nothing about a C nobody asked for, so no code may stand alone under it.
+    if (view.separateComparisons && view.comparisonSlot == 2 && ! view.checkGuideRequested && ! view.bSelected
+        && view.audibleComparisonSlot == 0 && (view.pendingAudition.slot == 2
+            || view.pendingAudition.stage == reference_audition::PendingAuditionView::Stage::none)) return Id::none;
+    // The runtime's own line counts only while the page shows it: a page that says "preparing" has no failure yet.
+    if (view.status.isNotEmpty() && referenceStatusLine (view).text.contains (view.status))
+        if (const auto id = fromNotice (view.status); id != Id::none) return id;
     const auto slot = view.pendingAudition.waiting() ? view.pendingAudition.slot : view.comparisonSlot;
     if (slot < 1 || slot > 3) return Id::none;
     if (slot == 3)

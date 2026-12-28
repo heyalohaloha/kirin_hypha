@@ -146,10 +146,19 @@ inline void verifyInitialSourceRecoveryFromEditor (const juce::File& sandbox)
         feed();
         const auto queued = r.post->referenceAuditionSnapshot();
         if (queued.switchingSlot != 2 && !queued.pendingAudition.waiting() && !queued.bSelected)
+        {
+            for (const auto* look : { &pressed, &queued })
+                std::cerr << (look == &pressed ? "at the press:" : "after it:") << " ready=" << look->checkReady << " armable=" << look->checkArmable
+                          << " state=" << (look->checkSelection ? int (look->checkSelection->state) : -1)
+                          << " code=" << (look->checkSelection ? look->checkSelection->rejectionCode : juce::String ("-"))
+                          << " identity=" << (look->checkSelection ? look->checkSelection->playbackIdentity : juce::String ("-"))
+                          << " generation=" << (look->checkSelection ? juce::String (look->checkSelection->selectionGeneration) : "-")
+                          << " playing=" << look->transportPlaying << std::endl;
             std::cerr << "C press lost: visible=" << button->isVisible() << " enabled=" << button->isEnabled()
                       << " library=" << panel->state().libraryReceived << " step=" << int (panel->state().checkStep)
                       << " generation=" << (pressed.checkSelection ? juce::String (pressed.checkSelection->selectionGeneration) : "-")
                       << " pending=" << int (queued.pendingAudition.stage) << " reason=" << queued.pendingAudition.reasonCode << std::endl;
+        }
         require ((failure == 1 && !stopped && queued.bSelected)
                      || queued.switchingSlot == 2 || (queued.pendingAudition.waiting() && queued.pendingAudition.slot == 2),
                  "the stopped source button reaches the controller and retains its press during the read failure");

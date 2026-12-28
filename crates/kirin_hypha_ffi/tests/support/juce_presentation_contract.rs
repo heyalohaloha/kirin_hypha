@@ -60,7 +60,7 @@ fn shipped_au_and_vst3_compile_the_same_editor_processor_and_control_contract() 
     assert!(juce_editor.contains("withMinimumWidth (ui::pairMenuMinimumWidth)"));
     assert!(juce_editor.contains("withMaximumNumColumns (ui::pairMenuMaximumColumns)"));
     assert!(juce_editor.contains("withStandardItemHeight (ui::pairMenuItemHeight)"));
-    assert!(juce_editor.contains("updateFeedback (now, now < bannerUntil, status)"));
+    assert!(juce_editor.contains("&& now < bannerUntil, status)"));
     assert!(!juce_editor.contains("bannerLabel"));
     assert!(!juce_editor.contains("toastLabel"));
     assert!(!juce_editor.contains("recordErrorLabel"));

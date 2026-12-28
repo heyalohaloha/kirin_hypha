@@ -35,7 +35,7 @@ int main (int argc, char** argv)
     }
     testReferenceStorageFallback (sandbox);
     testReferenceCachedSnapshotRecovery (sandbox);
-    testReferenceInitialCopyAudition (sandbox); testReferenceReadBlocked (sandbox); testReferenceReadBlockedAnswerEnds (sandbox); testReferenceReadBlockedWhileSwitching (sandbox); testReferenceReadBlockedWhileSwitching (sandbox, true); testReferenceRefusedPress (sandbox);
+    testReferenceInitialCopyAudition (sandbox); testReferencePressOverRecheck (sandbox); testReferenceReadBlocked (sandbox); testReferenceReadBlockedAnswerEnds (sandbox); testReferenceReadBlockedWhileSwitching (sandbox); testReferenceReadBlockedWhileSwitching (sandbox, true); testReferenceRefusedPress (sandbox);
     testReferenceSourceRecovery (sandbox);
     testReferenceAInput();
     testReferenceVisual (sandbox); if (argc == 2 && juce::String (argv[1]) == "--visual-only") { require (hypha::tests::removeFixtureDirectory (sandbox), "visual fixture cleanup"); return 0; }

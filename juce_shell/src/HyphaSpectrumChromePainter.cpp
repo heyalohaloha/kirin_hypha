@@ -206,7 +206,7 @@ namespace
             const auto legendLeft = outerPlot.getX() + 7.0f;
             for (const auto offset : { 0.0f, 42.0f })
                 spectrum_corner_key::backing (g, { legendLeft + scaled (offset) - 3.0f, legendTop,
-                            scaled (offset > 0.0f ? 36.0f : 30.0f), scaled ((float) ui_contract::spectrumLegendHeight) });
+                            scaled (offset > 0.0f ? 36.0f : 30.0f), scaled ((float) ui_contract::spectrumLegendHeight) }, state.presentation);
             g.setColour (COL_SPECTRUM_MID.withAlpha (0.98f));
             text_style::drawText (g, "MID", juce::Rectangle<float> { legendLeft, legendTop,
                         scaled (36.0f), scaled ((float) ui_contract::spectrumLegendHeight) }
@@ -453,7 +453,7 @@ void paint (juce::Graphics& g,
                 const auto font = g.getCurrentFont();
                 const auto endLabel = [&] (const juce::String& text, juce::Rectangle<int> at) {
                     const auto width = juce::roundToInt (std::ceil (text_style::shownWidth (font, text))) + 4;
-                    spectrum_corner_key::backing (g, at.withLeft (at.getRight() - width).toFloat());
+                    spectrum_corner_key::backing (g, at.withLeft (at.getRight() - width).toFloat(), state.presentation);
                     g.setColour (COL_SPECTRUM_POST.withAlpha (0.78f));
                     text_style::drawText (g, text, at, juce::Justification::centredRight, false); };
                 endLabel ("0 dBFS", row.withHeight (line));

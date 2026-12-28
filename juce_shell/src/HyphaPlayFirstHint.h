@@ -8,7 +8,7 @@
 namespace hypha::play_first
 {
 inline void paint (juce::Graphics& g, juce::Rectangle<int> area, const presentation::Context& context,
-                   const char* headline, const char* detail)
+                   const char* headline, const char* detail, const char* brief = "Play your DAW")
 {
     juce::Graphics::ScopedSaveState saved (g);
     area = area.reduced (6, 2);
@@ -18,10 +18,10 @@ inline void paint (juce::Graphics& g, juce::Rectangle<int> area, const presentat
     const auto sub = minimumLabelFont (labelFont (context, typography::TextRole::unit,
                                                   typography::Composition::information), 15.0f);
     // 案内は 2 行まで。幅の狭い所（100%・150%）と、足元の知らせで図が低くなり 2 行が入らない所は、
-    // 前半だけの文を残さず、短い名詞の言い方にする。
+    // 前半だけの文を残さず、短い名詞の言い方にする（差の図では、PRE が要る事を残す）。
     if (text_style::shownWrappedLineCount (headline, head, area.getWidth()) > 2
         || text_style::shownWrappedHeight (headline, head, area.getWidth()) > (float) area.getHeight())
-        headline = "Play your DAW";
+        headline = brief;
     g.setFont (minimumLabelFont (head, large ? 21.0f : 13.0f));
     const int lines = juce::jlimit (1, 3, text_style::shownWrappedLineCount (headline, head, area.getWidth()));
     const int headHeight = juce::roundToInt (std::ceil (text_style::shownWrappedHeight (headline, head, area.getWidth()))) + 4;
@@ -53,7 +53,7 @@ inline void level (juce::Graphics& g, juce::Rectangle<int> area, const presentat
 inline void time (juce::Graphics& g, juce::Rectangle<int> area, const presentation::Context& context, bool delta)
 {
     if (delta) return paint (g, area, context, "Play with a PRE paired. The difference appears here.",
-                             "How much the sound changed, over time.");
+                             "How much the sound changed, over time.", "Play with a PRE paired");
     paint (g, area, context, "Play your DAW and the passage of time appears here.", "Loudness and peaks, in the order they happen.");
 }
 inline void frequency (juce::Graphics& g, juce::Rectangle<int> area, const presentation::Context& context)

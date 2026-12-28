@@ -116,8 +116,14 @@ bool ReferenceComparisonController::requestAuditionOnce (int slot, double loudne
         const auto failure = RuntimeV2SourceRepository (juce::File {}).verifySourceRevision (*binding.source);
         if (failure == sourceReadBlocked) { refusePress (slot, failure); return false; }
         if (failure.isNotEmpty())
-            return pressed && pressed->playbackIdentity.isNotEmpty()
-                && queue (nullptr, std::uint64_t { 0 }, pressed->playbackIdentity);
+        {
+            if (! pressed || pressed->playbackIdentity.isEmpty()) return false;
+            if (queueAudition (slot, safety, loudness, peak, nullptr, 0, pressed->playbackIdentity)) return true;
+            // 確かめ直しの公開と重なると、曲の識別が一瞬空になる。同じ選択・同じ曲のままなら、押しを捨てず待たせる。
+            const auto now = role.snapshot().playbackIdentity;
+            return ! refusedInStart (slot, met) && role.requestedGeneration() == pressed->selectionGeneration
+                && (now.isEmpty() || now == pressed->playbackIdentity) && waitWhilePreparing (slot, loudness, peak);
+        }
     }
     // C は A の音量が何も無いときだけ待たせる（A のまま。待ちの上限を超えたら理由を出す）。A の直近が Cue の長さに
     // 足りないあいだは、今ある A で合わせて鳴らし、たまったら合わせ直す（KirinHyphaEditor::serviceReferenceRematch）。

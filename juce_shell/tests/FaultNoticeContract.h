@@ -294,6 +294,26 @@ inline void inputs()
     view.cueSubstitute = CueSubstitute::wholeSong;
     KIRIN_REQUIRE (fault::referenceFailure (view) == Id::none);
 
+    // The code under the page is the code of what that page says.
+    State asked;
+    asked.separateComparisons = true;
+    asked.libraryReceived = true;
+    asked.osAccess = os_access::State::ownedDisconnected;
+    asked.comparisonSlot = 2;
+    asked.checkStep = SourceStep::preparing;
+    asked.aAvailable = true;
+    asked.status = stageLine (SourceStep::sourceUnavailable, 2);
+    KIRIN_REQUIRE (fault::fromNotice (asked.status) == Id::source);
+    KIRIN_REQUIRE (fault::referenceFailure (asked) == Id::none); // A / DAW, playing
+    asked.checkGuideRequested = true;
+    KIRIN_REQUIRE (fault::referenceFailure (asked) == Id::none); // "Preparing C"
+    asked.preparationOverdue = "CHECKING";
+    KIRIN_REQUIRE (guide (asked).heading == "Cannot confirm Kirin OS");
+    KIRIN_REQUIRE (fault::referenceFailure (asked) == Id::link);
+    asked.preparationOverdue.clear();
+    asked.checkStep = SourceStep::sourceUnavailable;
+    KIRIN_REQUIRE (fault::referenceFailure (asked) == Id::source);
+
     // A partly read list is not an unloaded Reference, and its notice leaves with a good reload.
     const auto partial = juce::String ("Some Kirin OS sets were not read. Update Kirin OS and Hypha.");
     KIRIN_REQUIRE (fault::fromNotice (partial) == Id::library);

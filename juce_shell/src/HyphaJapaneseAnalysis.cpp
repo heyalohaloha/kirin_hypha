@@ -227,6 +227,7 @@ const Entry entries[] = {
     { "Play your DAW and the shape across pitch appears here.", u8"DAW を再生すると、ここに音の高さごとの形が出ます。" },
     { "Which pitches are strong, from low to high.", u8"低域から高域の強さを示すグラフです。" },
     { "Play your DAW", u8"DAW を再生" },
+    { "Play with a PRE paired", u8"PRE と接続して再生" },
     { "Play your DAW and the left-right spread appears here.", u8"DAW を再生すると、ここに左右の広がりが出ます。" },
     { "Where the sound spreads between left and right.", u8"左右の広がりを示すグラフです。" },
     { "Play PRE + POST", u8"PREとPOSTを再生" },

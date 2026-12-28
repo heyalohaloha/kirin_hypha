@@ -118,6 +118,14 @@ inline void paintLevelStrip (juce::Graphics& g, juce::Rectangle<int> area, const
     constexpr int digits = 2; // 普段の 2 桁の値を枠の中央に置く。3 桁ぶんを空けると右の縁へ寄る。
     const auto name = labelFont (labelFont (context, typography::TextRole::metricLabel, typography::Composition::facts), wide ? 15.0f : 11.0f);
     const auto number = monoFont (context, typography::TextRole::secondaryValue, typography::Composition::facts);
+    // 測れないサンプルレートの欄は値も単位も無く、次にする事だけを出す。狭い窓で 1 行に入らない欄があれば、
+    // 値の空いた所を使って、どの欄も同じ 2 行にする（字を切らない・欄ごとに形を変えない）。
+    const auto reasonOnly = [] (const LevelCell& cell)
+    { return ! cell.have && ! cell.warming && cell.unit.isEmpty() && cell.note.isNotEmpty(); };
+    bool twoLines = false;
+    for (std::size_t i = 0; i < cells.size(); ++i)
+        twoLines = twoLines || (reasonOnly (cells[i])
+            && cellTextWidth (name, cells[i].note) > static_cast<float> (places[i].getWidth() - (wide ? 8 : 4)));
     for (std::size_t i = 0; i < cells.size(); ++i)
     {
         const auto& cell = cells[i];
@@ -125,6 +133,12 @@ inline void paintLevelStrip (juce::Graphics& g, juce::Rectangle<int> area, const
         auto inner = places[i].reduced (wide ? 4 : 2, wide ? 2 : 1).toFloat();
         cellText (g, cell.name, name, COL_TEXT_TERTIARY, inner.removeFromTop (line), juce::Justification::centred);
         const auto bottom = inner.removeFromBottom (line);
+        if (twoLines && reasonOnly (cell))
+        {
+            cellText (g, "Try", name, COL_TEXT_TERTIARY, inner.removeFromBottom (line), juce::Justification::centred);
+            cellText (g, "48 kHz", name, COL_TEXT_TERTIARY, bottom, juce::Justification::centred);
+            continue;
+        }
         const auto note = cell.note.isEmpty() ? cell.unit
             : cell.metric == level_metrics::Metric::psr || cell.unit.isEmpty() ? cell.note : cell.unit + " " + i18n::tr (cell.note);
         if (cell.lower.isNotEmpty())

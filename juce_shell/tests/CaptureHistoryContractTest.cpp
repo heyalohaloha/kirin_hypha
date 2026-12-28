@@ -246,24 +246,30 @@ void verifyCaptureHistoryContract()
             KIRIN_CAPTURE_HISTORY_REQUIRE (! shown.texts().joinIntoString ("").removeCharacters (" ").contains (next.removeCharacters (" \n")));
         }
         // 足元の知らせで図が低くなっても、前半だけの文を残さない。全文か、短い言い方のどちらか。
-        const auto whole = i18n::tr ("Play your DAW and the loudness lines appear here.").removeCharacters (" \n");
-        const auto brief = i18n::tr ("Play your DAW").removeCharacters (" \n");
-        bool usedWhole = false, usedBrief = false;
-        for (int height = 64; height >= 26; --height) // 全文が 2 行になる幅で、1 行だけ入る高さまで
+        // 差の図の短い言い方は、PRE が要る事を落とさない。
+        for (const bool difference : { false, true })
         {
-            text_style::ShownTextLog shown; shown.enableNativeMetrics();
-            juce::Image seat (juce::Image::ARGB, 240, height, true);
-            juce::Graphics graphics (seat);
-            play_first::level (graphics, seat.getBounds(), presentation::forEditor (600, 400));
-            const auto texts = shown.texts().joinIntoString ("").removeCharacters (" \n");
-            const bool full = texts == whole;
-            KIRIN_CAPTURE_HISTORY_REQUIRE (full || texts == brief);
-            usedWhole = usedWhole || full; usedBrief = usedBrief || ! full;
-            for (const auto& row : shown.nativeMetrics())
-                if (whole.contains (row.sentToPaint.removeCharacters (" \n")) && row.sentToPaint.length() > 4)
-                    KIRIN_CAPTURE_HISTORY_REQUIRE (row.area.getBottom() <= row.clip.getBottom() + 1.0f && row.area.getY() >= row.clip.getY() - 1.0f);
+            const auto whole = i18n::tr (difference ? "Play with a PRE paired. The difference appears here."
+                                                    : "Play your DAW and the loudness lines appear here.").removeCharacters (" \n");
+            const auto brief = i18n::tr (difference ? "Play with a PRE paired" : "Play your DAW").removeCharacters (" \n");
+            bool usedWhole = false, usedBrief = false;
+            for (int height = 64; height >= 26; --height) // 全文が 2 行になる幅で、1 行だけ入る高さまで
+            {
+                text_style::ShownTextLog shown; shown.enableNativeMetrics();
+                juce::Image seat (juce::Image::ARGB, 240, height, true);
+                juce::Graphics graphics (seat);
+                if (difference) play_first::time (graphics, seat.getBounds(), presentation::forEditor (600, 400), true);
+                else play_first::level (graphics, seat.getBounds(), presentation::forEditor (600, 400));
+                const auto texts = shown.texts().joinIntoString ("").removeCharacters (" \n");
+                const bool full = texts == whole;
+                KIRIN_CAPTURE_HISTORY_REQUIRE (full || texts == brief);
+                usedWhole = usedWhole || full; usedBrief = usedBrief || ! full;
+                for (const auto& row : shown.nativeMetrics())
+                    if (whole.contains (row.sentToPaint.removeCharacters (" \n")) && row.sentToPaint.length() > 4)
+                        KIRIN_CAPTURE_HISTORY_REQUIRE (row.area.getBottom() <= row.clip.getBottom() + 1.0f && row.area.getY() >= row.clip.getY() - 1.0f);
+            }
+            KIRIN_CAPTURE_HISTORY_REQUIRE (usedWhole && usedBrief);
         }
-        KIRIN_CAPTURE_HISTORY_REQUIRE (usedWhole && usedBrief);
     }
     {
         const i18n::ScopedLanguage japanese (i18n::Language::japanese);

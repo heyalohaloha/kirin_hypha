@@ -92,8 +92,10 @@ inline void verifyLevelFirstViewIsOneRow()
                 const bool cut = std::any_of (log.texts().begin(), log.texts().end(),
                                               [&log] (const juce::String& text) { return log.hasOverwideLine (text); });
                 const auto why = text_style::shownText (i18n::tr ("Try 48 kHz"));
+                // A cell too narrow for the line says it in two: "Try" over "48 kHz".
                 const bool told = std::any_of (log.texts().begin(), log.texts().end(),
-                                               [&why] (const juce::String& text) { return text.contains (why); });
+                                               [&why] (const juce::String& text) { return text.contains (why); })
+                    || (log.texts().contains (text_style::shownText (i18n::tr ("Try"))) && log.texts().contains ("48 kHz"));
                 if (cut || (! paused && told != (rate > 192'000.0)) || (oneRow && inOneRow < 8u))
                 {
                     std::cerr << "LEVEL first view at " << size.x << (surround ? " multichannel" : "") << (paused ? " paused" : "") << (use == meter_context::MeterContext::trackStem ? " TRACK " : " 2MIX ") << rate << " Hz" << (told ? ", told" : "") << ": " << inOneRow
