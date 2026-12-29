@@ -11,8 +11,11 @@ mod phase;
 mod reading;
 #[path = "measure_probe_delay/ripple.rs"]
 mod ripple;
+#[path = "measure_probe_delay/whole.rs"]
+mod whole;
 use reading::bands_apart;
 pub use reading::{delay_reading, DelayReading};
+pub use whole::estimate_whole_mark_delay_with_bin;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PilotDelay {
@@ -119,18 +122,6 @@ pub fn estimate_pilot_delay_with_bin(
         return Err(DelayError::Invalid);
     }
     estimate(reference, captured, rate, max_lag, &mut None)
-}
-
-/// The same over the whole stand-alone mark, all its frequencies at once. The
-/// middle of that mark holds only part of the band above 48 kHz, where a boost
-/// can leave it several nearly equal peaks; the whole mark has one.
-pub fn estimate_whole_mark_delay_with_bin(
-    mark: &[f32],
-    captured: &[f32],
-    rate: u32,
-    max_lag: usize,
-) -> Result<(PilotDelay, usize), DelayError> {
-    estimate(mark, captured, rate, max_lag, &mut None)
 }
 
 /// `two` is filled as soon as the arrivals are scored, also when no single
@@ -397,8 +388,8 @@ pub struct PilotTake {
     rate_hz: u32,
     capture_epoch: u64,
     delay: PilotDelay,
-    /// Samples to a second path that only the size of this take shows.
-    behind: Option<usize>,
+    /// The two arrivals that only the size of this take shows.
+    by_size: Option<[usize; 2]>,
 }
 
 impl PilotTake {
@@ -452,14 +443,14 @@ impl PilotTake {
                 )
             })?;
         let first = delay.lag_samples.round() as usize;
-        let behind = ripple::second_path(reference, captured, rate_hz, first)
+        let by_size = ripple::second_path(reference, captured, rate_hz, first)
             .filter(|_| delay.two_arrivals.is_none());
         Ok(Self {
             route,
             rate_hz,
             capture_epoch,
             delay,
-            behind,
+            by_size,
         })
     }
 }

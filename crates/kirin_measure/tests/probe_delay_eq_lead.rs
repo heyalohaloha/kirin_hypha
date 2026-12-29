@@ -3,7 +3,8 @@
 //! before it is sent, so that reads as no delay. The paths here are causal
 //! biquads run sample by sample, with nothing added ahead of them.
 use kirin_measure::measure_probe_delay::{
-    delay_reading, estimate_pilot_delay, estimate_whole_mark_delay_with_bin, DelayError, PilotTake,
+    delay_reading, estimate_pilot_delay, estimate_whole_mark_delay_with_bin, DelayError,
+    DelayReading, PilotTake,
 };
 use kirin_measure::measure_probe_gate::Route;
 use kirin_measure::measure_probe_signal::{Probe, ProbePlan, ProbeTable};
@@ -323,19 +324,33 @@ fn arrivals(
     part: f64,
     behind: usize,
 ) -> Result<(bool, bool), DelayError> {
+    let read = heard(rate, path, [1., part], behind, |x| x)?;
+    Ok((read.two_arrivals, read.single().is_some()))
+}
+
+fn heard(
+    rate: u32,
+    path: &[Band],
+    [first, second]: [f64; 2],
+    behind: usize,
+    shape: fn(f64) -> f64,
+) -> Result<DelayReading, DelayError> {
     let sync = apertures(rate)[1].0.clone();
     let mut sent = sync.clone();
     sent.extend(
         (0..rate / 10)
             .map(|i| (0.125 * (TAU * 1_000. * f64::from(i) / f64::from(rate)).sin()) as f32),
     );
+    for x in &mut sent {
+        *x = shape(f64::from(*x)) as f32;
+    }
     for &section in path {
         filter(section, rate, &mut sent);
     }
     let back: Vec<f32> = (0..sent.len())
         .map(|n| {
             let late = n.checked_sub(behind).map_or(0., |i| f64::from(sent[i]));
-            (0.5 * (f64::from(sent[n]) + part * late)) as f32
+            (0.5 * (first * f64::from(sent[n]) + second * late)) as f32
         })
         .collect();
     let route = Route {
@@ -344,8 +359,7 @@ fn arrivals(
         exact_pair: 1,
     };
     let take = |epoch| PilotTake::from_capture(route, epoch, rate, &sync, &back, 1_000);
-    let read = delay_reading([take(1)?, take(2)?, take(3)?])?;
-    Ok((read.two_arrivals, read.single().is_some()))
+    delay_reading([take(1)?, take(2)?, take(3)?])
 }
 
 /// Each rate on its own thread: what went wrong, and how many were read.
@@ -418,4 +432,90 @@ fn an_equaliser_alone_has_no_second_arrival() {
     });
     assert_eq!(cases, 360);
     assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Saturation adds harmonics to the sweep: no second path either.
+#[test]
+fn a_distorted_mark_has_no_second_arrival() {
+    let shapes: [fn(f64) -> f64; 5] = [
+        |x| (2_000. * x).tanh() * 1.0e-3,
+        |x| (600. * x).tanh() * 1.0e-3,
+        |x| x.clamp(-2.0e-4, 2.0e-4),
+        |x| x.max(0.),
+        |x| x.clamp(-1.0e-4, 6.0e-4),
+    ];
+    let (wrong, _) = by_rate(|rate| {
+        let mut wrong = Vec::new();
+        for (kind, shape) in shapes.into_iter().enumerate() {
+            for path in AROUND {
+                let said = heard(rate, path, [1., 0.], 1, shape);
+                if matches!(said, Ok(read) if read.two_arrivals) {
+                    wrong.push(format!("{rate} {path:?} shape {kind}: {said:?}"));
+                }
+            }
+        }
+        (wrong, 0)
+    });
+    assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The louder of two arrivals can be the later one: both are named where they are.
+#[test]
+fn two_arrivals_stand_where_they_are_in_either_order() {
+    let (wrong, cases) = by_rate(|rate| {
+        let (mut wrong, mut cases) = (Vec::new(), 0);
+        for path in AROUND {
+            for parts in [[1., 0.71], [0.71, 1.], [1., 0.9], [0.9, 1.]] {
+                for us in [300., 1_000., 3_000.] {
+                    let behind = (f64::from(rate) * us * 1.0e-6_f64).round();
+                    let Ok(read) = heard(rate, path, parts, behind as usize, |x| x) else {
+                        continue;
+                    };
+                    cases += 1;
+                    let off = read.low.abs().max((read.high - behind).abs());
+                    if !read.two_arrivals || off > f64::from(rate) * 60.0e-6 {
+                        wrong.push(format!("{rate} {path:?} {parts:?} {us}: {read:?}"));
+                    }
+                }
+            }
+        }
+        (wrong, cases)
+    });
+    assert!(
+        cases > 400 && wrong.is_empty(),
+        "{cases} {}:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+/// Read as a whole, a mark still has to be there as a whole, and once.
+#[test]
+fn a_mark_that_came_back_in_part_or_twice_is_refused() {
+    for rate in RATES {
+        let whole = apertures(rate)[0].0.clone();
+        let read = |back: &[f32]| {
+            let mut back = back.to_vec();
+            back.resize(whole.len() + 2_000, 0.);
+            estimate_whole_mark_delay_with_bin(&whole, &back, rate, 1_000)
+        };
+        assert!(read(&whole).is_ok());
+        let n = whole.len();
+        assert!(read(&whole[..n / 4]).is_err(), "{rate}: a quarter");
+        assert!(
+            read(&whole[..n * 9 / 10]).is_err(),
+            "{rate}: the end is missing"
+        );
+        let mut other = whole.clone();
+        for (i, x) in other[n / 2 - 2_048..n / 2 + 2_048].iter_mut().enumerate() {
+            *x = (4.0e-4 * (TAU * 1_000. * i as f64 / f64::from(rate)).sin()) as f32;
+        }
+        assert!(read(&other).is_err(), "{rate}: another sound in the middle");
+        for behind in [100, 475, 900] {
+            let twice: Vec<f32> = (0..n)
+                .map(|i| 0.5 * (whole[i] + i.checked_sub(behind).map_or(0., |i| whole[i])))
+                .collect();
+            assert!(read(&twice).is_err(), "{rate}: twice, {behind}");
+        }
+    }
 }

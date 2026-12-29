@@ -172,7 +172,7 @@ fn reused_capture_or_changed_prepare_epoch_does_not_prove_repeatability() {
             frequency_bands: 3,
             fraction_held: true,
         },
-        behind: None,
+        by_size: None,
     };
     let [a, b, c] = [take(9, 64.0), take(11, 64.1), take(10, 64.2)];
     assert_eq!(consistent_pilot_takes([a, b, c]), Ok(64.1));

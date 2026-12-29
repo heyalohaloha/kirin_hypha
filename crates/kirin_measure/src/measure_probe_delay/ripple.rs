@@ -20,6 +20,8 @@ const CUT_OFF: f64 = 3.0;
 /// much of the size on average, and no bin inside may miss more than `HOLE`.
 const CUT_BY_WINDOW: f64 = 0.25;
 const HOLE: f64 = 1.5;
+/// How much of the first arrival the second has to reach by itself.
+const LEAST_AGAIN: f64 = 0.5;
 const FEWEST_BINS: usize = 64;
 /// How much later than the first arrival an equaliser can put the peak. The
 /// window starts this far ahead, so the loud body after the mark stays out of it.
@@ -121,14 +123,29 @@ impl Band {
     }
 }
 
-/// How many samples after the first arrival, near `lag` in `captured`, a second
-/// path of `RETURN` or more comes in. `reference` is the whole mark.
+/// How strongly the start of the mark stands at `at` in `captured`, a few samples
+/// to either side included. Only what comes before the loud body is compared.
+fn strength(reference: &[f32], captured: &[f32], at: usize, rate: f64) -> f64 {
+    let reach = (3.0e-5 * rate) as usize;
+    (at.saturating_sub(reach)..=at + reach)
+        .filter_map(|from| captured.get(from..from + reference.len()))
+        .map(|back| {
+            let both = reference.iter().zip(back);
+            both.map(|(&r, &x)| f64::from(r) * f64::from(x))
+                .sum::<f64>()
+                .abs()
+        })
+        .fold(0., f64::max)
+}
+
+/// Where the mark comes in twice around `lag` in `captured`, the weaker one at
+/// `RETURN` of the other or more. `reference` is the whole mark.
 pub(super) fn second_path(
     reference: &[f32],
     captured: &[f32],
     rate: u32,
     lag: usize,
-) -> Option<usize> {
+) -> Option<[usize; 2]> {
     let (n, per_second) = (reference.len(), f64::from(rate));
     let ahead = (AHEAD_SECONDS * per_second).round() as usize;
     if n < 2_048 || ahead >= n {
@@ -167,7 +184,20 @@ pub(super) fn second_path(
     let expected = |behind: usize| {
         Band::new(&less(with_return(behind, RETURN)), span, hz).ripple(behind as f64 / per_second)
     };
-    let mut best: Option<(f64, usize)> = None;
+    // Where the start of the mark stands again, `behind` before or after `lag`. The
+    // size alone does not say which. It has to stand there by itself: a distorted
+    // sweep ripples too, by harmonics that never reach half of it.
+    let again = |behind: usize| {
+        let start = &reference[..n.saturating_sub(2 * behind)];
+        let stands = |at: usize| strength(start, captured, at, per_second);
+        let before = lag.checked_sub(behind).map_or(0., stands);
+        let after = stands(lag + behind);
+        (before.max(after) >= LEAST_AGAIN * stands(lag)).then_some(match before > after {
+            true => [lag.saturating_sub(behind), lag],
+            false => [lag, lag + behind],
+        })
+    };
+    let mut best: Option<(f64, [usize; 2])> = None;
     // The slow part of an equaliser rises towards the near end: each part of the
     // span names its own strongest spacing.
     for (from, to) in [(0., 4.0e-4), (4.0e-4, 1.6e-3), (1.6e-3, FARTHEST_SECONDS)] {
@@ -188,8 +218,8 @@ pub(super) fn second_path(
         }
         let part = top.0 / expected(behind).max(f64::MIN_POSITIVE);
         if part >= 1. && best.is_none_or(|(held, _)| part > held) {
-            best = Some((part, behind));
+            best = again(behind).map(|two| (part, two)).or(best);
         }
     }
-    best.map(|(_, behind)| behind)
+    best.map(|(_, two)| two)
 }
