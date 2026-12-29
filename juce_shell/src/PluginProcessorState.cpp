@@ -124,7 +124,7 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
     const juce::ScopedLock pairLock (automaticPair.lock);
     legacyMeasureDefaulted.store (false, std::memory_order_release);
     legacyPairReplaced.store (false, std::memory_order_release);
-    bool measurePreferenceMissing = false;
+    bool measurePreferenceInvalid = false;
     std::uint32_t restoredDeviceBuffer = 0;
     requestServiceTimer();
     // B-069/B-072: restore the 4 identity keys + pair target into the persist members. May
@@ -207,9 +207,12 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
             {
                 restoredDeviceBuffer = hypha::state_restore::savedBufferChoice (xml->getStringAttribute ("device_buffer_last_choice").toStdString());
                 restoredAutoPlan = xml->getStringAttribute ("measure_auto_plan") == "1" ? 1 : 0;
+                // Projects saved before this setting existed have no such field. They
+                // open at the default without a notice; only a damaged value is reported.
                 const auto mode = xml->getStringAttribute ("measure_view_mode");
-                measurePreferenceMissing = mode.length() != 1 || ! mode.containsOnly ("012");
-                if (! measurePreferenceMissing)
+                const bool usable = mode.length() == 1 && mode.containsOnly ("012");
+                measurePreferenceInvalid = ! usable && xml->hasAttribute ("measure_view_mode");
+                if (usable)
                     restoredMeasureMode = static_cast<uint8_t> (mode.getIntValue());
             }
             const auto savedInt = [&xml] (const char* key, int fallback) {
@@ -282,7 +285,6 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
             restoredDawSessionUuid = juce::String::fromUTF8 (legacy.daw_session_uuid);
             restoredName           = juce::String::fromUTF8 (legacy.name);
             restoredPairName       = juce::String::fromUTF8 (legacy.pair_pre_name);
-            measurePreferenceMissing = role == Role::Post;
             restored = true;
         }
     }
@@ -359,7 +361,7 @@ void KirinHyphaProcessorBase::setStateInformation (const void* data, int sizeInB
         persistShortTermLoudness.store (restoredShortTermLoudness, std::memory_order_release);
         preferredMeasureMode.store (restoredMeasureMode, std::memory_order_release);
         preferredAutoPlan.store (restoredAutoPlan, std::memory_order_release);
-        legacyMeasureDefaulted.store (measurePreferenceMissing, std::memory_order_release);
+        legacyMeasureDefaulted.store (measurePreferenceInvalid, std::memory_order_release);
         preferredObservatoryDomain.store (restoredObservatoryDomain, std::memory_order_release);
         preferredObservatoryTarget.store (restoredObservatoryTarget, std::memory_order_release);
         preferredObservatoryTimeRange.store (restoredObservatoryTimeRange,

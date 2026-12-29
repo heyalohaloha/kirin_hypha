@@ -85,18 +85,19 @@ inline void verifyAutomaticNoticeDelivery()
     juce::XmlElement stateShape ("KirinHyphaState");
     stateShape.setAttribute ("display_state_version", 5);
     stateShape.setAttribute ("observatory_domain", static_cast<int> (observatory::stateValue (observatory::Domain::measure)));
-    for (const auto* literal : { "", "0", "1", "2", "1unexpected", "3", "-1", "01" })
+    for (const auto* literal : { "absent", "", "0", "1", "2", "1unexpected", "3", "-1", "01" })
     {
         stateShape.removeAttribute ("measure_view_mode");
         const juce::String value (literal);
-        if (value.isNotEmpty()) stateShape.setAttribute ("measure_view_mode", value);
+        const bool absent = value == "absent";
+        if (! absent) stateShape.setAttribute ("measure_view_mode", value);
         juce::MemoryBlock encoded;
         juce::AudioProcessor::copyXmlToBinary (stateShape, encoded);
         processor.setStateInformation (encoded.getData(), static_cast<int> (encoded.getSize()));
         const bool valid = value.length() == 1 && value.containsOnly ("012");
         require (processor.measureModePreference() == (valid ? value.getIntValue() : 0)
-                    && processor.restoredMeasureModeDefaulted() == ! valid,
-                 "missing 1.1.59 setting and malformed new setting use the true default, not a partial numeric parse");
+                    && processor.restoredMeasureModeDefaulted() == (! valid && ! absent),
+                 "a project from before the setting opens at the default without a notice; a malformed one says so");
     }
     require (! processor.projectStateCouldNotBeRead(),
              "a recognized state with a missing or invalid MEASURE view is not an unreadable project chunk");
