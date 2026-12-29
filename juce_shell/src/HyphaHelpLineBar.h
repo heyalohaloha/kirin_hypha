@@ -97,6 +97,10 @@ public:
         setAlwaysOnTop (true);
     }
 
+    // A fault card on screen (parent coordinates, empty without one). Help that would touch it
+    // stands on its top edge instead, so its words, code and Close stay readable.
+    juce::Rectangle<int> keepClear;
+
     // `freeRow`: a taller footer whose own row above the controls says nothing to read now. The help takes
     // that row first, so the settings that stand just above the footer stay in view.
     void showAboveControls (const juce::String& english, juce::Rectangle<int> footer, int menuStart,
@@ -120,9 +124,14 @@ public:
         const auto font = labelFont (next, typography::TextRole::unit, typography::Composition::information);
         const auto width = area.getWidth() - 16 - markWidth (font, keyMark);
         auto wrapped = help_line::wrappedLines (font, english, float (width));
+        const auto height = juce::jmax (area.getHeight(), wrapped.size() * linePitch (font) + 4);
+        if (area.withTop (area.getBottom() - height).intersects (keepClear))
+        {
+            area.setY (keepClear.getY() - area.getHeight());
+            beside = {}; // the footer's notice row stays under the card
+        }
         if (! wrapped.isEmpty())
         {
-            const auto height = juce::jmax (area.getHeight(), wrapped.size() * linePitch (font) + 4);
             if (area.getBottom() >= height) area.setTop (area.getBottom() - height);
             else wrapped.clear();
         }

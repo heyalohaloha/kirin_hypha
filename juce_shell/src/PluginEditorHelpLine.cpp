@@ -88,6 +88,8 @@ void KirinHyphaEditor::updateHelpLine()
         getProperties().set (property, active);
     const auto line = active && tooltip.pointerBelongsToEditor() && isMouseOverOrDragging (true) ? helpLineAt (getMouseXYRelative()) : HelpLine {};
     const auto footer = observatoryView.footerBounds();
+    const bool card = feedbackStrip.isVisible() && feedbackStrip.faultShown() != hypha::fault::Id::none;
+    helpLineBar.keepClear = card ? feedbackStrip.getBounds() : juce::Rectangle<int>();
     if (line.wholeRow)
         return helpLineBar.showAboveControls (line.text, footer, observatoryView.footerMenuSizeStart(),
                                               logicalPresentationContext(), line.mark, observatoryView.footerSaysNothingNew());
