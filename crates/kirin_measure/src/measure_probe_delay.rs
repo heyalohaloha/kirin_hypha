@@ -397,6 +397,8 @@ pub struct PilotTake {
     rate_hz: u32,
     capture_epoch: u64,
     delay: PilotDelay,
+    /// Samples to a second path that only the size of this take shows.
+    behind: Option<usize>,
 }
 
 impl PilotTake {
@@ -432,7 +434,7 @@ impl PilotTake {
         // fills the end of the mark. Its middle half is clear of the body.
         let clear = reference.len() / 4..reference.len() - reference.len() / 4;
         let mut two = None;
-        let mut delay = estimate(reference, captured, rate_hz, max_lag, &mut two)
+        let delay = estimate(reference, captured, rate_hz, max_lag, &mut two)
             .map(|(delay, _)| delay)
             .or_else(|error| {
                 if error == DelayError::OutOfRange {
@@ -449,16 +451,15 @@ impl PilotTake {
                     },
                 )
             })?;
-        if delay.two_arrivals.is_none() {
-            let first = delay.lag_samples.round() as usize;
-            delay.two_arrivals = ripple::second_path(reference, captured, rate_hz, first)
-                .map(|behind| [first, first + behind]);
-        }
+        let first = delay.lag_samples.round() as usize;
+        let behind = ripple::second_path(reference, captured, rate_hz, first)
+            .filter(|_| delay.two_arrivals.is_none());
         Ok(Self {
             route,
             rate_hz,
             capture_epoch,
             delay,
+            behind,
         })
     }
 }

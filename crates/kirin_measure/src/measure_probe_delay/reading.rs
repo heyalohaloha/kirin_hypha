@@ -29,6 +29,20 @@ impl DelayReading {
     }
 }
 
+/// A second path stands at the same distance in every take; what hiss leaves in
+/// the size of one take does not. Takes that show it by themselves are left out.
+fn same_behind(takes: &[PilotTake; 3]) -> Option<usize> {
+    let within = (f64::from(takes[0].rate_hz) * 50.0e-6) as usize;
+    let mut seen: Option<[usize; 2]> = None;
+    for take in takes {
+        if take.delay.two_arrivals.is_none() {
+            let at = take.behind?;
+            seen = Some(seen.map_or([at; 2], |[low, high]| [low.min(at), high.max(at)]));
+        }
+    }
+    seen.and_then(|[low, high]| (high - low <= within).then_some(high))
+}
+
 /// How far apart the bands of one take may arrive and still be one delay: the
 /// same 10.4 microseconds at every rate, and never under half a sample. The
 /// pilot is a fixed number of samples, so at 192 kHz it holds only four turns
@@ -57,8 +71,13 @@ pub fn delay_reading(takes: [PilotTake; 3]) -> Result<DelayReading, DelayError> 
     let mut wide = 0;
     let mut noisy = false;
     let apart = bands_apart(takes[0].rate_hz);
+    let behind = same_behind(&takes);
     for take in takes {
-        let two = take.delay.two_arrivals;
+        let first = take.delay.lag_samples.round() as usize;
+        let two = take
+            .delay
+            .two_arrivals
+            .or(behind.map(|behind| [first, first + behind]));
         read.two_arrivals |= two.is_some();
         // With two arrivals the range is theirs, not the point between them.
         let lags = two.map_or([take.delay.lag_samples; 2], |lags| {
