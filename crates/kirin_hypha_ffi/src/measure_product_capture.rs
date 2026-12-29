@@ -308,6 +308,9 @@ impl ProductCapture {
                 .map(|frame| frame[channel])
                 .collect();
             let read = estimate_pilot_delay_with_bin(reference, &input, rate, max_lag).or_else(|e| {
+                if e == DelayError::OutOfRange {
+                    return Err(e);
+                }
                 let whole: Vec<_> = pcm
                     .chunks_exact(count)
                     .skip(offset)

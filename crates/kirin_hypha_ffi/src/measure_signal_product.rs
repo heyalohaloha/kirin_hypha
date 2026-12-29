@@ -7,7 +7,9 @@ use crate::measure_display_ffi::post_capture::{
 };
 use kirin_measure::{
     measure_export::{self, Plan, SignalKind, Source},
-    measure_probe_delay::{estimate_pilot_delay_with_bin, estimate_whole_mark_delay_with_bin},
+    measure_probe_delay::{
+        estimate_pilot_delay_with_bin, estimate_whole_mark_delay_with_bin, DelayError,
+    },
     measure_probe_gate::{
         qualification::{
             approved_probe_pair_for_mode, ExactHost, ProbeCallbackFormat, ProbePrecision,

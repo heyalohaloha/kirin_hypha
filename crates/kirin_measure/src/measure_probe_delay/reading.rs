@@ -31,16 +31,20 @@ impl DelayReading {
 
 /// A second path stands at the same distance in every take; what hiss leaves in
 /// the size of one take does not. Takes that show it by themselves are left out.
-fn same_behind(takes: &[PilotTake; 3]) -> Option<usize> {
-    let within = (f64::from(takes[0].rate_hz) * 50.0e-6) as usize;
-    let mut seen: Option<[usize; 2]> = None;
-    for take in takes {
-        if take.delay.two_arrivals.is_none() {
-            let at = take.behind?;
-            seen = Some(seen.map_or([at; 2], |[low, high]| [low.min(at), high.max(at)]));
-        }
-    }
-    seen.and_then(|[low, high]| (high - low <= within).then_some(high))
+fn held_by_size(takes: &[PilotTake; 3]) -> bool {
+    let within = f64::from(takes[0].rate_hz) * 50.0e-6;
+    let mut seen = [f64::INFINITY, f64::NEG_INFINITY];
+    takes
+        .iter()
+        .filter(|take| take.delay.two_arrivals.is_none())
+        .all(|take| {
+            let Some([first, second]) = take.by_size else {
+                return false;
+            };
+            let behind = (second - first) as f64;
+            seen = [seen[0].min(behind), seen[1].max(behind)];
+            seen[1] - seen[0] <= within
+        })
 }
 
 /// How far apart the bands of one take may arrive and still be one delay: the
@@ -71,13 +75,9 @@ pub fn delay_reading(takes: [PilotTake; 3]) -> Result<DelayReading, DelayError> 
     let mut wide = 0;
     let mut noisy = false;
     let apart = bands_apart(takes[0].rate_hz);
-    let behind = same_behind(&takes);
+    let held = held_by_size(&takes);
     for take in takes {
-        let first = take.delay.lag_samples.round() as usize;
-        let two = take
-            .delay
-            .two_arrivals
-            .or(behind.map(|behind| [first, first + behind]));
+        let two = take.delay.two_arrivals.or(take.by_size.filter(|_| held));
         read.two_arrivals |= two.is_some();
         // With two arrivals the range is theirs, not the point between them.
         let lags = two.map_or([take.delay.lag_samples; 2], |lags| {
