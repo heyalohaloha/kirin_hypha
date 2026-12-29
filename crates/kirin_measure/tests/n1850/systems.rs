@@ -111,6 +111,15 @@ pub fn systems(fs: f64) -> Vec<System> {
         ("ctl_eq_highshelf4k_+12", Section(2, 4_000., 0.707, 12., 1.)),
     ] {
         out.push(system(name, Some(0.), 0., Box::new(eq(vec![sec], 0.))));
+        // With nothing ahead of it: the peak may then lie before the pilot.
+        let mut bare = system(
+            format!("{name}_base0"),
+            Some(0.),
+            0.,
+            Box::new(eq(vec![sec], 0.)),
+        );
+        bare.base = 0.;
+        out.push(bare);
         let t = 64.3 / fs;
         let e = eq(vec![sec], 0.);
         out.push(system(

@@ -260,7 +260,7 @@ jobs:
       - name: Validate Kirin OS Reference preview renderer (arm64)
         run: ctest --test-dir juce_shell/build-arm64 -C Release --output-on-failure -R '^kirin_hypha_reference_preview_renderer$'
 
-      # Recreate and validate the exact role-first installed VST3 layout before any
+      # Recreate and validate the exact installed VST3 layout before any
       # Studio One/manual loop. auval below validates the other format from the same source.
       - name: Validate macOS ship-set VST3 with pluginval
         env:

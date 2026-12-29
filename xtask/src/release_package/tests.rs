@@ -47,8 +47,8 @@ fn release_manifest_mentions_all_four_installed_files() {
     for file in [
         "Kirin Hypha PRE.component",
         "Kirin Hypha POST.component",
-        "PRE Kirin Hypha.vst3",
-        "POST Kirin Hypha.vst3",
+        "Kirin Hypha PRE.vst3",
+        "Kirin Hypha POST.vst3",
     ] {
         assert!(json.contains(file));
     }
@@ -90,4 +90,20 @@ fn aax_opt_in_adds_both_roles_to_metadata_and_install_text() {
     assert!(install.contains("/Library/Application Support/Avid/Audio/Plug-Ins/"));
     assert!(install.contains("AAX/Kirin Hypha PRE.aaxplugin"));
     assert!(install.contains("AAX/Kirin Hypha POST.aaxplugin"));
+    // 手で入れる人が上から順にできる事：DAW を終える → 前の物を除く → 写す → 開く。
+    let steps = [
+        "1. Quit your DAW.",
+        "2. Move every Kirin Hypha PRE and POST",
+        "PRE Kirin Hypha.vst3 and POST Kirin Hypha.vst3",
+        "3. Copy the formats you use.",
+        "VST3/Kirin Hypha PRE.vst3 and VST3/Kirin Hypha POST.vst3",
+        "4. Open your DAW.",
+    ];
+    let at: Vec<usize> = steps.iter().map(|s| install.find(s).unwrap()).collect();
+    assert!(at.windows(2).all(|w| w[0] < w[1]));
+    for folder in ["VST3", "Components"] {
+        assert!(install.contains(&format!("   /Library/Audio/Plug-Ins/{folder}/\n")));
+        assert!(install.contains(&format!("   ~/Library/Audio/Plug-Ins/{folder}/\n")));
+    }
+    assert!(!release_package_metadata::install_text("1.1.1", false).contains("AAX"));
 }

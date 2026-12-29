@@ -26,13 +26,13 @@ APP比較を終了してDAWの出力に戻ったことを確認し、DAWとプ�
 | 構成 | 標準の導入先・対象 |
 |---|---|
 | AU PRE／POST | システムのComponents：Kirin Hypha PRE.component、Kirin Hypha POST.component |
-| VST3 PRE／POST | システムのVST3：PRE Kirin Hypha.vst3、POST Kirin Hypha.vst3 |
+| VST3 PRE／POST | システムのVST3：Kirin Hypha PRE.vst3、Kirin Hypha POST.vst3 |
 | AAX PRE／POST | システムのAvid Audio Plug-Ins：Kirin Hypha PRE.aaxplugin、Kirin Hypha POST.aaxplugin（AAX明記版のみ） |
 | APP音声補助 | システムのApplication Support、Kirin Hypha/APP/HyphaAppHelper.app |
 | 同梱の許諾文 | Kirin Hypha/Legal（含まれる版のみ） |
 | インストーラの復旧控え | Kirin Hypha/installer-previous。復旧または削除の結果確認まで保持 |
 
-1.1.59も同じPRE／POSTの種類を使い、旧名のVST3（Kirin Hypha PRE.vst3、Kirin Hypha POST.vst3）が残る場合があります。更新時の退避・復旧処理はアンインストーラではありません。対象版とDAWで読み込まれた形式を確認し、似た名前の別ファイルや親フォルダを削除しないようにします。
+1.1.59も同じPRE／POSTの種類を使い、旧名のVST3（PRE Kirin Hypha.vst3、POST Kirin Hypha.vst3）が残る場合があります。1.1.60のインストーラは、新しい名前で導入する時に旧名の2つを退避します。ZIPから手動でコピーする時は退避されないため、DAWを終了し、旧名のVST3を2つとも先に取り除きます。更新時の退避・復旧処理はアンインストーラではありません。対象版とDAWで読み込まれた形式を確認し、似た名前の別ファイルや親フォルダを削除しないようにします。
 
 DAWを開いたまま削除を試した場合は、通常の手順で終了してから、正式な手順で結果を確認してDAWを開き直します。再インストールしただけでは前の設定が読まれたことや旧版が消えたことを確認できません。プロジェクトの写しでPRE／POSTの形式と版を確認します。測定結果（.hyphameasure、CSV）、録音、控え、校正と設定は保持します。DAWの一覧から消えても、すべての構成が取り除かれたとは限りません。インストーラのログは結果を確認するまで残します。
 

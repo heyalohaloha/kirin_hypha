@@ -175,7 +175,7 @@ fn build_guide_exposes_the_local_pluginval_gate() {
     );
     require(
         BUILD_GUIDE,
-        "exact role-first installed layout",
+        "exact installed layout",
         "the build guide must make clear that pluginval checks the host-visible installed layout",
     );
     require(

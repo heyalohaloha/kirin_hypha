@@ -265,7 +265,7 @@ node scripts/ls_release/build_kirin_hypha_pkg.mjs --with-aax
 
 The four source, installed, archive, executable, display-name, and VST3 CID contracts come from
 `config/hypha_macos_ship_bundles.json`. Before `pkgbuild`, the script verifies the exact payload
-layout—including the role-first VST3 outer names—against each bundle's `CFBundleExecutable`.
+layout—including the VST3 outer names, which must match the executables so that PRE can find POST—against each bundle's `CFBundleExecutable`.
 With `--with-aax`, the separate AAX manifest requires exactly PRE and POST, verifies the exact source
 commit, clean-source/distribution/Native-only stamps, a recorded optional Kimera state, Universal architecture, exact Apple and PACE signer
 identities, secure timestamp, accepted notarization archive/log receipt, and PACE symlink integrity.

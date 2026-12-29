@@ -204,6 +204,19 @@ fn validate_manifest(manifest: &ShipManifest) -> Result<()> {
                 spec.label()
             );
         }
+        // A stopped measurement finds its POST by replacing the role in the PRE's own path
+        // (ProductEndpoint.cpp). Any other installed name leaves that peer unreachable.
+        if spec
+            .install_relative
+            .file_stem()
+            .and_then(|value| value.to_str())
+            != Some(spec.executable_name.as_str())
+        {
+            bail!(
+                "{} installed bundle name must equal executable_name",
+                spec.label()
+            );
+        }
         if !spec.display_name.starts_with(&spec.role) {
             bail!("{} display_name must be role-first", spec.label());
         }
@@ -221,14 +234,6 @@ fn validate_manifest(manifest: &ShipManifest) -> Result<()> {
                         "{} VST3 CID must be 32 hexadecimal characters",
                         spec.label()
                     );
-                }
-                if spec
-                    .install_relative
-                    .file_stem()
-                    .and_then(|value| value.to_str())
-                    != Some(spec.display_name.as_str())
-                {
-                    bail!("{} installed VST3 bundle must be role-first", spec.label());
                 }
             }
             BundleKind::Au => {}

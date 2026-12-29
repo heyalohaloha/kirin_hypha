@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Recreate the macOS role-first installed VST3 layout and validate it with Tracktion pluginval.
+# Recreate the macOS installed VST3 layout and validate it with Tracktion pluginval.
 #
 # Usage:
 #   scripts/validate_macos_pluginval.sh [juce_build_dir]
@@ -211,4 +211,4 @@ if [[ "$PINNED_TOOL" != 1 ]]; then
   exit 2
 fi
 echo "PLUGINVAL_SCOPE format=VST3 roles=PRE,POST strictness=$STRICTNESS tool=$PLUGINVAL_VERSION skip_gui=$SKIP_GUI_TESTS exit=0"
-echo "==> pluginval OK: ${#BUNDLES[@]} role-first installed-layout VST3 bundles"
+echo "==> pluginval OK: ${#BUNDLES[@]} installed-layout VST3 bundles"

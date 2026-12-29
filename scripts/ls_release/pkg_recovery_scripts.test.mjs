@@ -162,7 +162,7 @@ test('a home with a linked plug-in folder is skipped as a whole, not half moved'
  for(const p of paths)f.bundle(p,version);ok(f.run('postinstall'));assert.equal(f.marker(u),'1.1.58');
 });
 
-const externalPost='Library/Audio/Plug-Ins/VST3/POST Kirin Hypha.vst3';
+const externalPost='Library/Audio/Plug-Ins/VST3/Kirin Hypha POST.vst3';
 function externalFixture(t){
  const f=fixture(t,[pre,externalPost],true);
  const pluginParent=path.dirname(path.join(f.root,externalPost)),disk=path.join(f.root,'external-root'),actual=path.join(disk,'plugins');
@@ -199,4 +199,14 @@ test('separate device mock: unwritable hold parent refuses before any old bundle
   const result=f.run('preinstall');assert.notEqual(result.status,0);assert.match(result.stderr,/cannot create volume backup/);
   assert.equal(f.marker(pre),'1.1.59');assert.equal(f.marker(externalPost),'1.1.59');assert.equal(f.holds().length,0);
  }finally{fs.chmodSync(f.disk,0o700);}
+});
+// The shipped check once passed its requirement as a file name, so every signed install was refused.
+// Run the generated command itself: a system tool must fail the requirement (3), not its syntax (1).
+test('the signed bundle check runs its publisher requirement',{skip:process.platform!=='darwin'},()=>{
+ const {postinstall}=buildInstallerRecoveryScripts({version,teamId:'7N8BSMA684',signed:true,systemPaths:paths,requiredPaths:paths});
+ const command=postinstall.match(/^ *(\/usr\/bin\/codesign --verify --deep --strict --all-architectures \\\n.*?) "\$bundle" \|\| return 1$/ms)?.[1];
+ assert.ok(command,'signed check is missing');
+ const other=spawnSync('/bin/sh',['-c',`${command} /bin/ls`],{encoding:'utf8'});
+ assert.equal(other.status,3,other.stderr);assert.match(other.stderr,/failed to satisfy specified code requirement/);
+ assert.doesNotMatch(other.stderr,/invalid requirement|No such file/);
 });

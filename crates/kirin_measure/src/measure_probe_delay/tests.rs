@@ -243,10 +243,11 @@ fn real_chirp_frac_boundary_matches_within_two_hundredths() {
 }
 
 #[test]
-fn negative_peak_outside_the_half_sample_boundary_is_not_admitted() {
+fn negative_peak_outside_the_phase_lead_is_not_admitted() {
+    // 2 samples ahead is now an EQ's phase lead; 10 (208 us) is beyond it.
     let p = pilot();
     let c: Vec<_> = (0..p.len() + 100)
-        .map(|i| p.get(i + 2).copied().unwrap_or(0.))
+        .map(|i| p.get(i + 10).copied().unwrap_or(0.))
         .collect();
     assert_eq!(
         estimate_pilot_delay(&p, &c, 48000, 100),

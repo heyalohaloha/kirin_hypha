@@ -11,15 +11,15 @@ fn bundles_returns_four_au_and_vst3() {
     for expected in [
         "Kirin Hypha PRE.component",
         "Kirin Hypha POST.component",
-        "PRE Kirin Hypha.vst3",
-        "POST Kirin Hypha.vst3",
+        "Kirin Hypha PRE.vst3",
+        "Kirin Hypha POST.vst3",
     ] {
         assert!(names.contains(&expected));
     }
 }
 
 #[test]
-fn role_first_vst3_migration_removes_only_the_two_legacy_vst3_names() {
+fn vst3_name_migration_removes_only_the_two_role_first_names() {
     let bundles = bundles(Path::new(".")).unwrap();
     let legacy: Vec<_> = bundles
         .iter()
@@ -34,8 +34,8 @@ fn role_first_vst3_migration_removes_only_the_two_legacy_vst3_names() {
     assert_eq!(
         legacy,
         vec![
-            "Kirin Hypha PRE.vst3".to_string(),
-            "Kirin Hypha POST.vst3".to_string()
+            "PRE Kirin Hypha.vst3".to_string(),
+            "POST Kirin Hypha.vst3".to_string()
         ]
     );
     assert!(bundles
@@ -45,15 +45,12 @@ fn role_first_vst3_migration_removes_only_the_two_legacy_vst3_names() {
 }
 
 #[test]
-fn role_first_vst3_bundle_names_are_distinct_from_declared_executables() {
+fn installed_bundle_names_equal_the_declared_executables() {
     let bundles = bundles(Path::new(".")).unwrap();
-    let vst3: Vec<_> = bundles
-        .iter()
-        .filter(|bundle| bundle.spec.kind == BundleKind::Vst3)
-        .collect();
-    assert_eq!(vst3.len(), 2);
-    for bundle in vst3 {
-        assert_ne!(
+    // The PRE derives the POST path from its own; a different outer name hides that peer.
+    assert_eq!(bundles.len(), 4);
+    for bundle in &bundles {
+        assert_eq!(
             bundle
                 .spec
                 .install_relative
