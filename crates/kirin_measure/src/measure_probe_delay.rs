@@ -9,6 +9,8 @@ pub mod clock_trend;
 mod phase;
 #[path = "measure_probe_delay/reading.rs"]
 mod reading;
+#[path = "measure_probe_delay/ripple.rs"]
+mod ripple;
 use reading::bands_apart;
 pub use reading::{delay_reading, DelayReading};
 
@@ -90,6 +92,9 @@ const PHASE_LEAD_SECONDS: f64 = 60.0e-6;
 /// Behind an EQ alone a side lobe can count as a second arrival, up to 164 us
 /// from the peak in the product's windows; one further off than this is real.
 const SIDE_LOBE_SECONDS: f64 = 200.0e-6;
+const LONGEST_WINDOW: usize = 4_096;
+/// The stand-alone mark lasts 0.2 s.
+const MARKS_PER_SECOND: usize = 5;
 /// Samples searched before the pilot: at first, and then beyond the lead.
 const LEFT_MARGIN: usize = 8;
 
@@ -110,7 +115,22 @@ pub fn estimate_pilot_delay_with_bin(
     rate: u32,
     max_lag: usize,
 ) -> Result<(PilotDelay, usize), DelayError> {
+    if reference.len() > LONGEST_WINDOW {
+        return Err(DelayError::Invalid);
+    }
     estimate(reference, captured, rate, max_lag, &mut None)
+}
+
+/// The same over the whole stand-alone mark, all its frequencies at once. The
+/// middle of that mark holds only part of the band above 48 kHz, where a boost
+/// can leave it several nearly equal peaks; the whole mark has one.
+pub fn estimate_whole_mark_delay_with_bin(
+    mark: &[f32],
+    captured: &[f32],
+    rate: u32,
+    max_lag: usize,
+) -> Result<(PilotDelay, usize), DelayError> {
+    estimate(mark, captured, rate, max_lag, &mut None)
 }
 
 /// `two` is filled as soon as the arrivals are scored, also when no single
@@ -167,7 +187,7 @@ fn search(
     two: &mut Option<[usize; 2]>,
 ) -> Result<(PilotDelay, usize), DelayError> {
     if !(8_000..=384_000).contains(&rate)
-        || !(32..=4096).contains(&reference.len())
+        || !(32..=LONGEST_WINDOW.max(rate as usize / MARKS_PER_SECOND)).contains(&reference.len())
         || max_lag > rate as usize * 2
     {
         return Err(DelayError::Invalid);
@@ -377,6 +397,8 @@ pub struct PilotTake {
     rate_hz: u32,
     capture_epoch: u64,
     delay: PilotDelay,
+    /// Samples to a second path that only the size of this take shows.
+    behind: Option<usize>,
 }
 
 impl PilotTake {
@@ -429,11 +451,15 @@ impl PilotTake {
                     },
                 )
             })?;
+        let first = delay.lag_samples.round() as usize;
+        let behind = ripple::second_path(reference, captured, rate_hz, first)
+            .filter(|_| delay.two_arrivals.is_none());
         Ok(Self {
             route,
             rate_hz,
             capture_epoch,
             delay,
+            behind,
         })
     }
 }

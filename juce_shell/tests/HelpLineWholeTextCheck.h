@@ -144,6 +144,25 @@ inline void checkWholeHelp (HelpLineBar& bar, const juce::String& text, juce::Re
     bar.show ({}, {}, {}, context);
 }
 
+// A fault card stands just above the footer: help of any length stands on it and never touches it.
+inline void checkHelpClearsCard (HelpLineBar& bar, const juce::String& text, juce::Rectangle<int> area,
+                                 juce::Rectangle<int> footer, const presentation::Context& context)
+{
+    bar.show (text, area, footer, context);
+    const auto without = bar.getBounds();
+    const juce::Rectangle<int> card (footer.getX(), footer.getY() - 2 - 48, footer.getWidth(), 48);
+    bar.keepClear = card;
+    bar.show (text, area, footer, context);
+    require (bar.isVisible() && ! bar.getBounds().intersects (card) && bar.getY() >= 0,
+             "help never covers the fault card");
+    require (without.intersects (card) ? bar.getBottom() == card.getY() : bar.getBounds() == without,
+             "help moves only as far as the card needs");
+    bar.keepClear = {};
+    bar.show (text, area, footer, context);
+    require (bar.getBounds() == without, "without a card the help stays where it was");
+    bar.show ({}, {}, {}, context);
+}
+
 inline void verifyWholeHelpEverywhere (const juce::File& previews)
 {
     using observatory::Domain;
@@ -223,6 +242,8 @@ inline void verifyWholeHelpEverywhere (const juce::File& previews)
                 view->setLiveCompareFooter ({});
                 for (const auto& text : texts.row) checkWholeHelp (*bar, text, row, footer, context, fit);
                 for (const auto& text : texts.footer) checkWholeHelp (*bar, text, status, footer, context, fit);
+                for (const auto& text : texts.row) checkHelpClearsCard (*bar, text, row, footer, context);
+                for (const auto& text : texts.footer) checkHelpClearsCard (*bar, text, status, footer, context);
             }
         processor.editorBeingDeleted (editor);
         base.reset();
