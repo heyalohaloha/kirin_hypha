@@ -140,9 +140,7 @@ fn estimate(
     let apart = found.two_arrivals.is_some_and(|[_, other]| {
         other as f64 - found.lag_samples > f64::from(rate) * SIDE_LOBE_SECONDS
     });
-    // One band alone cannot tell an EQ's lead from a side lobe.
     let admitted = !apart
-        && found.frequency_bands >= 2
         && (-lead..-0.5).contains(&found.lag_samples)
         && found
             .frequency_range
