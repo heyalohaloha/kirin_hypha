@@ -109,6 +109,17 @@ mod tests {
         }
     }
 
+    /// An EQ's phase lead puts the return a few samples ahead, and the delay
+    /// search then names bin 0.
+    #[test]
+    fn a_return_a_few_samples_ahead_of_bin_zero_is_still_confirmed() {
+        let w = pilot();
+        let start = 64;
+        let mut out = vec![0.0; w.len() + start + 1];
+        out[start - 12..start - 12 + w.len()].copy_from_slice(&w);
+        assert!(confirms_leading_marker(&w, &out, 1, 0, start, 0, 192_000));
+    }
+
     #[test]
     fn detached_current_lanes_and_strong_unrelated_audio_refuse() {
         let w = pilot();

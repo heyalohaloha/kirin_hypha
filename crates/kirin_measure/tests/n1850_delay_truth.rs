@@ -213,6 +213,27 @@ fn one_delay_number_says_decimals_only_where_they_are_proven() {
     }
 }
 
+/// The same EQ with no samples ahead of it, as a chain without latency is.
+#[test]
+fn an_equaliser_with_nothing_ahead_of_it_is_still_read() {
+    let mut wrong = Vec::new();
+    for rate in [44_100_u32, 48_000, 96_000] {
+        let pilot = pilot(rate);
+        for s in systems(f64::from(rate)) {
+            if !s.name.ends_with("_base0") {
+                continue;
+            }
+            assert_eq!(s.base, 0.);
+            match read(&pilot, &s.h, rate).1 {
+                // A cut of the highs does arrive late, by under 100 us.
+                Ok(r) if (0. ..f64::from(rate) * 100.0e-6).contains(&r.middle) => {}
+                said => wrong.push(format!("{rate} {}: {said:?}", s.name)),
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 #[test]
 #[ignore = "delay truth table"]
 fn n1850_delay_truth_table() {

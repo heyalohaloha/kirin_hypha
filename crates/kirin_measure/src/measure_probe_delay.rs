@@ -14,6 +14,8 @@ pub use reading::{delay_reading, DelayReading};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PilotDelay {
+    /// Never negative: a peak within `PHASE_LEAD_SECONDS` before the pilot
+    /// reads as 0.
     pub lag_samples: f64,
     pub normalized_peak: f64,
     /// The two strongest arrivals, when a second one stands apart at 0.7 of
@@ -81,6 +83,12 @@ const MIN_TURNED_CORRELATION: f64 = 0.25;
 const TURNED_SPREAD_SECONDS: f64 = 0.005;
 const REMOTE_MARGIN: f64 = 0.01;
 const SILENT_WINDOW: f64 = 1.0e-12; // 120 dB below the loudest window
+/// No sound returns before it is sent, so a peak a little ahead of the pilot is
+/// the phase lead of a minimum-phase boost of the highs. A +18 dB shelf at
+/// 5 kHz leads by 46 to 49 us; further ahead than this stays out of range.
+const PHASE_LEAD_SECONDS: f64 = 60.0e-6;
+/// Samples searched before the pilot: at first, and then beyond the lead.
+const LEFT_MARGIN: usize = 8;
 
 pub fn estimate_pilot_delay(
     reference: &[f32],
@@ -104,11 +112,51 @@ pub fn estimate_pilot_delay_with_bin(
 
 /// `two` is filled as soon as the arrivals are scored, also when no single
 /// delay is then admitted.
+///
+/// The search starts `LEFT_MARGIN` samples before the pilot. Only a peak that
+/// this finds ahead of the pilot is searched again from further back, so what
+/// is read otherwise does not depend on the wider span.
 fn estimate(
     reference: &[f32],
     captured: &[f32],
     rate: u32,
     max_lag: usize,
+    two: &mut Option<[usize; 2]>,
+) -> Result<(PilotDelay, usize), DelayError> {
+    let (mut found, bin) = search(reference, captured, rate, max_lag, LEFT_MARGIN, two)?;
+    if found.lag_samples >= -0.5 {
+        found.lag_samples = found.lag_samples.max(0.);
+        return Ok((found, bin));
+    }
+    let lead = f64::from(rate) * PHASE_LEAD_SECONDS;
+    let left = lead.ceil() as usize + LEFT_MARGIN;
+    let (mut found, _) = search(reference, captured, rate, max_lag, left, &mut None)
+        .map_err(|_| DelayError::OutOfRange)?;
+    // An EQ's bands lead by up to 76 us; a side lobe taken for the peak has its
+    // arrival, and so its bands, 165 us or more ahead. The line lies between.
+    let admitted = (-lead..-0.5).contains(&found.lag_samples)
+        && found
+            .frequency_range
+            .is_none_or(|range| range[0] >= -2.0 * lead);
+    if !admitted {
+        return Err(DelayError::OutOfRange);
+    }
+    // Rounded up to 0: no proof of where within a sample, and the scores of
+    // lags before the pilot name no second arrival.
+    found.lag_samples = 0.;
+    found.fraction_held = false;
+    found.two_arrivals = None;
+    Ok((found, 0))
+}
+
+/// The strongest arrival from `left` samples before the pilot on; its
+/// `lag_samples` is as found, also when negative.
+fn search(
+    reference: &[f32],
+    captured: &[f32],
+    rate: u32,
+    max_lag: usize,
+    left_span: usize,
     two: &mut Option<[usize; 2]>,
 ) -> Result<(PilotDelay, usize), DelayError> {
     if !(8_000..=384_000).contains(&rate)
@@ -129,11 +177,10 @@ fn estimate(
     }
     // Only pilot correlation may be extended before the observed span. The
     // synthetic zeros are not returned samples or an audio/route proof.
-    const LEFT: usize = 8;
-    let mut padded = vec![0_f32; LEFT];
+    let mut padded = vec![0_f32; left_span];
     padded.extend_from_slice(capture);
     let capture = padded.as_slice();
-    let search_end = max_lag + LEFT;
+    let search_end = max_lag + left_span;
     let size = (capture.len() + n - 1).next_power_of_two();
     let mut pilot = vec![Complex::new(0.0, 0.0); size];
     let mut signal = vec![Complex::new(0.0, 0.0); size];
@@ -182,7 +229,7 @@ fn estimate(
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .ok_or(DelayError::NoProof)?;
     *two = other_arrival(&scores, chosen)
-        .map(|other| [chosen.saturating_sub(LEFT), other.saturating_sub(LEFT)]);
+        .map(|other| [chosen, other].map(|lag| lag.saturating_sub(left_span)));
     let near = (f64::from(rate) * TURNED_SPREAD_SECONDS) as usize;
     let alone = || {
         let far = |(lag, &other): (usize, &f64)| lag.abs_diff(chosen) > near && 2.0 * other > score;
@@ -266,23 +313,20 @@ fn estimate(
         &capture[chosen..chosen + n],
         before,
         rate,
-        chosen as f64 - LEFT as f64,
+        chosen as f64 - left_span as f64,
         fraction,
     );
-    let lag = chosen as f64 - LEFT as f64 + fit.refine.unwrap_or(fraction);
-    if lag < -0.5 {
-        return Err(DelayError::OutOfRange);
-    }
+    let lag = chosen as f64 - left_span as f64 + fit.refine.unwrap_or(fraction);
     Ok((
         PilotDelay {
-            lag_samples: lag.max(0.),
+            lag_samples: lag,
             normalized_peak: observed,
             two_arrivals: *two,
             frequency_range: fit.range,
             frequency_bands: fit.count,
             fraction_held: fit.held,
         },
-        chosen.saturating_sub(LEFT),
+        chosen.saturating_sub(left_span),
     ))
 }
 
