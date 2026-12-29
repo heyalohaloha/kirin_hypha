@@ -307,8 +307,16 @@ impl ProductCapture {
                 .take(max_lag + length)
                 .map(|frame| frame[channel])
                 .collect();
-            let Ok((proof, bin)) = estimate_pilot_delay_with_bin(reference, &input, rate, max_lag)
-            else {
+            let read = estimate_pilot_delay_with_bin(reference, &input, rate, max_lag).or_else(|e| {
+                let whole: Vec<_> = pcm
+                    .chunks_exact(count)
+                    .skip(offset)
+                    .take(max_lag + mark.len())
+                    .map(|frame| frame[channel])
+                    .collect();
+                estimate_whole_mark_delay_with_bin(mark, &whole, rate, max_lag).map_err(|_| e)
+            });
+            let Ok((proof, bin)) = read else {
                 // Only a lane in which nothing at all came back is a missing one. A test
                 // sound buried in the chain's own sound is not: that take goes on as before.
                 if input
