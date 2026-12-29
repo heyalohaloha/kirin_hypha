@@ -8,12 +8,16 @@ import test from 'node:test';
 const root = path.resolve(import.meta.dirname, '..');
 // Execute the actual scripts in an empty tree. Every external tool is intercepted:
 // no compiler, SDK, product directory, signing identity or user preference is touched.
-function commands(t, name, jobs, cpuQueryFails = false) {
+function commands(t, name, jobs, cpuQueryFails = false, prepared = null) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hypha-build-plan-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const checkout = path.join(tmp, 'checkout'); fs.mkdirSync(path.join(checkout, 'scripts'), { recursive: true });
   fs.copyFileSync(path.join(root, 'scripts', name), path.join(checkout, 'scripts', name));
   const sdk = path.join(tmp, 'sdk'); fs.mkdirSync(path.join(sdk, 'Interfaces/ACF'), { recursive: true });
+  if (prepared) {
+    fs.mkdirSync(path.join(checkout, 'juce_shell/build-universal'), { recursive: true });
+    fs.writeFileSync(path.join(checkout, 'juce_shell/build-universal/.prepared-commit'), prepared.marker);
+  }
   const log = path.join(tmp, 'commands'), init = path.join(tmp, 'init.sh');
   fs.writeFileSync(init, `
 record() { printf '%s\\0' "$@" >> "$PLAN_LOG"; printf '\\n' >> "$PLAN_LOG"; }
@@ -22,13 +26,15 @@ cmake() { record cmake "$@"; }
 lipo() { record lipo "$@"; [[ "$1" != -archs ]] || echo 'x86_64 arm64'; }
 node() { record node "$@"; }
 bash() { record bash "$@"; }
+git() { if [[ "$1" == rev-parse ]]; then printf '%s\\n' "$PLAN_HEAD"; else printf '%s' "$PLAN_DIRTY"; fi; }
 sysctl() { [[ "\${PLAN_CPU_QUERY_FAILED:-0}" != 1 ]] || return 1; echo 4; }
 uname() { echo Darwin; }
 function /usr/libexec/PlistBuddy() { echo true; }
 `);
   execFileSync('/bin/bash', [path.join(checkout, 'scripts', name), ...(name.includes('aax') ? ['--sdk', sdk, '--license-confirmed'] : [])],
     { env: { PATH: process.env.PATH, BASH_ENV: init, PLAN_LOG: log, CMAKE_BUILD_PARALLEL_LEVEL: jobs,
-      KIRIN_HYPHA_UPDATE_PUBLIC_KEY: '', PLAN_CPU_QUERY_FAILED: cpuQueryFails ? '1' : '0' }, stdio: 'pipe' });
+      KIRIN_HYPHA_UPDATE_PUBLIC_KEY: '', PLAN_CPU_QUERY_FAILED: cpuQueryFails ? '1' : '0',
+      PLAN_HEAD: prepared?.head || '', PLAN_DIRTY: prepared?.dirty || '' }, stdio: 'pipe' });
   return fs.readFileSync(log, 'utf8').trim().split('\n').map(line => line.split('\0').slice(0, -1)
     .map(arg => arg.replaceAll(checkout, '<root>').replaceAll(sdk, '<sdk>')));
 }
@@ -77,4 +83,15 @@ test('retained build products must match every byte, entry and mode; one bit can
   fs.chmodSync(path.join(parallel, 'payload'), 0o644);
   fs.writeFileSync(path.join(parallel, 'extra'), 'extra');
   assert.throws(() => verifyBuildBytes(serial, parallel));
+});
+
+test('build_juce_universal.sh: only objects prepared for the exact clean commit skip the clean build', t => {
+  const head = 'a'.repeat(40);
+  const first = prepared => commands(t, 'build_juce_universal.sh', '4', false, prepared)
+    .find(args => args[0] === 'cmake' && args[1] === '--build');
+  assert.ok(!first({ marker: head, head }).includes('--clean-first'));
+  for (const prepared of [{ marker: 'b'.repeat(40), head }, { marker: '', head: '' }, { marker: head, head: '' },
+    { marker: head, head, dirty: ' M juce_shell/CMakeLists.txt' }]) {
+    assert.ok(first(prepared).includes('--clean-first'));
+  }
 });

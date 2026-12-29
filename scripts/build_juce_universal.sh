@@ -43,7 +43,20 @@ cmake -S juce_shell -B juce_shell/build-universal \
   -DKIRIN_HYPHA_APP_REF_TRIAL=ON
 
 echo "==> cmake build (Release, universal)"
-cmake --build juce_shell/build-universal --config Release --clean-first --parallel "$BUILD_JOBS"
+# Objects prepared ahead in this folder are reused only for the exact same clean commit, once.
+# Any other state starts clean.
+PREPARED="juce_shell/build-universal/.prepared-commit"
+CLEAN_FIRST="--clean-first"
+if [[ -f "$PREPARED" ]]; then
+  prepared_commit="$(cat "$PREPARED")"
+  if [[ "$prepared_commit" =~ ^[0-9a-f]{40}$ && "$prepared_commit" == "$(git rev-parse HEAD)" \
+    && -z "$(git status --porcelain=v1 --untracked-files=all --ignore-submodules=dirty)" ]]; then
+    CLEAN_FIRST=""
+    echo "==> reusing objects prepared for $prepared_commit"
+  fi
+  rm -f "$PREPARED"
+fi
+cmake --build juce_shell/build-universal --config Release ${CLEAN_FIRST:+"$CLEAN_FIRST"} --parallel "$BUILD_JOBS"
 cmake --build juce_shell/build-universal --config Release --target hypha_app_helper --parallel "$BUILD_JOBS"
 
 for role in PRE POST; do
