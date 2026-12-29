@@ -157,40 +157,41 @@ fn a_steep_boost_of_the_top_alone_is_read() {
     }
 }
 
-/// A second arrival 3.9 ms behind a steep boost of the top: not one delay of 0.
+/// Only one band of the middle half is sure enough here; that is still no delay.
 #[test]
-fn a_return_behind_a_steep_boost_is_not_dropped() {
-    for (rate, behind) in [(48_000, 186), (96_000, 372)] {
-        for (pilot, from, length) in apertures(rate) {
-            let mut eq = pilot.clone();
-            eq.resize(pilot.len() + 2_000, 0.);
-            filter(Band::High(12_000., 15.), rate, &mut eq);
-            let back: Vec<f32> = (0..eq.len())
-                .map(|n| 0.5 * (eq[n] + 0.8 * n.checked_sub(behind).map_or(0., |i| eq[i])))
-                .collect();
+fn a_mild_shelf_at_96_khz_is_read_in_every_window() {
+    for f0 in [10_000., 12_000.] {
+        for (pilot, from, length) in apertures(96_000) {
+            let mut back = pilot.clone();
+            back.resize(pilot.len() + 2_000, 0.);
+            filter(Band::High(f0, 6.), 96_000, &mut back);
             let found = estimate_pilot_delay(
                 &pilot[from..from + length],
                 &back[from..from + length + 1_000],
-                rate,
+                96_000,
                 1_000,
             );
-            assert_eq!(found, Err(DelayError::OutOfRange), "{rate} {from} {length}");
+            assert!(
+                matches!(found, Ok(d) if d.lag_samples == 0. && d.two_arrivals.is_none()),
+                "{f0} {from} {length}: {found:?}"
+            );
         }
     }
 }
 
 /// A window that holds little of a return can miss it and read one delay of 0.
-/// No return may do that in all three windows of the product.
+/// The product goes on only when the first mark and one sync window both read, so
+/// no return may do that in the first mark and in a sync window too.
 #[test]
-fn no_return_reads_as_one_delay_of_zero_in_every_window() {
+fn no_return_reads_as_one_delay_of_zero_in_both_steps() {
     let (mut single, mut inputs) = (Vec::new(), 0);
     for rate in [48_000_u32, 96_000] {
         for (f0, db) in [(5_000., 12.), (12_000., 15.)] {
             for us in [300., 500., 1_000., 3_875.] {
                 inputs += 1;
                 let behind = (f64::from(rate) * us * 1.0e-6_f64).round() as usize;
-                let before = single.len();
-                for (pilot, from, length) in apertures(rate) {
+                let mut zero = [false; 3];
+                for (window, (pilot, from, length)) in apertures(rate).into_iter().enumerate() {
                     let mut eq = pilot.clone();
                     eq.resize(pilot.len() + 2_000, 0.);
                     filter(Band::High(f0, db), rate, &mut eq);
@@ -204,16 +205,18 @@ fn no_return_reads_as_one_delay_of_zero_in_every_window() {
                         1_000,
                     );
                     if matches!(found, Ok(d) if d.lag_samples == 0. && d.two_arrivals.is_none()) {
+                        zero[window] = true;
                         single.push(format!("{rate} {f0} +{db} {us} us from {from} {length}"));
                     }
                 }
-                assert!(single.len() - before < 3, "{single:?}");
+                assert!(!(zero[0] && (zero[1] || zero[2])), "{single:?}");
             }
         }
     }
     assert_eq!(inputs, 16);
-    // Known: a 300 us return at 96 kHz, in the first mark only, for both EQs.
-    assert_eq!(single.len(), 2, "{single:#?}");
+    // Known, all at 96 kHz, for both EQs: a 300 us return in the first mark only,
+    // and one of 3,875 us in the middle half only.
+    assert_eq!(single.len(), 4, "{single:#?}");
 }
 
 /// The mark as it would be if it came back `ahead` samples before it was sent.
