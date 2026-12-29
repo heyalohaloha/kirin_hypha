@@ -69,13 +69,13 @@ fn mark(rate: u32) -> Vec<f32> {
         .to_vec()
 }
 
-/// What the product correlates, as (reference start, length) of a pilot: the
-/// middle of the stopped pair's mark (with and without a leading marker), and
-/// the whole sync prefix of a recipe or signal take.
+/// What the product correlates, as (pilot, reference start, length): the first
+/// mark of a stopped pair, the whole sync prefix of a recipe or signal take, and
+/// its middle half, used once the first mark is confirmed.
 fn apertures(rate: u32) -> [(Vec<f32>, usize, usize); 3] {
     let mark = mark(rate);
-    let middle = |length: usize| (mark.len() - length) / 2;
-    let (half, whole) = ((mark.len() / 2).min(4096), mark.len().min(4096));
+    let first = (mark.len() / 2).min(4096);
+    let from = (mark.len() - first) / 2;
     let plan = ProbePlan {
         rate_hz: rate,
         seed: 0,
@@ -88,11 +88,11 @@ fn apertures(rate: u32) -> [(Vec<f32>, usize, usize); 3] {
     };
     let table = plan.build_offline().unwrap();
     let sync = table.samples()[..table.sync_frames()].to_vec();
-    let length = sync.len();
+    assert_eq!(sync.len(), 4096);
     [
-        (mark.clone(), middle(half), half),
-        (mark.clone(), middle(whole), whole),
-        (sync, 0, length),
+        (mark, from, first),
+        (sync.clone(), 0, 4096),
+        (sync, 1024, 2048),
     ]
 }
 
@@ -110,7 +110,7 @@ fn an_equaliser_without_delay_is_read_as_under_half_a_sample() {
         &[High(5_000., 6.), High(8_000., 6.)],
         &[Low(100., -6.), High(5_000., 4.)],
     ];
-    let mut wrong = Vec::new();
+    let (mut wrong, mut cases) = (Vec::new(), 0);
     for rate in RATES {
         for path in paths {
             for (pilot, from, length) in apertures(rate) {
@@ -119,6 +119,7 @@ fn an_equaliser_without_delay_is_read_as_under_half_a_sample() {
                 for &section in path {
                     filter(section, rate, &mut back);
                 }
+                cases += 1;
                 let found = estimate_pilot_delay(
                     &pilot[from..from + length],
                     &back[from..from + length + 1_000],
@@ -133,7 +134,86 @@ fn an_equaliser_without_delay_is_read_as_under_half_a_sample() {
             }
         }
     }
+    assert_eq!(cases, 162);
     assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn a_steep_boost_of_the_top_alone_is_read() {
+    for (pilot, from, length) in apertures(48_000) {
+        let mut back = pilot.clone();
+        back.resize(pilot.len() + 2_000, 0.);
+        filter(Band::High(12_000., 15.), 48_000, &mut back);
+        let found = estimate_pilot_delay(
+            &pilot[from..from + length],
+            &back[from..from + length + 1_000],
+            48_000,
+            1_000,
+        );
+        assert!(
+            matches!(found, Ok(d) if d.lag_samples == 0. && d.two_arrivals.is_none()),
+            "{from} {length}: {found:?}"
+        );
+    }
+}
+
+/// A second arrival 3.9 ms behind a steep boost of the top: not one delay of 0.
+#[test]
+fn a_return_behind_a_steep_boost_is_not_dropped() {
+    for (rate, behind) in [(48_000, 186), (96_000, 372)] {
+        for (pilot, from, length) in apertures(rate) {
+            let mut eq = pilot.clone();
+            eq.resize(pilot.len() + 2_000, 0.);
+            filter(Band::High(12_000., 15.), rate, &mut eq);
+            let back: Vec<f32> = (0..eq.len())
+                .map(|n| 0.5 * (eq[n] + 0.8 * n.checked_sub(behind).map_or(0., |i| eq[i])))
+                .collect();
+            let found = estimate_pilot_delay(
+                &pilot[from..from + length],
+                &back[from..from + length + 1_000],
+                rate,
+                1_000,
+            );
+            assert_eq!(found, Err(DelayError::OutOfRange), "{rate} {from} {length}");
+        }
+    }
+}
+
+/// A window that holds little of a return can miss it and read one delay of 0.
+/// No return may do that in all three windows of the product.
+#[test]
+fn no_return_reads_as_one_delay_of_zero_in_every_window() {
+    let (mut single, mut inputs) = (Vec::new(), 0);
+    for rate in [48_000_u32, 96_000] {
+        for (f0, db) in [(5_000., 12.), (12_000., 15.)] {
+            for us in [300., 500., 1_000., 3_875.] {
+                inputs += 1;
+                let behind = (f64::from(rate) * us * 1.0e-6_f64).round() as usize;
+                let before = single.len();
+                for (pilot, from, length) in apertures(rate) {
+                    let mut eq = pilot.clone();
+                    eq.resize(pilot.len() + 2_000, 0.);
+                    filter(Band::High(f0, db), rate, &mut eq);
+                    let back: Vec<f32> = (0..eq.len())
+                        .map(|n| 0.5 * (eq[n] + 0.8 * n.checked_sub(behind).map_or(0., |i| eq[i])))
+                        .collect();
+                    let found = estimate_pilot_delay(
+                        &pilot[from..from + length],
+                        &back[from..from + length + 1_000],
+                        rate,
+                        1_000,
+                    );
+                    if matches!(found, Ok(d) if d.lag_samples == 0. && d.two_arrivals.is_none()) {
+                        single.push(format!("{rate} {f0} +{db} {us} us from {from} {length}"));
+                    }
+                }
+                assert!(single.len() - before < 3, "{single:?}");
+            }
+        }
+    }
+    assert_eq!(inputs, 16);
+    // Known: a 300 us return at 96 kHz, in the first mark only, for both EQs.
+    assert_eq!(single.len(), 2, "{single:#?}");
 }
 
 /// The mark as it would be if it came back `ahead` samples before it was sent.
@@ -164,15 +244,17 @@ fn a_rounded_up_arrival_is_not_proven_to_a_fraction() {
 
 #[test]
 fn an_arrival_far_ahead_of_the_pilot_is_still_out_of_range() {
+    let mut cases = 0;
     for rate in RATES {
         let ahead = (f64::from(rate) * 200.0e-6).round() as usize;
         for (pilot, from, length) in apertures(rate) {
             let back = early(&pilot, ahead);
-            // Known and older than the lead: at 88.2 and 96 kHz both middle
-            // apertures (start above 0) take this advance for 0.
-            if matches!(rate, 88_200 | 96_000) && from > 0 {
+            // Known and older than the lead: at 88.2 and 96 kHz the first mark
+            // takes this advance for 0. Those 2 of 18 are left out.
+            if matches!(rate, 88_200 | 96_000) && length == 4096 && from > 0 {
                 continue;
             }
+            cases += 1;
             let found = estimate_pilot_delay(
                 &pilot[from..from + length],
                 &back[from..from + length + 1_000],
@@ -186,4 +268,5 @@ fn an_arrival_far_ahead_of_the_pilot_is_still_out_of_range() {
             );
         }
     }
+    assert_eq!(cases, 16);
 }

@@ -85,8 +85,11 @@ const REMOTE_MARGIN: f64 = 0.01;
 const SILENT_WINDOW: f64 = 1.0e-12; // 120 dB below the loudest window
 /// No sound returns before it is sent, so a peak a little ahead of the pilot is
 /// the phase lead of a minimum-phase boost of the highs. A +18 dB shelf at
-/// 5 kHz leads by 46 to 49 us; further ahead than this stays out of range.
+/// 5 kHz leads the first mark by 50 to 54 us; further ahead stays out of range.
 const PHASE_LEAD_SECONDS: f64 = 60.0e-6;
+/// Behind an EQ alone a side lobe can count as a second arrival, up to 164 us
+/// from the peak in the product's windows; one further off than this is real.
+const SIDE_LOBE_SECONDS: f64 = 200.0e-6;
 /// Samples searched before the pilot: at first, and then beyond the lead.
 const LEFT_MARGIN: usize = 8;
 
@@ -132,17 +135,23 @@ fn estimate(
     let left = lead.ceil() as usize + LEFT_MARGIN;
     let (mut found, _) = search(reference, captured, rate, max_lag, left, &mut None)
         .map_err(|_| DelayError::OutOfRange)?;
-    // An EQ's bands lead by up to 76 us; a side lobe taken for the peak has its
-    // arrival, and so its bands, 165 us or more ahead. The line lies between.
-    let admitted = (-lead..-0.5).contains(&found.lag_samples)
+    // A side lobe taken for the peak has all its bands at the true arrival, far
+    // ahead; behind an EQ the latest band stays near 0, however the low ones read.
+    let apart = found.two_arrivals.is_some_and(|[_, other]| {
+        other as f64 - found.lag_samples > f64::from(rate) * SIDE_LOBE_SECONDS
+    });
+    // One band alone cannot tell an EQ's lead from a side lobe.
+    let admitted = !apart
+        && found.frequency_bands >= 2
+        && (-lead..-0.5).contains(&found.lag_samples)
         && found
             .frequency_range
-            .is_none_or(|range| range[0] >= -2.0 * lead);
+            .is_some_and(|range| range[1] >= -2.0 * lead);
     if !admitted {
         return Err(DelayError::OutOfRange);
     }
-    // Rounded up to 0: no proof of where within a sample, and the scores of
-    // lags before the pilot name no second arrival.
+    // Rounded up to 0: no proof of where within a sample, and a side lobe
+    // names no second arrival.
     found.lag_samples = 0.;
     found.fraction_held = false;
     found.two_arrivals = None;
